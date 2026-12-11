@@ -557,6 +557,7 @@ export function PipelineCanvas({
                   strokeWidth={22}
                   pointerEvents="stroke"
                   onPointerDown={(e) => {
+                    if (spaceHeld) return; // a Space-drag pans, never unlinks
                     e.stopPropagation();
                     onDisconnect(depId, n.step.id);
                   }}

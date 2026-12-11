@@ -136,7 +136,7 @@ export function Minimap({
       onKeyDown={(e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
         e.preventDefault();
-        if (e.repeat) return; // once per press — a held Space is a pan
+        if (e.repeat) return; // once per press, not per auto-repeat
         const el = scrollRef.current;
         if (!el) return;
         const contentX = bounds.x + bounds.w / 2;

@@ -61,4 +61,28 @@ describe("a11y wiring", () => {
       source("components", "views", "WorkflowsView", "PipelineCanvas.tsx")
     ).toContain(squash("useSpacePan(panEnabled, scrollRef ?? svgRef)"));
   });
+
+  it("canvas items act once per key press and a Space-drag never unlinks", () => {
+    const canvas = source(
+      "components",
+      "views",
+      "WorkflowsView",
+      "PipelineCanvas.tsx"
+    );
+    for (const id of ["note.id", "n.step.id"]) {
+      expect(canvas).toContain(
+        squash(
+          `if (!e.repeat) { onSelectNode(${id}, selected ? { keepSelection: true } : undefined);`
+        )
+      );
+    }
+    expect(canvas).toContain(
+      squash(
+        "if (spaceHeld) return; // a Space-drag pans, never unlinks e.stopPropagation(); onDisconnect(depId, n.step.id);"
+      )
+    );
+    expect(
+      source("components", "views", "WorkflowsView", "Minimap.tsx")
+    ).toContain(squash("e.preventDefault(); if (e.repeat) return;"));
+  });
 });

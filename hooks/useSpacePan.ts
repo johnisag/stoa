@@ -12,12 +12,17 @@ import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
  *   focused button activates, the page scrolls, other panes and dialogs work,
  *   and a hidden (display:none) builder tab never swallows it. Over the canvas,
  *   Space pans even if a button kept focus from an earlier click.
- * - Never hijacks typing: Space in an input/textarea/contenteditable/xterm is
- *   left alone (the shared isEditableTarget guard), held or not.
+ * - A pan starts only on a fresh, unmodified press (not an auto-repeat of a
+ *   Space already given to a button or the page; not Alt/Ctrl/Cmd+Space).
+ * - A claimed Space is the pan's alone: it's taken in the capture phase and
+ *   stopped, so a focused node, minimap or menu trigger doesn't act on it too.
+ * - Never hijacks typing: Space in an input/textarea/select/contenteditable/
+ *   xterm is left alone (the shared isEditableTarget guard), held or not.
  * - Once held, keeps claiming the auto-repeat even if the pointer leaves the
- *   canvas mid-drag, so a control under it isn't activated by the keyup.
+ *   canvas mid-drag, so a repeat can't arm the focused button (which clicks on
+ *   keyup) or page-scroll.
  * - Calls preventDefault on the claimed keydown so the page doesn't page-scroll
- *   while panning — only while `enabled`.
+ *   and a focused button isn't armed to click — only while `enabled`.
  * - Clears the held flag on blur/visibilitychange so a Space-down that loses focus
  *   (e.g. alt-tab) can't leave the canvas stuck in pan mode.
  *
@@ -51,9 +56,13 @@ export function useSpacePan(
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== " " && e.code !== "Space") return;
       if (isEditableTarget(e.target as TargetLike | null)) return;
-      if (!heldRef.current && !pointerOnCanvas()) return;
-      // Hold-to-pan: suppress the browser's Space = page-down while held.
+      // Alt+Space is the window menu; Ctrl/Cmd+Space are OS shortcuts.
+      const modified = e.altKey || e.ctrlKey || e.metaKey;
+      if (!heldRef.current && (e.repeat || modified || !pointerOnCanvas())) {
+        return;
+      }
       e.preventDefault();
+      e.stopPropagation();
       if (!heldRef.current) setSpaceHeld(true);
     }
 
@@ -66,12 +75,12 @@ export function useSpacePan(
       if (heldRef.current) setSpaceHeld(false);
     }
 
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", release);
     document.addEventListener("visibilitychange", release);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", release);

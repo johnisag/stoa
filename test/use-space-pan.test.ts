@@ -5,9 +5,11 @@
  * Locks the "hold Space to pan" contract: held state flips on Space keydown/keyup
  * only while the pointer is over the laid-out canvas (Space elsewhere — a focused
  * button, the page, a hidden builder tab — is left alone), a focused button
- * doesn't block a pan over the canvas, a held pan keeps its auto-repeat, typing
- * in an input is never hijacked (held or not), page-scroll is prevented while
- * held, blur releases, and nothing binds when disabled.
+ * doesn't block a pan over the canvas, a claimed Space doesn't reach the focused
+ * element, a pan never starts on a repeat or a modified press, a held pan keeps
+ * its auto-repeat, typing in an input is never hijacked (held or not),
+ * page-scroll is prevented while held, blur releases, and nothing binds when
+ * disabled.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
@@ -97,6 +99,65 @@ describe("useSpacePan", () => {
     });
     expect(e.defaultPrevented).toBe(true); // no second "Add step" on keyup
     expect(result.current).toBe(true);
+  });
+
+  it("a claimed Space never reaches the focused element's own handlers", () => {
+    const { ref, state } = makeCanvas();
+    renderHook(() => useSpacePan(true, ref));
+    const node = document.createElement("div"); // e.g. a focused canvas node
+    document.body.append(node);
+    let reached = 0;
+    node.addEventListener("keydown", () => reached++);
+    const press = () =>
+      node.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: " ",
+          code: "Space",
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    act(() => {
+      press(); // over the canvas: the pan's alone
+    });
+    expect(reached).toBe(0);
+    act(() => {
+      spaceUp();
+    });
+    state.hovered = false;
+    act(() => {
+      press(); // elsewhere: the element handles its own Space
+    });
+    expect(reached).toBe(1);
+  });
+
+  it("never starts a pan on Alt/Ctrl/Cmd+Space", () => {
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
+    for (const mod of ["altKey", "ctrlKey", "metaKey"]) {
+      const e = new KeyboardEvent("keydown", {
+        key: " ",
+        code: "Space",
+        cancelable: true,
+        [mod]: true,
+      });
+      act(() => {
+        window.dispatchEvent(e);
+      });
+      expect(e.defaultPrevented).toBe(false);
+      expect(result.current).toBe(false);
+    }
+  });
+
+  it("never starts a pan on an auto-repeat (that Space belongs elsewhere)", () => {
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
+    let e!: KeyboardEvent;
+    act(() => {
+      e = spaceDown(undefined, true); // held off-canvas, pointer moved on
+    });
+    expect(e.defaultPrevented).toBe(false);
+    expect(result.current).toBe(false);
   });
 
   it("keeps a held pan's auto-repeat after the pointer leaves the canvas", () => {
