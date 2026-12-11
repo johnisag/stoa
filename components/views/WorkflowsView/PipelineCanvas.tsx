@@ -87,7 +87,7 @@ export function PipelineCanvas({
   /** Scroll the selected item's definition/edit panel into view. */
   onGoToDefinitions?: (id: string) => void;
   /** Ref to the scrollable container, used by the parent to recenter/fit-all. */
-  scrollRef?: RefObject<HTMLDivElement | null>;
+  scrollRef: RefObject<HTMLDivElement | null>;
   /** When true, hold-Space turns a drag into a canvas pan (builder tab only). */
   panEnabled?: boolean;
   onDropSnippet?: (snippetId: string, x: number, y: number) => void;
@@ -96,7 +96,7 @@ export function PipelineCanvas({
   // Hold-Space-to-pan: while Space is held the cursor is a grab hand and a drag
   // scrolls the wrapper instead of lassoing/moving nodes (Figma/Miro gesture).
   // The scroll wrapper is the pan surface (it can be larger than the svg).
-  const spaceHeld = useSpacePan(panEnabled, scrollRef ?? svgRef);
+  const spaceHeld = useSpacePan(panEnabled, scrollRef);
   // Active pan drag: pointer origin + the wrapper scroll offset at press, in px.
   const pan = useRef<{
     pointerId: number;
@@ -611,8 +611,7 @@ export function PipelineCanvas({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      // Like a click: keep a group selection; once per press,
-                      // not per auto-repeat (Space is often held to pan).
+                      // Like a click: keep a group selection; act once per press.
                       if (!e.repeat) {
                         onSelectNode(
                           note.id,
@@ -753,10 +752,13 @@ export function PipelineCanvas({
                       transform={"translate(" + (NODE_W - 10) + ", -10)"}
                       style={{ cursor: "pointer" }}
                       onClick={(e) => {
+                        if (spaceHeld) return; // a Space-drag pans, never deletes
                         e.stopPropagation();
                         onDeleteItem(n.step.id);
                       }}
-                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        if (!spaceHeld) e.stopPropagation();
+                      }}
                       role="button"
                       aria-label={"Delete " + (n.step.name || n.step.id)}
                     >

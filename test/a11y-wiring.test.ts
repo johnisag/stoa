@@ -59,10 +59,10 @@ describe("a11y wiring", () => {
   it("Space-pan is scoped to the canvas scroll wrapper (the pan surface)", () => {
     expect(
       source("components", "views", "WorkflowsView", "PipelineCanvas.tsx")
-    ).toContain(squash("useSpacePan(panEnabled, scrollRef ?? svgRef)"));
+    ).toContain(squash("useSpacePan(panEnabled, scrollRef)"));
   });
 
-  it("canvas items act once per key press and a Space-drag never unlinks", () => {
+  it("canvas items act once per key press; a Space-drag never unlinks/deletes", () => {
     const canvas = source(
       "components",
       "views",
@@ -76,11 +76,29 @@ describe("a11y wiring", () => {
         )
       );
     }
-    expect(canvas).toContain(
-      squash(
-        "if (spaceHeld) return; // a Space-drag pans, never unlinks e.stopPropagation(); onDisconnect(depId, n.step.id);"
+    // Comments may sit between the guard and the action; lock only the code.
+    const strip = (code: string) => code.replace(/\/\/[^\n]*/g, "");
+    const code = squash(
+      strip(
+        readFileSync(
+          join(
+            process.cwd(),
+            "components",
+            "views",
+            "WorkflowsView",
+            "PipelineCanvas.tsx"
+          ),
+          "utf8"
+        )
       )
     );
+    for (const guarded of [
+      "if (spaceHeld) return; e.stopPropagation(); onDisconnect(depId, n.step.id);",
+      "if (spaceHeld) return; e.stopPropagation(); onDeleteItem(n.step.id);",
+      "onPointerDown={(e) => { if (!spaceHeld) e.stopPropagation(); }}",
+    ]) {
+      expect(code).toContain(squash(guarded));
+    }
     expect(
       source("components", "views", "WorkflowsView", "Minimap.tsx")
     ).toContain(squash("e.preventDefault(); if (e.repeat) return;"));

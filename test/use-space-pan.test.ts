@@ -1,16 +1,5 @@
 // @vitest-environment jsdom
-/**
- * useSpacePan — hook tests.
- *
- * Locks the "hold Space to pan" contract: held state flips on Space keydown/keyup
- * only while the pointer is over the laid-out canvas (Space elsewhere — a focused
- * button, the page, a hidden builder tab — is left alone), a focused button
- * doesn't block a pan over the canvas, a claimed Space doesn't reach the focused
- * element, a pan never starts on a repeat or a modified press, a held pan keeps
- * its auto-repeat, typing in an input is never hijacked (held or not),
- * page-scroll is prevented while held, blur releases, and nothing binds when
- * disabled.
- */
+// useSpacePan — locks the hold-Space-to-pan contract (see the test names).
 import { describe, it, expect, afterEach } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { useSpacePan } from "@/hooks/useSpacePan";
@@ -149,15 +138,23 @@ describe("useSpacePan", () => {
     }
   });
 
-  it("never starts a pan on an auto-repeat (that Space belongs elsewhere)", () => {
+  it("never starts a pan on an auto-repeat given to a focused element", () => {
     const { ref } = makeCanvas();
     const { result } = renderHook(() => useSpacePan(true, ref));
+    const button = document.createElement("button");
+    document.body.append(button);
     let e!: KeyboardEvent;
     act(() => {
-      e = spaceDown(undefined, true); // held off-canvas, pointer moved on
+      e = spaceDown(button, true); // held off-canvas (armed it), pointer moved on
     });
     expect(e.defaultPrevented).toBe(false);
     expect(result.current).toBe(false);
+
+    act(() => {
+      e = spaceDown(document.body, true); // nothing focused: nothing armed
+    });
+    expect(e.defaultPrevented).toBe(true);
+    expect(result.current).toBe(true);
   });
 
   it("keeps a held pan's auto-repeat after the pointer leaves the canvas", () => {
@@ -228,6 +225,38 @@ describe("useSpacePan", () => {
     expect(result.current).toBe(false);
   });
 
+  it("releases on a Space keyup even with Option held (NBSP key, mac)", () => {
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
+    act(() => {
+      spaceDown();
+    });
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", {
+          key: String.fromCharCode(0xa0),
+          code: "Space",
+          altKey: true,
+        })
+      );
+    });
+    expect(result.current).toBe(false);
+  });
+
+  it("releases on a Meta keyup (macOS drops Space's keyup while Cmd is down)", () => {
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
+    act(() => {
+      spaceDown();
+    });
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", { key: "Meta", code: "MetaLeft" })
+      );
+    });
+    expect(result.current).toBe(false);
+  });
+
   it("releases the held flag on window blur (alt-tab safety)", () => {
     const { ref } = makeCanvas();
     const { result } = renderHook(() => useSpacePan(true, ref));
@@ -253,5 +282,10 @@ describe("useSpacePan", () => {
     expect(result.current).toBe(true);
     rerender({ on: false });
     expect(result.current).toBe(false);
+    let e!: KeyboardEvent;
+    act(() => {
+      e = spaceDown(); // listeners really gone (capture flags matched)
+    });
+    expect(e.defaultPrevented).toBe(false);
   });
 });
