@@ -8,7 +8,7 @@
  * projects come from props and "you're remote" from the page hostname. All
  * decision logic is pure and lives in lib/readiness.ts (unit-tested) — this
  * component just fetches and renders, and hands "create the first session"
- * to the SAME handler the header's New Session button uses.
+ * to the SAME handler the sidebar's New session row uses.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils";
 interface OnboardingChecklistProps {
   sessionCount: number;
   hasProjects: boolean;
-  /** Opens the existing NewSessionDialog (the header button's handler). */
+  /** Opens the existing NewSessionDialog (the New session row's handler). */
   onCreateSession: () => void;
 }
 

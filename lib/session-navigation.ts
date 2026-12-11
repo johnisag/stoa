@@ -2,8 +2,8 @@ import type { Session } from "@/lib/db";
 
 /**
  * The single source of truth for "next/previous session" order, shared by the
- * three switch paths (Alt+arrows, mobile chevrons, pane swipe) so they all agree
- * with what the sidebar shows.
+ * three switch paths (Alt+arrows, the phone More menu's Previous/Next, pane
+ * swipe) so they all agree with what the sidebar shows.
  *
  * Returns the ids of the **switchable** sessions — i.e. excluding conductor
  * workers (`conductor_session_id` set), which are nested rows in the sidebar and

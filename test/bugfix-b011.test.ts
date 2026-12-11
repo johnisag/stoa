@@ -5,8 +5,8 @@ import { parseDbTimestamp } from "@/components/QuickSwitcher";
 // Regression test for B011: QuickSwitcher.formatTime parsed a SQLite
 // datetime("now") value (naive UTC, no zone — "YYYY-MM-DD HH:MM:SS") with a
 // bare `new Date(dateStr)`. JS treats a space-separated, offset-less string as
-// LOCAL time, so "Xm ago" was skewed by the viewer's TZ offset. The fix mirrors
-// SessionCard.getTimeAgo: a zone-less value is interpreted as UTC.
+// LOCAL time, so "Xm ago" was skewed by the viewer's TZ offset. The fix reads a
+// zone-less value as UTC, as the session row's time does (lib/session-row.ts).
 
 describe("parseDbTimestamp treats zone-less SQLite timestamps as UTC", () => {
   it("parses a naive 'YYYY-MM-DD HH:MM:SS' string as UTC, not local", () => {
@@ -14,7 +14,7 @@ describe("parseDbTimestamp treats zone-less SQLite timestamps as UTC", () => {
     expect(d.getTime()).toBe(Date.UTC(2026, 5, 14, 12, 0, 0));
   });
 
-  it('agrees with SessionCard\'s `new Date(dateStr + "Z")` approach', () => {
+  it('agrees with the `new Date(dateStr + "Z")` UTC reading', () => {
     const s = "2026-01-02 03:04:05";
     expect(parseDbTimestamp(s).getTime()).toBe(new Date(s + "Z").getTime());
   });
