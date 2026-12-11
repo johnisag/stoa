@@ -162,9 +162,10 @@ export function useFileMentions({
         e.preventDefault();
         pick(results[Math.min(activeIndex, results.length - 1)].rel);
       } else if (e.key === "Escape") {
+        // The preventDefault keeps the composer's Escape (useEscapeToClose,
+        // which skips a handled key) from ALSO firing: it would close the
+        // whole composer instead of just this dropdown.
         e.preventDefault();
-        // Keep the modal's window-level Escape handler from ALSO firing (it
-        // would close the whole composer instead of just this dropdown).
         e.stopPropagation();
         setDismissedAt(mention.start);
         setMention(null);

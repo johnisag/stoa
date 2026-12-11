@@ -81,7 +81,11 @@ export function WorkflowInspector({
     <div
       ref={editPanelRef}
       key={primaryId ?? undefined}
-      className="bg-card flex w-full flex-shrink-0 flex-col gap-3 overflow-y-auto rounded-md border p-3 lg:w-72"
+      // Focusable, so a click on one of its buttons keeps focus in here even
+      // where the click doesn't focus the button (Safari, Firefox on macOS):
+      // a Delete then stays out of "delete the selection".
+      tabIndex={-1}
+      className="bg-card flex w-full flex-shrink-0 flex-col gap-3 overflow-y-auto rounded-md border p-3 outline-none lg:w-72"
     >
       {primaryNode && (
         <>

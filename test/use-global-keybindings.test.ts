@@ -136,15 +136,11 @@ describe("deleteActsOnSelection", () => {
     editor.remove();
   });
 
-  it("not from a focused item outside the selection", () => {
+  it("yes from a focused node the selection moved off (Duplicate, Shift-click)", () => {
+    const editor = document.createElement("div");
     const node = document.createElement("div");
     node.setAttribute("aria-pressed", "false");
-    const inner = document.createElement("span");
-    node.append(inner);
-    expect(deleteActsOnSelection(node, null)).toBe(false);
-    expect(deleteActsOnSelection(inner, null)).toBe(false);
-    node.setAttribute("aria-pressed", "true");
-    expect(deleteActsOnSelection(node, null)).toBe(true);
+    expect(deleteActsOnSelection(node, editor)).toBe(true);
   });
 
   it("yes from the page, the canvas or a toolbar button", () => {
@@ -158,25 +154,23 @@ describe("deleteActsOnSelection", () => {
 });
 
 describe("workflow builder wiring", () => {
+  const read = (...parts: string[]) =>
+    readFileSync(join(process.cwd(), ...parts), "utf8").replace(/\s+/g, "");
   const builder = () =>
-    readFileSync(
-      join(
-        process.cwd(),
-        "components",
-        "views",
-        "WorkflowsView",
-        "WorkflowBuilder.tsx"
-      ),
-      "utf8"
-    )
-      .split("")
-      .filter((c) => c.trim() !== "")
-      .join("");
+    read("components", "views", "WorkflowsView", "WorkflowBuilder.tsx");
 
   it("takes Delete in its root but acts only when it's about the selection", () => {
     expect(builder()).toContain(
-      'elseif(action==="deleteSelected"){//Stilltaken(notlefttothesidebar),butaDeleteononeofthe//inspector\'scontrols,oronafocusednodeoutsidetheselection,//isn\'t"deletetheselection".if(deleteActsOnSelection(e.target,editPanelRef.current)){voidhandleDeleteSelected();}}'
+      "if(deleteActsOnSelection(e.target,editPanelRef.current)){voidhandleDeleteSelected();}"
     );
+    // The inspector takes focus on a click (Safari/Firefox don't focus its
+    // buttons), so its Delete is recognized there too.
+    expect(
+      read("components", "views", "WorkflowsView", "WorkflowInspector.tsx")
+    ).toContain("ref={editPanelRef}key={primaryId??undefined}");
+    expect(
+      read("components", "views", "WorkflowsView", "WorkflowInspector.tsx")
+    ).toContain("tabIndex={-1}");
   });
 
   it("drops a delete confirmed across a doc load", () => {
@@ -192,22 +186,13 @@ describe("workflow builder wiring", () => {
   });
 
   it("is focusable, so shortcuts follow focus and a confirm can return it", () => {
-    expect(builder()).toContain("tabIndex={-1}");
+    expect(builder()).toContain(
+      'tabIndex={-1}role="region"aria-label="Workflowbuilder"'
+    );
   });
-});
 
-describe("workflow builder wiring (scope)", () => {
   it("scopes shortcuts to its visible root; bare keys need a selection", () => {
-    const src = readFileSync(
-      join(
-        process.cwd(),
-        "components",
-        "views",
-        "WorkflowsView",
-        "WorkflowBuilder.tsx"
-      ),
-      "utf8"
-    ).replace(/\s+/g, "");
+    const src = builder();
     expect(src).toContain(
       'scope:(e)=>inVisibleRoot(rootRef.current,e.target)&&(selectedIds.size>0||!["Delete","Backspace","Escape"].includes(e.key))'
     );

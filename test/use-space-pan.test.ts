@@ -157,6 +157,23 @@ describe("useSpacePan", () => {
     expect(result.current).toBe(true);
   });
 
+  it("pans on a repeat given to a focusable root around the canvas", () => {
+    // The workflow builder's root takes focus on any click in it; Space on
+    // it armed nothing, like on <body>.
+    const { ref } = makeCanvas();
+    const root = document.createElement("div");
+    root.tabIndex = -1;
+    document.body.append(root);
+    root.append(ref.current);
+    const { result } = renderHook(() => useSpacePan(true, ref));
+    let e!: KeyboardEvent;
+    act(() => {
+      e = spaceDown(root, true);
+    });
+    expect(e.defaultPrevented).toBe(true);
+    expect(result.current).toBe(true);
+  });
+
   it("keeps a held pan's auto-repeat after the pointer leaves the canvas", () => {
     const { ref, state } = makeCanvas();
     const { result } = renderHook(() => useSpacePan(true, ref));

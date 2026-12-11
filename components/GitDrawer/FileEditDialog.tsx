@@ -15,8 +15,8 @@ import {
   Code2,
 } from "lucide-react";
 import { DiffEditor, type Monaco } from "@monaco-editor/react";
-import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import type { editor } from "monaco-editor";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { baseName, dirName } from "@/lib/path-display";

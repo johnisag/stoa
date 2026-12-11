@@ -57,12 +57,10 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   });
   // Resolver for the in-flight promise; settled exactly once per open dialog.
   const resolveRef = React.useRef<((confirmed: boolean) => void) | null>(null);
-  // What had focus when the dialog opened, and its nearest focusable ancestor
-  // (looked up while still attached). See onCloseAutoFocus below.
-  const openerRef = React.useRef<{
-    opener: HTMLElement | SVGElement | null;
-    fallback: HTMLElement | null;
-  }>({ opener: null, fallback: null });
+  // What had focus when the dialog opened, then each of its ancestors with a
+  // tabindex, nearest first (looked up while still attached). See
+  // onCloseAutoFocus below.
+  const returnFocusRef = React.useRef<(HTMLElement | SVGElement)[]>([]);
 
   const settle = React.useCallback((confirmed: boolean) => {
     resolveRef.current?.(confirmed);
@@ -74,16 +72,17 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
     (options = {}) =>
       new Promise<boolean>((resolve) => {
         if (!resolveRef.current) {
-          const active = document.activeElement;
-          const opener =
-            active instanceof HTMLElement || active instanceof SVGElement
-              ? active
-              : null;
-          openerRef.current = {
-            opener,
-            fallback:
-              opener?.parentElement?.closest<HTMLElement>("[tabindex]") ?? null,
-          };
+          const chain: (HTMLElement | SVGElement)[] = [];
+          for (
+            let el = document.activeElement;
+            el && el !== document.body;
+            el = el.parentElement?.closest("[tabindex]") ?? null
+          ) {
+            if (el instanceof HTMLElement || el instanceof SVGElement) {
+              chain.push(el);
+            }
+          }
+          returnFocusRef.current = chain;
         }
         // A second call while one is open cancels the previous (no leaked promise).
         resolveRef.current?.(false);
@@ -118,17 +117,21 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
             // Radix returns focus to a DialogTrigger, and there is none here,
             // so it would land on <body>. Return it to what had focus when the
             // dialog opened — or, if the confirmed action removed that (a
-            // deleted canvas node), to its nearest focusable ancestor, so the
-            // user stays in their view (the builder's Undo needs focus in it).
-            const { opener, fallback } = openerRef.current;
-            const target = opener?.isConnected
-              ? opener
-              : fallback?.isConnected
-                ? fallback
-                : null;
-            if (target) {
-              e.preventDefault();
-              target.focus({ preventScroll: true });
+            // deleted canvas node), to the nearest ancestor with a tabindex
+            // that's still there and takes focus, so the user stays in their
+            // view (the builder's Undo needs focus in it). Focus something
+            // else took meanwhile is left alone.
+            const chain = returnFocusRef.current;
+            returnFocusRef.current = [];
+            const active = document.activeElement;
+            if (active && active !== document.body) return;
+            for (const el of chain) {
+              if (!el.isConnected) continue;
+              el.focus({ preventScroll: true });
+              if (document.activeElement === el) {
+                e.preventDefault();
+                return;
+              }
             }
           }}
         >

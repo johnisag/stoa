@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 /**
  * useEscapeToClose — a hand-rolled overlay's Escape. It listens on the
- * document, so it runs before window listeners (the sidebar's selection
- * toolbar) whatever order they registered in, and marks the key handled.
+ * document, so it runs before bubble-phase window listeners (the sidebar's
+ * selection toolbar) whatever order they registered in, and marks the key
+ * handled.
  */
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -10,11 +11,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, renderHook } from "@testing-library/react";
 import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 
-function press(key: string, target: EventTarget = document.body) {
+function press(
+  key: string,
+  target: EventTarget = document.body,
+  init: KeyboardEventInit = {}
+) {
   const e = new KeyboardEvent("keydown", {
     key,
     bubbles: true,
     cancelable: true,
+    ...init,
   });
   target.dispatchEvent(e);
   return e;
@@ -59,6 +65,30 @@ describe("useEscapeToClose", () => {
     press("Escape", field);
     expect(onClose).not.toHaveBeenCalled();
     field.remove();
+  });
+
+  it("skips a held key's repeats and an Escape that cancels an IME composition", () => {
+    const onClose = vi.fn();
+    renderHook(() => useEscapeToClose(true, onClose));
+    expect(
+      press("Escape", document.body, { repeat: true }).defaultPrevented
+    ).toBe(false);
+    expect(
+      press("Escape", document.body, { isComposing: true }).defaultPrevented
+    ).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("calls the latest onClose (callers needn't memoize it)", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender } = renderHook(({ cb }) => useEscapeToClose(true, cb), {
+      initialProps: { cb: first },
+    });
+    rerender({ cb: second });
+    press("Escape");
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing while disabled or after unmount", () => {

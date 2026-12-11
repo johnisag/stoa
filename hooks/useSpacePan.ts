@@ -58,9 +58,13 @@ export function useSpacePan(
       if (isEditableTarget(e.target as TargetLike | null)) return;
       // Alt: window menu (Win), NBSP (mac); Ctrl/Meta: IME, Spotlight, layout.
       const modified = e.altKey || e.ctrlKey || e.metaKey;
-      // A repeat on <body> armed nothing, so Space held before reaching the
-      // canvas still pans; a repeat on a focused element stays its own.
-      const givenAway = e.repeat && e.target !== document.body;
+      // A repeat on a container of the canvas (<body>, or a focusable root
+      // around it like the workflow builder's) armed nothing, so Space held
+      // before reaching the canvas still pans; a repeat on a focused
+      // element (a button) stays its own.
+      const target = e.target as Node | null;
+      const givenAway =
+        e.repeat && !target?.contains?.(canvasRef.current ?? null);
       if (!pressOurs && (givenAway || modified || !pointerOnCanvas())) return;
       pressOurs = true;
       e.preventDefault();

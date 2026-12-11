@@ -122,6 +122,14 @@ export function WorkflowBuilder({
     handleSnippetDrop,
     handleTidy,
   } = docApi;
+  // Every doc load (a saved workflow, a snapshot, an AI design, an import)
+  // bumps this. A delete confirmed across a load is dropped: the ids the
+  // user confirmed could name the NEW doc's steps.
+  const loadsRef = useRef(0);
+  function resetDoc(next: BuilderDoc) {
+    loadsRef.current += 1;
+    reset(next);
+  }
   const { data: projects = [] } = useProjectsQuery();
   const { data: worktrees = [] } = useWorktrees();
   const selectedProject = projects.find((p) => p.id === doc.projectId);
@@ -234,15 +242,6 @@ export function WorkflowBuilder({
 
   function handleGoToDefinitions(id: string) {
     handleSelectNode(id);
-  }
-
-  // Every doc load (a saved workflow, a snapshot, an AI design, an import)
-  // bumps this. A delete confirmed across a load is dropped: the ids the
-  // user confirmed could name the NEW doc's steps.
-  const loadsRef = useRef(0);
-  function resetDoc(next: BuilderDoc) {
-    loadsRef.current += 1;
-    reset(next);
   }
 
   async function handleConfirmDeleteItem(id: string) {
@@ -411,8 +410,7 @@ export function WorkflowBuilder({
         setPrimaryId(doc.nodes[0]?.step.id ?? doc.notes[0]?.id ?? null);
       } else if (action === "deleteSelected") {
         // Still taken (not left to the sidebar), but a Delete on one of the
-        // inspector's controls, or on a focused node outside the selection,
-        // isn't "delete the selection".
+        // inspector's controls isn't "delete the selection".
         if (deleteActsOnSelection(e.target, editPanelRef.current)) {
           void handleDeleteSelected();
         }
@@ -538,6 +536,8 @@ export function WorkflowBuilder({
       // shortcuts then follow focus (not the pointer), and a confirm whose
       // opener was deleted returns focus here (ConfirmProvider).
       tabIndex={-1}
+      role="region"
+      aria-label="Workflow builder"
       className="flex h-full min-h-0 flex-col gap-2 outline-none"
     >
       {/* 1. Design with AI — collapsible, closed by default */}

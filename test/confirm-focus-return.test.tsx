@@ -3,10 +3,10 @@
  * ConfirmProvider returns focus to what had it when the dialog opened (Radix
  * only returns it to a DialogTrigger, and there is none, so it fell to
  * <body>). When the confirmed action removes the opener (a deleted canvas
- * node), focus goes to its nearest focusable ancestor — the workflow
- * builder's Undo shortcut needs focus inside it.
+ * node), focus goes to its nearest ancestor with a tabindex that's still
+ * there — the workflow builder's Undo shortcut needs focus inside it.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import {
   act,
@@ -76,5 +76,66 @@ describe("ConfirmProvider focus return", () => {
     });
     await waitFor(() => expect(screen.queryByText("Delete b?")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("skips ancestors the action removed too, to the next one still there", async () => {
+    // The workflow inspector: a panel with its own tabindex, gone once its
+    // step is deleted; focus belongs in the builder root around it.
+    function Inspector() {
+      const confirm = useConfirm();
+      const [open, setOpen] = useState(true);
+      return (
+        <div data-testid="root" tabIndex={-1}>
+          {open && (
+            <div tabIndex={-1}>
+              <button
+                onClick={async () => {
+                  if (await confirm({ title: "Delete step?" })) setOpen(false);
+                }}
+              >
+                step
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+    render(
+      <ConfirmProvider>
+        <Inspector />
+      </ConfirmProvider>
+    );
+    const opener = screen.getByRole("button", { name: "step" });
+    opener.focus();
+    await act(async () => {
+      fireEvent.click(opener);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId("root"))
+    );
+  });
+
+  it("leaves focus that something else took while the dialog closed", async () => {
+    const outside = document.createElement("input");
+    document.body.append(outside);
+    try {
+      await openConfirmFrom("b");
+      // Hold Radix's close-focus timer so the move lands first.
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      });
+      outside.focus();
+      act(() => {
+        vi.runAllTimers();
+      });
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      vi.useRealTimers();
+      outside.remove();
+    }
   });
 });
