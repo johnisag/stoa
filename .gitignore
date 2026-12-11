@@ -66,8 +66,6 @@ docs/*
 !docs/issues/
 !docs/enhancements.md
 !docs/fleet-management.md
-# Lean UI build docs: on feat/lean-shell only, removed before the merge.
-!docs/lean-ui/
 .mcp.json
 .git-evening
 
