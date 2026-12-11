@@ -98,6 +98,62 @@ export function attachTarget(
 }
 
 /**
+ * Where a session opened FROM A VIEW (Live Wall, Fleet Board, Best-of-N, …)
+ * goes: beside the view, never over the active terminal — a late open (Pick
+ * winner waits for the server) must not replace a terminal the user switched
+ * to meanwhile. A terminal tab already showing it is shown; else a new tab,
+ * except in the mobile layout, which reuses a tab as `attachTarget` does.
+ */
+export function viewOpenTarget(
+  pane: PaneData | undefined,
+  sessionId: string,
+  reuseTerminalTab: boolean
+): AttachTarget {
+  const showing = pane?.tabs.find(
+    (tab) => !isViewTab(tab.view) && tab.sessionId === sessionId
+  );
+  if (showing) return { kind: "show", tab: showing };
+  return reuseTerminalTab
+    ? attachTarget(pane, sessionId, true)
+    : { kind: "new" };
+}
+
+export interface AttachPick {
+  session: { id: string };
+}
+
+/**
+ * One attach per terminal at a time: a second pick while one runs would
+ * interleave its tmux keys with the first's (a double-click, a held
+ * Alt+arrow). `pending` maps a busy terminal's key to the pick parked behind
+ * it. `startAttach` claims the key, or parks `pick` (the latest wins) and
+ * returns false. `finishAttach` frees the key and returns the parked pick to
+ * run next, or null — also when it repeats the pick that just ran.
+ */
+export function startAttach<P extends AttachPick>(
+  pending: Map<string, P | null>,
+  key: string,
+  pick: P
+): boolean {
+  if (pending.has(key)) {
+    pending.set(key, pick);
+    return false;
+  }
+  pending.set(key, null);
+  return true;
+}
+
+export function finishAttach<P extends AttachPick>(
+  pending: Map<string, P | null>,
+  key: string,
+  ran: P
+): P | null {
+  const next = pending.get(key) ?? null;
+  pending.delete(key);
+  return next && next.session.id !== ran.session.id ? next : null;
+}
+
+/**
  * Record a session on ONE specific tab — the tab whose terminal ran the attach.
  * Not "the active tab": that can change while the attach is in flight. No-op
  * when the pane or tab is gone.
@@ -330,16 +386,31 @@ export function savePaneState(state: PaneState): void {
   }
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
 export function loadPaneState(): PaneState | null {
   try {
     const saved = localStorage.getItem(PANE_STATE_KEY);
     if (saved) {
       const state: PaneState = JSON.parse(saved);
+      // Start fresh from a shape Stoa never writes, rather than crash the
+      // hydration (`"tabs" in null`, a null tab) on every load until storage
+      // is cleared. Old-format panes (no `tabs` array) still migrate.
+      if (!isObject(state) || !isObject(state.layout)) return null;
+      if (!isObject(state.panes)) return null;
+      const panes = Object.values(state.panes);
+      const wellFormed = panes.every(
+        (pane) =>
+          isObject(pane) &&
+          (!Array.isArray(pane.tabs) || pane.tabs.every(isObject))
+      );
+      if (!wellFormed) return null;
       // A view never runs a session; an old bug stamped one onto view tabs,
       // which then mislabeled the pane and Alt+arrow's starting point.
-      for (const pane of Object.values(state.panes ?? {})) {
-        for (const tab of Array.isArray(pane?.tabs) ? pane.tabs : []) {
-          if (isViewTab(tab?.view)) {
+      for (const pane of panes) {
+        for (const tab of Array.isArray(pane.tabs) ? pane.tabs : []) {
+          if (isViewTab(tab.view)) {
             tab.sessionId = null;
             tab.attachedTmux = null;
           }

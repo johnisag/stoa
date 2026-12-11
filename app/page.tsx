@@ -48,7 +48,12 @@ import { MobileView } from "@/components/views/MobileView";
 import { getPendingPrompt, clearPendingPrompt } from "@/stores/initialPrompt";
 import { paneCommandActions } from "@/stores/paneCommands";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
-import { attachTarget } from "@/lib/panes";
+import {
+  attachTarget,
+  finishAttach,
+  startAttach,
+  viewOpenTarget,
+} from "@/lib/panes";
 import { nextAttentionSession } from "@/lib/session-attention";
 import { parseAppAction } from "@/lib/share-intake";
 import { parseDeepLink } from "@/lib/session-deep-link";
@@ -431,13 +436,12 @@ function HomeContent() {
     [attachSession]
   );
 
-  // Open a session in a NEW tab of the focused pane. A tab's terminal registers
-  // only once its socket connects, so wait for exactly THIS tab's terminal —
-  // never "any new terminal": after a reload that can be a restored tab
-  // running another agent.
+  // Open a session in a NEW tab of a pane (default: the focused one). A tab's
+  // terminal registers only once its socket connects, so wait for exactly THIS
+  // tab's terminal — never "any new terminal": after a reload that can be a
+  // restored tab running another agent.
   const openSessionInNewTab = useCallback(
-    async (session: Session) => {
-      const paneId = focusedPaneId;
+    async (session: Session, paneId: string = focusedPaneId) => {
       const tabId = addTab(paneId);
       const key = `${paneId}:${tabId}`;
       for (let i = 0; i < 100 && !terminalRefs.current.has(key); i++) {
@@ -466,14 +470,29 @@ function HomeContent() {
     [addTab, focusedPaneId, buildSessionLaunch, runSessionInTerminal]
   );
 
-  // Show a session in the focused pane — attachTarget decides which tab.
+  // Terminals with an attach running, each with the pick parked behind it
+  // (startAttach/finishAttach). The parked pick runs through the LATEST
+  // attachToSession, so against the tabs as they are by then.
+  const attachingRef = useRef(
+    new Map<string, { session: Session; fromView: boolean } | null>()
+  );
+
+  // Show a session in a pane (default: the focused one). attachTarget decides
+  // which tab; for a session opened from a view, viewOpenTarget does.
   const attachToSession = useCallback(
-    async (session: Session) => {
-      const paneId = focusedPaneId;
+    async (
+      session: Session,
+      paneId: string = focusedPaneId,
+      fromView = false
+    ) => {
       const pane = getPaneData(paneId);
-      const target = attachTarget(pane, session.id, isMobile);
+      const target = (fromView ? viewOpenTarget : attachTarget)(
+        pane,
+        session.id,
+        isMobile
+      );
       if (target.kind === "new") {
-        await openSessionInNewTab(session);
+        await openSessionInNewTab(session, paneId);
         return;
       }
       const { tab } = target;
@@ -493,49 +512,37 @@ function HomeContent() {
         });
         return;
       }
-      if (tab.id !== pane.activeTabId) switchTab(paneId, tab.id);
-      const tabId = tab.id;
-      const backend = await getActiveBackend();
-
-      if (backend === "pty") {
-        // Native: switching sessions just re-subscribes the socket; the server
-        // detaches the previous session and repaints the new one. No tmux
-        // detach (Ctrl-B d) / Ctrl-C dance.
+      const pick = { session, fromView };
+      if (!startAttach(attachingRef.current, key, pick)) return;
+      try {
+        if (tab.id !== pane.activeTabId) switchTab(paneId, tab.id);
+        const backend = await getActiveBackend();
+        // Native (pty) just re-subscribes the socket: the server detaches the
+        // previous session and repaints the new one. tmux needs the dance:
+        // detach (Ctrl-B d) if attached, then Ctrl-C to clear the line.
+        if (backend === "tmux") {
+          if (tab.attachedTmux) {
+            terminal.sendInput("\x02d");
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          terminal.sendInput("\x03");
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
         const sessionInfo = await buildSessionLaunch(session);
         await runSessionInTerminal(
           terminal,
           paneId,
-          tabId,
+          tab.id,
           session,
           sessionInfo,
-          "pty"
+          backend
         );
-        return;
+      } finally {
+        const next = finishAttach(attachingRef.current, key, pick);
+        if (next) {
+          void attachToSessionRef.current(next.session, paneId, next.fromView);
+        }
       }
-
-      const isInTmux = !!tab.attachedTmux;
-
-      if (isInTmux) {
-        terminal.sendInput("\x02d");
-      }
-
-      setTimeout(
-        () => {
-          terminal.sendInput("\x03");
-          setTimeout(async () => {
-            const sessionInfo = await buildSessionLaunch(session);
-            await runSessionInTerminal(
-              terminal,
-              paneId,
-              tabId,
-              session,
-              sessionInfo,
-              "tmux"
-            );
-          }, 50);
-        },
-        isInTmux ? 100 : 0
-      );
     },
     [
       focusedPaneId,
@@ -596,12 +603,12 @@ function HomeContent() {
 
   // Session selection handler
   const handleSelectSession = useCallback(
-    (sessionId: string) => {
+    (sessionId: string, paneId?: string) => {
       debugLog(`handleSelectSession called for: ${sessionId}`);
       const session = sessions.find((s) => s.id === sessionId);
       if (session) {
         debugLog(`Found session: ${session.name}, calling attachToSession`);
-        attachToSession(session);
+        attachToSession(session, paneId);
       } else {
         debugLog(
           `Session not found in sessions array (length: ${sessions.length})`
@@ -611,20 +618,20 @@ function HomeContent() {
     [sessions, attachToSession]
   );
 
-  // Open a session from a view (Workflows, Live Wall, Fleet Board, …) in a NEW
-  // tab beside it. The mobile layout has no tab strip to find or close tabs,
-  // so there it goes through attachToSession (reuses a terminal tab) instead.
-  const handleOpenSessionInNewTab = useCallback(
-    (sessionId: string) => {
+  // Open a session from a view (Workflows, Live Wall, Fleet Board, …) in the
+  // view's own pane, beside the view (viewOpenTarget). Through the LATEST
+  // attachToSession: some views open a session long after the click
+  // (Best-of-N's "Pick winner" waits for the server first).
+  const handleOpenSessionFromView = useCallback(
+    (sessionId: string, paneId?: string) => {
       const session = sessions.find((s) => s.id === sessionId);
       if (!session) {
         toast.error("Session not found — it may have been deleted.");
         return;
       }
-      if (isMobile) attachToSessionRef.current(session);
-      else openSessionInNewTab(session);
+      void attachToSessionRef.current(session, paneId, true);
     },
-    [sessions, isMobile, openSessionInNewTab]
+    [sessions]
   );
 
   // Cycle to the next/previous individually-navigable session (wraps around),
@@ -762,8 +769,8 @@ function HomeContent() {
         onInsightClick={() => addViewTab(paneId, "analytics")}
         onActivityClick={() => addViewTab(paneId, "activity")}
         onQuickSwitchClick={() => setShowQuickSwitcher(true)}
-        onSelectSession={handleSelectSession}
-        onOpenSessionInNewTab={handleOpenSessionInNewTab}
+        onSelectSession={(id) => handleSelectSession(id, paneId)}
+        onOpenSessionInNewTab={(id) => handleOpenSessionFromView(id, paneId)}
       />
     ),
     [
@@ -772,7 +779,7 @@ function HomeContent() {
       registerTerminalRef,
       isMobile,
       handleSelectSession,
-      handleOpenSessionInNewTab,
+      handleOpenSessionFromView,
       addViewTab,
       addWorkflowsTab,
     ]

@@ -469,39 +469,6 @@ export const Pane = memo(function Pane({
     [paneId, sessions, onRegisterTerminal]
   );
 
-  // Attach the pane's terminal to a worker session (from the conductor panel),
-  // backend-aware: native re-subscribe vs the legacy tmux detach/attach dance.
-  const handleAttachToWorker = useCallback(
-    (workerId: string) => {
-      const worker = sessions.find((s) => s.id === workerId);
-      if (!worker || !terminalRef) return;
-      const sessionName =
-        worker.tmux_name ||
-        sessionKey({
-          kind: "agent",
-          provider: worker.agent_type,
-          id: workerId,
-        });
-      void getActiveBackend().then((backend) => {
-        if (backend === "pty") {
-          terminalRef.attachSession({
-            key: sessionName,
-            spawn: buildSpawnForSession(worker, { allSessions: sessions }),
-          });
-        } else {
-          terminalRef.sendInput("\x02d");
-          setTimeout(() => {
-            terminalRef.sendInput("\x15");
-            setTimeout(() => {
-              terminalRef.sendCommand(`tmux attach -t ${sessionName}`);
-            }, 50);
-          }, 100);
-        }
-      });
-    },
-    [sessions, terminalRef]
-  );
-
   // Inject a file/folder path from the tree into the active agent's prompt
   // (right-click → "Add to agent"). Reuses the terminal's sendInput — the same
   // seam the file picker uses — then surfaces the terminal so the user sees the
@@ -569,6 +536,19 @@ export const Pane = memo(function Pane({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, onRegisterTerminal]);
+
+  // A closed tab's terminal dies too: drop it from the page's registry, where
+  // its stale handle (and the xterm behind it) would otherwise linger.
+  const tabIdsKey = tabIdsRef.current.join(" ");
+  const prevTabIdsRef = useRef(tabIdsRef.current);
+  useEffect(() => {
+    for (const tabId of prevTabIdsRef.current) {
+      if (!tabIdsRef.current.includes(tabId)) {
+        onRegisterTerminal(paneId, tabId, null);
+      }
+    }
+    prevTabIdsRef.current = tabIdsRef.current;
+  }, [tabIdsKey, paneId, onRegisterTerminal]);
 
   // Swipe gesture handling for mobile session switching (terminal view only).
   // Cycle over the shared sidebar order so swipe agrees with the chevrons and
@@ -721,7 +701,9 @@ export const Pane = memo(function Pane({
         "flex h-full w-full flex-col overflow-hidden",
         !isMobile && "rounded-lg shadow-lg shadow-black/10 dark:shadow-black/30"
       )}
-      onClick={handleFocus}
+      // Capture: a click anywhere in the pane focuses it, even one a child
+      // stops (a tab in the tab bar) — and before the child acts.
+      onClickCapture={handleFocus}
     >
       {/* Tab Bar - Mobile vs Desktop */}
       {isMobile ? (
@@ -900,7 +882,7 @@ export const Pane = memo(function Pane({
               conductorSessionId={session.id}
               onAttachToWorker={(workerId) => {
                 setViewMode("terminal");
-                handleAttachToWorker(workerId);
+                onSelectSession?.(workerId);
               }}
             />
           )}
@@ -999,7 +981,7 @@ export const Pane = memo(function Pane({
                       conductorSessionId={session.id}
                       onAttachToWorker={(workerId) => {
                         setViewMode("terminal");
-                        handleAttachToWorker(workerId);
+                        onSelectSession?.(workerId);
                       }}
                     />
                   )}
