@@ -40,6 +40,8 @@ import {
   Layers,
   Wand2,
   BellOff,
+  Settings2,
+  ListCollapse,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -58,7 +60,7 @@ const COCKPIT: Item[] = [
     icon: Smartphone,
     title: "Mobile-first",
     blurb:
-      "Full control from your phone — not a stripped-down responsive view. Install it and the home-screen icon shows a badge with how many agents need you.",
+      "Full control from your phone — not a stripped-down responsive view; the More button in the top bar holds Files, Git, Workers, previous and next session, and Go to every fleet view. Install it and the home-screen icon shows a badge with how many agents need you.",
   },
   {
     icon: Columns3,
@@ -80,7 +82,19 @@ const COCKPIT: Item[] = [
     icon: Command,
     title: "Quick Switcher",
     blurb:
-      "One keystroke to anywhere (Cmd/Ctrl+K; on a phone, the search item atop the session menu): fuzzy-jump to any session (each shown with its live status), run a command — new session, open any view — or flip to the Code Search and Output tabs.",
+      "One keystroke to anywhere (Cmd/Ctrl+K, or the Search row at the top of the sidebar; on a phone, the search item atop the session menu): fuzzy-jump to any session (each shown with its live status), run a command — new session, any view, theme, worktrees, sharing — or flip to the Code Search and Output tabs.",
+  },
+  {
+    icon: Settings2,
+    title: "Settings & tools",
+    blurb:
+      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session needs you. Hover or Tab to a session row to show Stop, Rename and More; on a phone, tap the row's More. More also lists the row's notices (a triangle on the row marks a warning) and opens its pull request.",
+  },
+  {
+    icon: ListCollapse,
+    title: "Sidebar idle cap",
+    blurb:
+      "Each project lists at most five idle or stopped sessions; running, needs-you and failed sessions, and the one you are viewing, always show. Show N more lists the rest; the cap is off while you multi-select.",
   },
   {
     icon: Search,
@@ -195,19 +209,19 @@ const COCKPIT: Item[] = [
     icon: LayoutGrid,
     title: "Live Wall",
     blurb:
-      "A read-only grid of every agent's live terminal — the control-plane view — streamed over the same WebSockets the panes use (open it from the header, ⌘K, ⌘⇧M, or the Fleet menu on a phone). Needs the native pty backend.",
+      "A read-only grid of every agent's live terminal — the control-plane view — streamed over the same WebSockets the panes use (open it from Settings & tools, ⌘K, ⌘⇧M, or More > Go to on a phone). Needs the native pty backend.",
   },
   {
     icon: Gauge,
     title: "Agent Monitor",
     blurb:
-      'An "htop for your AI agents" — one row per session with status, model, context-window %, token usage, cost, each session\'s child-process + MCP-server fan-out (hover the "proc" cell for MCP server names), and the listening ports its agents opened (the "port" label turns amber + ⚠ when one is an untracked orphan; hover for the numbers), sorted so whoever needs you is on top. Opens as its own tab (header, ⌘K, or the Fleet menu on a phone). A scriptable JSON snapshot of the whole fleet is at GET /api/monitor?format=json.',
+      'An "htop for your AI agents" — one row per session with status, model, context-window %, token usage, cost, each session\'s child-process + MCP-server fan-out (hover the "proc" cell for MCP server names), and the listening ports its agents opened (the "port" label turns amber + ⚠ when one is an untracked orphan; hover for the numbers), sorted so whoever needs you is on top. Opens as its own tab (Settings & tools, ⌘K, or More > Go to on a phone). A scriptable JSON snapshot of the whole fleet is at GET /api/monitor?format=json.',
   },
   {
     icon: LineChart,
     title: "Spend history",
     blurb:
-      "Estimated token spend, now persisted per day — a durable per-day curve in the cost badge that survives a session being deleted or its transcript scrolling off (the live estimate can't). Accrues whenever the cost badge is open, or unattended with STOA_AUTO_COST_SAMPLE=1.",
+      "Estimated token spend, now persisted per day — a durable per-day curve on Insight's Cost tab that survives a session being deleted or its transcript scrolling off (the live estimate can't). Accrues while Stoa is open in a browser, or unattended with STOA_AUTO_COST_SAMPLE=1.",
   },
   {
     icon: BellOff,
