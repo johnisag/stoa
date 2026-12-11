@@ -3,7 +3,11 @@
 import { useRef, useCallback, useEffect, memo, useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { usePanes } from "@/contexts/PaneContext";
-import { isViewTab, type TabData } from "@/lib/panes";
+import {
+  isViewTab,
+  keepViewMountedWhenHidden,
+  type TabData,
+} from "@/lib/panes";
 import { useViewport } from "@/hooks/useViewport";
 import type {
   TerminalHandle,
@@ -806,7 +810,8 @@ export const Pane = memo(function Pane({
                   key={tab.id}
                   className={isActive ? "h-full w-full" : "hidden"}
                 >
-                  {renderPaneView(tab)}
+                  {(isActive || keepViewMountedWhenHidden(tab.view)) &&
+                    renderPaneView(tab)}
                 </div>
               );
             }
@@ -920,7 +925,8 @@ export const Pane = memo(function Pane({
                           key={tab.id}
                           className={isActive ? "h-full" : "hidden"}
                         >
-                          {renderPaneView(tab)}
+                          {(isActive || keepViewMountedWhenHidden(tab.view)) &&
+                            renderPaneView(tab)}
                         </div>
                       );
                     }

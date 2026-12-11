@@ -773,24 +773,12 @@ function HomeContent() {
         onVerdictInboxClick={() => addViewTab(paneId, "verdict-inbox")}
         onFleetBoardClick={() => addViewTab(paneId, "fleet-board")}
         onAskStoaClick={isMobile ? () => addViewTab(paneId, "ask") : undefined}
-        onFleetManagementClick={
-          isMobile ? () => addViewTab(paneId, "fleet-management") : undefined
-        }
-        onLiveWallClick={
-          isMobile ? () => addViewTab(paneId, "live-wall") : undefined
-        }
-        onAgentMonitorClick={
-          isMobile ? () => addViewTab(paneId, "agent-monitor") : undefined
-        }
-        onInsightClick={
-          isMobile ? () => addViewTab(paneId, "analytics") : undefined
-        }
-        onActivityClick={
-          isMobile ? () => addViewTab(paneId, "activity") : undefined
-        }
-        onQuickSwitchClick={
-          isMobile ? () => setShowQuickSwitcher(true) : undefined
-        }
+        onFleetManagementClick={() => addViewTab(paneId, "fleet-management")}
+        onLiveWallClick={() => addViewTab(paneId, "live-wall")}
+        onAgentMonitorClick={() => addViewTab(paneId, "agent-monitor")}
+        onInsightClick={() => addViewTab(paneId, "analytics")}
+        onActivityClick={() => addViewTab(paneId, "activity")}
+        onQuickSwitchClick={() => setShowQuickSwitcher(true)}
         onSelectSession={handleSelectSession}
         onOpenSessionInNewTab={handleOpenSessionInNewTab}
       />

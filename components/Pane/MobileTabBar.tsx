@@ -22,13 +22,10 @@ import {
   ChevronDown,
   Circle,
   ShieldAlert,
+  Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import {
-  CountBadge,
-  FLEET_NAV,
-  fleetNavEntry,
-} from "@/components/nav/fleet-nav";
+import { CountBadge, FLEET_NAV } from "@/components/nav/fleet-nav";
 import { useAttentionCount } from "@/data/verdict-inbox/useAttentionCount";
 import { ContextMeter } from "@/components/ContextMeter";
 import { AutoApproveBadge } from "@/components/AutoApproveBadge";
@@ -38,8 +35,6 @@ import type { Session, Project } from "@/lib/db";
 import type { LucideIcon } from "lucide-react";
 
 type ViewMode = "terminal" | "files" | "git" | "workers";
-
-const QuickSwitchIcon = fleetNavEntry("quick-switch").icon;
 
 const VIEW_MODE_LABEL: Record<ViewMode, string> = {
   terminal: "Terminal",
@@ -54,6 +49,8 @@ interface ViewModeButtonProps {
   icon: LucideIcon;
   onClick: (mode: ViewMode) => void;
   badge?: React.ReactNode;
+  /** Accessible name override (e.g. to include a visible count badge). */
+  label?: string;
 }
 
 function ViewModeButton({
@@ -62,11 +59,12 @@ function ViewModeButton({
   icon: Icon,
   onClick,
   badge,
+  label,
 }: ViewModeButtonProps) {
   return (
     <button
       type="button"
-      aria-label={VIEW_MODE_LABEL[mode]}
+      aria-label={label ?? VIEW_MODE_LABEL[mode]}
       aria-pressed={currentMode === mode}
       onClick={(e) => {
         e.stopPropagation();
@@ -94,6 +92,8 @@ interface MobileTabBarProps {
   isConductor: boolean;
   workerCount: number;
   onMenuClick?: () => void;
+  /** Opens Insight (analytics over the audit ledger). */
+  onInsightClick?: () => void;
   /** Opens the Dispatch control plane (GitHub issues → agent fleet). */
   onDispatchClick?: () => void;
   /** Opens the Workflows view (run a multi-step agent pipeline from a template). */
@@ -108,14 +108,12 @@ interface MobileTabBarProps {
   onLiveWallClick?: () => void;
   /** Opens the Agent Monitor (per-session telemetry). */
   onAgentMonitorClick?: () => void;
-  /** Opens Insight (analytics over the audit ledger). */
-  onInsightClick?: () => void;
   /** Opens Activity (the raw audit-event timeline). */
   onActivityClick?: () => void;
   /** Opens the Ask Stoa chatbox. */
   onAskStoaClick?: () => void;
-  /** Opens the Quick switcher (sessions / code / output search) — the only
-   * touch route to it, since Cmd/Ctrl+K needs a hardware keyboard. */
+  /** Opens the Quick switcher (sessions / code / output search) from the top
+   * of the session menu — the touch route to Cmd/Ctrl+K. */
   onQuickSwitchClick?: () => void;
   /** Opens the full-screen prompt composer (sends straight to this terminal). */
   onComposeClick?: () => void;
@@ -177,14 +175,13 @@ export function MobileTabBar({
   };
   const fleetItems = FLEET_NAV.filter((entry) => fleetHandlers[entry.id]);
 
-  // Any destination wired? Gates the single "Fleet" launcher so the bar stays
-  // empty-handed when none of the callbacks are supplied (e.g. desktop).
-  const hasFleetNav = fleetItems.length > 0 || !!onQuickSwitchClick;
+  // Any destination wired? Gates the single "Fleet" launcher.
+  const hasFleetNav = fleetItems.length > 0;
 
   // Ambient "needs me" count on the Fleet launcher — the only always-visible nav
   // on this mobile-first surface, so the signal belongs here too (shares the
   // header's 30s poll). Only run it when the launcher actually renders.
-  const attentionCount = useAttentionCount(!!hasFleetNav);
+  const attentionCount = useAttentionCount(hasFleetNav);
 
   // Debounce to prevent rapid clicking causing command interference
   const [isNavigating, setIsNavigating] = useState(false);
@@ -256,16 +253,16 @@ export function MobileTabBar({
             e.stopPropagation();
             onMenuClick();
           }}
-          aria-label="Open sidebar"
+          aria-label="Open sessions sidebar"
           className="h-8 w-8 shrink-0"
         >
           <Menu className="h-4 w-4" />
         </Button>
       )}
 
-      {/* Fleet launcher — one button folding Quick switch and every fleet
-          destination (from FLEET_NAV) into a single labeled dropdown. This
-          replaces the former separate Dispatch + Workflows buttons: it makes the
+      {/* Fleet launcher — one button folding every fleet destination (from
+          FLEET_NAV) into a single labeled dropdown. This replaces the
+          former separate Dispatch + Workflows buttons: it makes the
           two buried review surfaces (Verdict Inbox, Fleet Board) reachable in
           ≤2 taps WITHOUT adding net always-on buttons — two fixed buttons become
           one — which hands the min-w-0 session name back its width. */}
@@ -288,15 +285,6 @@ export function MobileTabBar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-[200px]">
-            {onQuickSwitchClick && (
-              <>
-                <DropdownMenuItem onSelect={() => onQuickSwitchClick()}>
-                  <QuickSwitchIcon className="mr-2 h-4 w-4" />
-                  Quick switch
-                </DropdownMenuItem>
-                {fleetItems.length > 0 && <DropdownMenuSeparator />}
-              </>
-            )}
             {fleetItems.map((entry) => {
               const Icon = entry.icon;
               return (
@@ -371,6 +359,15 @@ export function MobileTabBar({
             align="center"
             className="max-h-[300px] min-w-[200px] overflow-y-auto"
           >
+            {onQuickSwitchClick && (
+              <>
+                <DropdownMenuItem onSelect={() => onQuickSwitchClick()}>
+                  <Search className="h-4 w-4" />
+                  Search sessions, code &amp; output
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             {order.map((id) => {
               const s = sessions.find((x) => x.id === id);
               if (!s) return null;
@@ -465,6 +462,7 @@ export function MobileTabBar({
               currentMode={viewMode}
               icon={Users}
               onClick={onViewModeChange}
+              label={`Workers (${workerCount})`}
               badge={
                 <span className="bg-primary/20 text-primary rounded px-1 text-[10px]">
                   {workerCount}

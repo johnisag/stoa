@@ -3,6 +3,7 @@ import {
   createTab,
   createPaneData,
   isViewTab,
+  keepViewMountedWhenHidden,
   type TabData,
   type ViewKind,
 } from "@/lib/panes";
@@ -38,6 +39,13 @@ describe("lib/panes", () => {
     expect(isViewTab("fleet-board")).toBe(true);
     expect(isViewTab("fleet-management")).toBe(true);
     expect(isViewTab("ask")).toBe(true);
+  });
+
+  it("keepViewMountedWhenHidden: only the Live Wall unmounts when hidden", () => {
+    expect(keepViewMountedWhenHidden("live-wall")).toBe(false);
+    expect(keepViewMountedWhenHidden("workflows")).toBe(true);
+    expect(keepViewMountedWhenHidden("ask")).toBe(true);
+    expect(keepViewMountedWhenHidden("agent-monitor")).toBe(true);
   });
 
   it("createPaneData seeds a terminal tab", () => {

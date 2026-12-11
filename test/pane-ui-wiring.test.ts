@@ -19,6 +19,15 @@ describe("pane UI wiring", () => {
     );
   });
 
+  it("renders a hidden view tab only if it should stay mounted (both layouts)", () => {
+    const src = source("components", "Pane", "index.tsx");
+    const gate = squash(
+      "(isActive || keepViewMountedWhenHidden(tab.view)) && renderPaneView(tab)"
+    );
+    expect(src.split(gate).length - 1).toBe(2);
+    expect(src.split(squash("renderPaneView(tab)")).length - 1).toBe(2);
+  });
+
   it("gates the split-pane chord on canSplit (no hidden split on mobile)", () => {
     expect(source("app", "page.tsx")).toContain(
       squash(
