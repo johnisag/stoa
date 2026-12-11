@@ -85,6 +85,19 @@ describe("resolveShortcut", () => {
     ).toBeNull();
   });
 
+  it("matches chords written like key names (Delete, Escape)", () => {
+    const named: Keybinding[] = [
+      { chord: "Delete", action: "delete" },
+      { chord: "Escape", action: "clear" },
+    ];
+    expect(resolveShortcut({ key: "Delete" }, named, false)?.action).toBe(
+      "delete"
+    );
+    expect(resolveShortcut({ key: "Escape" }, named, true)?.action).toBe(
+      "clear"
+    );
+  });
+
   it("ignores OS auto-repeat (held key) even for a matching chord", () => {
     expect(
       resolveShortcut({ key: "k", metaKey: true, repeat: true }, bindings, true)
@@ -180,6 +193,11 @@ describe("formatChord", () => {
   it("uses mac glyphs concatenated, platform words joined with + elsewhere", () => {
     expect(formatChord("mod+k", true)).toBe("⌘K");
     expect(formatChord("mod+k", false)).toBe("Ctrl+K");
+  });
+
+  it("formats chords written like key names (Escape -> Esc)", () => {
+    expect(formatChord("Escape", false)).toBe("Esc");
+    expect(formatChord("Delete", true)).toBe("Delete");
   });
 
   it("renders arrow keys as glyphs", () => {

@@ -19,6 +19,10 @@ export interface UseGlobalKeybindingsOptions {
   capture?: boolean;
   /** Stop other listeners from seeing a matched shortcut (useful for scoped overlays). */
   stopPropagation?: boolean;
+  /** Handle only events this accepts; any other event is left alone entirely
+   *  (no preventDefault, no stop). Asked only for a matching chord, so it may
+   *  read layout. Need not be memoized. */
+  scope?: (e: KeyboardEvent) => boolean;
 }
 
 export function useGlobalKeybindings(
@@ -32,9 +36,11 @@ export function useGlobalKeybindings(
   // docstring says they needn't memoize) doesn't re-bind the window listener on
   // every render — the effect below depends only on the stable options.
   const bindingsRef = useRef(bindings);
+  const scopeRef = useRef(options.scope);
   useEffect(() => {
     onActionRef.current = onAction;
     bindingsRef.current = bindings;
+    scopeRef.current = options.scope;
   });
 
   useEffect(() => {
@@ -57,7 +63,8 @@ export function useGlobalKeybindings(
         bindingsRef.current,
         isMac
       );
-      if (!hit) return;
+      // Ask scope only on a match: it may read layout, and this runs per keydown.
+      if (!hit || (scopeRef.current && !scopeRef.current(e))) return;
       e.preventDefault();
       if (stopPropagation) e.stopImmediatePropagation();
       onActionRef.current(hit.action, e);

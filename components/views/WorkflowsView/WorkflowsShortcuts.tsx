@@ -16,6 +16,7 @@ const BUILDER_SHORTCUTS: Shortcut[] = [
   { chord: "mod+a", description: "Select all items" },
   { chord: "mod+d", description: "Duplicate the selected step(s)" },
   { chord: "Delete", description: "Delete selected item(s)" },
+  { chord: "Backspace", description: "Delete selected (the Mac delete key)" },
   { chord: "Escape", description: "Clear selection" },
   { chord: "mod+shift+l", description: "Show this shortcut legend" },
 ];
@@ -54,12 +55,12 @@ export function WorkflowsShortcuts({ onClose }: { onClose: () => void }) {
       </dl>
 
       <p className="text-muted-foreground text-xs leading-relaxed">
-        Shortcuts are disabled while typing in a field. Mouse: click an item to
-        edit it, Shift+click (or drag a lasso) to multi-select, drag a
-        node&apos;s right-hand dot onto another to connect them, and click an
-        edge to remove it. Touch: long-press a step for Duplicate, Copy id, and
-        Delete, or a note for Delete. Edges can also be removed from the
-        selected step&apos;s Depends on list.
+        Click in the builder to use its shortcuts; they don&apos;t fire while
+        typing in a field. Mouse: click an item to edit it, Shift+click (or drag
+        a lasso) to multi-select, drag a node&apos;s right-hand dot onto another
+        to connect them, and click an edge to remove it. Touch: long-press a
+        step for Duplicate, Copy id, and Delete, or a note for Delete. Edges can
+        also be removed from the selected step&apos;s Depends on list.
       </p>
     </div>
   );

@@ -61,7 +61,7 @@ import { useWorkflowDoc } from "@/hooks/useWorkflowDoc";
 import { useWorkflowPersistence } from "@/hooks/useWorkflowPersistence";
 import { CollapsibleSection } from "./WorkflowCollapsibleSection";
 import { WorkflowDesignPanel } from "./WorkflowDesignPanel";
-import type { Keybinding } from "@/lib/keybindings";
+import { inVisibleRoot, type Keybinding } from "@/lib/keybindings";
 
 /**
  * Visual workflow builder (Phase 3): compose a pipeline by dragging nodes on a
@@ -121,6 +121,7 @@ export function WorkflowBuilder({
   const { data: projects = [] } = useProjectsQuery();
   const { data: worktrees = [] } = useWorktrees();
   const selectedProject = projects.find((p) => p.id === doc.projectId);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const editPanelRef = useRef<HTMLDivElement | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -235,7 +236,7 @@ export function WorkflowBuilder({
     if (
       !(await confirm({
         title: "Delete this item?",
-        description: "This can't be undone.",
+        description: "You can undo this.",
       }))
     ) {
       return;
@@ -251,7 +252,7 @@ export function WorkflowBuilder({
     if (
       !(await confirm({
         title: "Delete selected items?",
-        description: `Delete ${ids.length} selected item${ids.length === 1 ? "" : "s"}? This can't be undone.`,
+        description: `Delete ${ids.length} selected item${ids.length === 1 ? "" : "s"}? You can undo this.`,
       }))
     ) {
       return;
@@ -359,6 +360,12 @@ export function WorkflowBuilder({
         description: "Delete selected item(s)",
       },
       {
+        // The Mac "delete" key sends Backspace.
+        chord: "Backspace",
+        action: "deleteSelected",
+        description: "Delete selected item(s)",
+      },
+      {
         chord: "Escape",
         action: "clearSelection",
         description: "Clear selection",
@@ -391,7 +398,18 @@ export function WorkflowBuilder({
         clearSelection();
       } else if (action === "shortcuts") setShortcutsOpen(true);
     },
-    { capture: true, stopPropagation: true }
+    {
+      capture: true,
+      stopPropagation: true,
+      // The builder stays mounted (display:none) while its tab is hidden, and
+      // its keys must not reach past a dialog, the sidebar or another pane.
+      // Delete/Backspace/Escape act only on a selection: with none, they're
+      // left to the page (e.g. the sidebar's multi-select).
+      scope: (e) =>
+        inVisibleRoot(rootRef.current, e.target) &&
+        (selectedIds.size > 0 ||
+          !["Delete", "Backspace", "Escape"].includes(e.key)),
+    }
   );
 
   // Download the workflow as JSON (the BuilderDoc — positions included, so it
@@ -492,7 +510,7 @@ export function WorkflowBuilder({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2">
+    <div ref={rootRef} className="flex h-full min-h-0 flex-col gap-2">
       {/* 1. Design with AI — collapsible, closed by default */}
       <WorkflowDesignPanel
         projectId={doc.projectId}

@@ -1,15 +1,17 @@
 /**
- * Global keyboard shortcuts — pure, DOM-free helpers so the bug-prone bits
+ * Global keyboard shortcuts — pure helpers so the bug-prone bits
  * (chord normalization + the "don't hijack typing" guard) are unit-testable.
  *
  * `mod` is the platform-primary modifier: ⌘ on macOS, Ctrl elsewhere. The hook
  * (useGlobalKeybindings) supplies isMac and the real event; everything here
- * operates on a minimal event/target shape so it runs under a node test env.
+ * operates on a minimal event/target shape so it runs under a node test env —
+ * except inVisibleRoot, which takes a real DOM element.
  */
 
 export interface Keybinding {
   /**
-   * Normalized chord, e.g. "mod+k", "alt+arrowdown". The key token is the
+   * Normalized chord, e.g. "mod+k", "alt+arrowdown", matched
+   * case-insensitively (so "Escape" works too). The key token is the
    * produced `event.key`, so prefer letters / digits / named keys (arrows):
    * Shift+punctuation yields the shifted glyph (Shift+/ → "shift+?") and
    * Alt+letter on macOS yields the alternate glyph (Alt+s → "alt+ß") — both are
@@ -110,10 +112,28 @@ export function resolveShortcut(
   // a second, and navigation/attach actions are not idempotent.
   if (e.repeat) return null;
   const chord = eventToChord(e, isMac);
-  const hit = bindings.find((b) => b.chord === chord);
+  // eventToChord lowercases the key, so a chord written like a key name
+  // ("Delete", "Escape") must compare case-insensitively or it never matches.
+  const hit = bindings.find((b) => b.chord.toLowerCase() === chord);
   if (!hit) return null;
   if (!hit.allowInInput && isEditableTarget(e.target)) return null;
   return hit;
+}
+
+/**
+ * True when a key event belongs to a kept-mounted view: its root is laid out
+ * (not a display:none background tab) and focus is inside it — not another
+ * pane or a portaled dialog/menu, which own their keys. Focus on the page
+ * itself (after a click on something unfocusable) counts only while the
+ * pointer is over the view, so the sidebar or an overlay keeps its keys.
+ */
+export function inVisibleRoot(
+  root: Element | null,
+  target: EventTarget | null
+): boolean {
+  if (!root || root.getClientRects().length === 0) return false;
+  if (target === root.ownerDocument.body) return root.matches(":hover");
+  return target instanceof Node && root.contains(target);
 }
 
 /** Heuristic platform check for the `mod` key (⌘ vs Ctrl). */
@@ -150,8 +170,9 @@ const KEY_GLYPHS: Record<string, string> = {
 export function formatChord(chord: string, isMac: boolean): string {
   const mods = isMac ? MOD_GLYPHS_MAC : MOD_GLYPHS_OTHER;
   const parts = chord.split("+").map((p) => {
-    if (p in mods) return mods[p];
-    if (p in KEY_GLYPHS) return KEY_GLYPHS[p];
+    const k = p.toLowerCase(); // chords may be written like key names ("Escape")
+    if (k in mods) return mods[k];
+    if (k in KEY_GLYPHS) return KEY_GLYPHS[k];
     return p.length === 1 ? p.toUpperCase() : p;
   });
   // macOS convention concatenates glyphs (⌘K); elsewhere join with "+" (Ctrl+K).
