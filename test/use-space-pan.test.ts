@@ -52,6 +52,24 @@ describe("useSpacePan", () => {
     expect(e.defaultPrevented).toBe(true);
   });
 
+  it("leaves Space to a focused button or link (it activates them)", () => {
+    const { result } = renderHook(() => useSpacePan(true));
+    const button = document.createElement("button");
+    const icon = document.createElement("span");
+    button.appendChild(icon);
+    const link = document.createElement("a");
+    link.href = "#x";
+    document.body.append(button, link);
+    for (const target of [button, icon, link]) {
+      let e!: KeyboardEvent;
+      act(() => {
+        e = spaceDown(target);
+      });
+      expect(e.defaultPrevented).toBe(false);
+      expect(result.current).toBe(false);
+    }
+  });
+
   it("ignores Space typed in an input/textarea (never hijacks the task field)", () => {
     const { result } = renderHook(() => useSpacePan(true));
     const input = document.createElement("input");

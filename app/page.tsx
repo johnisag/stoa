@@ -795,7 +795,7 @@ function HomeContent() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.session) return;
 
-      // Via the ref: after the awaits, attach must read the CURRENT tabs.
+      // Via the ref: read the tabs as of now, not before the awaits.
       setTimeout(() => attachToSessionRef.current(data.session), 100);
     },
     [fetchSessions]
@@ -850,8 +850,7 @@ function HomeContent() {
 
       await fetchSessions();
 
-      // Let state settle, then attach via the ref so it reads the CURRENT
-      // tabs (this closure's are from before the awaits).
+      // Via the ref: read the tabs as of now, not before the awaits.
       setTimeout(() => {
         attachToSessionRef.current(data.session);
       }, 100);

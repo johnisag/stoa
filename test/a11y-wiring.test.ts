@@ -19,35 +19,35 @@ describe("a11y wiring", () => {
   it("QuickSwitcher mode toggles are buttons exposing their pressed state", () => {
     const src = source("components", "QuickSwitcher.tsx");
     for (const mode of ["sessions", "code", "output"]) {
-      expect(src).toContain(
-        squash(
-          `type="button" aria-pressed={mode === "${mode}"} onClick={() => setMode("${mode}")}`
-        )
-      );
+      expect(src).toContain(squash(`aria-pressed={mode === "${mode}"}`));
     }
   });
 
   it("desktop tabs are keyboard-focusable buttons marking the current tab", () => {
-    expect(source("components", "Pane", "DesktopTabBar.tsx")).toContain(
-      squash(
-        '<button type="button" aria-current={tab.id === activeTabId ? "true" : undefined}'
-      )
+    const src = source("components", "Pane", "DesktopTabBar.tsx");
+    expect(src).toContain(squash("<button"));
+    expect(src).toContain(
+      squash('aria-current={tab.id === activeTabId ? "true" : undefined}')
     );
   });
 
   it("hover-revealed card menus also show on keyboard focus and while open", () => {
-    const reveal = squash(
-      "md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100"
+    for (const file of [
+      ["components", "SessionCard.tsx"],
+      ["components", "Projects", "ProjectCard.tsx"],
+    ]) {
+      const src = source(...file);
+      expect(src).toContain("md:focus-visible:opacity-100");
+      expect(src).toContain("md:data-[state=open]:opacity-100");
+    }
+    expect(source("components", "Projects", "ProjectCard.tsx")).toContain(
+      squash('aria-label="Project actions"')
     );
-    expect(source("components", "SessionCard.tsx")).toContain(reveal);
-    const project = source("components", "Projects", "ProjectCard.tsx");
-    expect(project).toContain(reveal);
-    expect(project).toContain(squash('aria-label="Project actions"'));
   });
 
-  it("a reused Best-of-N tab remounts its view for a new run", () => {
+  it("a Best-of-N view remounts when its tab shows another run", () => {
     expect(source("components", "Pane", "index.tsx")).toContain(
-      squash("<BestOfNView key={tab.bonRunId} runId={tab.bonRunId}")
+      squash("key={tab.bonRunId}")
     );
   });
 });

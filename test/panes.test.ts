@@ -49,20 +49,36 @@ describe("lib/panes", () => {
     expect(keepViewMountedWhenHidden("ask")).toBe(true);
   });
 
-  it("showBonRun opens one Best-of-N tab, then reuses it for later runs", () => {
+  it("showBonRun focuses a run's open tab; a new run gets its own tab on desktop", () => {
     const base = createPaneData();
-    const first = showBonRun(base, "run-1");
-    expect(first.tabs).toHaveLength(2);
-    const bon = first.tabs[1];
-    expect(bon).toMatchObject({ view: "best-of-n", bonRunId: "run-1" });
-    expect(first.activeTabId).toBe(bon.id);
+    const a = showBonRun(base, "run-a", false);
+    const tabA = a.tabs[1];
+    expect(tabA).toMatchObject({ view: "best-of-n", bonRunId: "run-a" });
+    expect(a.activeTabId).toBe(tabA.id);
 
-    const back = { ...first, activeTabId: base.tabs[0].id };
-    const second = showBonRun(back, "run-2");
-    expect(second.tabs).toHaveLength(2);
-    expect(second.tabs[0]).toBe(back.tabs[0]);
-    expect(second.tabs[1]).toMatchObject({ id: bon.id, bonRunId: "run-2" });
-    expect(second.activeTabId).toBe(bon.id);
+    const b = showBonRun(a, "run-b", false);
+    expect(b.tabs.map((t) => t.bonRunId)).toEqual([
+      undefined,
+      "run-a",
+      "run-b",
+    ]);
+
+    const again = showBonRun(
+      { ...b, activeTabId: base.tabs[0].id },
+      "run-a",
+      false
+    );
+    expect(again.tabs).toHaveLength(3);
+    expect(again.activeTabId).toBe(tabA.id);
+  });
+
+  it("showBonRun reuses the one Best-of-N tab in the mobile layout", () => {
+    const a = showBonRun(createPaneData(), "run-a", true);
+    const b = showBonRun(a, "run-b", true);
+    expect(b.tabs).toHaveLength(2);
+    expect(b.tabs[0]).toBe(a.tabs[0]);
+    expect(b.tabs[1]).toMatchObject({ id: a.tabs[1].id, bonRunId: "run-b" });
+    expect(b.activeTabId).toBe(a.tabs[1].id);
   });
 
   it("createPaneData seeds a terminal tab", () => {

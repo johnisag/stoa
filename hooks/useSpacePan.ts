@@ -8,7 +8,9 @@ import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
  * on the workflow canvas (the de-facto gesture in Figma/Miro/Excalidraw/tldraw).
  *
  * - Ignores Space pressed while typing in an input/textarea/contenteditable/xterm
- *   (via the shared isEditableTarget guard) so it never hijacks the task field.
+ *   (via the shared isEditableTarget guard) so it never hijacks the task field,
+ *   and on a focused button/link, where Space activates it (the builder stays
+ *   mounted while its tab is hidden, so this listener sees app-wide Space).
  * - Calls preventDefault on the held Space keydown so the page doesn't page-scroll
  *   while panning — but ONLY while `enabled` (the builder tab is visible) so we
  *   don't swallow Space globally.
@@ -17,6 +19,9 @@ import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
  *
  * Returns the live held state; the canvas reads it to switch cursor + drag mode.
  */
+// Controls Space activates — never swallow it there.
+const ACTIVATABLE = "button, a[href], [role='button'], summary";
+
 export function useSpacePan(enabled: boolean): boolean {
   const [spaceHeld, setSpaceHeld] = useState(false);
   // Mirror into a ref so the keyup/blur handlers are stable yet see fresh state.
@@ -32,7 +37,8 @@ export function useSpacePan(enabled: boolean): boolean {
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== " " && e.code !== "Space") return;
-      if (isEditableTarget(e.target as TargetLike | null)) {
+      const target = e.target as TargetLike | null;
+      if (isEditableTarget(target) || target?.closest?.(ACTIVATABLE)) {
         return;
       }
       // Hold-to-pan: suppress the browser's Space = page-down while held.

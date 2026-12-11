@@ -140,11 +140,18 @@ export function createTab(view: TabData["view"] = "terminal"): TabData {
   };
 }
 
-/** Show a Best-of-N run in the pane's one Best-of-N tab (reused, like every
- * other view tab) so runs can't pile up hidden tabs — a phone has no tab strip
- * to find or close them. */
-export function showBonRun(pane: PaneData, runId: string): PaneData {
-  const existing = pane.tabs.find((tab) => tab.view === "best-of-n");
+/** Show a Best-of-N run in `pane`: focus its tab if it's already open; else,
+ * when `reuseTab` (the mobile layout: no tab strip to find or close tabs, so
+ * don't pile them up), reuse the pane's Best-of-N tab; else open a new one. */
+export function showBonRun(
+  pane: PaneData,
+  runId: string,
+  reuseTab: boolean
+): PaneData {
+  const bonTabs = pane.tabs.filter((tab) => tab.view === "best-of-n");
+  const existing =
+    bonTabs.find((tab) => tab.bonRunId === runId) ??
+    (reuseTab ? bonTabs[0] : undefined);
   if (existing) {
     return {
       ...pane,
