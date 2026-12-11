@@ -179,7 +179,7 @@ export function SettingsMenu({
           ))}
           {groups.length > 0 && <DropdownMenuSeparator />}
           {spend && handlers.onShowAnalytics && (
-            // Insight holds the per-model breakdown and the 14-day curve (contract D14).
+            // Opens Insight; its Cost tab holds the per-session breakdown, the budget and the curve (contract D14).
             <DropdownMenuItem
               className="min-h-11 md:min-h-7 md:py-1"
               onSelect={defer(handlers.onShowAnalytics)}

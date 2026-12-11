@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import {
   afterEach,
   beforeAll,
@@ -33,6 +34,7 @@ import type { SessionStatus } from "@/components/views/types";
 const state = vi.hoisted(() => ({
   reviews: 0,
   costs: undefined as unknown,
+  dialogs: ["theme"] as string[],
 }));
 const themeState = vi.hoisted(() => ({
   theme: "dark-ocean",
@@ -45,12 +47,13 @@ vi.mock("@/data/verdict-inbox/useAttentionCount", () => ({
 vi.mock("@/hooks/useSessionCosts", () => ({
   useSessionCosts: () => ({ data: state.costs }),
 }));
-// Only Theme is registered here, so Worktrees and Agents stay hidden; the host
-// is a stand-in that shows which dialog is open and lets the test close it.
+// The registered dialogs are state.dialogs: Theme only unless a case says
+// otherwise, so Worktrees and Agents stay hidden. The host is a stand-in that
+// shows which dialog is open and lets the test close it.
 vi.mock("@/components/nav/local-dialogs", async () => {
   const { createElement } = await import("react");
   return {
-    hasLocalDialog: (id: string) => id === "theme",
+    hasLocalDialog: (id: string) => state.dialogs.includes(id),
     LocalDialogHost: ({
       id,
       onClose,
@@ -95,6 +98,7 @@ afterEach(() => {
   cleanup();
   state.reviews = 0;
   state.costs = undefined;
+  state.dialogs = ["theme"];
   themeState.theme = "dark-ocean";
   themeState.setTheme.mockReset();
 });
@@ -626,5 +630,47 @@ describe("QuickSwitcher", () => {
         expect(fn, command.id).toHaveBeenCalledTimes(fn === own ? 1 : 0);
       }
     }
+  });
+
+  // A command closes the palette, then runs, so the palette's open state is real
+  // here: an open palette would hide the dialog it opens from the role queries.
+  function Palette() {
+    const [open, setOpen] = useState(true);
+    return (
+      <QuickSwitcher
+        sessions={[]}
+        open={open}
+        onOpenChange={setOpen}
+        onSelectSession={() => {}}
+      />
+    );
+  }
+
+  it("Theme and Worktrees open their own dialog; Agents waits for its dialog", () => {
+    state.dialogs = ["theme", "worktrees"];
+    for (const [label, id, other] of [
+      ["Change theme", "theme", "worktrees"],
+      ["Open Worktrees", "worktrees", "theme"],
+    ] as const) {
+      render(<Palette />);
+      expect(
+        screen.queryByRole("button", { name: "Agent CLI updates" })
+      ).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(screen.getByRole("dialog", { name: `dialog ${id}` })).toBeTruthy();
+      // Only its own: Theme opening Worktrees (or both) fails here.
+      expect(
+        screen.queryByRole("dialog", { name: `dialog ${other}` }),
+        label
+      ).toBeNull();
+      cleanup();
+    }
+
+    // The Agents pull request registers its dialog (contract 5.3); then the
+    // command shows and opens it.
+    state.dialogs = ["theme", "worktrees", "agents"];
+    render(<Palette />);
+    fireEvent.click(screen.getByRole("button", { name: "Agent CLI updates" }));
+    expect(screen.getByRole("dialog", { name: "dialog agents" })).toBeTruthy();
   });
 });
