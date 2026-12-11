@@ -84,6 +84,9 @@ const ANSI_SEQUENCE = new RegExp(
 
 const VERSION = /[0-9]+[.][0-9]+[.][0-9]+(?:[-+][0-9A-Za-z.-]+)?/;
 
+// How much of an updater's output tail cleanOutput strips escape codes from.
+const CLEAN_WINDOW = 65536;
+
 /** The first x.y.z version (with any -pre or +build suffix) in a --version
  *  output, or null. */
 export function parseAgentVersion(stdout: string): string | null {
@@ -119,11 +122,22 @@ export function formatExitCode(code: number | null): string {
  *  and only the last maxChars kept. */
 export function cleanOutput(text: string, maxChars = 4000): string {
   const limit = Math.max(0, Math.floor(maxChars));
-  // Only a bounded tail is cleaned: the trim in formatTerminalTextForAgent is
-  // quadratic in a long inner run of whitespace, and an updater may print
-  // megabytes. Twice the limit leaves room for what the cleaning removes.
+  // Escape sequences and trailing blanks go first, over a wider window, so a
+  // tail of progress-bar redraws cannot hide the lines printed before it.
+  const window = Math.max(CLEAN_WINDOW, limit * 2);
+  const stripped = (
+    text.length > window ? text.slice(text.length - window) : text
+  )
+    .replace(ANSI_SEQUENCE, "")
+    .trimEnd();
+  // Only a bounded tail is cleaned further: the trim in
+  // formatTerminalTextForAgent is quadratic in a long inner run of whitespace,
+  // and an updater may print megabytes. Twice the limit leaves room for what
+  // the cleaning removes.
   const raw =
-    text.length > limit * 2 ? text.slice(text.length - limit * 2) : text;
-  const clean = formatTerminalTextForAgent(raw.replace(ANSI_SEQUENCE, ""));
+    stripped.length > limit * 2
+      ? stripped.slice(stripped.length - limit * 2)
+      : stripped;
+  const clean = formatTerminalTextForAgent(raw);
   return clean.length > limit ? `…${clean.slice(clean.length - limit)}` : clean;
 }

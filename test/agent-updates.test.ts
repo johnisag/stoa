@@ -184,6 +184,17 @@ describe("cleanOutput", () => {
     expect(Date.now() - started).toBeLessThan(1000);
     expect(clean).toBe(`…${"y".repeat(4000)}`);
   });
+
+  it("cleanOutput sees past a long tail of redraw codes and blank lines", () => {
+    // A progress bar's last frames: clear-line, cursor-home, 20,000 chars.
+    const redraws = `${ESC}[2K${ESC}[1G`.repeat(2500);
+    expect(cleanOutput(`updated to 1.2.3${NL}${redraws}`)).toBe(
+      "updated to 1.2.3"
+    );
+    expect(cleanOutput(`updated to 1.2.3${NL.repeat(20000)}`)).toBe(
+      "updated to 1.2.3"
+    );
+  });
 });
 
 describe("lib/agent-updates.ts", () => {
