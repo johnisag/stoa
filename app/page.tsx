@@ -48,6 +48,7 @@ import { MobileView } from "@/components/views/MobileView";
 import { getPendingPrompt, clearPendingPrompt } from "@/stores/initialPrompt";
 import { paneCommandActions } from "@/stores/paneCommands";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
+import { activeTabTerminal, findSessionTab } from "@/lib/panes";
 import { nextAttentionSession } from "@/lib/session-attention";
 import { parseAppAction } from "@/lib/share-intake";
 import { parseDeepLink } from "@/lib/session-deep-link";
@@ -270,6 +271,8 @@ function HomeContent() {
     focusedPaneId,
     attachSession,
     getActiveTab,
+    getPaneData,
+    switchTab,
     addTab,
     addWorkflowsTab,
     addViewTab,
@@ -324,43 +327,6 @@ function HomeContent() {
     },
     []
   );
-
-  // Get terminal for a pane, with fallback to first available
-  const getTerminalWithFallback = useCallback(():
-    { terminal: TerminalHandle; paneId: string; tabId: string } | undefined => {
-    debugLog(
-      `getTerminalWithFallback called, total refs: ${terminalRefs.current.size}, focusedPaneId: ${focusedPaneId}`
-    );
-
-    // Try focused pane first
-    const activeTab = getActiveTab(focusedPaneId);
-    debugLog(`activeTab for focused pane: ${activeTab?.id || "null"}`);
-
-    if (activeTab) {
-      const key = `${focusedPaneId}:${activeTab.id}`;
-      const terminal = terminalRefs.current.get(key);
-      debugLog(
-        `Looking for terminal at key "${key}": ${terminal ? "found" : "not found"}`
-      );
-      if (terminal) {
-        return { terminal, paneId: focusedPaneId, tabId: activeTab.id };
-      }
-    }
-
-    // Fallback to first available terminal
-    const firstEntry = terminalRefs.current.entries().next().value;
-    if (firstEntry) {
-      const [key, terminal] = firstEntry as [string, TerminalHandle];
-      const [paneId, tabId] = key.split(":");
-      debugLog(`Using fallback terminal: ${key}`);
-      return { terminal, paneId, tabId };
-    }
-
-    debugLog(
-      `NO TERMINAL FOUND. Available keys: ${Array.from(terminalRefs.current.keys()).join(", ") || "none"}`
-    );
-    return undefined;
-  }, [focusedPaneId, getActiveTab]);
 
   // Build the native spawn request and carry the first-launch prompt to the
   // server-owned tmux creation endpoint. The browser only attaches afterward.
@@ -424,6 +390,7 @@ function HomeContent() {
     async (
       terminal: TerminalHandle,
       paneId: string,
+      tabId: string,
       session: Session,
       sessionInfo: {
         sessionName: string;
@@ -458,28 +425,87 @@ function HomeContent() {
         toast.error("Could not launch session", { description: message });
         return;
       }
-      attachSession(paneId, session.id, sessionName);
+      attachSession(paneId, tabId, session.id, sessionName);
       terminal.focus();
     },
     [attachSession]
   );
 
-  // Attach session to terminal
+  // Open session in new tab
+  const openSessionInNewTab = useCallback(
+    (session: Session) => {
+      const existingKeys = new Set(terminalRefs.current.keys());
+      addTab(focusedPaneId);
+
+      let attempts = 0;
+      const maxAttempts = 20;
+
+      const waitForNewTerminal = () => {
+        attempts++;
+
+        for (const key of terminalRefs.current.keys()) {
+          if (!existingKeys.has(key) && key.startsWith(`${focusedPaneId}:`)) {
+            const terminal = terminalRefs.current.get(key);
+            if (terminal) {
+              const tabId = key.slice(focusedPaneId.length + 1);
+              buildSessionLaunch(session).then(async (sessionInfo) => {
+                const backend = await getActiveBackend();
+                await runSessionInTerminal(
+                  terminal,
+                  focusedPaneId,
+                  tabId,
+                  session,
+                  sessionInfo,
+                  backend
+                );
+              });
+              return;
+            }
+          }
+        }
+
+        if (attempts < maxAttempts) {
+          setTimeout(waitForNewTerminal, 50);
+        } else {
+          debugLog(`Failed to find new terminal after ${maxAttempts} attempts`);
+          toast.error("Could not open a terminal", {
+            description: `${session.name} wasn't attached — try again.`,
+          });
+        }
+      };
+
+      setTimeout(waitForNewTerminal, 50);
+    },
+    [addTab, focusedPaneId, buildSessionLaunch, runSessionInTerminal]
+  );
+
+  // Attach session to the focused pane's active terminal tab
   const attachToSession = useCallback(
     async (session: Session) => {
-      const terminalInfo = getTerminalWithFallback();
-      if (!terminalInfo) {
+      const paneId = focusedPaneId;
+      const activeTab = getActiveTab(paneId);
+      const terminal = activeTabTerminal(
+        paneId,
+        activeTab,
+        terminalRefs.current
+      );
+      if (!terminal || !activeTab) {
+        // A view tab (Ask, Live Wall, …) or a terminal that isn't mounted yet.
+        // Never borrow another tab's hidden — possibly running — terminal:
+        // show the tab that already has this session (e.g. back from Ask
+        // Stoa), else open the session in a new tab beside the view.
+        const existing = findSessionTab(getPaneData(paneId), session.id);
+        if (existing) {
+          switchTab(paneId, existing.id);
+          return;
+        }
         debugLog(
-          `ERROR: No terminal available to attach session: ${session.name}`
+          `No terminal on active tab of ${paneId}; opening ${session.name} in a new tab`
         );
-        toast.error("No terminal available", {
-          description: "Run stoaLogs() in the console to see debug logs.",
-        });
+        openSessionInNewTab(session);
         return;
       }
-
-      const { terminal, paneId } = terminalInfo;
-      const activeTab = getActiveTab(paneId);
+      const tabId = activeTab.id;
       const backend = await getActiveBackend();
 
       if (backend === "pty") {
@@ -490,6 +516,7 @@ function HomeContent() {
         await runSessionInTerminal(
           terminal,
           paneId,
+          tabId,
           session,
           sessionInfo,
           "pty"
@@ -511,6 +538,7 @@ function HomeContent() {
             await runSessionInTerminal(
               terminal,
               paneId,
+              tabId,
               session,
               sessionInfo,
               "tmux"
@@ -521,54 +549,14 @@ function HomeContent() {
       );
     },
     [
-      getTerminalWithFallback,
+      focusedPaneId,
       getActiveTab,
+      getPaneData,
+      switchTab,
+      openSessionInNewTab,
       buildSessionLaunch,
       runSessionInTerminal,
     ]
-  );
-
-  // Open session in new tab
-  const openSessionInNewTab = useCallback(
-    (session: Session) => {
-      const existingKeys = new Set(terminalRefs.current.keys());
-      addTab(focusedPaneId);
-
-      let attempts = 0;
-      const maxAttempts = 20;
-
-      const waitForNewTerminal = () => {
-        attempts++;
-
-        for (const key of terminalRefs.current.keys()) {
-          if (!existingKeys.has(key) && key.startsWith(`${focusedPaneId}:`)) {
-            const terminal = terminalRefs.current.get(key);
-            if (terminal) {
-              buildSessionLaunch(session).then(async (sessionInfo) => {
-                const backend = await getActiveBackend();
-                await runSessionInTerminal(
-                  terminal,
-                  focusedPaneId,
-                  session,
-                  sessionInfo,
-                  backend
-                );
-              });
-              return;
-            }
-          }
-        }
-
-        if (attempts < maxAttempts) {
-          setTimeout(waitForNewTerminal, 50);
-        } else {
-          debugLog(`Failed to find new terminal after ${maxAttempts} attempts`);
-        }
-      };
-
-      setTimeout(waitForNewTerminal, 50);
-    },
-    [addTab, focusedPaneId, buildSessionLaunch, runSessionInTerminal]
   );
 
   // Notification click handler

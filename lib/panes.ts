@@ -66,6 +66,60 @@ export interface PaneState {
   panes: Record<string, PaneData>;
 }
 
+/**
+ * The terminal registered for a pane's active tab — undefined when that tab is
+ * a view tab or its terminal isn't mounted yet. Deliberately NO fallback to
+ * another tab's terminal: a hidden tab's terminal belongs to a different
+ * (possibly running) agent, and attaching through it would Ctrl-C that agent
+ * and type the attach command into it as a prompt.
+ */
+export function activeTabTerminal<T>(
+  paneId: string,
+  tab: TabData | null | undefined,
+  terminals: ReadonlyMap<string, T>
+): T | undefined {
+  if (!tab || isViewTab(tab.view)) return undefined;
+  return terminals.get(`${paneId}:${tab.id}`);
+}
+
+/** A terminal tab in this pane that already shows `sessionId`, if any. */
+export function findSessionTab(
+  pane: PaneData | undefined,
+  sessionId: string
+): TabData | undefined {
+  return pane?.tabs.find(
+    (tab) => !isViewTab(tab.view) && tab.sessionId === sessionId
+  );
+}
+
+/**
+ * Record a session on ONE specific tab — the tab whose terminal ran the attach.
+ * Not "the active tab": that can change while the attach is in flight. No-op
+ * when the pane or tab is gone.
+ */
+export function attachSessionToTab(
+  state: PaneState,
+  paneId: string,
+  tabId: string,
+  sessionId: string,
+  tmuxName: string
+): PaneState {
+  const pane = state.panes[paneId];
+  if (!pane || !pane.tabs.some((tab) => tab.id === tabId)) return state;
+  return {
+    ...state,
+    panes: {
+      ...state.panes,
+      [paneId]: {
+        ...pane,
+        tabs: pane.tabs.map((tab) =>
+          tab.id === tabId ? { ...tab, sessionId, attachedTmux: tmuxName } : tab
+        ),
+      },
+    },
+  };
+}
+
 // Generate unique tab ID
 export function generateTabId(): string {
   return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

@@ -19,6 +19,7 @@ import {
   createTab,
   splitPane,
   closePane,
+  attachSessionToTab,
   countPanes,
   savePaneState,
   loadPaneState,
@@ -48,8 +49,14 @@ interface PaneContextValue {
   /** Open a Best-of-N run as a dedicated pane tab. Creates a new tab each time
    * (a run id is unique, so there is no dedupe risk). */
   addBonRunTab: (paneId: string, runId: string) => void;
-  // Session management (operates on active tab)
-  attachSession: (paneId: string, sessionId: string, tmuxName: string) => void;
+  // Session management. attachSession records on the given tab (the one whose
+  // terminal ran the attach); detachSession operates on the active tab.
+  attachSession: (
+    paneId: string,
+    tabId: string,
+    sessionId: string,
+    tmuxName: string
+  ) => void;
   detachSession: (paneId: string) => void;
   // Detach tabs whose session no longer exists (e.g. after deletion)
   reconcileSessions: (validSessionIds: Set<string>) => void;
@@ -258,27 +265,12 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Attach session to active tab
+  // Attach session to the tab whose terminal ran the attach
   const attachSession = useCallback(
-    (paneId: string, sessionId: string, tmuxName: string) => {
-      setState((prev) => {
-        const pane = prev.panes[paneId];
-        if (!pane) return prev;
-
-        const newTabs = pane.tabs.map((tab) =>
-          tab.id === pane.activeTabId
-            ? { ...tab, sessionId, attachedTmux: tmuxName }
-            : tab
-        );
-
-        return {
-          ...prev,
-          panes: {
-            ...prev.panes,
-            [paneId]: { ...pane, tabs: newTabs },
-          },
-        };
-      });
+    (paneId: string, tabId: string, sessionId: string, tmuxName: string) => {
+      setState((prev) =>
+        attachSessionToTab(prev, paneId, tabId, sessionId, tmuxName)
+      );
     },
     []
   );
