@@ -150,12 +150,12 @@ Wordmark: `text-[15px] font-bold tracking-[-0.01em]`
 
 **R-DOT** (8 px; comes only from `statusGlyph(status)`, section 3.2):
 
-- running: `bg-status-running ring-status-running/25 block size-2 shrink-0 rounded-full ring-2`
-- waiting (needs you): `bg-status-waiting block size-2 shrink-0 rounded-full`
-- error (failed): `bg-status-error block size-2 shrink-0 rotate-45 rounded-[1px]`
-- idle: `bg-muted-foreground block size-2 shrink-0 rounded-full`
+- running: `bg-status-running ring-status-running/25 block size-2 shrink-0 rounded-full ring-2 forced-color-adjust-none`
+- waiting (needs you): `bg-status-waiting block size-2 shrink-0 rounded-full forced-color-adjust-none`
+- error (failed): `bg-status-error block size-2 shrink-0 rotate-45 rounded-[1px] forced-color-adjust-none`
+- idle: `bg-muted-foreground block size-2 shrink-0 rounded-full forced-color-adjust-none`
 - dead (stopped) and unknown: `border-muted-foreground/50 block size-2 shrink-0 rounded-full border`
-  The shapes differ (halo, plain, diamond, hollow) so the state does not depend on colour alone. Idle is the most common row state (D10), so it uses the full `muted-foreground` (at least 3.89:1 on `background` in every theme; at `/50` it was 1.82-3.07:1); stopped stays faint on purpose.
+  The shapes differ (halo, plain, diamond, hollow) so the state does not depend on colour alone. Idle is the most common row state (D10), so it uses the full `muted-foreground` (at least 3.89:1 on `background` in every theme; at `/50` it was 1.82-3.07:1); stopped stays faint on purpose. The four filled dots carry `forced-color-adjust-none`: in Windows High Contrast the browser would paint their background in the page colour and drop the halo, so they would vanish; the stopped ring needs nothing, because the browser forces its border to a visible system colour.
 
 **R-DETAIL** (the one quiet detail; hidden while the row's actions show):
 `shrink-0 text-xs tabular-nums md:group-hover:hidden md:group-has-[:focus-visible]:hidden md:group-has-[[data-state=open]]:hidden`
@@ -256,7 +256,7 @@ Focus after a dialog closes: a Radix `Dialog` with no `DialogTrigger` sends focu
 **R-PANE-BAR** (44 px; the whole bar scrolls when the pane is narrow, as today at `DesktopTabBar.tsx:177`): `bg-background flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b px-2`
 
 - Order: tab strip, New tab (R-ICON, right after the strip and never inside it), right cluster.
-- Tab strip: `flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`
+- Tab strip: `flex min-w-20 items-center gap-0.5 overflow-x-auto scrollbar-none` (`min-w-20`: in a narrow pane the active tab keeps a visible stub before the whole bar scrolls; `scrollbar-none` as in R-ATTENTION)
 - Tab: `group flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors` plus one of
   - active tab, focused pane: `bg-sidebar-accent text-foreground font-medium`
   - active tab, unfocused pane: `bg-sidebar-accent/50 text-foreground`
@@ -268,10 +268,10 @@ Focus after a dialog closes: a Radix `Dialog` with no `DialogTrigger` sends focu
 
 ### 2.5 Attention bar
 
-**R-ATTENTION** (desktop, 32 px): `bg-background hidden h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs md:flex`
+**R-ATTENTION** (desktop, 32 px): `bg-background hidden h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs scrollbar-none md:flex` (`scrollbar-none` is the unlayered app class in `app/globals.css`; a bracketed `[scrollbar-width:none]` loses to the unlayered thin-scrollbar rule in Firefox)
 
 - Count ("1 needs you" / "N need you"): `text-status-waiting shrink-0 px-1 font-medium`
-- Chip: `text-foreground hover:bg-sidebar-accent flex h-6 max-w-[16ch] shrink-0 items-center gap-1.5 rounded-md px-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60`; the chip of the session in view adds `bg-sidebar-accent`; name `truncate`
+- Chip: `text-foreground flex h-6 max-w-[16ch] shrink-0 items-center gap-1.5 rounded-md px-1.5 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60`; the chip of the session in view adds `bg-sidebar-accent`, every other chip `hover:bg-sidebar-accent/60`; name `truncate`
 
 **R-ATTENTION-PHONE** (one 44 px button): `bg-background flex h-11 w-full shrink-0 items-center gap-2 border-b px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset md:hidden`
 
@@ -521,7 +521,8 @@ export function SidebarTop(props: SidebarTopProps): React.ReactElement;
 
 // components/views/DesktopView.tsx: the sidebar's collapse button and the rail's Expand button keep focus.
 const setSidebarOpenKeepFocus = (open: boolean) => {
-  const fromToggle = document.activeElement?.closest("[data-sidebar-toggle]") != null;
+  const el = document.activeElement; // keyboard only: a mouse click focuses the button too, and moving focus would open the other toggle's tooltip
+  const fromToggle = el?.closest("[data-sidebar-toggle]") != null && el.matches(":focus-visible");
   setSidebarOpen(open);
   if (fromToggle) setTimeout(() => document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus(), 0);
 };

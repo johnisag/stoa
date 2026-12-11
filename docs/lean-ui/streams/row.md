@@ -136,7 +136,7 @@ Rules:
 8. **Pinned strings.** `test/a11y-wiring.test.ts:33-41` requires `md:focus-visible:opacity-100` and `md:data-[state=open]:opacity-100` in this file; both are part of R-ROW-ACTION. Keep `aria-label="Session actions"` on the More button.
 9. **The menu** (`renderMenuItems`, `:357-560`) keeps every item it has. Add at its top, for both the dropdown and the context menu, in this order:
    - when `auto_approve`: a non-interactive line `Auto-approve is on: this agent runs tool calls without asking` in `text-status-error` (`px-2 py-1 text-xs`);
-   - one non-interactive line per signal (the line text of rule 4, `text-muted-foreground px-2 py-1 text-xs`, with a leading 6 px dot `h-1.5 w-1.5 rounded-full` in the tone colour: `bg-status-error`, `bg-status-waiting`, `bg-muted-foreground/50`);
+   - one non-interactive line per signal (the line text of rule 4, `text-muted-foreground px-2 py-1 text-xs`, with a leading 6 px dot `h-1.5 w-1.5 rounded-full` in the tone colour: `bg-status-error` for danger, `bg-muted-foreground` for warn (grey like the row icon, D18: amber is only for needs you), `bg-muted-foreground/50` for info);
    - a separator when any line was rendered;
    - `Stop session` (icon `Square`) when `status !== "dead"`, calling `useStopSession(...).stop`;
    - `Open pull request #N` (icon `GitPullRequest`) when `session.pr_url` is set, calling `window.open(session.pr_url, "_blank", "noopener,noreferrer")`. This replaces the PR badge link, which today is the only link to the PR from the sidebar. If the existing `onCreatePR` item (`:481-494`) would also render "Open PR", do not render both: skip yours when that one shows.

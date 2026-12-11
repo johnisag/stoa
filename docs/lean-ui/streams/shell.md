@@ -143,7 +143,7 @@ export function SidebarTop(props: SidebarTopProps): React.ReactElement;
 
 // components/views/DesktopView.tsx: the sidebar's collapse button and the rail's Expand button keep focus.
 const setSidebarOpenKeepFocus = (open: boolean) => {
-  const fromToggle = document.activeElement?.closest("[data-sidebar-toggle]") != null;
+  const fromToggle = document.activeElement?.closest("[data-sidebar-toggle]") != null && document.activeElement.matches(":focus-visible"); // keyboard only
   setSidebarOpen(open);
   if (fromToggle) setTimeout(() => document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus(), 0);
 };
@@ -605,7 +605,8 @@ The `destructive` utilities exist today (`app/globals.css:51`). Add no test for 
    // move focus to the other toggle once React has rendered. Ctrl/Cmd+B does not come here.
    const setSidebarOpenKeepFocus = (open: boolean) => {
      const fromToggle =
-       document.activeElement?.closest("[data-sidebar-toggle]") != null;
+       document.activeElement?.closest("[data-sidebar-toggle]") != null &&
+       document.activeElement.matches(":focus-visible"); // keyboard only
      setSidebarOpen(open);
      if (fromToggle)
        setTimeout(
