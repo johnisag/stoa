@@ -106,6 +106,10 @@ export function runCommand(
         {
           cwd: homeDir(),
           timeout: timeoutMs,
+          // execFile sends this once and settles only when the child exits, so
+          // a child that ignored SIGTERM would hang the run (and the update
+          // lock). Windows always terminates the process.
+          killSignal: "SIGKILL",
           maxBuffer: MAX_OUTPUT_BYTES,
           windowsHide: true,
         },
@@ -254,11 +258,14 @@ export function listAgents(
   deps: Partial<AgentUpdateDeps> = {}
 ): Promise<AgentsPayload> {
   if (!state.__stoaAgentList) {
-    state.__stoaAgentList = collectAgents({ ...DEFAULTS, ...deps }).finally(
-      () => {
-        state.__stoaAgentList = undefined;
-      }
-    );
+    const round: Promise<AgentsPayload> = collectAgents({
+      ...DEFAULTS,
+      ...deps,
+    }).finally(() => {
+      // An update that ended meanwhile has let a newer round start: keep it.
+      if (state.__stoaAgentList === round) state.__stoaAgentList = undefined;
+    });
+    state.__stoaAgentList = round;
   }
   return state.__stoaAgentList;
 }
@@ -371,5 +378,8 @@ export async function updateAgent(
     return { kind: "done", result };
   } finally {
     state.__stoaAgentUpdate = undefined;
+    // A list round still in flight describes the CLI as it was during this
+    // update (still running): the next request starts a fresh round instead.
+    state.__stoaAgentList = undefined;
   }
 }

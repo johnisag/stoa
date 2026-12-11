@@ -41,9 +41,14 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-function get(scope: "admin" | "observer"): NextRequest {
+/** A GET as a browser marks it with Sec-Fetch-Site, or as curl sends it. */
+function get(scope: "admin" | "observer", site?: string): NextRequest {
   return new NextRequest("http://localhost:3011/api/agents", {
-    headers: { host: "localhost:3011", "x-stoa-scope": scope },
+    headers: {
+      host: "localhost:3011",
+      "x-stoa-scope": scope,
+      ...(site ? { "sec-fetch-site": site } : {}),
+    },
   });
 }
 /** A same-origin admin JSON POST; `over` changes headers, and null removes one. */
@@ -87,6 +92,26 @@ describe("GET /api/agents", () => {
     await expect(response.json()).resolves.toEqual(PAYLOAD);
     expect(mocks.listAgents).toHaveBeenCalledOnce();
     expect(mocks.listAgents).toHaveBeenCalledWith();
+  });
+
+  it("GET refuses a page on another site or port and starts nothing", async () => {
+    // A no-cors fetch sends no Origin, but the browser still marks it.
+    for (const site of ["cross-site", "same-site"]) {
+      const response = await getAgents(get("admin", site));
+      expect(response.status).toBe(403);
+      await expect(response.json()).resolves.toEqual({
+        error: "cross-origin request refused",
+      });
+    }
+    expect(mocks.listAgents).not.toHaveBeenCalled();
+  });
+
+  it("GET serves the panel, a typed address and clients without the header", async () => {
+    for (const site of ["same-origin", "none", undefined]) {
+      const response = await getAgents(get("admin", site));
+      expect(response.status).toBe(200);
+    }
+    expect(mocks.listAgents).toHaveBeenCalledTimes(3);
   });
 });
 

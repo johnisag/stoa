@@ -96,6 +96,14 @@ const CMD_EXE = /cmd[.]exe$/;
 const AGENT_IDS = PROVIDER_IDS.filter((id) => id !== "shell");
 const at = (dir: string, names: string[]) => (cli: string) =>
   names.includes(cli) ? `${dir}/${cli}` : null;
+/** A promise the test opens by hand; opening it twice is harmless. */
+function gate() {
+  let open: () => void = () => {};
+  const wait = new Promise<void>((resolve) => {
+    open = () => resolve();
+  });
+  return { wait, open };
+}
 
 describe("listAgents", () => {
   it("lists every agent except shell, in registry order, and runs nothing when none is installed", async () => {
@@ -549,6 +557,53 @@ describe("updateAgent", () => {
     ).resolves.toMatchObject({ kind: "done" });
   });
 
+  it("a list round that saw an update is not reused once the update ends", async () => {
+    const updater = gate();
+    const probing = gate();
+    const oldProbes = gate();
+    const newProbes = gate();
+    const { run } = scripted(
+      [ok("codex-cli 0.144.0"), ok("codex-cli 0.145.0")],
+      async () => {
+        await updater.wait;
+        return ok("installed 0.145.0");
+      }
+    );
+    const updating = updateAgent(
+      "codex",
+      deps({ run, resolve: () => "/usr/local/bin/codex" })
+    );
+    const claudeOnly = at("/usr/local/bin", ["claude"]);
+    const slow = fakeRun(async () => {
+      probing.open();
+      await oldProbes.wait;
+      return ok("1.0.0");
+    });
+    const during = listAgents(deps({ run: slow.run, resolve: claudeOnly }));
+    try {
+      // The round has read `running` and is probing when the update ends.
+      await probing.wait;
+      updater.open();
+      await updating;
+      const held = fakeRun(async () => {
+        await newProbes.wait;
+        return ok("1.0.0");
+      });
+      const next = listAgents(deps({ run: held.run, resolve: claudeOnly }));
+      expect(next).not.toBe(during);
+      oldProbes.open();
+      await expect(during).resolves.toMatchObject({ running: "codex" });
+      // The old round's end leaves the newer round in place.
+      expect(listAgents(deps())).toBe(next);
+      newProbes.open();
+      await expect(next).resolves.toMatchObject({ running: null });
+    } finally {
+      updater.open();
+      oldProbes.open();
+      newProbes.open();
+    }
+  });
+
   it("a runner that throws still releases the lock", async () => {
     const { run } = scripted([ok("codex-cli 0.144.0")], () =>
       Promise.reject(new Error("boom"))
@@ -661,6 +716,19 @@ describe("runCommand", () => {
     expect(result.code).toBeNull();
     expect(result.failure).toBe("timed out after 0.3 s");
   });
+
+  it.skipIf(process.platform === "win32")(
+    "a timeout also stops a program that ignores SIGTERM",
+    async () => {
+      // execFile sends its kill signal once and settles only when the child
+      // exits, so a SIGTERM the child ignores would leave the run hanging.
+      const script =
+        "process.on('SIGTERM', () => {}); setTimeout(() => {}, 20000)";
+      await expect(
+        runCommand(process.execPath, ["-e", script], 1000)
+      ).resolves.toMatchObject({ code: null, failure: "timed out after 1 s" });
+    }
+  );
 
   it("reports a missing program", async () => {
     await expect(

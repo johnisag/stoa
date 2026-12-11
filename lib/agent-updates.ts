@@ -118,7 +118,12 @@ export function formatExitCode(code: number | null): string {
  *  characters removed (tab and newline kept), line endings normalised, trimmed,
  *  and only the last maxChars kept. */
 export function cleanOutput(text: string, maxChars = 4000): string {
-  const clean = formatTerminalTextForAgent(text.replace(ANSI_SEQUENCE, ""));
   const limit = Math.max(0, Math.floor(maxChars));
+  // Only a bounded tail is cleaned: the trim in formatTerminalTextForAgent is
+  // quadratic in a long inner run of whitespace, and an updater may print
+  // megabytes. Twice the limit leaves room for what the cleaning removes.
+  const raw =
+    text.length > limit * 2 ? text.slice(text.length - limit * 2) : text;
+  const clean = formatTerminalTextForAgent(raw.replace(ANSI_SEQUENCE, ""));
   return clean.length > limit ? `…${clean.slice(clean.length - limit)}` : clean;
 }

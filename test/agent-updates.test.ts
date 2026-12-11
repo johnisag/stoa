@@ -174,6 +174,16 @@ describe("cleanOutput", () => {
     expect(long.startsWith("…")).toBe(true);
     expect(cleanOutput("")).toBe("");
   });
+
+  it("cleanOutput is quick on a huge output and keeps its tail", () => {
+    // A long blank run between two lines made the trim quadratic: seconds of
+    // blocked event loop. Only a bounded tail of the output is cleaned now.
+    const huge = `first line${NL.repeat(60000)}${"y".repeat(5000)}`;
+    const started = Date.now();
+    const clean = cleanOutput(huge);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(clean).toBe(`…${"y".repeat(4000)}`);
+  });
 });
 
 describe("lib/agent-updates.ts", () => {
