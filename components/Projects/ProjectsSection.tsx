@@ -231,15 +231,20 @@ export function ProjectsSection({
     lastPins.current = { sessions, activeSessionId, ids: pinnedIds };
   });
 
+  // The session block that holds focus. A new list must not unmount it mid-rename or with its
+  // menu open, so it stays pinned until focus leaves the block.
+  const [focusedBlock, setFocusedBlock] = useState<string | null>(null);
+
   const busy = (id: string) => {
     const s = sessionStatuses?.[id]?.status;
     return s === "running" || s === "waiting" || s === "error";
   };
-  // Always shown: running, needs you, failed, the session in view, a held pin (above), and a
-  // conductor with such a worker or with a worker whose live output is open (hiding the block
-  // would close that view).
+  // Always shown: running, needs you, failed, the session in view, the block that holds focus,
+  // a held pin (above), and a conductor with such a worker or with a worker whose live output
+  // is open (hiding the block would close that view).
   const isPinned = (session: Session) =>
     session.id === activeSessionId ||
+    session.id === focusedBlock ||
     busy(session.id) ||
     !!heldPins?.has(session.id) ||
     (workersByConduct[session.id] ?? []).some(
@@ -327,7 +332,18 @@ export function ProjectsSection({
                       const hasWorkers = workers.length > 0;
 
                       return (
-                        <div key={session.id} className="space-y-px">
+                        <div
+                          key={session.id}
+                          className="space-y-px"
+                          // React focus events also bubble out of the row's menus (portals).
+                          // A move between the row and its menu clears and sets in turn; the
+                          // held pin covers the gap. Focus leaving the page also clears.
+                          onFocus={() => setFocusedBlock(session.id)}
+                          onBlur={(e) => {
+                            if (!e.currentTarget.contains(e.relatedTarget))
+                              setFocusedBlock(null);
+                          }}
+                        >
                           <div className="flex items-center gap-1">
                             <div className="min-w-0 flex-1">
                               <SessionCard

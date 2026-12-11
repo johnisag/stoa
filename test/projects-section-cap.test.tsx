@@ -16,8 +16,13 @@ import type { ProjectWithDevServers } from "@/lib/projects";
 vi.mock("@/components/SessionCard", async () => {
   const React = await import("react");
   return {
+    // A button, so a test can put focus inside a row.
     SessionCard: ({ session }: { session: Session }) =>
-      React.createElement("div", { "data-testid": "session" }, session.name),
+      React.createElement(
+        "button",
+        { type: "button", "data-testid": "session" },
+        session.name
+      ),
   };
 });
 vi.mock("@/components/MiniTerminal", async () => {
@@ -253,6 +258,30 @@ describe("ProjectsSection idle cap", () => {
     // Same list: the session left is capped again, the one in view shows.
     rerender(<ProjectsSection {...props} activeSessionId="s7" />);
     expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "s7"]);
+  });
+
+  it("a row that holds focus stays when a new list would cap it", () => {
+    const props: Props = {
+      projects: [project("p1")],
+      sessions: idle(5),
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(<ProjectsSection {...props} />);
+    // The user works in the fifth idle row (a rename, or its menu open).
+    act(() => screen.getByRole("button", { name: "s5" }).focus());
+    // Another session ends a turn and the next poll moves it to the top:
+    // s5 is now the sixth idle row.
+    const bumped = [session("n"), ...idle(5)];
+    rerender(<ProjectsSection {...props} sessions={bumped} />);
+    expect(rows()).toEqual(["n", "s1", "s2", "s3", "s4", "s5"]);
+    // Same element, never remounted: a rename in it would survive.
+    expect(document.activeElement?.textContent).toBe("s5");
+    // Once focus leaves the row, the next list caps it again.
+    act(() => screen.getByRole("button", { name: "Project p1" }).focus());
+    rerender(<ProjectsSection {...props} sessions={[...bumped]} />);
+    expect(rows()).toEqual(["n", "s1", "s2", "s3", "s4"]);
+    expect(screen.getByRole("button", { name: "Show 1 more" })).toBeTruthy();
   });
 
   it("status ticks with the same list neither hide nor add rows", () => {
