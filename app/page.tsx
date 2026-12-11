@@ -447,6 +447,7 @@ function HomeContent() {
       if (!terminal) {
         debugLog(`No terminal registered for new tab ${key} after 5s`);
         toast.error("Could not open a terminal", {
+          id: "terminal-open-failed",
           description: `${session.name} wasn't attached — try again.`,
         });
         return;
@@ -476,17 +477,23 @@ function HomeContent() {
         return;
       }
       const { tab } = target;
-      if (tab.id !== pane?.activeTabId) switchTab(paneId, tab.id);
-      if (target.kind === "show") return;
-      const terminal = terminalRefs.current.get(`${paneId}:${tab.id}`);
+      const key = `${paneId}:${tab.id}`;
+      if (target.kind === "show") {
+        switchTab(paneId, tab.id);
+        requestAnimationFrame(() => terminalRefs.current.get(key)?.focus());
+        return;
+      }
+      const terminal = terminalRefs.current.get(key);
       if (!terminal) {
-        // It registers once its socket connects (and then reattaches its own
-        // session) — don't race that with a second attach.
-        toast.error("Terminal still connecting", {
+        // A terminal registers when its socket connects; until then there is
+        // nothing safe to attach through. Stay put and let the user retry.
+        toast("Terminal still connecting", {
+          id: "terminal-connecting",
           description: `Try ${session.name} again in a moment.`,
         });
         return;
       }
+      if (tab.id !== pane.activeTabId) switchTab(paneId, tab.id);
       const tabId = tab.id;
       const backend = await getActiveBackend();
 
@@ -599,9 +606,9 @@ function HomeContent() {
     [sessions, attachToSession]
   );
 
-  // Open a worker session in a NEW tab beside the current one. Used by the
-  // Workflows view so opening a run's worker sits side-by-side with the
-  // workflows tab instead of replacing it.
+  // Open a session from a view (Workflows, Live Wall, Fleet Board, …) in a NEW
+  // tab beside it. The mobile layout has no tab strip to find or close tabs,
+  // so there it goes through attachToSession (reuses a terminal tab) instead.
   const handleOpenSessionInNewTab = useCallback(
     (sessionId: string) => {
       const session = sessions.find((s) => s.id === sessionId);
@@ -609,9 +616,10 @@ function HomeContent() {
         toast.error("Session not found — it may have been deleted.");
         return;
       }
-      openSessionInNewTab(session);
+      if (isMobile) attachToSession(session);
+      else openSessionInNewTab(session);
     },
-    [sessions, openSessionInNewTab]
+    [sessions, isMobile, attachToSession, openSessionInNewTab]
   );
 
   // Cycle to the next/previous individually-navigable session (wraps around),

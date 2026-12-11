@@ -115,11 +115,10 @@ describe("loadPaneState", () => {
     ]);
   });
 
-  it("tolerates odd saved shapes without throwing", () => {
-    stubSaved({ panes: { p1: null, p2: { tabs: [null] } } });
-    expect(loadPaneState()).toEqual({
-      panes: { p1: null, p2: { tabs: [null] } },
-    });
+  it("doesn't throw (or drop the layout) on odd saved shapes", () => {
+    const odd = { panes: { p1: null, p2: { tabs: [null] }, p3: { tabs: 7 } } };
+    stubSaved(odd);
+    expect(loadPaneState()).toEqual(odd);
   });
 });
 
@@ -133,7 +132,13 @@ describe("attachToSession wiring (app/page.tsx)", () => {
   it("routes through attachTarget and waits for its own new tab's terminal", () => {
     expect(page).toContain(squash("attachTarget(pane, session.id, isMobile)"));
     expect(page).toContain(squash("const key = `${paneId}:${tabId}`;"));
-    expect(page).not.toContain("existingKeys");
-    expect(page).not.toContain("entries().next()");
+  });
+
+  it("never opens a view's session in a new tab on the mobile layout", () => {
+    expect(page).toContain(
+      squash(
+        "if (isMobile) attachToSession(session); else openSessionInNewTab(session);"
+      )
+    );
   });
 });

@@ -51,7 +51,6 @@ export function MobileView({
   onShowCommands,
   onShowSharing,
   attachToSession,
-  openSessionInNewTab,
   handleNewSessionInProject,
   handleOpenTerminal,
   handleSessionCreated,
@@ -72,14 +71,6 @@ export function MobileView({
     },
     [sessions, attachToSession, setSidebarOpen]
   );
-  const handleOpenInTab = useCallback(
-    (id: string) => {
-      const session = sessions.find((s) => s.id === id);
-      if (session) openSessionInNewTab(session);
-      setSidebarOpen(false);
-    },
-    [sessions, openSessionInNewTab, setSidebarOpen]
-  );
 
   return (
     <main className="bg-background h-app flex flex-col overflow-hidden">
@@ -99,7 +90,6 @@ export function MobileView({
               activeSessionId={focusedActiveTab?.sessionId || undefined}
               sessionStatuses={sessionStatuses}
               onSelect={handleSelect}
-              onOpenInTab={handleOpenInTab}
               onNewSessionInProject={handleNewSessionInProject}
               onOpenTerminal={handleOpenTerminal}
               onStartDevServer={handleStartDevServer}

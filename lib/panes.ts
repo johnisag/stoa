@@ -67,13 +67,15 @@ export interface PaneState {
 }
 
 /**
- * Where a session picked in `pane` should go. Never a hidden tab's terminal
- * that's running something else: attaching through it would Ctrl-C that agent
- * and type the attach command into it as a prompt.
+ * Where a session picked in `pane` should go. The caller attaches only through
+ * the returned tab's OWN terminal, after activating it, with that tab's own
+ * `attachedTmux` driving the tmux detach — never through some other hidden
+ * tab's terminal (that Ctrl-C's its agent and types the attach command into it
+ * as a prompt).
  * - "attach": the active tab is a terminal — attach in place (as before);
  * - "show": a terminal tab already shows the session — just switch to it;
- * - "attach" to the first terminal tab when `reuseTerminalTab` (a phone: no
- *   tab strip to find or close hidden tabs, so don't add any);
+ * - "attach" to the first terminal tab when `reuseTerminalTab` (the mobile
+ *   layout: no tab strip to find or close hidden tabs, so don't add any);
  * - "new": otherwise, open it in a new tab.
  */
 export type AttachTarget =
@@ -310,7 +312,7 @@ export function loadPaneState(): PaneState | null {
       // A view never runs a session; an old bug stamped one onto view tabs,
       // which then mislabeled the pane and Alt+arrow's starting point.
       for (const pane of Object.values(state.panes ?? {})) {
-        for (const tab of pane?.tabs ?? []) {
+        for (const tab of Array.isArray(pane?.tabs) ? pane.tabs : []) {
           if (isViewTab(tab?.view)) {
             tab.sessionId = null;
             tab.attachedTmux = null;
