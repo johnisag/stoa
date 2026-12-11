@@ -69,8 +69,8 @@ export interface WorkflowDoc extends BuilderHistory {
  * doc-mutating handlers that were formerly inline in WorkflowBuilder. Handlers
  * that also change the canvas selection drive it through the injected
  * `CanvasSelection` API, so the two stores stay decoupled. I/O-free apart from
- * the same toasts the inline handlers fired
- * ("Tidied the layout", the id-collision error).
+ * the same toasts the inline handlers fired ("Tidied the layout", the
+ * id-collision error).
  *
  * View-orchestration handlers that need `confirm`, refs, or persistence (load,
  * import, delete-saved, insert-output-ref, fit-all) stay in the component —
@@ -149,8 +149,9 @@ export function useWorkflowDoc(
       next.delete(id);
       return next;
     });
-    // A deleted primary moves to another selected item. A primary that's
-    // still `id` means the selection wasn't cleared, so this render's is current.
+    // A deleted primary moves to another selected item. The confirm is modal,
+    // and a doc load meanwhile clears the primary, so a primary still at `id`
+    // means this render's `selectedIds` is current.
     setPrimaryId((p) =>
       p === id ? ([...selectedIds].find((s) => s !== id) ?? null) : p
     );

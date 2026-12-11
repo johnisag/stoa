@@ -91,15 +91,15 @@ describe("useCanvasSelection", () => {
     const { result } = renderHook(() => useCanvasSelection());
     act(() => result.current.handleSelectNode("a"));
     act(() => result.current.handleSelectNode("b", { shiftKey: true }));
-    // Shift held: no clear; the hits are a (already selected) and c.
+    // Shift held: no clear; the hits are c and a (already selected).
     act(() => {
       const select = result.current.handleSelectNode;
-      select("a", { addToSelection: true });
       select("c", { addToSelection: true });
-      select("a", { keepSelection: true });
+      select("a", { addToSelection: true });
+      select("c", { keepSelection: true });
     });
     expect([...result.current.selectedIds].sort()).toEqual(["a", "b", "c"]);
-    expect(result.current.primaryId).toBe("a");
+    expect(result.current.primaryId).toBe("c");
   });
 
   it("clearSelection empties the set and drops the primary", () => {

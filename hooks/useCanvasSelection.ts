@@ -58,7 +58,8 @@ export function useCanvasSelection(): CanvasSelection {
     if (opts?.addToSelection) {
       // A lasso adds many ids in one event, so build on the pending set (the
       // `selectedIds` closure is stale until the next render). It only adds:
-      // a shift-lasso extends the selection. The lasso sets the primary last.
+      // a shift-lasso extends the selection. The lasso then re-focuses its
+      // first hit.
       setSelectedIds((prev) => new Set(prev).add(id));
       setPrimaryId(id);
     } else if (opts?.shiftKey) {
