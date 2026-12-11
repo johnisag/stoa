@@ -18,7 +18,11 @@
 
 import { getSessionBackend } from "./session-backend";
 import { detectRateLimit, type RateLimitState } from "./rate-limit";
-import { detectPrompt, type PromptState } from "./auto-steer";
+import {
+  CLINE_APPROVAL_PROMPT,
+  detectPrompt,
+  type PromptState,
+} from "./auto-steer";
 import {
   deriveConfidence,
   shouldHoldWorkingToIdle,
@@ -228,9 +232,19 @@ function checkBusyIndicators(content: string): boolean {
   return false;
 }
 
-function checkWaitingPatterns(content: string): boolean {
-  const recentLines = content.split("\n").slice(-5).join("\n");
-  return WAITING_PATTERNS.some((p) => p.test(recentLines));
+// Cline draws its approval dialog ABOVE a three-line footer with blank rows in
+// between, so the dialog's key line is further up than the five-line window used
+// for the other patterns. It gets its own, taller window.
+const CLINE_APPROVAL_WINDOW = 10;
+
+/** Exported for tests. */
+export function checkWaitingPatterns(content: string): boolean {
+  const lines = content.split("\n");
+  const recentLines = lines.slice(-5).join("\n");
+  if (WAITING_PATTERNS.some((p) => p.test(recentLines))) return true;
+  return CLINE_APPROVAL_PROMPT.test(
+    lines.slice(-CLINE_APPROVAL_WINDOW).join("\n")
+  );
 }
 
 function checkErrorPatterns(content: string): boolean {

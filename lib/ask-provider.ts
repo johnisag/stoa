@@ -33,7 +33,7 @@ export function getAskModelOptions(provider: AskProvider): ModelOption[] {
   }
   if (provider === "prime") {
     const model = defaultAskModel(provider);
-    return [{ value: model, label: "GLM 5.2 (Z.AI)" }];
+    return [{ value: model, label: "Kimi K3.1 Pro" }];
   }
   return getModelOptions(provider);
 }

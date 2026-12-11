@@ -13,6 +13,7 @@ export const PROVIDER_IDS = [
   "prime",
   "opencode",
   "freehand",
+  "cline",
   "shell",
 ] as const;
 
@@ -33,6 +34,11 @@ export interface ProviderDefinition {
 
   // Auto-approve configuration
   autoApproveFlag?: string; // Flag to skip permission prompts
+  // Args that turn auto-approve OFF, for an agent whose own TUI auto-approves by
+  // default (Cline). Passed whenever a launch does NOT bypass prompts, so every
+  // non-bypass path (Command Stoa, a sandbox downgrade, an API create without
+  // autoApprove) fails closed. The New Session dialog shows such an agent as on.
+  autoApproveOffArgs?: string[];
 
   // Orchestration (conductor): does Stoa have a complete provider-native way to
   // expose its MCP server on first launch? This capability may be backed by a
@@ -254,9 +260,11 @@ export const PROVIDERS: ProviderDefinition[] = [
     // (v0.7.1) and packages/coding-agent/docs/usage.md.
     //  - modelFlag is "--model": models are FREE-TEXT "provider/id" patterns
     //    (e.g. "anthropic/claude-sonnet-4-5", "kimi-coding/...", "zai/glm-..."),
-    //    so Stoa offers a FREE-TEXT model field (no static catalog). An empty
-    //    model leaves Prime Agent on its own configured default (no --model
-    //    passed). The team default is the Z.AI GLM model.
+    //    so Stoa offers a FREE-TEXT model field (no static catalog). Stoa's
+    //    default is Kimi K3.1 Pro (lib/model-catalog.ts).
+    //  - Windows: the native installer's `prime-agent.cmd` launcher runs
+    //    `"%~dp0..\share\prime-agent\prime-agent.exe" %*`, which the pty
+    //    registry unwraps to the exe (resolveNpmCmdShim).
     //  - `--provider` selects the backend (anthropic, openai, google, zai,
     //    kimi-coding, etc). The model pattern's provider/ prefix already
     //    routes to the right backend, so we do NOT pass --provider separately
@@ -334,6 +342,44 @@ export const PROVIDERS: ProviderDefinition[] = [
     supportsResume: false,
     supportsFork: false,
     supportsInitialPrompt: false,
+    supportsOrchestration: false,
+  },
+  {
+    id: "cline",
+    name: "Cline",
+    description: "Open-source autonomous coding agent",
+    cli: "cline",
+    configDir: "~/.cline",
+    // Cline CLI (verified via `cline --help` and live runs of v3.0.71):
+    //  - defaultArgs ["--tui"]: a bare positional prompt (`cline "task"`) runs
+    //    one-shot and EXITS; `--tui` keeps it the interactive TUI, with or
+    //    without a launch prompt.
+    //  - initialPromptFlag "--": the prompt is positional, and `--` ends option
+    //    parsing, so a prompt starting with "-" stays text, never a flag.
+    //  - NO modelFlag: the model is picked inside the session (`/model`; Tab
+    //    switches provider) and a session starts on the default in Cline's own
+    //    config. Cline's `-m` is only valid together with its `-P` provider,
+    //    so Stoa leaves both to Cline.
+    //  - auto-approve: Cline's TUI auto-approves every tool call BY DEFAULT
+    //    (Shift+Tab toggles it inside the session), so a bypassing launch needs
+    //    no flag and autoApproveFlag stays UNSET. A launch that does NOT bypass
+    //    passes `--auto-approve=false` (autoApproveOffArgs; verified live: the
+    //    TUI shows "Auto-approve all disabled" and asks before a tool call).
+    //    ONE token on purpose: if a later Cline made the option a bare switch,
+    //    `--auto-approve false` would turn it ON and send "false" as text, while
+    //    the `=` form is rejected and the launch fails safely.
+    //    Cline resolves it as: launch flag, then its own saved setting, then on.
+    //    The New Session dialog passes no flag, so Cline follows its own setting,
+    //    and Stoa shows that as on.
+    //  - resume (`--id <session-id>`) stays OFF until Stoa captures Cline's
+    //    session id.
+    autoApproveFlag: undefined,
+    autoApproveOffArgs: ["--auto-approve=false"],
+    modelFlag: undefined,
+    defaultArgs: ["--tui"],
+    initialPromptFlag: "--",
+    supportsResume: false,
+    supportsFork: false,
     supportsOrchestration: false,
   },
   {

@@ -1,5 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
-import { getProviderDefinition, type AgentType } from "@/lib/providers";
+import {
+  dialogAutoApprove,
+  getProviderDefinition,
+  type AgentType,
+} from "@/lib/providers";
 import {
   resolveModelForAgent,
   getDefaultModelForAgent,
@@ -362,7 +366,9 @@ export function useNewSessionForm({
             ? existingWorktreeBranch || null
             : null,
         workspaceRepos,
-        autoApprove: skipPermissions,
+        // Same rule the Advanced Settings box shows: an agent that auto-approves
+        // by default (Cline) launches with it on, so record it as such.
+        autoApprove: dialogAutoApprove(agentType, skipPermissions),
         enableOrchestration,
         useTmux,
         initialPrompt: launchPromptForAgent(agentType, initialPrompt),

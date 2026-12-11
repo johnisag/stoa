@@ -77,6 +77,42 @@ describe("VT rendering — the status-detection safety net", () => {
     expect(ok).toBe(true);
     killSession("vt-wait");
   });
+
+  it("keeps Cline's approval dialog waiting even after it is acknowledged", async () => {
+    // The dialog's key line sits above a blank-padded three-line footer, outside
+    // the five-line window. Enter approves it, so it must never settle to idle:
+    // the prompt queue pastes its next message into an idle session.
+    const screen = [
+      "Cline needs permission",
+      "",
+      "Approve tool call?",
+      "",
+      "run_commands",
+      "",
+      "  $ echo hi",
+      "",
+      " [y] Approve   [n] Deny",
+      "",
+      "",
+      "GLM-5.4 (5,354) $0.00",
+      "C:/work/repo",
+      "Auto-approve all disabled (Shift+Tab)",
+    ].join("\r\n");
+    spawnSession("vt-cline", {
+      binary: "node",
+      args: printAndHold(screen),
+      cwd: process.cwd(),
+    });
+    const ok = await waitFor(
+      async () => (await statusDetector.getStatus("vt-cline")) === "waiting"
+    );
+    expect(ok).toBe(true);
+    statusDetector.acknowledge("vt-cline");
+    const detail = await statusDetector.getStatusDetail("vt-cline");
+    expect(detail.status).toBe("waiting");
+    expect(detail.prompt?.kind).toBe("freeform");
+    killSession("vt-cline");
+  });
 });
 
 describe("getStatusDetail — status + last line from a single capture", () => {

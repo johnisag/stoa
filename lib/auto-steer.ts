@@ -40,6 +40,12 @@ export interface PromptState {
   line: string;
 }
 
+// Cline's tool-approval dialog ("Cline needs permission / Approve tool call? / …"),
+// matched on its key line. Enter APPROVES it, so it must always read as a prompt:
+// the queue and channel delivery then never paste into it. The status detector
+// imports this too, so both gates share one definition.
+export const CLINE_APPROVAL_PROMPT = /\[y\] Approve\s+\[n\] Deny/i;
+
 // Any one of these means an interactive prompt is on screen. Superset gate: if
 // none match (in the tail) we report no prompt; if one matches we CLASSIFY below.
 const PROMPT_HINTS: RegExp[] = [
@@ -55,6 +61,7 @@ const PROMPT_HINTS: RegExp[] = [
   /waiting for input/i, // also a WAITING_PATTERN — keep the two in sync
   /(?:❯|›|▶)\s*\d+\.\s/, // a highlighted numbered menu option
   /\b\d+\.\s*Yes\b/i,
+  CLINE_APPROVAL_PROMPT,
 ];
 
 // A highlighted menu option — the line Enter will SELECT. Group 1 = the option
@@ -176,6 +183,13 @@ export function detectPrompt(renderedScreen: string): PromptState | null {
 
   const danger = isDangerous(renderedScreen);
   const sensitive = isSensitive(renderedScreen);
+  // Cline's approval dialog: Enter approves the tool call and nothing on screen
+  // marks a safe default, so it is never Enter-answerable, whatever else the tail
+  // holds.
+  const cline = tail.find((l) => CLINE_APPROVAL_PROMPT.test(l));
+  if (cline) {
+    return { kind: danger ? "destructive" : "freeform", line: cline.trim() };
+  }
   // A standing grant can live in the QUESTION ("Always allow edits in this folder?")
   // with a bare "Yes" option. Scan blanket over the NON-OPTION lines only — NOT the
   // numbered options, because a real Claude Code menu legitimately lists a blanket

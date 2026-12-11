@@ -114,8 +114,16 @@ function resolveNpmCmdShim(
     };
   }
 
+  // A shim that runs a native exe next to it: npm's `"%dp0%\x.exe" %*`, or a
+  // hand-written launcher's `"%~dp0..\share\x\x.exe" %*` (Prime Agent's native
+  // installer). `%~dp0` already ends in a backslash, so the one after is
+  // optional; a relative `..\` resolves against the shim's own folder, exactly
+  // as cmd.exe would run it. Only the exe line is honoured: any other line of
+  // the shim (Prime's launcher also defaults PRIME_AGENT_CODING_AGENT_DIR to
+  // %USERPROFILE%\.prime\agent) is NOT run. Prime falls back to HOME, which
+  // buildEnv sets to the same folder unless HOME is already set elsewhere.
   const directExe = content.match(
-    /(?:^|[&|])\s*"%dp0%\\([^"]+\.(?:exe|com))"\s+%\*/im
+    /(?:^|[&|])\s*"(?:%dp0%|%~dp0)\\?([^"\r\n]+\.(?:exe|com))"\s+%\*/im
   );
   if (directExe) {
     return { file: joinAnySep(baseDir, directExe[1]), args: [...args] };

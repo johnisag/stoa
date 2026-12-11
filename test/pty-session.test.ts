@@ -96,6 +96,41 @@ describe("pty registry Windows shim routing", () => {
     });
   });
 
+  it("unwraps a native-installer launcher that runs %~dp0..\\<exe> (Prime Agent)", () => {
+    const shim = [
+      "@echo off",
+      "rem prime-agent - launcher written by install-rust.sh.",
+      'if not defined PRIME_AGENT_CODING_AGENT_DIR set "PRIME_AGENT_CODING_AGENT_DIR=%USERPROFILE%\\.prime\\agent"',
+      '"%~dp0..\\share\\prime-agent\\prime-agent.exe" %*',
+    ].join("\r\n");
+
+    const result = _resolveSpawnForTests(
+      "C:\\Users\\johnis\\.local\\bin\\prime-agent.cmd",
+      ["--model", "kimi-coding/k3.1-pro"],
+      {
+        onWindows: true,
+        readFile: () => shim,
+        exists: () => false,
+        resolveBin: () => null,
+      }
+    );
+
+    expect(result).toEqual({
+      file: "C:\\Users\\johnis\\.local\\bin\\..\\share\\prime-agent\\prime-agent.exe",
+      args: ["--model", "kimi-coding/k3.1-pro"],
+    });
+  });
+
+  it("unwraps %~dp0 with no separator before the exe name", () => {
+    const result = _resolveSpawnForTests("C:\\tools\\tool.cmd", ["-v"], {
+      onWindows: true,
+      readFile: () => '@echo off\r\n"%~dp0tool.exe" %*',
+      exists: () => false,
+      resolveBin: () => null,
+    });
+    expect(result).toEqual({ file: "C:\\tools\\tool.exe", args: ["-v"] });
+  });
+
   it("fails closed for unrecognized .cmd shims instead of shelling through cmd.exe", () => {
     expect(() =>
       _resolveSpawnForTests("C:\\bin\\tool.cmd", ["--cwd", "C:\\tmp\\stoa"], {
