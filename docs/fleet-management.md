@@ -69,7 +69,7 @@ because a subtask became difficult. The only successful exit condition is:
   canceled branch is explicitly accounted for in the ledger,
 - CI is green for the merged state,
 - the local gate is green,
-- the repository-required four-agent review gate is clean,
+- the repository-required review gate (AGENTS.md) is clean,
 - this document's state ledger reflects the final truth,
 - and no phase row has pending post-merge reconciliation.
 
@@ -84,14 +84,14 @@ Per-phase loop:
 5. Implement with maximum safe parallelism.
 6. Run the local gate: `npx prettier --check .`, `npx tsc --noEmit`,
    `npm test`, `npm run build`.
-7. Run the repo-required four-agent review gate:
+7. Run the repo-required review gate (AGENTS.md): one agent covering
 
    - correctness/security,
    - conventions/cross-platform,
    - simplicity/UX,
    - adversarial red-team.
 
-   Runtime Fleet plans and task results use the same four distinct dimensions;
+   Runtime Fleet plans and task results use the same four dimensions;
    their exact-head evidence is separate from this repository diff review.
 
 8. Fix blocking/major findings.
