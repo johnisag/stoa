@@ -1,10 +1,10 @@
 # Stream `mobile`: phone bar with an overflow menu; drawer gesture guard
 
-Read first: `contract.md` sections 0, 1 (D11, D13, D23, D24, D25), 2.1, 2.2 (R-ICON), 2.3 (R-MENU, R-PANE-MENU, and the paragraph "Scope" under R-DEFER), 2.6 (R-PHONE-BAR), 3.1, 3.3 (`AutoApproveBadge`), 3.6, 5.4 (smoke steps 14 and 15), 6.5, 7 (R6). Map: `maps/mobile.md` (sections 3.2, 3.6 "Why the hidden ones are effectively unreachable", 3.8, 4.1, 4.2, 5.3, 5.6, 5.8, 5.9, and gotchas 1, 2, 4 and 6 of section 7).
+Read first: `contract.md` sections 0, 1 (D5, D11, D13, D23, D24, D25), 2.1, 2.2 (R-ICON), 2.3 (R-MENU, R-PANE-MENU, and the paragraph "Scope" under R-DEFER), 2.6 (R-PHONE-BAR), 3.1, 3.3 (`AutoApproveBadge`), 3.6, 5.4 (smoke steps 14 and 15), 6.5, 7 (R7, R12). Map: `maps/mobile.md` (sections 3.2, 3.6 "Why the hidden ones are effectively unreachable", 3.8, 4.1, 4.2, 5.3, 5.6, 5.8, 5.9, and gotchas 1 to 6 of section 7).
 
-Today the bar above a phone's terminal holds up to ten controls and two indicators in one 44 px row. Its targets are 28 to 32 px, and at 360 px the session name keeps about 40 px while the context meter, the shield or the Workers toggle push the row past the screen edge (`maps/mobile.md` 3.2, 3.8). The drawer starts its close swipe for any touch within 280 px of the left edge, whatever was touched (`components/mobile/SwipeSidebar.tsx:37-42`), so a menu or dialog opened over it (the new Settings & tools menu sits exactly there) drags it away. You turn the bar into one 48 px row of at most five 44 px controls (drawer, session picker, shield when on, Compose or Back to terminal, More), move everything else into one More menu, and make the drawer's swipe start only on the drawer itself.
+Today the bar above a phone's terminal holds nine controls and a context indicator in one 44 px row, eleven controls with the shield and the Workers toggle. Its targets are 18 to 32 px. At 360 px the session name keeps 40 px, and once the context meter, the shield or the Workers toggle show, the controls overlap and the pane clips the rest (`maps/mobile.md` 3.2, 3.8). The drawer starts its close swipe for any touch within 280 px of the left edge, whatever was touched (`components/mobile/SwipeSidebar.tsx:37-42`), so a menu or dialog opened over it (the new Settings & tools menu sits exactly there) drags it away. You turn the bar into one 48 px row of at most five 44 px controls (drawer, session picker, shield when on, Compose or Back to terminal, More), move everything else into one More menu, and make the drawer's swipe start only on the drawer itself.
 
-Every path:line below was read on `main` at `386c4bc` with `git show`.
+Every repository path:line below was read at `386c4bc` with `git show`; the `node_modules` facts come from the main checkout's installed packages.
 
 ## Files you own
 
@@ -23,7 +23,7 @@ Every path:line below was read on `main` at `386c4bc` with `git show`.
 - `components/views/MobileView.tsx` and `test/mobile-view-wiring.test.tsx` (stream shell). That test mocks `SwipeSidebar` by its export name and props (`:33-39`).
 - `components/nav/fleet-nav.tsx` and `test/fleet-nav.test.ts` (nobody's; you read `FLEET_NAV`).
 - `components/ui/*`, `app/page.tsx`, `app/layout.tsx` (D25: pinch zoom stays as it is).
-- `components/Terminal/*`. The key bar and the snippet strip are not in this stream (see contract issue 4 in the return value).
+- `components/Terminal/*`. The key bar (`components/Terminal/TerminalToolbar.tsx:231-461`) and the snippet strip (`components/Terminal/SnippetChipBar.tsx:74-93`) scroll sideways by design and stay exempt from the 360 px rule, as all three designs decided (`designs/parallel.md:95`, `designs/risk.md:141`, `designs/fidelity.md:126`). The contract does not say so; that gap is reported as a contract issue.
 - `lib/session-navigation.ts`, `lib/client/backend.ts`, `hooks/*` (including `hooks/useEscapeToClose.ts`), `data/*`.
 - Pinned tests you keep green without editing: `test/pane-ui-wiring.test.ts` (its phone-handler strings live in `app/page.tsx:789-799`, which you do not touch) and `test/a11y-wiring.test.ts` (it pins nothing in your files).
 
@@ -67,13 +67,13 @@ export function AutoApproveBadge(props: {
 ```
 
 - The utilities `bg-status-waiting`, `text-status-waiting`, `text-status-error` compile to nothing in your worktree until calm merges. That is expected (contract 2.1).
-- After row merges, `<AutoApproveBadge label={false} />` is the 44 px R-SHIELD on phones. In your worktree it is still today's 18 px icon (`components/AutoApproveBadge.tsx:41`). Do not assert its size.
+- After row merges, `<AutoApproveBadge label={false} />` is the 44 px R-SHIELD (contract 2.2) on phones. In your worktree it is still today's 18 px icon (`components/AutoApproveBadge.tsx:41`). Do not assert its size.
 - `ContextMeter` returns `null` for an untracked agent or before the first reading (`components/ContextMeter.tsx:27`, `:51`). Stream pane restyles it; its props do not change.
 
 Existing modules that no stream changes:
 
 - `FLEET_NAV: readonly FleetNavEntry[]` with `{ id, label, icon, ariaLabel, tooltipHint? }` (`components/nav/fleet-nav.tsx:37-48`, `:50-151`).
-- `useAttentionCount(enabled = true): number` (`data/verdict-inbox/useAttentionCount.ts:31`). It shares one query key with every other caller, so a second caller adds no polling.
+- `useAttentionCount(enabled = true): number` (`data/verdict-inbox/useAttentionCount.ts:31`). It shares its query keys, and so its cache, with every other caller, so the count agrees everywhere; each enabled caller keeps its own 30 s refetch timer, and `enabled = false` stops it (`:16-29`).
 - `getSwitchableSessionOrder(sessions, projects): string[]` (`lib/session-navigation.ts:23`), the one order shared by this bar, the pane swipe and Alt+arrows.
 - `getActiveBackend(): Promise<"pty" | "tmux">` (`lib/client/backend.ts:19`).
 - `DropdownMenuGroup`, `DropdownMenuLabel`, `DropdownMenuRadioGroup`, `DropdownMenuRadioItem` from `components/ui/dropdown-menu.tsx` (exported at `:241-257`). The content already caps its height to the space available and scrolls (`:45`).
@@ -82,7 +82,7 @@ Existing modules that no stream changes:
 
 ### 1. `components/Pane/MobileTabBar.tsx`: imports and module constants
 
-1. `:4`: delete `import { Button } from "@/components/ui/button";`. Every bar button becomes a plain `<button type="button">` (contract section 2: the recipes assume plain buttons).
+1. `:4`: delete `import { Button } from "@/components/ui/button";`. Every bar button becomes a plain `<button type="button">`. Contract section 2 says "these recipes use plain `<button type="button">`": inside `<Button>` an svg sized `h-* w-*` is forced to 16 px.
 2. `:5-11`: add `DropdownMenuGroup`, `DropdownMenuLabel`, `DropdownMenuRadioGroup`, `DropdownMenuRadioItem`.
 3. `:12-26`: remove `Boxes`; add `MoreHorizontal`.
 4. `:28`: `import { FLEET_NAV } from "@/components/nav/fleet-nav";` (`CountBadge` goes).
@@ -237,7 +237,7 @@ Same items, same order and same handlers. Only the classes change.
 - Trigger (`:339-342`): `className="hover:bg-sidebar-accent/60 flex h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/60"`. Its children (`:343-352`: name, `[project]` suffix, `ChevronDown`) are unchanged. It has no `aria-label`: its name is its text, for example "session b".
 - Content (`:355-358`): `align="center" className="max-h-[300px] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg"`.
 - "Search sessions, code & output" stays the first item, only when `onQuickSwitchClick` is set (`:359-367`). Add `className={MENU_ITEM}`.
-- Session items (`:377-408`): `className={cn(MENU_ITEM, isActive && "bg-sidebar-accent")}`. The `Circle` marker (`:385-392`) becomes `className={cn("size-2", isActive ? "fill-foreground text-foreground" : "text-muted-foreground")}`. Write `size-2`, not `h-2 w-2`: the item forces `size-4` on any svg whose class lacks `size-` (`components/ui/dropdown-menu.tsx:77`). The `ShieldAlert` mark (`:394-401`) keeps its `aria-label="Auto-approve on"` and its comment; its class becomes `text-status-error h-3 w-3 shrink-0`.
+- Session items (`:377-408`): `className={cn(MENU_ITEM, isActive && "bg-sidebar-accent")}`. The `Circle` marker (`:385-392`) becomes `className={cn("size-2", isActive ? "fill-foreground text-foreground" : "text-muted-foreground")}`. Write `size-2`, not `h-2 w-2`: the item forces `size-4` on any svg whose class lacks `size-` (`components/ui/dropdown-menu.tsx:77`). The `ShieldAlert` mark (`:394-401`) keeps its `aria-label="Auto-approve on"` and its comment; its class becomes `text-status-error size-3 shrink-0` (same reason: today's `h-3 w-3` renders at 16 px).
 - Picks stay undebounced: `onSelect={() => onSelectSession?.(s.id)}` (`:379`).
 
 ### 5. `components/Pane/MobileTabBar.tsx`: the More menu (D23, R-PANE-MENU)
@@ -336,7 +336,7 @@ Three groups, each a `DropdownMenuGroup` with an `aria-label` equal to its visib
 ```
 
 - The group name "Go to" must be exactly that: stream calm's guide sends phone users to "More > Go to" (`streams/calm.md` step 5).
-- The count sits beside Verdict Inbox and Fleet Board, the same two items the Settings & tools menu marks (D13) and today's desktop header badges (`components/views/DesktopView.tsx:543-551`). Contract 6.5 names only Verdict Inbox; showing it on both is additive, and it is reported as contract issue 2.
+- The count sits beside Verdict Inbox and Fleet Board, the same two items the Settings & tools menu marks (D13) and today's desktop header badges (`components/views/DesktopView.tsx:543-551`). Contract 6.5 names only Verdict Inbox; showing it on both is additive, and the mismatch is reported as a contract issue.
 - Write the count as the plain number, as the Settings & tools menu does; the "9+" of today's pill (`:296`) goes.
 
 ### 6. `components/mobile/SwipeSidebar.tsx`: the gesture guard
@@ -479,7 +479,7 @@ From contract 6.5 (phone bar), every row:
 Also keep:
 
 - The B016 fix: the debounce timer is cleared on unmount (`:213-222`), and so is the `mountedRef` guard on the async backend probe (`:189-192`, `:204-205`).
-- The bar root's `onClick`, `onTouchStart` and `onTouchEnd` guards (`:243-245`). The map asks every bar inside the pane to keep them (`maps/mobile.md` 5.3).
+- The bar root's `onClick`, `onTouchStart` and `onTouchEnd` guards (`:243-245`). Per the map's invariant, any bar inside the pane needs this guard, or a sideways swipe on the bar switches session (`maps/mobile.md` 5.3).
 - `modal={false}` on both menus, as today (`:267`, `:337`), so a tap outside reaches the terminal instead of only closing the menu.
 - The drawer: edge-swipe open (under 20 px from the edge, more than 50 px of travel), swipe-left close (more than 50 px), backdrop tap, body scroll lock while open, and the `offsetWidth || 280` fallback (`:61`).
 - D24, D25: the drawer body is shell's (`components/views/MobileView.tsx:86-154`); pinch zoom is not touched.
@@ -492,13 +492,13 @@ Also keep:
 - `ContextMeter` mock: an async factory with `createElement` (as `test/mobile-view-wiring.test.tsx:33-39` does), rendering `<span data-testid="context-meter">{sessionId}</span>`.
 - `renderBar` wraps the bar in `TooltipProvider` (from `@/components/ui/tooltip`): the real `AutoApproveBadge` renders a tooltip, and `Tooltip` throws without a provider.
 - Helpers: `openMore = () => fireEvent.keyDown(screen.getByRole("button", { name: /^More/ }), { key: "Enter" })`; `group = (name: string) => screen.getByRole("group", { name })`; `barNames = () => screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)` (call it only while no menu is open).
-- Update the comment above `REACHED_ELSEWHERE_ON_MOBILE`: notes, commands, sharing, notifications and guide are in the drawer's Settings & tools menu; quick-switch is the search item atop the session menu (and the drawer's Search row).
+- Update the comment above `REACHED_ELSEWHERE_ON_MOBILE`: notes, commands, sharing, notifications and guide are in the drawer's Settings & tools menu; quick-switch is the search item atop the session menu.
 
 Cases ("all wired" means `onMenuClick`, `onComposeClick`, `onQuickSwitchClick` and every `FLEET_PROPS` handler):
 
 - "one row at rest": all wired, `isConductor: true`, `workerCount: 3`, `viewMode: "terminal"`: `barNames()` equals `["Open sessions sidebar", "session b", "Compose prompt", "More"]`; no button named "Previous session", "Next session", "Fleet", "Terminal", "Files", "Git" or "Workers (3)".
 - "every bar control is a 44 px target and the row cannot overflow": same render; each button with an `aria-label` has the class tokens `h-11` and `w-11`; the picker has `h-11`, `min-w-0`, `flex-1`; the bar root (`container.firstElementChild`) has `h-12`; `container.querySelector('[class~="overflow-x-auto"]')` is null. Leave auto-approve off here: the shield's 44 px comes from stream row.
-- "the auto-approve shield stays on the bar, icon only": the session in view has `auto_approve: 1`; the third bar name matches `/^Auto-approve is on/`, that button's `textContent` is empty, and the bar has exactly five buttons.
+- "the auto-approve shield stays on the bar, icon only": all wired, and the session in view has `auto_approve: 1`; the third bar name matches `/^Auto-approve is on/`, that button's `textContent` is empty, and the bar has exactly five buttons.
 - "Back to terminal replaces Compose off the terminal view": `viewMode: "git"`: a button named "Back to terminal", none named "Compose prompt"; clicking it calls `onViewModeChange("terminal")` once.
 - "More > View lists the views as radio items and checks the current one": `viewMode: "git"`, conductor with 3 workers: `within(group("View")).getAllByRole("menuitemradio")` texts are `["Terminal", "Files", "Git", "Workers (3)"]`, `aria-checked` is `"true"` on Git only; clicking "Files" calls `onViewModeChange("files")` once. With `working_directory: null` there is no group "View" but there is a group "Session".
 - "More > Session moves through the switchable order": from session b, "Next session" calls `onSelectSession("c")`; in a fresh render, "Previous session" calls `onSelectSession("a")`; on session a "Previous session" has `aria-disabled="true"`; on session c "Next session" has it.
@@ -518,7 +518,7 @@ Cases ("all wired" means `onMenuClick`, `onComposeClick`, `onQuickSwitchClick` a
 - Add the `ResizeObserver` stub of `test/mobile-tab-bar.test.tsx:16-26` in a `beforeAll`: the menu's popper measures its anchor.
 - `:70`: `const { unmount } = render(...)` (`container` is no longer used).
 - Replace `:88-104` with: open More with `fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "Enter" })`; take `screen.getByRole("menuitem", { name: "Next session" })` and expect it has no `aria-disabled` (index 0 of 2); then `await act(async () => { fireEvent.click(next); await Promise.resolve(); await Promise.resolve(); })`.
-- Keep `:106-119` as they are: find the `setTimeout` call with delay 150, unmount, expect `clearTimeout` called with that id. Other timers Radix schedules while the menu opens and closes have other delays, so the lookup by delay stays exact.
+- Keep `:106-119` as they are: find the `setTimeout` call with delay 150, unmount, expect `clearTimeout` called with that id. The spies now also see the timers Radix schedules while the menu opens and closes. Those use other delays (reasoned from the Radix sources, not run), so the lookup by delay still finds only the navigation timer.
 - Update the header comment (`:11-14`): the test reaches navigation through More > Next session.
 - Vitest 4.1.12 fakes every timer except `nextTick` and `queueMicrotask` (`node_modules/vitest/dist/chunks/test.DNmyFkvJ.js:3299`). Opening a Radix menu needs no timer, so `vi.useFakeTimers()` can stay in `beforeEach`. If the menu does not open under fake timers, move `vi.useFakeTimers()` to just after the menu opens and install the two spies after it.
 
@@ -544,7 +544,7 @@ Cases ("all wired" means `onMenuClick`, `onComposeClick`, `onQuickSwitchClick` a
 2. `MobileTabBarProps` (`:87-122`) and `SwipeSidebarProps` (`:6-11`) are byte-identical to `main`; `components/Pane/index.tsx` is untouched.
 3. At rest the bar holds at most five controls: drawer, picker, shield (when on), Compose or Back to terminal, More. Every button is `h-11`; icon buttons are `w-11`; the root is `h-12`; nothing in it is `overflow-x-auto`.
 4. Every one of the ten fleet destinations wired through the props is a More > Go to item, in `FLEET_NAV` order. Previous and Next run through `handleNavigate`; the debounce and its unmount cleanup are unchanged.
-5. `MobileTabBar.tsx` contains no `primary`, no `<Button`, no `CountBadge`, no `Boxes`, no `animate-`, and nothing matching `/(amber|yellow|blue|green|emerald|violet|purple|red|rose)-\d/`.
+5. `MobileTabBar.tsx` contains no `-primary` class (the kept comment at `:395`, "the primary session list", may stay), no `<Button`, no `CountBadge`, no `Boxes`, no `animate-`, and nothing matching `/(amber|yellow|blue|green|emerald|violet|purple|red|rose)-\d/`.
 6. `SwipeSidebar.tsx`: a close swipe starts only from a touch inside the `aside`; a drag that is mostly vertical at 8 px is dropped; `touchcancel` clears the transform without committing; the closed `aside` carries `inert`; the aside has `border-r`; the wrapper has `overflow-x-hidden`. `EDGE_ZONE`, `COMMIT_THRESHOLD`, the width, the z-indexes, the backdrop and the scroll lock are unchanged.
 7. `git diff --stat` shows exactly the five files above. Prettier is clean on them.
 8. Manual, with contract smoke steps 14 and 15 (360 px wide, touch emulation): the bar fits; More switches views, steps sessions and opens each destination; a vertical scroll of the drawer's session list with a sideways drift does not move the drawer; scrolling or swiping inside the Settings & tools menu does not drag the drawer; with a hardware keyboard, Tab skips the closed drawer.
@@ -559,4 +559,4 @@ Cases ("all wired" means `onMenuClick`, `onComposeClick`, `onQuickSwitchClick` a
 6. **`inert` drops focus to `<body>` when the drawer closes with focus inside it** (a session pick, a Settings & tools item, Ctrl/Cmd+B). Today that focus stays on an element that is off-screen; no flow relies on it. Theme and Worktrees dialogs keep the drawer open (`streams/menu.md` step 5), so their focus return to the Settings & tools row still works.
 7. **Pre-existing, not fixed here.** An edge swipe longer than 120 px in terminal view both opens the drawer and switches session (`components/mobile/SwipeSidebar.tsx:43-46` against `components/Pane/index.tsx:572-598`). A fix needs `components/Pane/index.tsx` (stream pane). The axis lock does not change it.
 8. **The drawer has no Escape and no focus trap** (not in the contract). Adding them would touch the Escape ownership of #434. The drawer width stays 280 px (the desktop default is 240 px); on a 320 px phone the backdrop strip is 40 px.
-9. **Stale wording elsewhere.** The doc comment of `components/nav/fleet-nav.tsx:27-31` and a comment in `test/fleet-nav.test.ts:22` still mention "the phone's Fleet menu". Both files are frozen; the later cleanup of contract 5.2 step 2 can fix the comment.
+9. **Stale wording elsewhere.** The doc comment of `components/nav/fleet-nav.tsx:27-31` and a comment in `test/fleet-nav.test.ts:22` still mention "the phone's Fleet menu". Both files are frozen. The separate fleet-nav cleanup that contract 5.2 step 2 leaves for later can fix both comments.
