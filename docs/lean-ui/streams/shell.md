@@ -13,24 +13,26 @@ You merge last (contract 5.1). Every other stream's component is already in plac
 
 ## Files you own
 
-| File                                           | State                    |
-| ---------------------------------------------- | ------------------------ |
-| `components/views/DesktopView.tsx`             | edit                     |
-| `components/views/MobileView.tsx`              | edit                     |
-| `components/views/types.ts`                    | edit (remove two props)  |
-| `app/page.tsx`                                 | edit (five small places) |
-| `components/SessionList/index.tsx`             | edit                     |
-| `components/SessionList/SessionList.types.ts`  | edit (add only)          |
-| `test/desktop-view-sidebar-resize.test.tsx`    | edit                     |
-| `test/mobile-view-wiring.test.tsx`             | edit                     |
-| `components/SessionList/SessionListHeader.tsx` | delete                   |
-| `components/CostIndicator.tsx`                 | delete                   |
-| `components/SessionList/SidebarTop.tsx`        | new                      |
-| `components/views/nav-handlers.ts`             | new                      |
-| `lib/session-display-status.ts`                | new                      |
-| `test/session-display-status.test.ts`          | new                      |
-| `test/nav-handlers.test.ts`                    | new                      |
-| `test/sidebar-top.test.tsx`                    | new                      |
+| File                                           | State                               |
+| ---------------------------------------------- | ----------------------------------- |
+| `components/views/DesktopView.tsx`             | edit                                |
+| `components/views/MobileView.tsx`              | edit                                |
+| `components/views/types.ts`                    | edit (remove two props)             |
+| `app/page.tsx`                                 | edit (five small places)            |
+| `components/SessionList/index.tsx`             | edit                                |
+| `components/SessionList/SessionList.types.ts`  | edit (add only)                     |
+| `components/SessionList/SelectionToolbar.tsx`  | edit (one class literal, `:93`)     |
+| `components/SessionList/KillAllConfirm.tsx`    | edit (two class literals, `:29-30`) |
+| `test/desktop-view-sidebar-resize.test.tsx`    | edit                                |
+| `test/mobile-view-wiring.test.tsx`             | edit                                |
+| `components/SessionList/SessionListHeader.tsx` | delete                              |
+| `components/CostIndicator.tsx`                 | delete                              |
+| `components/SessionList/SidebarTop.tsx`        | new                                 |
+| `components/views/nav-handlers.ts`             | new                                 |
+| `lib/session-display-status.ts`                | new                                 |
+| `test/session-display-status.test.ts`          | new                                 |
+| `test/nav-handlers.test.ts`                    | new                                 |
+| `test/sidebar-top.test.tsx`                    | new                                 |
 
 ## Do not touch
 
@@ -47,7 +49,7 @@ Files owned by other streams:
 
 Files that stay as they are (contract section 4, plus files no stream owns):
 
-- `components/SessionList/GroupSection.tsx`, `SelectionToolbar.tsx`, `KillAllConfirm.tsx`, `components/SessionList/hooks/*`.
+- `components/SessionList/GroupSection.tsx`, `components/SessionList/hooks/*`. (`SelectionToolbar.tsx` and `KillAllConfirm.tsx` are yours now, for one class swap each; nothing else in them changes.)
 - `components/a/*`. `ADropdownMenu` loses its only caller but stays exported from `components/a/index.ts:37`.
 - `components/PaneLayout.tsx`, `components/ui/*`, `components/OnboardingChecklist.tsx`.
 - `lib/keybindings.ts`, `lib/desktop-sidebar-width.ts`, `lib/status-detector.ts`.
@@ -112,7 +114,8 @@ export type NavHandlers = ReturnType<typeof buildNavHandlers>;
 
 // components/views/types.ts: ViewProps loses `copiedSessionId` and `setCopiedSessionId` (:41-42). Nothing is added.
 
-// components/SessionList/SessionList.types.ts: SessionListProps gains (all optional)
+// components/SessionList/SessionList.types.ts: SessionListProps gains (all optional, only to keep the change
+// additive; both views always pass onCollapse and onNewSession, and the view tests pin that)
 onCollapse?: () => void;
 collapseLabel?: string;      // default "Collapse sidebar"; phones pass "Close sidebar"
 onNewSession?: () => void;
@@ -134,6 +137,18 @@ export interface SidebarTopProps {
   onKillAll: () => void;
 }
 export function SidebarTop(props: SidebarTopProps): React.ReactElement;
+// Its collapse button carries data-sidebar-toggle (3.6). The New project, Open project, Clone from GitHub
+// and Kill all items hang off the New session row, so they need onNewSession; the only two mounts
+// (DesktopView.tsx:374, MobileView.tsx:89) always pass it.
+
+// components/views/DesktopView.tsx: the sidebar's collapse button and the rail's Expand button keep focus.
+const setSidebarOpenKeepFocus = (open: boolean) => {
+  const fromToggle = document.activeElement?.closest("[data-sidebar-toggle]") != null;
+  setSidebarOpen(open);
+  if (fromToggle) setTimeout(() => document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus(), 0);
+};
+// used as onCollapse={() => setSidebarOpenKeepFocus(false)} and onExpand={() => setSidebarOpenKeepFocus(true)}.
+// Ctrl/Cmd+B keeps calling setSidebarOpen directly (focus stays where it is, e.g. in the terminal).
 ```
 
 Behaviour other streams rely on: after your merge, every status map the shell passes down holds display statuses (D10). Consumers read `status` as it is. None of them needs `hasPrompt` to tell a finished turn from a prompt; `calm.md` says the same for the attention bar.
@@ -188,7 +203,7 @@ interface SidebarRailProps extends NavHandlerProps {
 
 `NAV_HANDLER_KEYS` and `NavHandlerKey` (contract 3.5, stream menu) list the same 17 names. You never import them. The integrator's `test/lean-shell-contract.test.ts` (contract 5.2) fails if `keyof NavHandlers` and `NavHandlerKey` ever differ.
 
-From contract 3.6: the DOM attribute `data-settings-trigger` is set on menu's Settings & tools trigger in both variants. On desktop the notification panel you mount returns focus to it (menu step 8).
+From contract 3.6: the DOM attribute `data-settings-trigger` is set on menu's Settings & tools trigger in both variants. On desktop the notification panel you mount returns focus to it (menu step 8). The DOM attribute `data-sidebar-toggle` is set by you on the sidebar's collapse button and by menu on the rail's Expand button; your `setSidebarOpenKeepFocus` (step 9) moves focus between them.
 
 In your worktree these components are still today's versions, and the spread compiles against all three:
 
@@ -406,6 +421,7 @@ Collapse button. It uses R-ICON in its touch-safe variant (44 px on phones, 28 p
       type="button"
       aria-label={collapseLabel}
       onClick={onCollapse}
+      data-sidebar-toggle=""
       className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 md:h-7 md:w-7"
     >
       <PanelLeftClose className="h-4 w-4" />
@@ -526,7 +542,17 @@ None of these four items closes the phone drawer, as today. The confirm box rend
    - `:204`: `bg-primary/10` becomes `bg-muted`;
    - `:205`: `text-primary` on `Loader2` becomes `text-muted-foreground`;
    - `:206`: `text-primary` on the span becomes `text-muted-foreground`.
-8. Leave everything else as it is: `KillAllConfirm` (`:189-194`), `SelectionToolbar` (`:197-200`), the pull to refresh (`:99-108`, `:219-241`), skeleton, error, empty state (`:266-284`), and the `ProjectsSection` and `GroupSection` props (`:287-343`; stream tree relies on today's props). The dialogs (`:356-399`) stay too.
+8. Leave everything else as it is: the `KillAllConfirm` mount (`:189-194`), the `SelectionToolbar` mount (`:197-200`), the pull to refresh (`:99-108`, `:219-241`), skeleton, error, empty state (`:266-284`), and the `ProjectsSection` and `GroupSection` props (`:287-343`; stream tree relies on today's props). The dialogs (`:356-399`) stay too.
+
+### 7b. `SelectionToolbar.tsx` and `KillAllConfirm.tsx`: one class swap each
+
+The plan names the "blue selection tint" as a problem and promises a neutral grey selection; rule 4 bans `primary` and raw palette classes. Change only these literals (`test/selection-toolbar-keys.test.tsx` pins no class):
+
+- `components/SessionList/SelectionToolbar.tsx:93`: `bg-primary/10 border-primary/20 flex items-center gap-2 border-b px-3 py-2` becomes `bg-sidebar-accent flex items-center gap-2 border-b px-3 py-2`.
+- `components/SessionList/KillAllConfirm.tsx:29`: `mx-4 mb-3 rounded-lg border border-red-500/20 bg-red-500/10 p-3` becomes `border-destructive/30 bg-destructive/10 mx-4 mb-3 rounded-lg border p-3`.
+- `components/SessionList/KillAllConfirm.tsx:30`: `mb-2 text-sm text-red-400` becomes `text-destructive mb-2 text-sm`.
+
+The `destructive` utilities exist today (`app/globals.css:51`). Add no test for these three literals; acceptance 6 covers them.
 
 ### 8. Delete two files
 
@@ -545,6 +571,7 @@ None of these four items closes the phone drawer, as today. The confirm box rend
 2. Props: delete `copiedSessionId,` and `setCopiedSessionId,` (`:80-81`). Every other destructured name stays in use.
 3. Delete `copyTimeoutRef` (`:125`) and its clean-up (`:168-170`). The unmount effect keeps `resizeCleanupRef.current?.();` (`:171`).
 4. Replace the `attentionCount` block (`:233-236`) with:
+
    ```ts
    // One nav object for the footer, the rail and the palette. Rebuilt each
    // render; none of it reaches SessionCard, so its identity does not matter.
@@ -568,7 +595,31 @@ None of these four items closes the phone drawer, as today. The confirm box rend
      setShowQuickSwitcher,
    });
    ```
+
    Desktop has no `after`. Prettier will put one member per line.
+
+   Directly below, the focus keeper for the two sidebar toggles (contract 3.4, 3.6). The collapse button (yours, in `SidebarTop`) and the rail's Expand button (stream menu) both carry `data-sidebar-toggle`; each unmounts when used, which would drop keyboard focus to `<body>`:
+
+   ```ts
+   // Collapsing or expanding with the button unmounts that button. If focus was on it,
+   // move focus to the other toggle once React has rendered. Ctrl/Cmd+B does not come here.
+   const setSidebarOpenKeepFocus = (open: boolean) => {
+     const fromToggle =
+       document.activeElement?.closest("[data-sidebar-toggle]") != null;
+     setSidebarOpen(open);
+     if (fromToggle)
+       setTimeout(
+         () =>
+           document
+             .querySelector<HTMLElement>("[data-sidebar-toggle]")
+             ?.focus(),
+         0
+       );
+   };
+   ```
+
+   Before menu merges the rail's Expand button has no attribute, so expanding finds nothing to focus and leaves focus alone; that is fine.
+
 5. Sidebar container (`:360-365`). D5 removes the tint and the shadow:
    ```tsx
    className={cn(
@@ -582,7 +633,7 @@ None of these four items closes the phone drawer, as today. The confirm box rend
 6. Open branch:
    - `SessionList` (`:374-383`) keeps its eight attributes and gains five:
      ```tsx
-     onCollapse={() => setSidebarOpen(false)}
+     onCollapse={() => setSidebarOpenKeepFocus(false)}
      onNewSession={() => setShowNewSessionDialog(true)}
      onQuickSwitch={nav.onQuickSwitch}
      onOpenAsk={nav.onShowChat}
@@ -590,7 +641,7 @@ None of these four items closes the phone drawer, as today. The confirm box rend
      ```
      No `collapseLabel`: the default "Collapse sidebar" is the desktop name.
    - `<SidebarFooter ... />` (`:386-392`) becomes `<SidebarFooter {...nav} />`.
-7. Collapsed branch: `SidebarRail` (`:395-403`) keeps its seven attributes and gains `{...nav}` as the last attribute.
+7. Collapsed branch: `SidebarRail` (`:395-403`) keeps its seven attributes, except that `onExpand` (`:401`) becomes `onExpand={() => setSidebarOpenKeepFocus(true)}`, and gains `{...nav}` as the last attribute.
 8. The resize separator (`:407-422`) does not change: role, aria, `tabIndex`, handlers, `w-2` and classes. Tokens map item 50 says it stays. Per tokens map note 8 and desktop-shell map R5 (`lib/desktop-sidebar-width.ts` itself not re-read), `SIDEBAR_RESIZE_HANDLE_WIDTH` mirrors its width in the max-width maths that the resize tests pin.
 9. Delete `{/* Header */}` and the whole `<header>...</header>` (`:426-701`). The main column (`:425`) then holds only `FleetBar`, the onboarding checklist and `PaneLayout`.
 10. The `FleetBar` comment (`:703-704`) becomes `{/* Attention bar (#15): shows only while a session other than the one in view needs you; it hides itself otherwise. Reads the same display statuses as the sidebar. */}`. The mount (`:705-710`) does not change.
@@ -679,7 +730,7 @@ Contract 6.1. Every header control (`DesktopView.tsx:427-701`) has a home:
 | Session name (`:452-459`)                                 | Active tab label                                                                                                                                                    | pane               |
 | tmux name, Copy session ID (`:460-515`)                   | Pane More > Session                                                                                                                                                 | pane               |
 | Eight fleet icons and the narrow More menu (`:530-643`)   | Settings & tools > Fleet; Ctrl/Cmd+K; chords untouched                                                                                                              | menu               |
-| Review badges (`:545-550`, `:594-635`)                    | Number on the Settings & tools row and beside Verdict Inbox and Fleet Board                                                                                         | menu               |
+| Review badges (`:545-550`, `:595-635`)                    | A dot on the Settings & tools row (the number is in its accessible name); the number beside Verdict Inbox and Fleet Board in the open menu (D13)                    | menu               |
 | Workflows, Ask Stoa (`:647-658`)                          | SidebarTop rows; rail; menu; palette; chords                                                                                                                        | shell, menu        |
 | Notes, Commands, Guide (`:659-675`)                       | Menu and palette, through `nav`                                                                                                                                     | menu (shell wires) |
 | Quick switch (`:676-680`)                                 | SidebarTop Search row; rail Search; Ctrl/Cmd+K                                                                                                                      | shell, menu        |
@@ -692,7 +743,7 @@ Contract 6.2, the rows that are yours:
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | Bot trio logo (`SessionListHeader.tsx:41-69`)                                 | Wordmark "Stoa"                                                                             |
 | Attention pill and jump (`SessionListHeader.tsx:70-92`)                       | Attention bar (calm); Ctrl/Cmd+Shift+A (`app/page.tsx:94-95`, `:715`, untouched)            |
-| Cost badge (`SessionListHeader.tsx:93`, `CostIndicator.tsx`)                  | Settings & tools > Spend, which opens Insight (menu)                                        |
+| Cost badge (`SessionListHeader.tsx:93`, `CostIndicator.tsx`)                  | Settings & tools > Spend, which opens Insight; the breakdown is on its Cost tab (menu; D14) |
 | New Project, Open Project, Clone from GitHub (`SessionListHeader.tsx:96-106`) | "Projects and sessions" menu on the New session row                                         |
 | Kill all sessions (`SessionListHeader.tsx:107-116`)                           | Same menu, last item, destructive                                                           |
 | Pull to refresh, resize, collapse, width persistence                          | Unchanged (`SessionList/index.tsx:99-108`; `DesktopView.tsx:59-70`, `:166-353`, `:407-422`) |
@@ -766,6 +817,7 @@ Cases:
 - **"a 44 px header with the wordmark".** `getByText("Stoa")` exists; its parent has `h-11` and `border-b`.
 - **"collapse: named, touch-sized, calls onCollapse".** The button named `Collapse sidebar`:
   - has `h-11`, `w-11`, `md:h-7`, `md:w-7`;
+  - has the attribute `data-sidebar-toggle` (contract 3.6);
   - one click calls `onCollapse` once.
 - **"no collapse button without onCollapse".**
 - **"collapseLabel names it".** `collapseLabel: "Close sidebar"` gives a button with that name.
@@ -838,6 +890,11 @@ Add `describe("DesktopView shell", ...)`. Its `afterEach` runs `cleanup()` and d
   - `waitingSessions` `toEqual([{ id: "s1", name: "one" }])`;
   - `onSelectSession("s1")` calls `attachToSession` with the first session;
   - with `showNotificationSettings: true`, `open` is true.
+- **"the sidebar toggles keep keyboard focus".** The child components are mocked, so stand in for the real buttons by hand:
+  - append a `<button data-sidebar-toggle>` to `document.body`, focus it, call `captured.SessionList.onCollapse()`; `setSidebarOpen` was called with `false`; remove that button, append a second `<button data-sidebar-toggle>`, then `await waitFor(() => expect(document.activeElement).toBe(second))`;
+  - the same with `sidebarOpen: false` and `captured.SidebarRail.onExpand()` (`setSidebarOpen(true)`);
+  - negative: focus a plain `<button>` with no attribute, call `onCollapse()`, append a `<button data-sidebar-toggle>`; after `await new Promise((r) => setTimeout(r, 0))` the active element is still the plain button.
+  - Remove the appended buttons in `afterEach`.
 - **"the sidebar surface is calm".** Read `container.firstElementChild!.firstElementChild!` (the sidebar container).
   - Its class has `bg-background`, and no `shadow-` or `bg-sidebar-background`.
   - No `border-r` while open; `border-r` when rendered collapsed.
@@ -881,32 +938,22 @@ Add `describe("DesktopView shell", ...)`. Its `afterEach` runs `cleanup()` and d
 
    `git diff -U0 -- app/page.tsx` has no hunk inside `:73-220`, `:341-589`, `:711-745` or `:780-814`.
 
-6. **Calm at rest.** `components/SessionList/SidebarTop.tsx`, `components/SessionList/index.tsx` and `components/views/MobileView.tsx` contain none of: `primary`, `amber-`, `yellow-`, `blue-`, `green-`, `emerald-`, `violet-`, `red-`, `rose-`, `shadow-`, `bg-sidebar-background`.
-7. **Diff scope.** `git diff --stat` shows exactly the sixteen files above. Prettier is clean on them.
+6. **Calm at rest.** `components/SessionList/SidebarTop.tsx`, `components/SessionList/index.tsx`, `components/SessionList/SelectionToolbar.tsx`, `components/SessionList/KillAllConfirm.tsx` and `components/views/MobileView.tsx` contain none of: `primary`, `amber-`, `yellow-`, `blue-`, `green-`, `emerald-`, `violet-`, `red-`, `rose-`, `shadow-`, `bg-sidebar-background`.
+7. **Diff scope.** `git diff --stat` shows exactly the eighteen files above. Prettier is clean on them.
 8. **Browser.** After the gate, contract smoke steps 1, 2, 4, 10, 13, 15 and 16 exercise this stream.
 
-## Contract issues
+## Contract issues (all resolved in the final contract)
 
-This spec follows the closest safe reading in each case; every frozen interface is kept.
+The six issues this spec reported are settled in `contract.md`; build to the contract text:
 
-1. **D24 vs the projects menu.** D24 says every choice in the phone drawer closes it. The "Projects and sessions" menu cannot: Kill all shows the inline `KillAllConfirm` inside the drawer (`components/SessionList/index.tsx:189-194`, within `components/mobile/SwipeSidebar.tsx:121-130`). Its four items leave the drawer open, as `SessionListHeader`'s menus did.
-2. **The optional `onNewSession`.** `SidebarTopProps.onNewSession` is optional, yet 6.2 puts New project, Open project, Clone from GitHub and Kill all on the New session row. A `SessionList` without `onNewSession` would lose them. The only two mounts (`DesktopView.tsx:374`, `MobileView.tsx:89`) always pass it, and the view tests pin that.
-3. **Rule 4 vs the observer banner** (`app/page.tsx:987-993`). The banner keeps raw amber (`bg-amber-500/90`, `text-amber-950`) and `shadow-sm` at rest for observer links. It is `fixed bottom-0 z-[60]` over the new Settings & tools row. No section assigns it, so it is unchanged.
-4. **Stale comments no stream may fix:**
-   - `app/page.tsx:169` ("the header icons"), inside the frozen `:73-220`;
-   - `components/nav/fleet-nav.tsx:162`, which names the deleted `SessionListHeader` pill (no-touch);
-   - `components/OnboardingChecklist.tsx:11,31` ("the header's New Session button"), which no stream owns.
-5. **D3 alignment.** "Lines up with the pane bar's hairline" holds only for height. With the separator unchanged (D5; `DesktopView.tsx:416`, `w-2`), both bottom borders stop about 3.5 px short of the 1 px separator line. While the attention bar shows (D12), the pane bar sits 32 px lower, so the two hairlines no longer line up.
-6. **Line anchors off by 1 to 3 against `386c4bc`:**
-   - D2 and 6.1 cite Workflows and Ask Stoa at `:645-656`; the real lines are `:647-658`.
-   - Notes, Commands, Guide: `:659-675`.
-   - Quick switch: `:676-680`.
-   - Session name: `:452-459`.
-   - tmux name: `:460-464`.
-   - Copy session ID: `:465-515`.
-   - 6.2: logo `SessionListHeader.tsx:41-69`, pill `:70-92`, Kill all `:107-116`.
+1. **D24 vs the projects menu.** Resolved in D24: navigation choices close the drawer; the four "Projects and sessions" items (Kill all's confirm renders inside the drawer, `components/SessionList/index.tsx:189-194`, within `components/mobile/SwipeSidebar.tsx:121-130`) and the Theme and Worktrees dialogs leave it open.
+2. **The optional `onNewSession`.** Resolved in 3.4: optional only to keep the change additive; both mounts (`DesktopView.tsx:374`, `MobileView.tsx:89`) always pass it, and the view tests pin that.
+3. **Rule 4 vs the observer banner** (`app/page.tsx:987-993`). Resolved in rule 4: the banner is exempt (a read-only state signal, `pointer-events-none`) and stays as it is.
+4. **Stale comments no stream may fix.** Resolved in 5.2 step 3: the integrator fixes `app/page.tsx:169`, `components/nav/fleet-nav.tsx:27-31` and `:162`, `test/fleet-nav.test.ts:22` and `components/OnboardingChecklist.tsx:11`, `:31`. You leave them.
+5. **D3 alignment.** Resolved in D3: both bars are 44 px, so with no attention bar the two bottom hairlines sit at the same height, with the 8 px resize handle between them; no extra layout.
+6. **Line anchors.** Corrected in D2, 6.1 and 6.2 (`:647-658`, `:659-675`, `:676-680`, `:454-459`, `:460-464`, `:465-515`; `SessionListHeader.tsx:41-69`, `:70-92`, `:107-116`). This spec uses the real lines.
 
-   This spec uses the real lines.
+Two more contract changes reach this stream: the `data-sidebar-toggle` focus keeper (step 9, contract 3.4 and 3.6) and the two class swaps of step 7b (contract section 4: you now own 18 files).
 
 ## Risks
 
@@ -915,8 +962,8 @@ This spec follows the closest safe reading in each case; every frozen interface 
   - The map is one function and one `useMemo` in `app/page.tsx`. Replacing `toDisplayStatuses(rawSessionStatuses)` with `rawSessionStatuses` restores the old meaning everywhere.
 - **The attention bar now comes and goes (contract R2).** Each time it does, every visible terminal refits.
   - You keep its mount where it is today (top of the main column; below the drawer on phones).
-  - Smoke step 5 watches a full-screen agent while this happens.
-- **Collapse or expand by button (mouse or keyboard) drops focus to `<body>`.** The button's own subtree unmounts (sidebar top, or rail). Today the header toggle kept focus. Ctrl/Cmd+B is unaffected. Not engineered around: moving focus would tie this stream to menu's rail labels.
+  - Smoke step 5 watches a full-screen agent while this happens. If it fails, the integrator moves the desktop mount into the sidebar (contract 5.2 step 6); you do nothing for it.
+- **Collapse or expand by button.** Each button unmounts when used; the focus keeper of step 9 moves focus to the other toggle through the `data-sidebar-toggle` attribute (no label coupling with menu). Ctrl/Cmd+B is unaffected.
 - **Your worktree alone, before menu merges, shows an in-between state.** Merge order 5.1 puts shell last, after menu; menu replaces both of these.
   - Today's footer receives all 13 of its keys on desktop, so it shows 13 icons.
   - The desktop notification panel opens as today's bottom-centred sheet.
@@ -925,7 +972,7 @@ This spec follows the closest safe reading in each case; every frozen interface 
   - The cost poll continues through `ContextMeter` (`components/ContextMeter.tsx:25`) and menu's Spend item.
   - The always-visible budget tint of the old badge is gone (D14 accepted this).
 - **The sticky project preselect carries over** (`newSessionProjectId`, `app/page.tsx:818`, `:826`; desktop-shell map R19). After a cancelled per-project dialog, the New session row inherits it. This is pre-existing and stays unchanged.
-- **The observer banner** (`app/page.tsx:987-993`, `fixed bottom-0 z-[60]`, `pointer-events-none`) covers the bottom of the window for observer links, now including the Settings & tools row. Clicks pass through. This is pre-existing and left as is (see contract issues).
+- **The observer banner** (`app/page.tsx:987-993`, `fixed bottom-0 z-[60]`, `pointer-events-none`) covers the bottom of the window for observer links, now including the Settings & tools row. Clicks pass through. This is pre-existing and left as is (contract rule 4 exempts it).
 - **The first-run empty state keeps its default (primary) `Button`** (`components/SessionList/index.tsx:276-282`). It is a call to action on an empty screen, not chrome at rest; left as is.
 - **A mapped status entry is a new object each time the raw map changes.**
   - Rows read primitives, so `SessionCard`'s memo holds.

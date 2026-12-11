@@ -408,16 +408,16 @@ Trigger, variant `row` (R-FOOTER; R-ACTION as one literal):
   {reviews > 0 && (
     <span
       aria-hidden="true"
-      className="text-status-waiting ml-auto text-xs tabular-nums"
-    >
-      {reviews}
-    </span>
+      className="bg-status-waiting ml-auto h-1.5 w-1.5 rounded-full"
+    />
   )}
 </button>
 ```
 
-Trigger, variant `rail`: `<Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild><button ...>` with the same `ref`, `data-settings-trigger` and `aria-label`, class R-ICON rail variant plus `relative`:
-`text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50`,
+At rest the closed trigger shows a dot, never the number (contract D13, R-FOOTER: needs you is shown once, in the attention bar). The number is in the `aria-label` and beside Verdict Inbox and Fleet Board inside the open menu.
+
+Trigger, variant `rail`: `<Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild><button ...>` with the same `ref`, `data-settings-trigger` and `aria-label`, class R-ICON rail variant plus `relative`, with the Tooltip-wrapped open state (contract R-ICON: the TooltipTrigger's `data-state` overrides the menu's, so the open fill keys off `aria-expanded`):
+`text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 aria-expanded:bg-sidebar-accent aria-expanded:text-foreground relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50`,
 `<Settings2 className="h-4 w-4" />`, and when `reviews > 0` a dot `<span aria-hidden="true" className="bg-status-waiting absolute top-1 right-1 h-1.5 w-1.5 rounded-full" />`. `TooltipContent side="right"` shows `label`.
 
 Content (R-MENU): modal default (do not pass `modal`).
@@ -558,7 +558,7 @@ export function SidebarRail({ sessions, projects, sessionStatuses, activeSession
   return (
     <div className="flex h-full w-12 flex-col items-center">
       <div className="flex h-11 w-full shrink-0 items-center justify-center border-b">
-        <RailButton label="Expand sidebar" chord="mod+b" onClick={onExpand}><PanelLeft className="h-4 w-4" /></RailButton>
+        <RailButton label="Expand sidebar" chord="mod+b" onClick={onExpand} sidebarToggle><PanelLeft className="h-4 w-4" /></RailButton>
       </div>
       <div className="flex flex-col items-center gap-0.5 py-1.5">{/* actions with an onClick, as RailButton */}</div>
       <div className="bg-border my-1 h-px w-6 shrink-0" />
@@ -569,8 +569,8 @@ export function SidebarRail({ sessions, projects, sessionStatuses, activeSession
 }
 ```
 
-- `RailButton` (local): `Tooltip` > `TooltipTrigger asChild` > `<button type="button" aria-label={label} onClick={onClick}>` with the R-ICON rail class (step 5, without `relative`); `TooltipContent side="right"` shows the label and, when `chord`, `<p className="text-muted-foreground text-xs">{formatChord(chord, isMacPlatform())}</p>` (replaces the hard-coded `⌘B`, `:60`).
-- Session dot button: `className={cn("relative flex h-8 w-8 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60", isActive ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60")}`. Delete the `bg-primary` bar (`:101-103`). `aria-label` becomes `` `${session.name}${status === "waiting" ? ", needs you" : status === "error" ? ", failed" : ""}` `` so the state does not rest on the dot's shape alone.
+- `RailButton` (local): `Tooltip` > `TooltipTrigger asChild` > `<button type="button" aria-label={label} onClick={onClick} data-sidebar-toggle={sidebarToggle ? "" : undefined}>` with the R-ICON rail class (step 5, without `relative`); `TooltipContent side="right"` shows the label and, when `chord`, `<p className="text-muted-foreground text-xs">{formatChord(chord, isMacPlatform())}</p>` (replaces the hard-coded `⌘B`, `:60`). Its props: `label`, `onClick`, `chord?`, `sidebarToggle?: boolean`, `children`. Only Expand passes `sidebarToggle`: `data-sidebar-toggle` is the DOM seam with shell (contract 3.1, 3.6), whose `DesktopView` moves focus to the sidebar's collapse button after Expand. You do not write that focus code.
+- Session dot button: `className={cn("relative flex h-8 w-8 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/60", isActive ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60")}`, `aria-current={isActive ? "true" : undefined}` as today (`:94`). Keep the bar but make it neutral: replace the `bg-primary` span (`:100-102`) with `{isActive && <span aria-hidden="true" className="bg-foreground absolute top-1/2 left-0 h-4 w-0.5 -translate-y-1/2 rounded-r" />}` (contract R-RAIL: the fill alone is 1.10-1.36:1 against `background`, and the rail shows no name). `aria-label` becomes `` `${session.name}${status === "waiting" ? ", needs you" : status === "error" ? ", failed" : ""}` `` so the state does not rest on the dot's shape alone.
 - Remove the `ThemeToggle` import and mount (`:9`, `:115-117`) and `ChevronRight`. Add `cn` from `@/lib/utils`.
 
 ### 8. `components/NotificationSettings.tsx`
@@ -591,7 +591,7 @@ Only the `hideTrigger` branch (`:289-308`), one label, one hook.
    }}
    ```
    This runs even when the parent closes the panel by passing `open={false}` (the early return unmounts the menu; Radix dispatches the event from its unmount timer).
-5. Leave the bell branch (`:311-337`) as it is. After shell merges no view mounts it; removing it is a later cleanup (open question).
+5. Leave the bell branch (`:311-337`) as it is. After shell merges no view mounts it; removing it is a separate cleanup, not part of this work.
 
 ### 9. `lib/quick-switcher-commands.ts`
 
@@ -699,7 +699,7 @@ Append `NavCommandSpec`, `NAV_COMMANDS` and `NavCommandTarget` exactly as frozen
 `test/nav-reachability.test.ts` (node):
 
 - "every FLEET_NAV destination is in the menu or is the search row".
-- "every menu destination is a Ctrl/Cmd+K command": the set of `NAV_COMMANDS` targets contains every `SETTINGS_MENU_ITEMS` id.
+- "every menu destination is a Ctrl/Cmd+K command": the set of `NAV_COMMANDS` targets contains every `SETTINGS_MENU_ITEMS` id. Build it as `new Set<string>(NAV_COMMANDS.map((c) => c.target))`: the targets are a literal union, so a plain `new Set(...)` rejects `.has(item.id)` (a `string`) at type-check.
 - "today's thirteen commands are unchanged, in order": the first 13 `{ id, label, keywords }` equal the table of step 9, typed out.
 - "the seven new commands follow with their targets".
 - "Theme, Keyboard shortcuts and Worktrees are reachable from the menu and the palette".
@@ -714,11 +714,12 @@ Append `NavCommandSpec`, `NAV_COMMANDS` and `NavCommandTarget` exactly as frozen
 - "each item runs only its own handler, after the menu closes": for each of the 16 handler items, open, click, `await waitFor` its handler called once, every other handler not called.
 - "Escape runs nothing and returns focus to the trigger" (`await waitFor` on `document.activeElement`).
 - "Theme opens after the menu closes; closing it puts focus back on the row": click `Theme`, `await screen.findByRole("dialog", { name: "dialog theme" })`, click `close dialog`, `await waitFor(() => expect(document.activeElement).toBe(trigger))`.
-- "reviews show on the row and beside Verdict Inbox and Fleet Board": `state.reviews = 3` gives the name `Settings & tools, 3 to review`; both items contain `3`.
+- "reviews show as a dot on the row and as a number beside Verdict Inbox and Fleet Board": `state.reviews = 3` gives the name `Settings & tools, 3 to review`; the closed trigger contains an element with the class token `bg-status-waiting`, and its `textContent` has no digit (`/\d/` does not match); after opening, both items contain `3`.
 - "the spend item shows the figure and opens Insight": `state.costs = { totalUsd: 12.3, sessions: {}, levels: {} }`; a menuitem containing `Spend` and `$12.30`; click, `await waitFor` `onShowAnalytics` called.
 - "no spend item without cost data".
 - "credits link out safely": links `Claude` and `Hermes` with the two hrefs, `target="_blank"`, `rel="noopener noreferrer"`; an `img` named `love`.
-- "the rail variant": `variant="rail"` gives a button named `Settings & tools` with `data-settings-trigger` and `h-8`; with `state.reviews = 2` it contains an element with class `bg-status-waiting`.
+- "the rail variant": `variant="rail"` gives a button named `Settings & tools` with `data-settings-trigger` and `h-8`; with `state.reviews = 2` it contains an element with class `bg-status-waiting`; its class has the token `aria-expanded:bg-sidebar-accent` and not `data-[state=open]:bg-sidebar-accent`; after Enter it has `aria-expanded="true"`.
+- SidebarRail block (same file; real `SidebarRail`, which renders the mocked-dependency `SettingsMenu`): three sessions, the second active. The active dot button has `aria-current="true"` and contains a span with the class tokens `bg-foreground` and `w-0.5`; the others have neither. The button named `Expand sidebar` has the attribute `data-sidebar-toggle`; clicking it calls `onExpand`. Do not assert on the dot's own classes (`statusGlyph` belongs to calm and still draws the old palette in your worktree; contract 3.1).
 - "only wired items show": only `onShowNotes` passed gives the groups `Workspace` (Notes) and `App` (Theme).
 - "no hue at rest": the trigger's class has none of `primary`, `amber-`, `yellow-`, `rose-`, `blue-`, `green-`, `emerald-`, `red-`.
 - ThemeDialog block (same file; real `ThemeDialog`; mock `next-themes` with a hoisted `{ theme: "dark-ocean", setTheme: vi.fn() }`): "marks the current theme" (`within(group "Dark themes")` the `Ocean` button is `aria-pressed="true"`, `Match the system` is `"false"`); "choosing calls setTheme with the old values and keeps the dialog open" (Light `Warm` gives `"light-warm"`, Light `Default` gives `"light"`, Dark `Deep Black` gives `"dark"`, `Match the system` gives `"system"`; `onOpenChange` not called).

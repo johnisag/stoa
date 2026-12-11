@@ -116,7 +116,7 @@ const cardContent = (
             ? "rotate-90 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 pointer-coarse:opacity-100"
             : "opacity-100"
         )} />
-        <span className="min-w-0 flex-1 truncate">{project.name}</span>
+        <span className="text-foreground min-w-0 flex-1 truncate">{project.name}</span>
         {!project.expanded && (
           <span aria-hidden="true" className="shrink-0 tabular-nums">{sessionCount}</span>
         )}
@@ -132,6 +132,7 @@ Rules:
 1. The click handler moves from the row `<div>` to the toggle button (a click on both would toggle twice). `handleClick` itself stays (`:110-114`).
 2. `summary` is the hover text and the accessible description: `` `${project.name} · ${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}` `` plus, when `runningDevServers.length > 0`, `` ` · ${n} dev server${n > 1 ? "s" : ""} running` ``. This is where the running-servers readout of today's row (`:222-238`) goes; delete that green icon and its tooltip. The prop stays in the interface and stays passed.
 3. The session count shows only while the project is collapsed.
+   3a. The project name is `text-foreground` (contract R-LABEL); the chevron and the count inherit the button's muted colour. Quiet text on `background` is below 4.5:1 in three light themes (contract D26), and the name is the label that carries information.
 4. The rename input keeps its handlers (`:200-213`) and gets the class shown above. While renaming, the toggle button is not rendered.
 5. The actions trigger becomes a plain button with the R-ROW-ACTION class:
    `<button type="button" aria-label="Project actions" className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md outline-none transition-[color,background-color,opacity] focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100">` with `<MoreHorizontal className="h-3.5 w-3.5" />`.
@@ -247,7 +248,7 @@ Keep `runningDevServersByProject` and keep passing `runningDevServers` to `Proje
 - "multi-select turns the cap off": `act(() => selectionActions.toggle(firstId))` gives 8 stubs and no `Show` button.
 - "each project caps on its own": two projects with eight idle sessions each give 10 stubs and two `Show 3 more` buttons; expanding one leaves the other capped.
 - "servers fold into one row": two dev servers give a button `Servers (2)` and no `server` stub; after a click, two stubs.
-- "the project label is a toggle": a button with the project's name and `aria-expanded="true"`; clicking it calls `onToggleProject("p1", false)`; with `expanded: false` the label shows the count `8`, with `expanded: true` it does not.
+- "the project label is a toggle": a button with the project's name and `aria-expanded="true"`; clicking it calls `onToggleProject("p1", false)`; with `expanded: false` the label shows the count `8`, with `expanded: true` it does not; the element whose text is the project's name has the class token `text-foreground`.
 
 ## Acceptance
 

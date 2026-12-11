@@ -83,15 +83,15 @@ export function parseRightDrawer(
   stored: string | null | undefined
 ): RightDrawer;
 
-// components/Pane/DesktopTabBar.tsx: DesktopTabBarProps UNCHANGED (:37-78).
-// components/Pane/MobileTabBar.tsx: MobileTabBarProps UNCHANGED (:87-121).
-// components/mobile/SwipeSidebar.tsx: SwipeSidebarProps UNCHANGED (:6-11).
+// components/Pane/DesktopTabBar.tsx: DesktopTabBarProps UNCHANGED (:37-77).
+// components/Pane/MobileTabBar.tsx: MobileTabBarProps UNCHANGED (:87-122).
+// components/mobile/SwipeSidebar.tsx: SwipeSidebarProps UNCHANGED (:6-11). The <aside> gains inert={!isOpen} (DOM only).
 // components/ContextMeter.tsx: props UNCHANGED ({ sessionId: string }).
 ```
 
 At `386c4bc` the `DesktopTabBarProps` interface spans `:37-77` (`:78` is blank). Keep `:35` (`type ViewMode`) and `:37-77` byte-identical, comments included.
 
-Verbatim from contract 3.6: "DOM attributes other code relies on: `data-row-primary` (row), `data-row-signal` (row), `data-settings-trigger` (menu; the notification panel falls back to it for focus), `data-no-pane-focus` (pane; `components/Pane/index.tsx` focus guard, pinned by `test/pane-ui-wiring.test.ts`)."
+Verbatim from contract 3.6: "DOM attributes other code relies on: `data-row-primary` (row), `data-row-signal` (row), `data-settings-trigger` (menu; the notification panel falls back to it for focus), `data-no-pane-focus` (pane, on the More trigger and on the Close pane item; `components/Pane/index.tsx` focus guard, pinned by `test/pane-ui-wiring.test.ts`), `data-sidebar-toggle` (shell on the sidebar collapse button, menu on the rail Expand button; `DesktopView` moves focus between them, 3.4)."
 
 The rows of contract 3.1 where you are the provider:
 
@@ -361,7 +361,7 @@ Rules for these:
 - Do not write the word "primary" anywhere in this file, comments included. The source test in `test/desktop-tab-bar.test.tsx` forbids it.
 - Split right gets no chord. Its chord is mod+backslash, and a backslash typed through Write or Edit corrupts files (contract rule 10). Today's tooltip has no chord either.
 
-#### 4.3 The bar (R-PANE-BAR, with the two deviations listed under contract issues)
+#### 4.3 The bar (R-PANE-BAR as amended in the final contract)
 
 Inside `DesktopTabBar`, after `showSnippets`:
 
@@ -513,7 +513,7 @@ Pinned strings and literals to keep exactly:
 - **The tab button (`test/a11y-wiring.test.ts:26-31`).** The test squashes the source and matches `<button`, then no `>` character, then `aria-current={tab.id===activeTabId?"true":undefined}`. Keep `type="button"` and then `aria-current` as the first two attributes of that tag. Never put a handler (its `=>` contains `>`) or a class with `>` before `aria-current`.
 - **The tab fill (D8).** Use the three complete literals above: `bg-sidebar-accent` plus `font-medium` on the active tab of the focused pane, `bg-sidebar-accent/50` on the active tab of an unfocused pane, and muted text on inactive tabs. That fill replaces today's `bg-muted` versus `bg-muted/50` bar (`:178`).
 - **The close-tab literal** is contract 2.4's. It drops today's `ml-1` (`:216`); the tab's `gap-1.5` spaces it.
-- **Two deviations from R-PANE-BAR, both listed under contract issues.** The bar gains `overflow-x-auto`, so a narrow pane can still scroll to More. The strip loses `flex-1` and the right cluster gains `ml-auto`, so New tab follows the last tab and stays visible when the tabs overflow.
+- **Bar overflow and New tab (now in contract R-PANE-BAR and D6).** The bar has `overflow-x-auto`, so a narrow pane can still scroll to More. The strip has no `flex-1` and the right cluster has `ml-auto`, so New tab follows the last tab and stays visible when the tabs overflow.
 - **`data-pane-bar`** is a test hook only.
 - **No tooltip on More.** A Tooltip wrapped around a menu trigger replaces the menu's `data-state` with its own: `TooltipTrigger` passes its `data-state` down, and `DropdownMenuTrigger` spreads incoming props after its own (`node_modules/@radix-ui/react-dropdown-menu/dist/index.mjs:69`, `:72`). R-ICON's `data-[state=open]` fill would then never show. The ellipsis plus the accessible name "Pane actions" are enough, as on the session row ("Session actions") and the phone bar ("More").
 
@@ -919,4 +919,4 @@ Source case:
 
 ## Asks
 
-None. The two observations that concern other streams are in the contract issues (tooltip nesting for the menu stream; stale header anchors for shell).
+None. The final contract adopted this spec's readings: the bar overflow, New tab outside the strip, Back to terminal whenever `viewMode !== "terminal"`, `data-no-pane-focus` on the More trigger, the context meter literals with the Gauge and the muted untracked state, the close-tab literal without `ml-1`, the corrected anchors (D6, D7, R-PANE-BAR, 3.6, 6.4), and the tooltip-wrapped trigger rule for the menu stream (R-ICON).

@@ -102,9 +102,17 @@ export function formatExitCode(code: number | null): string;
 export function cleanOutput(text: string, maxChars?: number): string;
 ```
 
-> Routes: `GET /api/agents` returns `AgentsPayload` (403 for a non-admin). `POST /api/agents/update` with `{ "agent": "<AgentId>" }` returns `AgentUpdateResult` with HTTP 200 for every handled outcome including skipped, failed and broken; 400 unknown, not installed or not updatable; 403 non-admin or cross-origin; 415 body is not JSON; 409 `{ error, running }` while another update runs.
+> Updaters: `AGENT_UPDATERS` is exactly `{ claude: ["update"], codex: ["update"], hermes: ["update", "--yes"], kilo: ["upgrade"], kimi: ["upgrade"], prime: ["update"], opencode: ["upgrade"], freehand: null }`. Each row is the CLI's own subcommand as read from its `--help` (`maps/agents.md:16`, Appendix A `:529-532`); none was run while planning. Decision: the plan page says "npm for Codex and Kilo; Kimi only once its updater is confirmed", but its own rule is "each CLI's own updater", and Codex (`codex update`) and Kilo (`kilo upgrade`) have one. An npm command is not "argv after the binary", and `npm -g` on a CLI installed another way would create a second install. Kimi's `upgrade` is confirmed by its `--help` ("Upgrade Kimi Code to the latest version"), the same evidence as every other row.
 
-> `data/agents/types.ts` (agents-ui) declares `AgentId` as `string` and copies `AgentInfo`, `AgentsPayload`, `AgentUpdateStatus`, `AgentUpdateResult` field for field. `components/Agents/AgentsDialog.tsx` exports `AgentsDialog(props: { open: boolean; onOpenChange: (open: boolean) => void })`.
+> Results: `exitCode` is the updater's exit code, `null` when it never ran or was killed. `error` holds only the cause, one line, no final full stop (for example `exit 0xC0000005`); the panel builds the sentence around it, and for `broken` that sentence says Stoa does not roll back (R13).
+
+> Live sessions: join the session rows to the backend's live keys with `backendKeyForSession` (`lib/providers/registry.ts:445-458`) first; use the managed-name pattern only for live keys that have no row (a rename sets the key to `sanitizeTmuxName(name)`, `app/api/sessions/[id]/route.ts:96`, `:204`, `:244`). If the live-session lookup rejects (for example the pty-host daemon is down), nothing runs and the result is `failed` with `exitCode: null` and the error `could not check for live sessions, so nothing was run (<reason>)`.
+
+> Routes: `GET /api/agents` returns `AgentsPayload` (403 for a non-admin). `POST /api/agents/update` with `{ "agent": "<AgentId>" }` returns `AgentUpdateResult` with HTTP 200 for every handled outcome including skipped, failed and broken; 400 unknown, not installed or not updatable; 400 `{ "error": "Invalid JSON body" }` when the body does not parse; 403 non-admin or cross-origin; 415 when the media type is not `application/json`; 409 `{ error, running }` while another update runs.
+
+> Error bodies are not always JSON: an observer's POST never reaches the route (`server.ts:248-254` answers 403 with the plain-text body `read-only (observer) token`), and a denied request gets 401 with an HTML page (`server.ts:234-238`). The client parses error bodies defensively.
+
+> `data/agents/types.ts` (agents-ui) holds exactly five names and nothing else. `AgentId` is declared with a type-only import, `import type { ProviderId } from "@/lib/providers/registry"; export type AgentId = Exclude<ProviderId, "shell">;` (the registry imports nothing and client components already import it). `AgentInfo`, `AgentsPayload`, `AgentUpdateStatus`, `AgentUpdateResult` are copied field for field. Anything else the panel needs lives in `data/agents/queries.ts`. `components/Agents/AgentsDialog.tsx` exports `AgentsDialog(props: { open: boolean; onOpenChange: (open: boolean) => void })`.
 
 Contract 3.1, verbatim:
 
@@ -122,20 +130,16 @@ What follows from this:
 
 ## How this spec reads the contract
 
-Where the contract is silent, or the map is out of date, build to these readings. Each one is also reported to the architect.
+Where the map is out of date, build to these readings. The final contract adopted readings 1 to 6 (its baseline is now `24ae15a`, and 3.7 holds the updater table, the live-session join, the lookup failure, `exitCode` and `error`, and 415 against 400, all quoted above), so they are no longer open.
 
-1. **Base.** On the contract's baseline `386c4bc` the registry still lists `cline` (`lib/providers/registry.ts:16` there). A `Record<AgentId, ...>` would then need a cline row, which no spec may add. The removal has merged as `24ae15a`; build on it (step 0).
+1. **Base.** On the old baseline `386c4bc` the registry still listed `cline` (`lib/providers/registry.ts:16` there). A `Record<AgentId, ...>` would then need a cline row, which no spec may add. The removal merged as `24ae15a`, the contract's baseline; build on it (step 0).
 2. **Which sessions are live.** First join the session rows to the backend's live keys with `backendKeyForSession`. Use the managed-name pattern only for live keys that have no row.
    - The map (fact 8) and `designs/fidelity.md` filter every key by the pattern first, and that misses a renamed session.
    - A rename changes the session's key to `sanitizeTmuxName(name)` (`app/api/sessions/[id]/route.ts:96-103`, `:204`, `:243-245`).
 3. **415 against 400.**
    - 415 when the request's media type is not `application/json`.
-   - 400 `{ "error": "Invalid JSON body" }` when the body does not parse (`lib/api-security.ts:150-166`). Contract 3.7 does not list this case.
-4. **Updater table.** The contract has none.
-   - The plan page says "npm for Codex and Kilo; Kimi only once its updater is confirmed". But `AGENT_UPDATERS` holds "argv after the binary", so an npm command cannot be expressed there.
-   - Every row is therefore the CLI's own subcommand, as read from its `--help` (map Appendix A). That includes `codex update`, `kilo upgrade` and `kimi upgrade`.
-   - None of these commands was ever run.
-   - If the architect wants Kimi held back, its row becomes `null` (one line, plus test U2).
+   - 400 `{ "error": "Invalid JSON body" }` when the body does not parse (`lib/api-security.ts:150-166`). Contract 3.7 now lists this case.
+4. **Updater table.** Frozen in contract 3.7 (quoted above), each CLI's own subcommand, including `codex update`, `kilo upgrade` and `kimi upgrade`. None of these commands was ever run. Kimi stays `["upgrade"]`.
 5. **Live sessions that cannot be listed.** The update answers `failed` with `exitCode: null` and an `error` saying nothing was run, and it runs nothing.
    - This follows `designs/fidelity.md`.
    - `designs/risk.md` said `skipped`, but a `skipped` result names the sessions in use, and here there are none to name.

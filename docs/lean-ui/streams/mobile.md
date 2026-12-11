@@ -23,7 +23,7 @@ Every repository path:line below was read at `386c4bc` with `git show`; the `nod
 - `components/views/MobileView.tsx` and `test/mobile-view-wiring.test.tsx` (stream shell). That test mocks `SwipeSidebar` by its export name and props (`:33-39`).
 - `components/nav/fleet-nav.tsx` and `test/fleet-nav.test.ts` (nobody's; you read `FLEET_NAV`).
 - `components/ui/*`, `app/page.tsx`, `app/layout.tsx` (D25: pinch zoom stays as it is).
-- `components/Terminal/*`. The key bar (`components/Terminal/TerminalToolbar.tsx:231-461`) and the snippet strip (`components/Terminal/SnippetChipBar.tsx:74-93`) scroll sideways by design and stay exempt from the 360 px rule, as all three designs decided (`designs/parallel.md:95`, `designs/risk.md:141`, `designs/fidelity.md:126`). The contract does not say so; that gap is reported as a contract issue.
+- `components/Terminal/*`. The key bar (`components/Terminal/TerminalToolbar.tsx:231-461`) and the snippet strip (`components/Terminal/SnippetChipBar.tsx:74-93`) scroll sideways by design and stay exempt from the 360 px rule, as all three designs decided (`designs/parallel.md:95`, `designs/risk.md:141`, `designs/fidelity.md:126`). The final contract states the exemption (2.6, D23; smoke step 14).
 - `lib/session-navigation.ts`, `lib/client/backend.ts`, `hooks/*` (including `hooks/useEscapeToClose.ts`), `data/*`.
 - Pinned tests you keep green without editing: `test/pane-ui-wiring.test.ts` (its phone-handler strings live in `app/page.tsx:789-799`, which you do not touch) and `test/a11y-wiring.test.ts` (it pins nothing in your files).
 
@@ -32,8 +32,8 @@ Every repository path:line below was read at `386c4bc` with `git show`; the `nod
 From contract 3.6, verbatim:
 
 ```ts
-// components/Pane/MobileTabBar.tsx: MobileTabBarProps UNCHANGED (:87-121).
-// components/mobile/SwipeSidebar.tsx: SwipeSidebarProps UNCHANGED (:6-11).
+// components/Pane/MobileTabBar.tsx: MobileTabBarProps UNCHANGED (:87-122).
+// components/mobile/SwipeSidebar.tsx: SwipeSidebarProps UNCHANGED (:6-11). The <aside> gains inert={!isOpen} (DOM only).
 ```
 
 From contract 3.1, verbatim:
@@ -336,7 +336,7 @@ Three groups, each a `DropdownMenuGroup` with an `aria-label` equal to its visib
 ```
 
 - The group name "Go to" must be exactly that: stream calm's guide sends phone users to "More > Go to" (`streams/calm.md` step 5).
-- The count sits beside Verdict Inbox and Fleet Board, the same two items the Settings & tools menu marks (D13) and today's desktop header badges (`components/views/DesktopView.tsx:543-551`). Contract 6.5 names only Verdict Inbox; showing it on both is additive, and the mismatch is reported as a contract issue.
+- The count sits beside Verdict Inbox and Fleet Board, the same two items the Settings & tools menu marks (D13) and today's desktop header badges (`components/views/DesktopView.tsx:543-551`). Contract 6.5 now names both, plus the dot on More with the count in its accessible name.
 - Write the count as the plain number, as the Settings & tools menu does; the "9+" of today's pill (`:296`) goes.
 
 ### 6. `components/mobile/SwipeSidebar.tsx`: the gesture guard
@@ -559,4 +559,4 @@ Cases ("all wired" means `onMenuClick`, `onComposeClick`, `onQuickSwitchClick` a
 6. **`inert` drops focus to `<body>` when the drawer closes with focus inside it** (a session pick, a Settings & tools item, Ctrl/Cmd+B). Today that focus stays on an element that is off-screen; no flow relies on it. Theme and Worktrees dialogs keep the drawer open (`streams/menu.md` step 5), so their focus return to the Settings & tools row still works.
 7. **Pre-existing, not fixed here.** An edge swipe longer than 120 px in terminal view both opens the drawer and switches session (`components/mobile/SwipeSidebar.tsx:43-46` against `components/Pane/index.tsx:572-598`). A fix needs `components/Pane/index.tsx` (stream pane). The axis lock does not change it.
 8. **The drawer has no Escape and no focus trap** (not in the contract). Adding them would touch the Escape ownership of #434. The drawer width stays 280 px (the desktop default is 240 px); on a 320 px phone the backdrop strip is 40 px.
-9. **Stale wording elsewhere.** The doc comment of `components/nav/fleet-nav.tsx:27-31` and a comment in `test/fleet-nav.test.ts:22` still mention "the phone's Fleet menu". Both files are frozen. The separate fleet-nav cleanup that contract 5.2 step 2 leaves for later can fix both comments.
+9. **Stale wording elsewhere.** The doc comment of `components/nav/fleet-nav.tsx:27-31` and a comment in `test/fleet-nav.test.ts:22` still mention "the phone's Fleet menu". Both files are frozen for you. The integrator fixes both comments (contract 5.2 step 3).

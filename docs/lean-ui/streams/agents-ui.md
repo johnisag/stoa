@@ -13,7 +13,7 @@ Today no screen shows an agent CLI's version or updates one (agents map fact 1).
 | `components/Agents/AgentsDialog.tsx` | N     |
 | `test/agents-dialog.test.tsx`        | N     |
 
-None of these paths exists on `main` (`386c4bc`; checked with `git cat-file -e`).
+None of these paths exists on `main` (`24ae15a`, the contract's baseline; checked with `git cat-file -e`).
 
 ## Do not touch
 
@@ -31,7 +31,7 @@ Every existing file. In particular:
 
 Contract 3.7, verbatim:
 
-> `data/agents/types.ts` (agents-ui) declares `AgentId` as `string` and copies `AgentInfo`, `AgentsPayload`, `AgentUpdateStatus`, `AgentUpdateResult` field for field. `components/Agents/AgentsDialog.tsx` exports `AgentsDialog(props: { open: boolean; onOpenChange: (open: boolean) => void })`.
+> `data/agents/types.ts` (agents-ui) holds exactly five names and nothing else. `AgentId` is declared with a type-only import, `import type { ProviderId } from "@/lib/providers/registry"; export type AgentId = Exclude<ProviderId, "shell">;` (the registry imports nothing and client components already import it). `AgentInfo`, `AgentsPayload`, `AgentUpdateStatus`, `AgentUpdateResult` are copied field for field. Anything else the panel needs lives in `data/agents/queries.ts`. `components/Agents/AgentsDialog.tsx` exports `AgentsDialog(props: { open: boolean; onOpenChange: (open: boolean) => void })`.
 
 Contract 3.1, verbatim:
 
@@ -42,7 +42,7 @@ Contract 3.1, verbatim:
 Two rules follow from contract 5.3 step 2, which replaces the whole body of `data/agents/types.ts` with `export type { AgentId, AgentInfo, AgentsPayload, AgentUpdateStatus, AgentUpdateResult } from "@/lib/agent-updates";`:
 
 1. **Exactly five names in `types.ts`.** Anything else you put there disappears at integration and breaks the build. Client-only types (`UpdateOutcome`) and the cache key (`agentKeys`) go in `queries.ts`.
-2. **Compile with both definitions of `AgentId`.** Here it is `string`; after the swap it is `Exclude<ProviderId, "shell">`, a union of eight literals. So: no `Record<AgentId, T>` (use `Partial<Record<AgentId, T>>`), never assign a plain `string` to an `AgentId`, and give test fixtures real provider ids: `claude`, `codex`, `hermes`, `kilo`, `kimi`, `prime`, `opencode`, `freehand`. Never `cline` (it is being removed from the registry before the build; on `main` it is still `lib/providers/registry.ts:16`) and never `shell`. The acceptance list has a union trial that proves this.
+2. **`AgentId` is the real union from the start.** `types.ts` derives it from `ProviderId` with a type-only import, exactly as `lib/agent-updates.ts` does, so the compiler already checks your code against the type the integration swap keeps (`Exclude<ProviderId, "shell">`, eight literals). `lib/providers/registry.ts` imports nothing, and client components already import it, so the import is client-safe. Consequences the compiler enforces: a full `Record<AgentId, T>` needs every key (use `Partial<Record<AgentId, T>>` for per-agent state), a plain `string` is not an `AgentId`, and test fixtures use real provider ids: `claude`, `codex`, `hermes`, `kilo`, `kimi`, `prime`, `opencode`, `freehand`. Never `shell`; `cline` no longer exists on `24ae15a`.
 
 ## What you consume (frozen)
 
@@ -95,11 +95,15 @@ export function formatExitCode(code: number | null): string;
 export function cleanOutput(text: string, maxChars?: number): string;
 ```
 
-> Routes: `GET /api/agents` returns `AgentsPayload` (403 for a non-admin). `POST /api/agents/update` with `{ "agent": "<AgentId>" }` returns `AgentUpdateResult` with HTTP 200 for every handled outcome including skipped, failed and broken; 400 unknown, not installed or not updatable; 403 non-admin or cross-origin; 415 body is not JSON; 409 `{ error, running }` while another update runs.
+> Results: `exitCode` is the updater's exit code, `null` when it never ran or was killed. `error` holds only the cause, one line, no final full stop (for example `exit 0xC0000005`); the panel builds the sentence around it, and for `broken` that sentence says Stoa does not roll back (R13).
 
-Two facts about those answers that the contract does not spell out (read in `server.ts` on `main`):
+> Routes: `GET /api/agents` returns `AgentsPayload` (403 for a non-admin). `POST /api/agents/update` with `{ "agent": "<AgentId>" }` returns `AgentUpdateResult` with HTTP 200 for every handled outcome including skipped, failed and broken; 400 unknown, not installed or not updatable; 400 `{ "error": "Invalid JSON body" }` when the body does not parse; 403 non-admin or cross-origin; 415 when the media type is not `application/json`; 409 `{ error, running }` while another update runs.
 
-- An observer's POST never reaches the route: the gate answers it with 403 and a **plain-text** body `read-only (observer) token` (`server.ts:248-254`). A request the gate denies gets 401 with an **HTML** page (`server.ts:234-238`). `requireAdmin` answers 403 with JSON `{ error: "admin token required" }` (`lib/api-security.ts:76-79`). So never assume an error body is JSON.
+> Error bodies are not always JSON: an observer's POST never reaches the route (`server.ts:248-254` answers 403 with the plain-text body `read-only (observer) token`), and a denied request gets 401 with an HTML page (`server.ts:234-238`). The client parses error bodies defensively.
+
+Two more facts about those answers:
+
+- `requireAdmin` answers 403 with JSON `{ error: "admin token required" }` (`lib/api-security.ts:76-79`). So a 403 can be JSON or plain text, and a 401 is HTML: never assume an error body is JSON.
 - `formatExitCode` and `cleanOutput` run on the server; the `error` and `output` fields arrive already formatted and cleaned. You import no value from the server module.
 
 Who mounts you, contract 3.5, verbatim (for understanding only; these files do not exist in your worktree):
@@ -149,15 +153,15 @@ Existing code you use (all on `main`, unchanged): `useQuery`, `useQueryClient` (
 
 ### 1. `data/agents/types.ts`
 
-Type-only, no import, exactly these five names (rule 1 above). Copy the field comments from contract 3.7.
+Type-only, one type-only import, exactly these five names (rules 1 and 2 above). Copy the field comments from contract 3.7.
 
 ```ts
 // Wire types of the Agents panel (GET /api/agents, POST /api/agents/update): a field-for-field
 // copy of lib/agent-updates.ts, so this stream compiles on its own. At integration this whole
 // body becomes one re-export of the same five names (contract 5.3), so keep exactly these five.
-// AgentId is a plain string here and a union of provider ids there; code must compile with both.
+import type { ProviderId } from "@/lib/providers/registry";
 
-export type AgentId = string;
+export type AgentId = Exclude<ProviderId, "shell">;
 
 export interface AgentInfo {
   id: AgentId;
@@ -413,7 +417,7 @@ export function AgentsDialog({
   // The agent this panel is updating now. The run is a plain loop in this component: closing the
   // dialog does not stop it, and the server's single-flight lock (409) refuses a second run.
   const [busy, setBusy] = useState<AgentId | null>(null);
-  // Partial: AgentId becomes a union at integration, and a full Record would then need every key.
+  // Partial: AgentId is a union of provider ids, and a full Record would need every key.
   const [outcomes, setOutcomes] = useState<
     Partial<Record<AgentId, UpdateOutcome>>
   >({});
@@ -796,7 +800,7 @@ function renderDialog(open = true) {
   };
 }
 
-// Real provider ids only (rule 2 of "What you provide"): fixtures must compile once AgentId is a union.
+// Real provider ids only (rule 2 of "What you provide"): AgentId is a union of provider ids.
 function agent(
   over: Partial<AgentInfo> & Pick<AgentInfo, "id" | "name" | "cli">
 ): AgentInfo {
@@ -902,15 +906,15 @@ Nothing in this stream is source-pinned by an existing test: the only suites tha
 ## Acceptance
 
 1. `tsc --noEmit` exits 0 in your worktree (test files are type-checked too: `tsconfig.json:25-31`).
-2. **Union trial**, once, before the last commit: change `export type AgentId = string;` to `export type AgentId = "claude" | "codex" | "hermes" | "kilo" | "kimi" | "prime" | "opencode" | "freehand";`, run `tsc --noEmit` (exit 0), then put `string` back. This is what integration step 5.3/2 will turn on.
+2. `data/agents/types.ts` declares `AgentId` as `Exclude<ProviderId, "shell">` with `import type { ProviderId } from "@/lib/providers/registry";` (contract 3.7). No union trial is needed: the type is already the one integration keeps.
 3. `test/agents-dialog.test.tsx` passes, and so does the whole unit project (`vitest.cmd run --project unit`, contract 0 rule 8; the `unit` project includes `test/**/*.test.{ts,tsx}`, `vitest.config.ts:33-40`). Run it from PowerShell with an upper-case drive letter: vitest fails every suite from Git Bash's lower-case `c:/` working directory (agents map section 7, "Repo process").
 4. `git diff --stat` against the base shows exactly the four new files. Prettier is clean on them.
-5. `data/agents/types.ts` exports exactly `AgentId`, `AgentInfo`, `AgentsPayload`, `AgentUpdateStatus`, `AgentUpdateResult`, has no import and no runtime code.
+5. `data/agents/types.ts` exports exactly `AgentId`, `AgentInfo`, `AgentsPayload`, `AgentUpdateStatus`, `AgentUpdateResult`, has exactly one import (the type-only `ProviderId` import of item 2) and no runtime code.
 6. The four files import nothing from `@/lib/agent-updates*`, `@/lib/platform`, `@/components/nav/*`, `@/components/ui/tooltip`, `@/components/ui/dropdown-menu` or `@/components/ui/button`.
 7. `AgentsDialog.tsx` contains no `primary`, no raw palette class (`amber-`, `yellow-`, `blue-`, `green-`, `emerald-`, `violet-`, `purple-`, `red-`, `rose-`), no `shadow-`, no `animate-`, no `disabled=` (only `aria-disabled`), no `dangerouslySetInnerHTML`, no `onKeyDown`, `onEscapeKeyDown`, `onOpenAutoFocus` or `onCloseAutoFocus`, no `setInterval` or `setTimeout`. `queries.ts` has no `refetchInterval` and sets `retry: false`.
 8. With `open={false}` nothing is fetched (test 6).
 
-For the integrator, after contract 5.3 (the contract's smoke list 5.4 has no Agents steps; these are proposed). Real browser, light and dark, at 1440, 720 and 390 px as the plan page asks for screenshots:
+For the integrator, after contract 5.3: these are contract 5.4 steps A-a to A-g. Real browser, light and dark, at 1440, 720 and 390 px as the plan page asks for screenshots:
 
 - a. Settings & tools > Agents opens the panel; Ctrl/Cmd+K, typing "update", finds "Agent CLI updates" and opens the same panel.
 - b. "Checking…" then one row per installed CLI with its version; the CLIs not on PATH in one line.
@@ -922,16 +926,16 @@ For the integrator, after contract 5.3 (the contract's smoke list 5.4 has no Age
 
 ## Risks
 
-| #   | Risk                                                                                                                                                                                         | Mitigation                                                                                                                                                                                                                                |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A1  | The mirror's `AgentId = string` hides code that breaks once the union is swapped in at integration.                                                                                          | Rule 2 of "What you provide", `Partial` records, real-id fixtures, and the union trial (acceptance 2).                                                                                                                                    |
-| A2  | A minutes-long POST dropped by a tunnel, a sleeping phone or a proxy.                                                                                                                        | The client says "Lost the connection to Stoa. The update may still finish; press Refresh to check." The server finishes regardless; in Update all the next agent gets 409 and the run stops and says so; Refresh shows the true versions. |
-| A3  | Two or three instances (menu footer or rail, phone drawer, palette) keep separate local state.                                                                                               | The server's `running` locks every instance's buttons and says who is updating; the server's 409 is the backstop. Result lines live only in the instance that ran them.                                                                   |
-| A4  | Collapsing the sidebar mid-run unmounts the footer's instance (contract R3): the loop finishes unseen and its result lines are lost. A page reload stops the loop after the agent in flight. | Accepted, not engineered around. The help says closing the window does not stop a run; the next open re-reads versions and shows `running`.                                                                                               |
-| A5  | A stray Enter on open starts updates.                                                                                                                                                        | Refresh is the first button, so Radix's opening focus lands there. No confirm dialog by design (3f).                                                                                                                                      |
-| A6  | A focused button that becomes `disabled` drops focus to `<body>`, outside the modal.                                                                                                         | `aria-disabled` plus a guard in every handler (test 10). The focus fixup rule is the HTML standard's; it was not observed in a browser in this pass.                                                                                      |
-| A7  | A stale `running` (cached list) keeps buttons locked after the other update ended.                                                                                                           | The status line says to press Refresh. No polling, by design (each read starts every CLI).                                                                                                                                                |
-| A8  | Updater output is third-party text, possibly long, with odd characters.                                                                                                                      | Text child in `<pre>` (escaped), `max-h-48` scroll, wrap; the server keeps only a cleaned tail.                                                                                                                                           |
-| A9  | `claude update` on a package-manager install may only print instructions (unverified, agents map Appendix A).                                                                                | Shown as "No new version: still X." with the updater's output one click away.                                                                                                                                                             |
-| A10 | `text-status-error` compiles to nothing in this worktree.                                                                                                                                    | Expected (contract 2.1); stream calm adds it, and the Agents pull request merges after the lean UI one (contract 5.3). Tests assert the class token only.                                                                                 |
-| A11 | A CLI updates itself outside Stoa (some have their own auto-updaters).                                                                                                                       | Out of scope; the panel shows what is installed when it reads, and its help says self-updates happen outside Stoa.                                                                                                                        |
+| #   | Risk                                                                                                                                                                                         | Mitigation                                                                                                                                                                                                                                                               |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A1  | A mirror that differs from the server's types breaks at the integration swap.                                                                                                                | `AgentId` comes from the same `ProviderId` through a type-only import (rule 2), the other four types are copied field for field, and `types.ts` holds exactly the five names (rule 1); integration step 5.3/2 then changes nothing the compiler has not already checked. |
+| A2  | A minutes-long POST dropped by a tunnel, a sleeping phone or a proxy.                                                                                                                        | The client says "Lost the connection to Stoa. The update may still finish; press Refresh to check." The server finishes regardless; in Update all the next agent gets 409 and the run stops and says so; Refresh shows the true versions.                                |
+| A3  | Two or three instances (menu footer or rail, phone drawer, palette) keep separate local state.                                                                                               | The server's `running` locks every instance's buttons and says who is updating; the server's 409 is the backstop. Result lines live only in the instance that ran them.                                                                                                  |
+| A4  | Collapsing the sidebar mid-run unmounts the footer's instance (contract R3): the loop finishes unseen and its result lines are lost. A page reload stops the loop after the agent in flight. | Accepted, not engineered around. The help says closing the window does not stop a run; the next open re-reads versions and shows `running`.                                                                                                                              |
+| A5  | A stray Enter on open starts updates.                                                                                                                                                        | Refresh is the first button, so Radix's opening focus lands there. No confirm dialog by design (3f).                                                                                                                                                                     |
+| A6  | A focused button that becomes `disabled` drops focus to `<body>`, outside the modal.                                                                                                         | `aria-disabled` plus a guard in every handler (test 10). The focus fixup rule is the HTML standard's; it was not observed in a browser in this pass.                                                                                                                     |
+| A7  | A stale `running` (cached list) keeps buttons locked after the other update ended.                                                                                                           | The status line says to press Refresh. No polling, by design (each read starts every CLI).                                                                                                                                                                               |
+| A8  | Updater output is third-party text, possibly long, with odd characters.                                                                                                                      | Text child in `<pre>` (escaped), `max-h-48` scroll, wrap; the server keeps only a cleaned tail.                                                                                                                                                                          |
+| A9  | `claude update` on a package-manager install may only print instructions (unverified, agents map Appendix A).                                                                                | Shown as "No new version: still X." with the updater's output one click away.                                                                                                                                                                                            |
+| A10 | `text-status-error` compiles to nothing in this worktree.                                                                                                                                    | Expected (contract 2.1); stream calm adds it, and the Agents pull request merges after the lean UI one (contract 5.3). Tests assert the class token only.                                                                                                                |
+| A11 | A CLI updates itself outside Stoa (some have their own auto-updaters).                                                                                                                       | Out of scope; the panel shows what is installed when it reads, and its help says self-updates happen outside Stoa.                                                                                                                                                       |

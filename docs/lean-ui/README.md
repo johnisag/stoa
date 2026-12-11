@@ -10,6 +10,6 @@ the `feat/lean-shell` branch while the work is in progress.
 - `streams/<id>.md`: one spec per build stream. Each stream owns a disjoint set of
   files, so the streams are built in parallel and merge without conflicts.
 
-Status: the contract is written. Specs for the remaining streams and an
-adversarial check of the whole contract are still being written; this folder is
-updated as they land.
+Status: final. All nine specs are written and an adversarial check of the whole
+contract was folded in (55 findings, all accepted). The streams are being built
+on `lean/<id>` branches and are merged into this branch in the order of section 5.
