@@ -12,6 +12,7 @@ import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { SwipeSidebar } from "@/components/mobile/SwipeSidebar";
 import { QuickSwitcher } from "@/components/QuickSwitcher";
 import type { ViewProps } from "./types";
+import { buildNavHandlers } from "./nav-handlers";
 import { fileOpenActions } from "@/stores/fileOpen";
 import { joinPath } from "@/lib/path-display";
 
@@ -72,6 +73,30 @@ export function MobileView({
     [sessions, attachToSession, setSidebarOpen]
   );
 
+  // Phones: every destination also closes the drawer, as the old footer did.
+  const nav = buildNavHandlers(
+    {
+      onOpenAnalytics,
+      onOpenDispatch,
+      onOpenWorkflows,
+      onOpenVerdictInbox,
+      onOpenFleetBoard,
+      onOpenFleetManagement,
+      onOpenLiveWall,
+      onOpenAgentMonitor,
+      onOpenActivity,
+      onOpenAsk,
+      onShowNotes,
+      onShowCommands,
+      onShowSharing,
+      onShowShortcuts,
+      onShowGuide,
+      setShowNotificationSettings,
+      setShowQuickSwitcher,
+    },
+    () => setSidebarOpen(false)
+  );
+
   return (
     <main className="bg-background h-app flex flex-col overflow-hidden">
       {/* h-app (not h-screen): tracks visualViewport via useViewportHeight so
@@ -94,68 +119,24 @@ export function MobileView({
               onOpenTerminal={handleOpenTerminal}
               onStartDevServer={handleStartDevServer}
               onCreateDevServer={handleCreateDevServer}
+              onCollapse={() => setSidebarOpen(false)}
+              collapseLabel="Close sidebar"
+              onNewSession={() => {
+                setShowNewSessionDialog(true);
+                setSidebarOpen(false);
+              }}
+              onQuickSwitch={nav.onQuickSwitch}
+              onOpenAsk={nav.onShowChat}
+              onOpenWorkflows={nav.onShowWorkflows}
             />
           </div>
 
-          <SidebarFooter
-            onShowShortcuts={() => {
-              onShowShortcuts();
-              setSidebarOpen(false);
-            }}
-            onShowGuide={() => {
-              onShowGuide();
-              setSidebarOpen(false);
-            }}
-            onShowAnalytics={() => {
-              onOpenAnalytics();
-              setSidebarOpen(false);
-            }}
-            onShowDispatch={() => {
-              onOpenDispatch();
-              setSidebarOpen(false);
-            }}
-            onShowWorkflows={() => {
-              onOpenWorkflows();
-              setSidebarOpen(false);
-            }}
-            onShowVerdictInbox={() => {
-              onOpenVerdictInbox();
-              setSidebarOpen(false);
-            }}
-            onShowFleetBoard={() => {
-              onOpenFleetBoard();
-              setSidebarOpen(false);
-            }}
-            onShowFleetManagement={() => {
-              onOpenFleetManagement();
-              setSidebarOpen(false);
-            }}
-            onShowNotifications={() => {
-              setShowNotificationSettings(true);
-              setSidebarOpen(false);
-            }}
-            onShowChat={() => {
-              onOpenAsk();
-              setSidebarOpen(false);
-            }}
-            onShowNotes={() => {
-              onShowNotes();
-              setSidebarOpen(false);
-            }}
-            onShowCommands={() => {
-              onShowCommands();
-              setSidebarOpen(false);
-            }}
-            onShowSharing={() => {
-              onShowSharing();
-              setSidebarOpen(false);
-            }}
-          />
+          <SidebarFooter {...nav} />
         </div>
       </SwipeSidebar>
 
-      {/* Attention-first fleet bar (#15) — always-visible, ranks live sessions by
-          who needs you now. A single thin row so it costs minimal terminal height. */}
+      {/* Attention bar (#15): shows only while another session needs you. A
+          single 44 px row, so it costs little terminal height. */}
       <FleetBar
         sessions={sessions}
         sessionStatuses={sessionStatuses}
@@ -179,9 +160,9 @@ export function MobileView({
       </div>
 
       {/* Dialogs */}
-      {/* Notification settings — reachable on mobile via the SidebarFooter
-          Bell. hideTrigger presents the same controls as an overlay (the Bell
-          trigger lives in the footer, not here). */}
+      {/* Notification settings: opened from Settings & tools and the Search
+          palette. hideTrigger presents the controls as a bottom sheet; there is
+          no bell. */}
       <NotificationSettings
         hideTrigger
         open={showNotificationSettings}
@@ -239,6 +220,7 @@ export function MobileView({
             : file;
           fileOpenActions.requestOpen(absolutePath, line);
         }}
+        {...nav}
       />
       {startDevServerProject && (
         <StartServerDialog

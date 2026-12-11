@@ -26,8 +26,8 @@ export function KillAllConfirm({ onCancel, onComplete }: KillAllConfirmProps) {
   };
 
   return (
-    <div className="mx-4 mb-3 rounded-lg border border-red-500/20 bg-red-500/10 p-3">
-      <p className="mb-2 text-sm text-red-400">Kill all tmux sessions?</p>
+    <div className="border-destructive/30 bg-destructive/10 mx-4 mb-3 rounded-lg border p-3">
+      <p className="text-destructive mb-2 text-sm">Kill all tmux sessions?</p>
       <div className="flex gap-2">
         <Button
           size="sm"
