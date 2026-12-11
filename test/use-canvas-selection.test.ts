@@ -2,10 +2,9 @@
 /**
  * useCanvasSelection — React hook tests.
  *
- * Locks the workflow-builder canvas selection semantics that were extracted
- * verbatim from WorkflowBuilder: single-select replace, shift/add toggle,
- * keep-selection primary move, null clears — the extracted selection store doc
- * mutations use to re-select fresh nodes.
+ * Locks the workflow-builder canvas selection semantics: single-select replace,
+ * shift toggle, lasso add, keep-selection primary move, null clears — the
+ * selection store doc mutations use to re-select fresh nodes.
  */
 import { describe, it, expect } from "vitest";
 import { renderHook, act } from "@testing-library/react";
@@ -81,6 +80,21 @@ describe("useCanvasSelection", () => {
       select(null);
       select("a", { addToSelection: true });
       select("b", { addToSelection: true });
+      select("c", { addToSelection: true });
+      select("a", { keepSelection: true });
+    });
+    expect([...result.current.selectedIds].sort()).toEqual(["a", "b", "c"]);
+    expect(result.current.primaryId).toBe("a");
+  });
+
+  it("a shift-lasso only adds, even over already-selected items", () => {
+    const { result } = renderHook(() => useCanvasSelection());
+    act(() => result.current.handleSelectNode("a"));
+    act(() => result.current.handleSelectNode("b", { shiftKey: true }));
+    // Shift held: no clear; the hits are a (already selected) and c.
+    act(() => {
+      const select = result.current.handleSelectNode;
+      select("a", { addToSelection: true });
       select("c", { addToSelection: true });
       select("a", { keepSelection: true });
     });
