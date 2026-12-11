@@ -96,6 +96,8 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  // A failed case must not leave the :focus-visible stub behind.
+  vi.restoreAllMocks();
   state.reviews = 0;
   state.costs = undefined;
   state.dialogs = ["theme"];
@@ -148,6 +150,19 @@ const menuItem = (label: string) => {
   return item;
 };
 const itemLabels = (root: HTMLElement) => menuItems(root).map(ownText);
+
+// :focus-visible as the browser would decide it; afterEach restores the spy.
+function stubFocusVisible(visible: boolean) {
+  const matches = Element.prototype.matches;
+  vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+    this: Element,
+    selectors: string
+  ) {
+    return selectors === ":focus-visible"
+      ? visible
+      : matches.call(this, selectors);
+  });
+}
 
 const HUES = [
   "primary",
@@ -323,6 +338,8 @@ describe("SettingsMenu", () => {
       expect(link.getAttribute("href")).toBe(href);
       expect(link.getAttribute("target")).toBe("_blank");
       expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+      // The item base sets cursor-default; a link shows the pointer.
+      expect(link.className.split(/\s+/)).toContain("cursor-pointer");
     }
     expect(screen.getByRole("img", { name: "love" })).toBeTruthy();
   });
@@ -342,11 +359,20 @@ describe("SettingsMenu", () => {
     });
     expect(withReviews.hasAttribute("data-settings-trigger")).toBe(true);
     expect(withReviews.querySelector(".bg-status-waiting")).not.toBeNull();
-    // The rail shows no text, so the tooltip explains the dot.
+    // The rail shows no text, so the tooltip explains the dot (keyboard focus).
+    stubFocusVisible(true);
     fireEvent.focus(withReviews);
     expect(screen.getByRole("tooltip").textContent).toBe(
       "Settings & tools, 2 to review"
     );
+  });
+
+  it("focus handed back by a script opens no rail tooltip", () => {
+    renderMenu(makeHandlers(), "rail");
+    stubFocusVisible(false);
+    // A closed menu or dialog returns focus after a mouse choice.
+    fireEvent.focus(trigger());
+    expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
   it("the rail trigger shows the open fill through aria-expanded", async () => {

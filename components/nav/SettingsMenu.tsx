@@ -99,7 +99,14 @@ export function SettingsMenu({
       // The TooltipTrigger's data-state overrides the menu's on this button, so the
       // open fill keys off aria-expanded, which only the menu sets (R-ICON).
       <Tooltip>
-        <TooltipTrigger asChild>
+        <TooltipTrigger
+          asChild
+          // Focus handed back by a script (a closed menu or dialog) is not a
+          // keyboard visit: no tooltip unless the browser shows a focus ring.
+          onFocus={(e) => {
+            if (!e.currentTarget.matches(":focus-visible")) e.preventDefault();
+          }}
+        >
           <DropdownMenuTrigger asChild>
             <button
               ref={triggerRef}
@@ -208,7 +215,7 @@ export function SettingsMenu({
             using
             <DropdownMenuItem
               asChild
-              className="inline-flex min-h-0 rounded-sm px-0.5 py-0 text-[11px] underline-offset-2 hover:underline focus:underline"
+              className="inline-flex min-h-0 cursor-pointer rounded-sm px-0.5 py-0 text-[11px] underline-offset-2 hover:underline focus:underline"
             >
               <a
                 href="https://claude.com/claude-code"
@@ -221,7 +228,7 @@ export function SettingsMenu({
             &amp;
             <DropdownMenuItem
               asChild
-              className="inline-flex min-h-0 rounded-sm px-0.5 py-0 text-[11px] underline-offset-2 hover:underline focus:underline"
+              className="inline-flex min-h-0 cursor-pointer rounded-sm px-0.5 py-0 text-[11px] underline-offset-2 hover:underline focus:underline"
             >
               <a
                 href="https://github.com/nousresearch/hermes-agent"

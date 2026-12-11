@@ -234,6 +234,18 @@ describe("FleetBar", () => {
     expect(classes).not.toContain("[&::-webkit-scrollbar]:hidden");
   });
 
+  it("the strip is for desktop and the button for phones", () => {
+    // jsdom applies no CSS, so these classes are the only lock on the split.
+    renderBar(["a", "b"], { a: "waiting", b: "error" });
+    const strip = Array.from(toolbar().classList);
+    expect(strip).toContain("hidden");
+    expect(strip).toContain("md:flex");
+    expect(strip).toContain("h-8");
+    const button = Array.from(phoneButton().classList);
+    expect(button).toContain("md:hidden");
+    expect(button).toContain("h-11");
+  });
+
   it("the phone button goes to the session after the one in view", () => {
     // Ranked chips: a, c (waiting), then b (error). a is in view, so c is next.
     const { onSelect } = renderBar(

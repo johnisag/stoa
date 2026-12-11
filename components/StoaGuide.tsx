@@ -227,7 +227,7 @@ const COCKPIT: Item[] = [
     icon: BellOff,
     title: "Quiet hours & mute",
     blurb:
-      "Tame push fatigue: set quiet hours (a nightly do-not-disturb window that silences closed-tab pushes) and mute a noisy session from its card. Both apply PER-DEVICE to lock-screen/closed-tab pushes only — an open tab still highlights, so a muted session that needs you is never hidden while you're watching. A session's newer notification replaces its older one instead of stacking.",
+      "Tame push fatigue: set quiet hours (a nightly do-not-disturb window that silences closed-tab pushes) and mute a noisy session from its row's More menu. Both apply PER-DEVICE to lock-screen/closed-tab pushes only — an open tab still highlights, so a muted session that needs you is never hidden while you're watching. A session's newer notification replaces its older one instead of stacking.",
   },
   {
     icon: Workflow,
