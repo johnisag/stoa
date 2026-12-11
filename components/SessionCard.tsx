@@ -65,6 +65,7 @@ import { SnapshotTimeline } from "./SnapshotTimeline";
 import { PromptQueueModal } from "./PromptQueueModal";
 import { SessionSummaryModal } from "./SessionSummaryModal";
 import { AutoModeDialog } from "./AutoModeDialog";
+import { PROVIDER_MAP } from "@/lib/providers/registry";
 import { cardActionsForStatus } from "@/lib/notification-actions";
 import { useSessionMute } from "@/hooks/useSessionMute";
 import type { Session, Group } from "@/lib/db";
@@ -492,13 +493,16 @@ function SessionCardComponent({
           </MenuItem>
         )}
         {/* Hand the session off to the autonomous ceremony (panel → fix → CI-fix
-            → auto-merge). The dialog gates on having an open PR. */}
-        {session.branch_name && (
-          <MenuItem onClick={() => setShowAuto(true)}>
-            <Zap className="mr-2 h-3 w-3" />
-            Auto mode
-          </MenuItem>
-        )}
+            → auto-merge). The dialog gates on having an open PR. Hidden for an
+            agent with no launch prompt: its reviewers would never get a task. */}
+        {session.branch_name &&
+          PROVIDER_MAP.get(session.agent_type)?.supportsInitialPrompt !==
+            false && (
+            <MenuItem onClick={() => setShowAuto(true)}>
+              <Zap className="mr-2 h-3 w-3" />
+              Auto mode
+            </MenuItem>
+          )}
         {onMoveToProject && projects.length > 0 && (
           <MenuSub>
             <MenuSubTrigger>

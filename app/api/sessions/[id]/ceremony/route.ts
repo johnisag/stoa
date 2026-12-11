@@ -6,6 +6,7 @@ import { getPRForBranchAnyState } from "@/lib/dispatch/issues";
 import { mergePR } from "@/lib/dispatch/merge";
 import { expandHome } from "@/lib/platform";
 import type { SessionCeremony } from "@/lib/dispatch/types";
+import { dispatchProviderError } from "@/lib/providers/host-support";
 import {
   parseJsonBody,
   requireLocalhost,
@@ -77,6 +78,13 @@ export async function POST(
         { error: "Auto mode needs the session on its own worktree + branch." },
         { status: 400 }
       );
+    }
+    // The ceremony spawns reviewers/fixers with this session's agent and hands
+    // them their task only as a launch prompt (lib/dispatch/reviewer.ts) — the
+    // same constraint as Dispatch. An agent without one would idle forever.
+    const agentError = dispatchProviderError(session.agent_type);
+    if (agentError) {
+      return NextResponse.json({ error: agentError }, { status: 400 });
     }
 
     // Resolve the PR live from the branch (the session row's pr_* fields aren't

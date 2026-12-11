@@ -2,7 +2,7 @@
  * Server-only provider host/delivery gates (imports lib/platform).
  *
  * Client components must NOT import this module — they read host capability
- * from GET /api/readiness via hooks/useFreehandAvailability instead.
+ * from GET /api/backend via hooks/useFreehandAvailability instead.
  */
 import { isWindows } from "@/lib/platform";
 import { getProviderDefinition, type ProviderId } from "./registry";
@@ -40,7 +40,7 @@ export function dispatchProviderError(
   if (hostError) return hostError;
   const def = getProviderDefinition(agentType);
   if (def.supportsInitialPrompt === false) {
-    return `${def.name} doesn't accept a launch prompt yet, so Dispatch can't deliver tasks to it`;
+    return `${def.name} doesn't accept a launch prompt yet, so Dispatch and Auto mode can't deliver tasks to it`;
   }
   return null;
 }

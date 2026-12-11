@@ -159,6 +159,14 @@ describe("useFreehandAvailability", () => {
     await waitFor(() => expect(result.current).toBe("available"));
   });
 
+  it("probes the ungated /api/backend, not the localhost-only /api/readiness", () => {
+    deferredReadiness();
+    renderHook(() => useFreehandAvailability());
+    // A phone/Tailscale client gets 403 from /api/readiness, which would
+    // disable FreeHand on the very hosts that support it.
+    expect(fetch).toHaveBeenCalledWith("/api/backend");
+  });
+
   it("resolves windows when the host reports FreeHand unavailable", async () => {
     stubReadiness(false);
     const { result } = renderHook(() => useFreehandAvailability());

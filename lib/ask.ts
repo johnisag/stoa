@@ -149,15 +149,6 @@ export function buildAskArgs(
         input: prompt,
         shell: isWindows,
       };
-    case "opencode":
-      return {
-        binary: resolveBinary("opencode") || "opencode",
-        args: model ? ["run", "-m", model] : ["run"],
-        input: prompt,
-        shell: isWindows,
-      };
-    default:
-      throw new Error(`Unknown Ask provider: ${provider}`);
   }
 }
 

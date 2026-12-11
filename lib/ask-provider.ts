@@ -4,14 +4,13 @@ import {
   type ModelOption,
 } from "./model-catalog";
 
-export type AskProvider = "claude" | "codex" | "hermes" | "prime" | "opencode";
+export type AskProvider = "claude" | "codex" | "hermes" | "prime";
 
 export const ASK_PROVIDERS: readonly AskProvider[] = [
   "claude",
   "codex",
   "hermes",
   "prime",
-  "opencode",
 ] as const;
 
 const ASK_DEFAULT_MODEL: Record<AskProvider, string> = {
@@ -19,7 +18,6 @@ const ASK_DEFAULT_MODEL: Record<AskProvider, string> = {
   codex: "gpt-5.4",
   hermes: getDefaultModelForAgent("hermes"),
   prime: getDefaultModelForAgent("prime"),
-  opencode: getDefaultModelForAgent("opencode"),
 };
 
 export function defaultAskModel(provider: AskProvider): string {
@@ -36,10 +34,6 @@ export function getAskModelOptions(provider: AskProvider): ModelOption[] {
   if (provider === "prime") {
     const model = defaultAskModel(provider);
     return [{ value: model, label: "GLM 5.2 (Z.AI)" }];
-  }
-  if (provider === "opencode") {
-    const model = defaultAskModel(provider);
-    return [{ value: model, label: "Kimi K3.1 Pro" }];
   }
   return getModelOptions(provider);
 }
