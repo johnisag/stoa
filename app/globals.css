@@ -47,6 +47,7 @@
   --color-ring: hsl(var(--ring));
   --color-input: hsl(var(--input));
   --color-border: hsl(var(--border));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
   --color-destructive: hsl(var(--destructive));
   --color-accent-foreground: hsl(var(--accent-foreground));
   --color-accent: hsl(var(--accent));

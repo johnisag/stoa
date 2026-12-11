@@ -752,7 +752,11 @@ export const Pane = memo(function Pane({
           onSplitVertical={() => splitVertical(paneId)}
           onClose={() => close(paneId)}
           onDetach={handleDetach}
-          showTerminalActions={viewMode === "terminal" && !!activeTab}
+          // viewMode is per pane, so it stays "terminal" on a view tab
+          // (Ask/Live Wall/…) — which has no terminal ref to act on.
+          showTerminalActions={
+            viewMode === "terminal" && !!activeTab && !isViewTab(activeTab.view)
+          }
           showTerminalAttach={
             !!(activeTab?.sessionId || activeTab?.attachedTmux)
           }

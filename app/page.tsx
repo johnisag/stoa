@@ -274,6 +274,7 @@ function HomeContent() {
     addWorkflowsTab,
     addViewTab,
     splitHorizontal,
+    canSplit,
     reconcileSessions,
   } = usePanes();
   const focusedActiveTab = getActiveTab(focusedPaneId);
@@ -695,8 +696,11 @@ function HomeContent() {
     else if (action === "prev-session") selectRelativeSession(-1);
     else if (action === "next-attention") jumpToNextAttention();
     else if (action === "toggle-sidebar") setSidebarOpen((v) => !v);
-    else if (action === "split-pane") splitHorizontal(focusedPaneId);
-    else if (action === "pane-toggle-git")
+    // canSplit is false on mobile (one pane only) and at MAX_PANES — the same
+    // gate the split buttons use, so the chord can't create a hidden pane.
+    else if (action === "split-pane") {
+      if (canSplit) splitHorizontal(focusedPaneId);
+    } else if (action === "pane-toggle-git")
       paneCommandActions.send("toggle-git");
     else if (action === "pane-toggle-files")
       paneCommandActions.send("toggle-files");
