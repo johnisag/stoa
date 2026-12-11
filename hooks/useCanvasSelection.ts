@@ -19,7 +19,8 @@ export interface CanvasSelection {
    * Select an item, mirroring the canvas' click semantics:
    * - `null` clears the selection,
    * - `keepSelection` just moves the primary focus (no set change),
-   * - shift/add toggles membership, otherwise it's a single-select replace.
+   * - shift toggles membership, add only adds (a lasso's hits),
+   * - otherwise it's a single-select replace.
    */
   handleSelectNode: (id: string | null, opts?: SelectNodeOptions) => void;
   /** Low-level setters, used by the doc-mutation handlers that re-select after
@@ -31,12 +32,10 @@ export interface CanvasSelection {
 /**
  * Node/note selection state for the visual workflow builder canvas.
  *
- * Extracted from WorkflowBuilder with NO behavior change — `handleSelectNode`
- * and `clearSelection` are the former inline handlers verbatim (recreated each
- * render, reading the live `selectedIds` closure). Doc mutations that also
- * change the selection (add/duplicate/delete/rename) live in useWorkflowDoc and
- * drive selection through the raw `setSelectedIds`/`setPrimaryId` setters,
- * keeping this selection store free of any BuilderDoc knowledge.
+ * Extracted from WorkflowBuilder. Doc mutations that also change the selection
+ * (add/duplicate/delete/rename) live in useWorkflowDoc and drive selection
+ * through the raw `setSelectedIds`/`setPrimaryId` setters, keeping this
+ * selection store free of any BuilderDoc knowledge.
  */
 export function useCanvasSelection(): CanvasSelection {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -56,8 +55,14 @@ export function useCanvasSelection(): CanvasSelection {
       setPrimaryId(id);
       return;
     }
-    const shift = opts?.shiftKey ?? opts?.addToSelection ?? false;
-    if (shift) {
+    if (opts?.addToSelection) {
+      // A lasso adds many ids in one event, so build on the pending set (the
+      // `selectedIds` closure is stale until the next render). It only adds:
+      // a shift-lasso extends the selection. The lasso then re-focuses its
+      // first hit.
+      setSelectedIds((prev) => new Set(prev).add(id));
+      setPrimaryId(id);
+    } else if (opts?.shiftKey) {
       const next = new Set(selectedIds);
       if (next.has(id)) next.delete(id);
       else next.add(id);

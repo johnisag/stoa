@@ -68,9 +68,9 @@ export interface WorkflowDoc extends BuilderHistory {
  * Wraps `useBuilderHistory` (the undo/redo doc reducer) and folds in the
  * doc-mutating handlers that were formerly inline in WorkflowBuilder. Handlers
  * that also change the canvas selection drive it through the injected
- * `CanvasSelection` API, so the two stores stay decoupled while behavior is
- * byte-identical. I/O-free apart from the same toasts the inline handlers fired
- * ("Tidied the layout", the id-collision error).
+ * `CanvasSelection` API, so the two stores stay decoupled. I/O-free apart from
+ * the same toasts the inline handlers fired ("Tidied the layout", the
+ * id-collision error).
  *
  * View-orchestration handlers that need `confirm`, refs, or persistence (load,
  * import, delete-saved, insert-output-ref, fit-all) stay in the component —
@@ -140,14 +140,21 @@ export function useWorkflowDoc(
   }
 
   function handleDeleteItem(id: string) {
-    const next = deleteNodes(doc, [id]);
-    setDoc(next);
-    const remaining = new Set(selectedIds);
-    remaining.delete(id);
-    setSelectedIds(remaining);
-    if (selection.primaryId === id) {
-      setPrimaryId(remaining.size > 0 ? [...remaining][0] : null);
-    }
+    // Functional: the caller awaits a confirm first, and the doc and selection
+    // may have changed meanwhile (e.g. an AI design landed and cleared the
+    // selection); don't revert them.
+    setDoc((d) => deleteNodes(d, [id]));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    // A deleted primary moves to another selected item. The confirm is modal,
+    // and a doc load meanwhile clears the primary, so a primary still at `id`
+    // means this render's `selectedIds` is current.
+    setPrimaryId((p) =>
+      p === id ? ([...selectedIds].find((s) => s !== id) ?? null) : p
+    );
   }
 
   function handleAdd() {

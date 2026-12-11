@@ -2,11 +2,11 @@
 /**
  * useWorkflowDoc — React hook tests.
  *
- * Locks the doc-mutation + selection coupling that was extracted verbatim from
- * WorkflowBuilder: adding a step/note selects it, duplicating selects the fresh
- * copies, deleting keeps the selection consistent, and undo/redo drop the
- * selection. Composes the real useCanvasSelection so the interaction is exercised
- * exactly as the builder wires it.
+ * Locks the doc-mutation + selection coupling extracted from WorkflowBuilder:
+ * adding a step/note selects it, duplicating selects the fresh copies,
+ * deleting keeps the selection consistent, and undo/redo drop the selection.
+ * Composes the real useCanvasSelection so the interaction is exercised exactly
+ * as the builder wires it.
  */
 import { describe, it, expect } from "vitest";
 import { renderHook, act } from "@testing-library/react";
@@ -107,6 +107,21 @@ describe("useWorkflowDoc", () => {
     act(() => result.current.doc.handleDeleteItem(b));
     expect(result.current.selection.primaryId).toBe(a);
     expect([...result.current.selection.selectedIds]).toEqual([a]);
+  });
+
+  it("handleDeleteItem works on the latest doc and selection, not its render's", () => {
+    const { result } = setup();
+    act(() => result.current.doc.handleAdd());
+    const a = result.current.doc.doc.nodes[0].step.id;
+    // Captured before the doc changes, as across the confirm's await.
+    const deleteItem = result.current.doc.handleDeleteItem;
+    act(() => result.current.doc.handleAdd());
+    const b = result.current.doc.doc.nodes[1].step.id;
+    act(() => deleteItem(a));
+    expect(result.current.doc.doc.nodes.map((n) => n.step.id)).toEqual([b]);
+    // handleAdd selected b meanwhile: it stays selected and primary.
+    expect([...result.current.selection.selectedIds]).toEqual([b]);
+    expect(result.current.selection.primaryId).toBe(b);
   });
 
   it("handleUndo/handleRedo revert doc frames and drop the selection", () => {
