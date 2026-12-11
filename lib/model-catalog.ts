@@ -65,6 +65,8 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
 // Kilo (free-text "provider/model" via the Kilo gateway, 500+) and Kimi
 // (config-defined aliases) are likewise dynamic — no static catalog, so the UI
 // shows a free-text field and any foreign static model is dropped to the default.
+// OpenCode stays listed although it picks its model in-session (see
+// picksModelInSession): it keeps getModelOptions() from falling back to Claude's.
 const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "hermes",
   "kilo",

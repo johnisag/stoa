@@ -82,7 +82,10 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
    passed) and additionally joins `FREE_TEXT_MODEL_AGENTS` — that makes the UI
    show a free-text model field and drops any foreign static model so it can't
    leak in. This is what Hermes (live-fetches `/v1/models`), Kilo Code, and Kimi
-   Code do; an empty model leaves the agent on its own configured default.
+   Code do; an empty model leaves the agent on its own configured default. The
+   exception is a CLI with NO launch model flag (OpenCode's main TUI, which
+   switches with `/models`): leave `modelFlag` unset and `picksModelInSession()`
+   hides Stoa's model fields and records no model (Fleet then excludes it).
 6. Add coverage in `test/providers.test.ts` (the integrity sweep already guards
    that every id has a provider object, definition, and picker entry).
 

@@ -206,10 +206,9 @@ describe("POST /api/sessions + POST /api/orchestrate/spawn host gate", () => {
     );
     const winBody = (await win.json()) as { session: Session; error?: string };
     expect(win.status, winBody.error).toBe(201);
-    expect(winBody.session).toMatchObject({
-      agent_type: "opencode",
-      model: "kimi/k3.1-pro",
-    });
+    // OpenCode picks its model in-session (/models), so Stoa records none.
+    expect(winBody.session).toMatchObject({ agent_type: "opencode" });
+    expect(winBody.session.model || null).toBeNull();
   });
 
   it("rejects FreeHand in orchestrate/spawn on native Windows before spawnWorker", async () => {

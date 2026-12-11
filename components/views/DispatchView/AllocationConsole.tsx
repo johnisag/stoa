@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select";
 import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
 import { getProviderDefinition } from "@/lib/providers/registry";
+import { picksModelInSession } from "@/lib/model-catalog";
 import type { AgentType } from "@/lib/providers";
 import type { DispatchRepo } from "@/lib/dispatch/types";
 import { RECURRENCE_OPTIONS } from "@/lib/dispatch/recurrence";
@@ -401,19 +402,21 @@ function RepoRow({ repo }: { repo: DispatchRepo }) {
       {/* #20 cost-aware routing: pin this repo's workers to an economical
           catalog model (e.g. haiku); fix rounds auto-escalate one tier. Blank
           = the agent's default. Validated server-side (catalog + shell-safe). */}
-      <div className="flex items-center gap-2 px-3 pb-1">
-        <span className="text-muted-foreground text-xs">worker model</span>
-        <Input
-          placeholder="agent default — e.g. haiku (fix rounds escalate a tier)"
-          value={workerModel}
-          onChange={(e) => setWorkerModel(e.target.value)}
-          onBlur={() => {
-            const next = workerModel.trim() || null;
-            if (next !== repo.default_model) patch({ defaultModel: next });
-          }}
-          className="h-8 flex-1 font-mono text-xs"
-        />
-      </div>
+      {!picksModelInSession(repo.agent_type) && (
+        <div className="flex items-center gap-2 px-3 pb-1">
+          <span className="text-muted-foreground text-xs">worker model</span>
+          <Input
+            placeholder="agent default — e.g. haiku (fix rounds escalate a tier)"
+            value={workerModel}
+            onChange={(e) => setWorkerModel(e.target.value)}
+            onBlur={() => {
+              const next = workerModel.trim() || null;
+              if (next !== repo.default_model) patch({ defaultModel: next });
+            }}
+            className="h-8 flex-1 font-mono text-xs"
+          />
+        </div>
+      )}
       {repo.verify_gate === 1 && (
         <div className="flex items-center gap-2 px-3 pb-1">
           <span className="text-muted-foreground text-xs">verify cmd</span>
