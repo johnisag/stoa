@@ -194,8 +194,18 @@ export function DesktopTabBar({
                   : "text-muted-foreground hover:text-foreground/80 hover:bg-accent/50"
               )}
             >
-              <ViewTabIcon view={tab.view} className="h-3.5 w-3.5" />
-              <span className="max-w-[120px] truncate">{getTabName(tab)}</span>
+              {/* The div handles the click; this button makes the tab
+                  focusable and Enter/Space-activatable (its click bubbles). */}
+              <button
+                type="button"
+                aria-current={tab.id === activeTabId ? "true" : undefined}
+                className="focus-visible:ring-ring/60 flex items-center gap-1.5 rounded outline-none focus-visible:ring-2"
+              >
+                <ViewTabIcon view={tab.view} className="h-3.5 w-3.5" />
+                <span className="max-w-[120px] truncate">
+                  {getTabName(tab)}
+                </span>
+              </button>
               {tabs.length > 1 && (
                 <button
                   onClick={(e) => {

@@ -4,6 +4,7 @@ import {
   createPaneData,
   isViewTab,
   keepViewMountedWhenHidden,
+  showBonRun,
   type TabData,
   type ViewKind,
 } from "@/lib/panes";
@@ -46,6 +47,22 @@ describe("lib/panes", () => {
     expect(keepViewMountedWhenHidden("agent-monitor")).toBe(false);
     expect(keepViewMountedWhenHidden("workflows")).toBe(true);
     expect(keepViewMountedWhenHidden("ask")).toBe(true);
+  });
+
+  it("showBonRun opens one Best-of-N tab, then reuses it for later runs", () => {
+    const base = createPaneData();
+    const first = showBonRun(base, "run-1");
+    expect(first.tabs).toHaveLength(2);
+    const bon = first.tabs[1];
+    expect(bon).toMatchObject({ view: "best-of-n", bonRunId: "run-1" });
+    expect(first.activeTabId).toBe(bon.id);
+
+    const back = { ...first, activeTabId: base.tabs[0].id };
+    const second = showBonRun(back, "run-2");
+    expect(second.tabs).toHaveLength(2);
+    expect(second.tabs[0]).toBe(back.tabs[0]);
+    expect(second.tabs[1]).toMatchObject({ id: bon.id, bonRunId: "run-2" });
+    expect(second.activeTabId).toBe(bon.id);
   });
 
   it("createPaneData seeds a terminal tab", () => {

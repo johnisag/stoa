@@ -23,6 +23,7 @@ import {
   countPanes,
   savePaneState,
   loadPaneState,
+  showBonRun,
   MAX_PANES,
 } from "@/lib/panes";
 import { clearWorkflowsViewState } from "@/lib/workflows-view-state";
@@ -207,18 +208,9 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     setState((prev) => {
       const pane = prev.panes[paneId];
       if (!pane) return prev;
-      const newTab = createTab("best-of-n");
-      newTab.bonRunId = runId;
       return {
         ...prev,
-        panes: {
-          ...prev.panes,
-          [paneId]: {
-            ...pane,
-            tabs: [...pane.tabs, newTab],
-            activeTabId: newTab.id,
-          },
-        },
+        panes: { ...prev.panes, [paneId]: showBonRun(pane, runId) },
       };
     });
   }, []);

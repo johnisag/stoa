@@ -686,6 +686,7 @@ export const Pane = memo(function Pane({
       case "best-of-n":
         return tab.bonRunId ? (
           <BestOfNView
+            key={tab.bonRunId}
             runId={tab.bonRunId}
             onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
             onClose={() => closeTab(paneId, tab.id)}
