@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useCallback, useState, useEffect } from "react";
+import { useMemo, useCallback, useState, useEffect, useRef } from "react";
 import { useSnapshot } from "valtio";
 import { useTheme } from "next-themes";
 import { ChevronRight, Plus, SquareTerminal } from "lucide-react";
@@ -212,15 +212,36 @@ export function ProjectsSection({
     return { devServersByProject: all, runningDevServersByProject: running };
   }, [devServers]);
 
+  // The pins of the last render. A pin holds until the list changes (React Query keeps
+  // `sessions` between polls; the next poll moves a session whose turn just ended to the top)
+  // or the session in view changes, so a status tick never hides a row, nor a view open in it.
+  // Until then a sixth idle row can show.
+  const lastPins = useRef<{
+    sessions: Session[];
+    activeSessionId?: string;
+    ids: Set<string>;
+  } | null>(null);
+  const last = lastPins.current;
+  const heldPins =
+    last?.sessions === sessions && last.activeSessionId === activeSessionId
+      ? last.ids
+      : undefined;
+  const pinnedIds = new Set<string>();
+  useEffect(() => {
+    lastPins.current = { sessions, activeSessionId, ids: pinnedIds };
+  });
+
   const busy = (id: string) => {
     const s = sessionStatuses?.[id]?.status;
     return s === "running" || s === "waiting" || s === "error";
   };
-  // Always shown: running, needs you, failed, the session in view, and a conductor with such a
-  // worker or with a worker whose live output is open (hiding the block would close that view).
+  // Always shown: running, needs you, failed, the session in view, a held pin (above), and a
+  // conductor with such a worker or with a worker whose live output is open (hiding the block
+  // would close that view).
   const isPinned = (session: Session) =>
     session.id === activeSessionId ||
     busy(session.id) ||
+    !!heldPins?.has(session.id) ||
     (workersByConduct[session.id] ?? []).some(
       (w) => w.id === activeSessionId || busy(w.id) || expandedWorkers.has(w.id)
     );
@@ -232,6 +253,7 @@ export function ProjectsSection({
         const runningServers = runningDevServersByProject[project.id] || [];
         const projectDevServers = devServersByProject[project.id] || [];
         const capped = capIdleSessions(projectSessions, isPinned);
+        for (const s of capped.visible) if (isPinned(s)) pinnedIds.add(s.id);
         const expandedAll = showAll.has(project.id);
         // Multi-select needs every row on screen: a selected row must never be hidden.
         const visibleSessions =

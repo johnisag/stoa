@@ -214,7 +214,10 @@ export function ProjectCard({
                 : "opacity-100"
             )}
           />
-          <span className="min-w-0 flex-1 truncate">{project.name}</span>
+          {/* Muted text is below 4.5:1 in some light themes; the name is not. */}
+          <span className="text-foreground min-w-0 flex-1 truncate">
+            {project.name}
+          </span>
           {/* The count shows only while collapsed; the title reads it out. */}
           {!project.expanded && (
             <span aria-hidden="true" className="shrink-0 tabular-nums">

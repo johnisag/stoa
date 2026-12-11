@@ -194,12 +194,92 @@ describe("ProjectsSection idle cap", () => {
       screen.getByRole("button", { name: "Toggle live worker output" })
     );
     expect(screen.getByTestId("live-output")).toBeTruthy();
-    // The worker's turn ends: nothing in the block is busy any more.
+    // The worker's turn ends and a poll brings a new list: nothing in the
+    // block is busy any more and the rows shown before are capped again.
     rerender(
-      <ProjectsSection {...props} sessionStatuses={statuses({ w1: "idle" })} />
+      <ProjectsSection
+        {...props}
+        sessions={[...props.sessions]}
+        sessionStatuses={statuses({ w1: "idle" })}
+      />
     );
     expect(screen.getByText("s7")).toBeTruthy();
     expect(screen.getByTestId("live-output")).toBeTruthy();
+  });
+
+  it("a status tick never hides a row; a new list caps again", () => {
+    const sessions = [...idle(5), session("a")];
+    const props: Props = {
+      projects: [project("p1")],
+      sessions,
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(
+      <ProjectsSection
+        {...props}
+        sessionStatuses={statuses({ a: "running" })}
+      />
+    );
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "a"]);
+    // a's turn ends, same list: its row, and any view open in it, stays.
+    rerender(
+      <ProjectsSection {...props} sessionStatuses={statuses({ a: "idle" })} />
+    );
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "a"]);
+    // The next poll brings a new list: the cap applies again.
+    rerender(
+      <ProjectsSection
+        {...props}
+        sessions={[...sessions]}
+        sessionStatuses={statuses({ a: "idle" })}
+      />
+    );
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    expect(screen.getByRole("button", { name: "Show 1 more" })).toBeTruthy();
+  });
+
+  it("switching sessions caps again", () => {
+    const props: Props = {
+      projects: [project("p1")],
+      sessions: idle(8),
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(
+      <ProjectsSection {...props} activeSessionId="s8" />
+    );
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "s8"]);
+    // Same list: the session left is capped again, the one in view shows.
+    rerender(<ProjectsSection {...props} activeSessionId="s7" />);
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "s7"]);
+  });
+
+  it("status ticks with the same list neither hide nor add rows", () => {
+    const props: Props = {
+      projects: [project("p1")],
+      sessions: idle(8),
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(
+      <ProjectsSection
+        {...props}
+        sessionStatuses={statuses({ s2: "running" })}
+      />
+    );
+    // s2 is pinned, so it does not use up the cap: s6 shows too.
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "s6"]);
+    for (let i = 0; i < 3; i++) {
+      rerender(
+        <ProjectsSection
+          {...props}
+          sessionStatuses={statuses({ s2: "idle" })}
+        />
+      );
+    }
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "s6"]);
+    expect(screen.getByRole("button", { name: "Show 2 more" })).toBeTruthy();
   });
 
   it("five idle sessions show no extra row", () => {
@@ -263,6 +343,12 @@ describe("ProjectsSection idle cap", () => {
     ).toBeTruthy();
     const label = screen.getByRole("button", { name: "Project p1" });
     expect(label.getAttribute("aria-expanded")).toBe("true");
+    // The name is full contrast; the button around it is muted.
+    expect(
+      within(label)
+        .getByText("Project p1")
+        .classList.contains("text-foreground")
+    ).toBe(true);
     expect(within(label).queryByText("8")).toBeNull();
     fireEvent.click(label);
     expect(onToggleProject).toHaveBeenCalledTimes(1);
