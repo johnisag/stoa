@@ -139,6 +139,9 @@ const expectItems = (root: HTMLElement, names: string[]) =>
     names.map((name) => within(root).getByRole("menuitem", { name }))
   );
 const PALETTE = /(amber|yellow|blue|green|emerald|violet|red|rose)-[0-9]/;
+// Whitespace-free source, so prettier reflow cannot break a pin.
+const squash = (code: string) =>
+  [...code].filter((c) => c.trim() !== "").join("");
 
 describe("DesktopTabBar", () => {
   it("one flat 44 px bar", () => {
@@ -156,6 +159,13 @@ describe("DesktopTabBar", () => {
     expect(screen.getByRole("button", { name: "New tab" }).parentElement).toBe(
       bar()
     );
+    // The strip keeps a stub in a narrow pane instead of shrinking to 0 px,
+    // and hides its scrollbar with the unlayered class Firefox honours.
+    const strip = bar().firstElementChild as HTMLElement;
+    for (const token of ["min-w-20", "overflow-x-auto", "scrollbar-none"])
+      expect(has(strip, token), token).toBe(true);
+    expect(has(strip, "min-w-0")).toBe(false);
+    expect(has(strip, "[scrollbar-width:none]")).toBe(false);
   });
 
   it("tabs are buttons that name and mark the current tab", () => {
@@ -319,6 +329,21 @@ describe("DesktopTabBar", () => {
       expect(props.onViewModeChange).toHaveBeenCalledWith("terminal");
       cleanup();
     }
+  });
+
+  it("Back to terminal leaves focus in the terminal", () => {
+    // The button unmounts once used, so the Pane (no mounted harness; its
+    // source is pinned) focuses the terminal a frame later instead of letting
+    // focus drop to <body>.
+    const pane = readFileSync(
+      join(process.cwd(), "components", "Pane", "index.tsx"),
+      "utf8"
+    );
+    expect(squash(pane)).toContain(
+      squash(
+        'onViewModeChange={(mode) => { setViewMode(mode); if (mode === "terminal") requestAnimationFrame(() => terminalRef?.focus()); }}'
+      )
+    );
   });
 
   it("the shield shows only when auto-approve is on", () => {

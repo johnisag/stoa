@@ -215,9 +215,12 @@ export function DesktopTabBar({
         data-pane-bar
         className="bg-background flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b px-2"
       >
-        {/* Tabs. The strip scrolls sideways without a scrollbar; New tab sits
-            outside it so it can never scroll out of reach. */}
-        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Tabs. The strip scrolls sideways with no scrollbar (scrollbar-none
+            is unlayered, so Firefox's global thin bar can't override it) and
+            never shrinks below a stub (min-w-20): the tabs are the only place
+            a pane names its session. New tab sits outside the strip so it can
+            never scroll out of reach. */}
+        <div className="scrollbar-none flex min-w-20 items-center gap-0.5 overflow-x-auto">
           {tabs.map((tab) => {
             const name = getTabName(tab);
             return (

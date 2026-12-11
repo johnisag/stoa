@@ -762,7 +762,14 @@ export const Pane = memo(function Pane({
           onTabSwitch={(tabId) => switchTab(paneId, tabId)}
           onTabClose={(tabId) => closeTab(paneId, tabId)}
           onTabAdd={() => addTab(paneId)}
-          onViewModeChange={setViewMode}
+          // Back on the terminal, focus it: Back to terminal unmounts once
+          // used, which would drop focus to <body>. Next frame, as in
+          // handleSnippetInsert: the terminal is hidden until this renders.
+          onViewModeChange={(mode) => {
+            setViewMode(mode);
+            if (mode === "terminal")
+              requestAnimationFrame(() => terminalRef?.focus());
+          }}
           onGitDrawerToggle={() =>
             setRightDrawer((d) => (d === "git" ? null : "git"))
           }
