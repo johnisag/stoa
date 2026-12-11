@@ -30,9 +30,11 @@ const CHOICE =
 export function ThemeDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { theme, setTheme } = useTheme();
   const { mode, variant } = parseTheme(theme || "system");
@@ -88,6 +90,7 @@ export function ThemeDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
         sheet={isMobile}
         className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-lg"
       >

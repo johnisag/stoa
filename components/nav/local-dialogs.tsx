@@ -8,6 +8,9 @@ import type { LocalDialogId } from "./settings-menu";
 type LocalDialog = ComponentType<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Passed to the dialog's DialogContent. Radix runs it once the closed
+   *  dialog has unmounted and stopped hiding the rest of the app. */
+  onCloseAutoFocus?: (event: Event) => void;
 }>;
 
 /**
@@ -28,14 +31,16 @@ export function hasLocalDialog(id: LocalDialogId): boolean {
 /**
  * Renders every registered dialog, each with open={id === its key}, so a closing
  * dialog keeps its exit animation. Calls onClose when the open one asks to close.
- * The caller decides where focus goes.
+ * The caller decides where focus goes, in onCloseAutoFocus.
  */
 export function LocalDialogHost({
   id,
   onClose,
+  onCloseAutoFocus,
 }: {
   id: LocalDialogId | null;
   onClose: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const entries = Object.entries(LOCAL_DIALOGS) as [
     LocalDialogId,
@@ -50,6 +55,7 @@ export function LocalDialogHost({
           onOpenChange={(open) => {
             if (!open) onClose();
           }}
+          onCloseAutoFocus={onCloseAutoFocus}
         />
       ))}
     </>

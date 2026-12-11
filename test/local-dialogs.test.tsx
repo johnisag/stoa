@@ -6,19 +6,28 @@ import {
   LocalDialogHost,
 } from "@/components/nav/local-dialogs";
 
+// The onCloseAutoFocus each stand-in dialog last received.
+const received = vi.hoisted(() => new Map<string, unknown>());
+
 // Stand-ins that render only while open: this file is about the real host and
 // registry, not about what each dialog shows.
 vi.mock("@/components/ThemeDialog", async () => {
   const { createElement } = await import("react");
   return {
-    ThemeDialog: (p: { open: boolean; onOpenChange: (o: boolean) => void }) =>
-      p.open
+    ThemeDialog: (p: {
+      open: boolean;
+      onOpenChange: (o: boolean) => void;
+      onCloseAutoFocus?: (event: Event) => void;
+    }) => {
+      received.set("theme", p.onCloseAutoFocus);
+      return p.open
         ? createElement(
             "button",
             { type: "button", onClick: () => p.onOpenChange(false) },
             "close theme"
           )
-        : null,
+        : null;
+    },
   };
 });
 vi.mock("@/components/Worktrees/WorktreesButton", async () => {
@@ -27,18 +36,24 @@ vi.mock("@/components/Worktrees/WorktreesButton", async () => {
     WorktreesDialog: (p: {
       open: boolean;
       onOpenChange: (o: boolean) => void;
-    }) =>
-      p.open
+      onCloseAutoFocus?: (event: Event) => void;
+    }) => {
+      received.set("worktrees", p.onCloseAutoFocus);
+      return p.open
         ? createElement(
             "button",
             { type: "button", onClick: () => p.onOpenChange(false) },
             "close worktrees"
           )
-        : null,
+        : null;
+    },
   };
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  received.clear();
+});
 
 const shown = () => screen.queryAllByRole("button").map((b) => b.textContent);
 
@@ -63,5 +78,18 @@ describe("local dialogs", () => {
 
     rerender(<LocalDialogHost id={null} onClose={onClose} />);
     expect(shown()).toEqual([]);
+  });
+
+  it("every dialog gets the caller's onCloseAutoFocus", () => {
+    const onCloseAutoFocus = vi.fn();
+    render(
+      <LocalDialogHost
+        id={null}
+        onClose={vi.fn()}
+        onCloseAutoFocus={onCloseAutoFocus}
+      />
+    );
+    expect(received.get("theme")).toBe(onCloseAutoFocus);
+    expect(received.get("worktrees")).toBe(onCloseAutoFocus);
   });
 });

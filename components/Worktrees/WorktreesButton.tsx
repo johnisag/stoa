@@ -92,9 +92,11 @@ function WorktreeRowItem({
 export function WorktreesDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const confirm = useConfirm();
   const queryClient = useQueryClient();
@@ -151,7 +153,10 @@ export function WorktreesDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[80vh] overflow-hidden sm:max-w-lg">
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="max-h-[80vh] overflow-hidden sm:max-w-lg"
+      >
         <DialogHeader>
           <DialogTitle>Worktrees</DialogTitle>
           <DialogDescription>

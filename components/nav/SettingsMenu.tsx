@@ -68,10 +68,11 @@ export function SettingsMenu({
     reviews > 0 ? `Settings & tools, ${reviews} to review` : "Settings & tools";
 
   // A Radix Dialog with no DialogTrigger sends focus to <body> on close (contract 2.3); bring it back to the row.
-  // The timeout runs before the dialog's own unmount focus step, and that step focuses nothing.
-  const closeDialog = () => {
-    setDialog(null);
-    setTimeout(() => triggerRef.current?.focus(), 0);
+  // Radix runs this once the dialog has unmounted: any earlier, the closing dialog still hides the row from
+  // screen readers, which then do not announce it.
+  const returnFocus = (event: Event) => {
+    event.preventDefault();
+    triggerRef.current?.focus();
   };
 
   const trigger =
@@ -241,7 +242,11 @@ export function SettingsMenu({
           </div>
         </DropdownMenuContent>
       </DropdownMenu>
-      <LocalDialogHost id={dialog} onClose={closeDialog} />
+      <LocalDialogHost
+        id={dialog}
+        onClose={() => setDialog(null)}
+        onCloseAutoFocus={returnFocus}
+      />
     </>
   );
 }

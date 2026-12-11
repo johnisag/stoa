@@ -35,6 +35,7 @@ const state = vi.hoisted(() => ({
   reviews: 0,
   costs: undefined as unknown,
   dialogs: ["theme"] as string[],
+  autoFocusEvents: [] as Event[],
 }));
 const themeState = vi.hoisted(() => ({
   theme: "dark-ocean",
@@ -49,7 +50,8 @@ vi.mock("@/hooks/useSessionCosts", () => ({
 }));
 // The registered dialogs are state.dialogs: Theme only unless a case says
 // otherwise, so Worktrees and Agents stay hidden. The host is a stand-in that
-// shows which dialog is open and lets the test close it.
+// shows which dialog is open and lets the test close it; like Radix, it runs
+// onCloseAutoFocus after the dialog is gone, and records that event.
 vi.mock("@/components/nav/local-dialogs", async () => {
   const { createElement } = await import("react");
   return {
@@ -57,9 +59,11 @@ vi.mock("@/components/nav/local-dialogs", async () => {
     LocalDialogHost: ({
       id,
       onClose,
+      onCloseAutoFocus,
     }: {
       id: string | null;
       onClose: () => void;
+      onCloseAutoFocus?: (event: Event) => void;
     }) =>
       id
         ? createElement(
@@ -67,7 +71,19 @@ vi.mock("@/components/nav/local-dialogs", async () => {
             { role: "dialog", "aria-label": `dialog ${id}` },
             createElement(
               "button",
-              { type: "button", onClick: onClose },
+              {
+                type: "button",
+                onClick: () => {
+                  onClose();
+                  setTimeout(() => {
+                    const event = new Event("closeAutoFocus", {
+                      cancelable: true,
+                    });
+                    state.autoFocusEvents.push(event);
+                    onCloseAutoFocus?.(event);
+                  }, 0);
+                },
+              },
               "close dialog"
             )
           )
@@ -101,6 +117,7 @@ afterEach(() => {
   state.reviews = 0;
   state.costs = undefined;
   state.dialogs = ["theme"];
+  state.autoFocusEvents = [];
   themeState.theme = "dark-ocean";
   themeState.setTheme.mockReset();
 });
@@ -279,6 +296,10 @@ describe("SettingsMenu", () => {
     fireEvent.click(close);
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(trigger()));
+    // Focus moves in onCloseAutoFocus (after the dialog is gone), which also
+    // stops Radix from sending it to <body>.
+    expect(state.autoFocusEvents).toHaveLength(1);
+    expect(state.autoFocusEvents[0].defaultPrevented).toBe(true);
   });
 
   it("reviews show as a dot on the row and as a number beside Verdict Inbox and Fleet Board", () => {
