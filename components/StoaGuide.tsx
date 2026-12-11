@@ -60,7 +60,7 @@ const COCKPIT: Item[] = [
     icon: Smartphone,
     title: "Mobile-first",
     blurb:
-      "Full control from your phone — not a stripped-down responsive view. Install it and the home-screen icon shows a badge with how many agents need you.",
+      "Full control from your phone — not a stripped-down responsive view; the More button in the top bar holds Files, Git, Workers, previous and next session, and Go to every fleet view. Install it and the home-screen icon shows a badge with how many agents need you.",
   },
   {
     icon: Columns3,
@@ -88,19 +88,13 @@ const COCKPIT: Item[] = [
     icon: Settings2,
     title: "Settings & tools",
     blurb:
-      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session other than the one you are viewing needs you.",
-  },
-  {
-    icon: TriangleAlert,
-    title: "Session warnings",
-    blurb:
-      "Each session row gathers its warnings (verify, budget, rate limit, shared folder) into one icon: hover or focus it, or open the row's More menu, which also has Stop session and Open pull request.",
+      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session needs you. Hover or Tab to a session row to show Stop, Rename and More; on a phone, tap the row's More. More also lists the row's notices (a triangle on the row marks a warning) and opens its pull request.",
   },
   {
     icon: ListCollapse,
     title: "Sidebar idle cap",
     blurb:
-      "Each project lists at most five idle sessions; running, needs-you and failed sessions, and the one you are viewing, always show. Show N more lists the rest; the cap is off while you multi-select.",
+      "Each project lists at most five idle or stopped sessions; running, needs-you and failed sessions, and the one you are viewing, always show. Show N more lists the rest; the cap is off while you multi-select.",
   },
   {
     icon: Search,
@@ -227,7 +221,7 @@ const COCKPIT: Item[] = [
     icon: LineChart,
     title: "Spend history",
     blurb:
-      "Estimated token spend, now persisted per day — a durable per-day curve in Insight's cost panel that survives a session being deleted or its transcript scrolling off (the live estimate can't). Accrues while Stoa is open in a browser, or unattended with STOA_AUTO_COST_SAMPLE=1.",
+      "Estimated token spend, now persisted per day — a durable per-day curve on Insight's Cost tab that survives a session being deleted or its transcript scrolling off (the live estimate can't). Accrues while Stoa is open in a browser, or unattended with STOA_AUTO_COST_SAMPLE=1.",
   },
   {
     icon: BellOff,

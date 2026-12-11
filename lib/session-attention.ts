@@ -127,10 +127,10 @@ export function attentionRank(status: SessionStatusValue | undefined): number {
  * result is deterministic regardless of the engine's Array.sort stability. Pure →
  * unit-tested; drives the fleet bar's chip order.
  */
-export function rankSessionsByAttention<T extends { id: string }>(
-  sessions: T[],
+export function rankSessionsByAttention(
+  sessions: Session[],
   statuses: StatusMap | undefined
-): T[] {
+): Session[] {
   return sessions
     .map((session, index) => ({ session, index }))
     .sort((a, b) => {
@@ -143,9 +143,9 @@ export function rankSessionsByAttention<T extends { id: string }>(
 }
 
 /** What the attention bar shows. */
-export interface AttentionBarState<T> {
+export interface AttentionBarState {
   /** Sessions that need you, most urgent first (order of rankSessionsByAttention). */
-  chips: T[];
+  chips: Session[];
   /** chips.length */
   count: number;
   /** true when at least one chip is not the session in view */
@@ -158,11 +158,11 @@ export interface AttentionBarState<T> {
  * not the session already in view — a bar that points at what you are looking at
  * is noise. `count` still includes the session in view.
  */
-export function attentionBarState<T extends { id: string }>(
-  sessions: T[],
+export function attentionBarState(
+  sessions: Session[],
   statuses: Record<string, { status: SessionStatusValue }> | undefined,
   activeSessionId?: string | null
-): AttentionBarState<T> {
+): AttentionBarState {
   const chips = rankSessionsByAttention(sessions, statuses).filter((s) =>
     needsAttention(statuses?.[s.id]?.status)
   );

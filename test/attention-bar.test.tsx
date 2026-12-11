@@ -27,7 +27,10 @@ const statuses = (m: Record<string, Status>): Record<string, SessionStatus> =>
   );
 
 const ids = (list: { id: string }[]) => list.map((s) => s.id);
-const mk = (id: string) => ({ id });
+
+// Only the fields the bar reads.
+const mk = (id: string) =>
+  ({ id, name: `session ${id}` }) as unknown as Session;
 
 describe("attentionBarState", () => {
   it("empty when nobody needs you", () => {
@@ -120,10 +123,6 @@ describe("attentionBarState", () => {
   });
 });
 
-// Only the fields the bar reads.
-const session = (id: string) =>
-  ({ id, name: `session ${id}` }) as unknown as Session;
-
 function renderBar(
   sessionIds: string[],
   m: Record<string, Status>,
@@ -132,7 +131,7 @@ function renderBar(
   const onSelect = vi.fn();
   const utils = render(
     <FleetBar
-      sessions={sessionIds.map(session)}
+      sessions={sessionIds.map(mk)}
       sessionStatuses={statuses(m)}
       activeSessionId={activeSessionId}
       onSelect={onSelect}
@@ -225,12 +224,14 @@ describe("FleetBar", () => {
 
   it("the strip scrolls sideways without a scrollbar", () => {
     // A desktop scrollbar would leave the 24 px chips too little of the 32 px
-    // strip and add a vertical bar.
+    // strip and add a vertical bar. The app's unlayered class, not a bracketed
+    // utility: that one loses to the unlayered thin-scrollbar rule in Firefox.
     renderBar(["a", "b"], { a: "waiting", b: "error" });
     const classes = Array.from(toolbar().classList);
     expect(classes).toContain("overflow-x-auto");
-    expect(classes).toContain("[scrollbar-width:none]");
-    expect(classes).toContain("[&::-webkit-scrollbar]:hidden");
+    expect(classes).toContain("scrollbar-none");
+    expect(classes).not.toContain("[scrollbar-width:none]");
+    expect(classes).not.toContain("[&::-webkit-scrollbar]:hidden");
   });
 
   it("the phone button goes to the session after the one in view", () => {
@@ -249,24 +250,24 @@ describe("FleetBar", () => {
     expect(onSelect).toHaveBeenCalledWith("c");
   });
 
-  it("the phone button reaches every session that needs you, wrapping round", () => {
-    // Ranked chips: a, c (waiting), then b (error). Each tap goes to the chip
-    // after the one in view, so the errored b is reached too; from a session
-    // that is not a chip (i) it starts at the first.
+  it("the phone button cycles through every session that needs you", () => {
+    // Three waiting sessions in rank order: each tap goes to the one after the
+    // session in view, wrapping round; from an idle session (D) it starts at A.
     const m: Record<string, Status> = {
-      a: "waiting",
-      b: "error",
-      c: "waiting",
-      i: "idle",
+      A: "waiting",
+      B: "waiting",
+      C: "waiting",
+      D: "idle",
     };
     for (const [active, target] of [
-      ["a", "c"],
-      ["c", "b"],
-      ["b", "a"],
-      ["i", "a"],
+      ["A", "B"],
+      ["B", "C"],
+      ["C", "A"],
+      ["D", "A"],
     ]) {
-      const { onSelect } = renderBar(["a", "b", "c", "i"], m, active);
+      const { onSelect } = renderBar(["A", "B", "C", "D"], m, active);
       fireEvent.click(phoneButton());
+      expect(onSelect).toHaveBeenCalledTimes(1);
       expect(onSelect).toHaveBeenCalledWith(target);
       cleanup();
     }

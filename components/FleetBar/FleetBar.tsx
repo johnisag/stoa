@@ -14,7 +14,10 @@
 import { memo, useMemo } from "react";
 import type { Session } from "@/lib/db";
 import type { SessionStatus } from "@/components/views/types";
-import { attentionBarState } from "@/lib/session-attention";
+import {
+  attentionBarState,
+  nextAttentionSession,
+} from "@/lib/session-attention";
 import { statusGlyph } from "@/components/status-glyph";
 import { cn } from "@/lib/utils";
 
@@ -41,20 +44,28 @@ function FleetBarComponent({
 
   const label = count === 1 ? "1 needs you" : `${count} need you`;
   // The chip after the one in view, wrapping round (the first chip when the
-  // session in view is not one), so repeated taps reach every chip, as
-  // Ctrl/Cmd+Shift+A does. `visible` means it is never the session in view.
-  const i = chips.findIndex((s) => s.id === activeSessionId);
-  const next = chips[(i + 1) % chips.length];
+  // session in view is not one), so repeated taps reach every chip. The same
+  // jump primitive as Ctrl/Cmd+Shift+A. `visible` means there is a chip and
+  // the target is never the session in view.
+  const nextId =
+    nextAttentionSession(
+      chips.map((s) => s.id),
+      activeSessionId,
+      sessionStatuses
+    ) ?? chips[0].id;
+  const next = chips.find((s) => s.id === nextId) ?? chips[0];
 
   return (
     <>
-      {/* No scrollbar: the app's 10 px desktop bar would leave the 24 px
-          chips a 22 px strip and add a vertical bar. Tab, trackpad and
-          shift+wheel still scroll it. */}
+      {/* No scrollbar: the app's desktop scrollbar would leave the 24 px
+          chips too little of the 32 px strip and add a vertical bar. It is
+          the app's unlayered `scrollbar-none` class, because a bracketed
+          Tailwind utility loses to the unlayered thin-scrollbar rule in
+          Firefox. Tab, trackpad and shift+wheel still scroll it. */}
       <div
         role="toolbar"
         aria-label={`Sessions that need you: ${label}`}
-        className="bg-background hidden h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
+        className="bg-background scrollbar-none hidden h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs md:flex"
       >
         <span className="text-status-waiting shrink-0 px-1 font-medium">
           {label}

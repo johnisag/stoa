@@ -28,7 +28,7 @@ describe("statusGlyph", () => {
       ["running", ["bg-status-running", "ring-2"]],
       ["waiting", ["bg-status-waiting"]],
       ["error", ["bg-status-error", "rotate-45"]],
-      ["idle", ["bg-muted-foreground/50"]],
+      ["idle", ["bg-muted-foreground"]],
       ["dead", ["border"]],
       [undefined, ["border"]],
       ["unknown" as unknown as Status, ["border"]],
@@ -38,6 +38,25 @@ describe("statusGlyph", () => {
       for (const token of [...tokens, "size-2"]) {
         expect(classes).toContain(token);
       }
+      cleanup();
+    }
+    // Idle is the most common row state: full strength, not the faint stopped tone.
+    expect(renderGlyph("idle").classes).not.toContain("bg-muted-foreground/50");
+  });
+
+  it("filled dots keep their colours in forced-colours mode", () => {
+    // Windows High Contrast would paint a filled dot in the page colour and it
+    // would vanish; the stopped ring's border is forced to a visible colour, so
+    // it must not opt out.
+    const filled: Status[] = ["running", "waiting", "error", "idle"];
+    for (const status of filled) {
+      expect(renderGlyph(status).classes).toContain("forced-color-adjust-none");
+      cleanup();
+    }
+    for (const status of ["dead", undefined] as Status[]) {
+      expect(renderGlyph(status).classes).not.toContain(
+        "forced-color-adjust-none"
+      );
       cleanup();
     }
   });
