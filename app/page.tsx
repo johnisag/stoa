@@ -547,9 +547,9 @@ function HomeContent() {
       runSessionInTerminal,
     ]
   );
-  // Views may open a session long after the click (Best-of-N's "Pick winner"
-  // awaits the server first), so they get the LATEST attachToSession — one
-  // reading the current tabs, not those captured at click time.
+  // Callers that attach after an await (Best-of-N's "Pick winner", a newly
+  // created session or terminal) use the LATEST attachToSession — one reading
+  // the current tabs, not those captured before the await.
   const attachToSessionRef = useRef(attachToSession);
   attachToSessionRef.current = attachToSession;
 
@@ -795,9 +795,10 @@ function HomeContent() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.session) return;
 
-      setTimeout(() => attachToSession(data.session), 100);
+      // Via the ref: after the awaits, attach must read the CURRENT tabs.
+      setTimeout(() => attachToSessionRef.current(data.session), 100);
     },
-    [fetchSessions, attachToSession]
+    [fetchSessions]
   );
 
   // Project created handler (shared between desktop/mobile)
@@ -849,12 +850,13 @@ function HomeContent() {
 
       await fetchSessions();
 
-      // Small delay to ensure state updates, then attach
+      // Let state settle, then attach via the ref so it reads the CURRENT
+      // tabs (this closure's are from before the awaits).
       setTimeout(() => {
-        attachToSession(data.session);
+        attachToSessionRef.current(data.session);
       }, 100);
     },
-    [projects, fetchSessions, attachToSession]
+    [projects, fetchSessions]
   );
 
   // Active session and dev server project

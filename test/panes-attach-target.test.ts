@@ -138,6 +138,17 @@ describe("attachToSession wiring (app/page.tsx)", () => {
     );
   });
 
+  it("attaches after an await through the latest attachToSession", () => {
+    expect(page).toContain(
+      squash("setTimeout(() => attachToSessionRef.current(data.session), 100);")
+    );
+    expect(page).toContain(
+      squash(
+        "setTimeout(() => { attachToSessionRef.current(data.session); }, 100);"
+      )
+    );
+  });
+
   it("never opens a view's session in a new tab on the mobile layout", () => {
     expect(page).toContain(
       squash(
