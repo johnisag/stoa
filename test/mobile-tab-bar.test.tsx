@@ -243,6 +243,16 @@ describe("MobileTabBar", () => {
     expect(onViewModeChange).toHaveBeenCalledTimes(1);
     expect(onViewModeChange).toHaveBeenCalledWith("files");
 
+    // Workers is for conductors only.
+    cleanup();
+    renderBar({ viewMode: "git", isConductor: false, workerCount: 3 });
+    openMore();
+    expect(
+      within(group("View"))
+        .getAllByRole("menuitemradio")
+        .map((v) => v.textContent)
+    ).toEqual(["Terminal", "Files", "Git"]);
+
     // No working directory: no view switch, as with today's toggle.
     cleanup();
     renderBar({
@@ -440,6 +450,15 @@ describe("MobileTabBar", () => {
     fireEvent.touchEnd(drawer);
     fireEvent.click(drawer);
     expect(onMenuClick).toHaveBeenCalledTimes(1);
+    expect(outerStart).not.toHaveBeenCalled();
+    expect(outerEnd).not.toHaveBeenCalled();
+    expect(outerClick).not.toHaveBeenCalled();
+
+    // The picker has no handler of its own: the bar's root guard stops it.
+    const picker = screen.getByRole("button", { name: "session b" });
+    fireEvent.touchStart(picker);
+    fireEvent.touchEnd(picker);
+    fireEvent.click(picker);
     expect(outerStart).not.toHaveBeenCalled();
     expect(outerEnd).not.toHaveBeenCalled();
     expect(outerClick).not.toHaveBeenCalled();

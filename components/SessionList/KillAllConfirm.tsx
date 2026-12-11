@@ -37,7 +37,15 @@ export function KillAllConfirm({ onCancel, onComplete }: KillAllConfirmProps) {
         >
           {killing ? "Killing..." : "Yes, kill all"}
         </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel} disabled={killing}>
+        {/* autoFocus: the menu that asked for this returns focus to its trigger,
+            several Tab stops away; the safe choice takes focus instead. */}
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={onCancel}
+          disabled={killing}
+          autoFocus
+        >
           Cancel
         </Button>
       </div>

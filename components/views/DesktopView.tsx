@@ -233,7 +233,11 @@ export function DesktopView({
     if (fromToggle)
       setTimeout(
         () =>
-          document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus(),
+          // preventScroll: mid-expand the aside is still narrow, and scrolling it
+          // to the collapse button would slide the sidebar in from the right.
+          document
+            .querySelector<HTMLElement>("[data-sidebar-toggle]")
+            ?.focus({ preventScroll: true }),
         0
       );
   };

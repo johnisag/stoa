@@ -568,8 +568,8 @@ export const Pane = memo(function Pane({
   }, [tabIdsKey, paneId, onRegisterTerminal]);
 
   // Swipe gesture handling for mobile session switching (terminal view only).
-  // Cycle over the shared sidebar order so swipe agrees with the chevrons and
-  // Alt+arrows (worker sessions excluded).
+  // Cycle over the shared sidebar order so swipe agrees with More's Previous/Next
+  // and Alt+arrows (worker sessions excluded).
   const touchStartX = useRef<number | null>(null);
   const switchOrder = useMemo(
     () => getSwitchableSessionOrder(sessions, projects),

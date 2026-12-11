@@ -126,7 +126,13 @@ export function SettingsMenu({
 
   return (
     <>
-      <DropdownMenu>
+      <DropdownMenu
+        onOpenChange={(open) => {
+          // Reopened during the close animation, the first close never runs its
+          // action; drop it so a later Escape runs nothing (same as SidebarTop).
+          if (open) pending.current = null;
+        }}
+      >
         {trigger}
         <DropdownMenuContent
           side={variant === "row" ? "top" : "right"}

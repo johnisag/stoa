@@ -25,10 +25,10 @@ import {
 } from "@/components/ui/tooltip";
 
 /**
- * Single source of truth for the fleet's icon-button destinations. The desktop
- * header (`DesktopView`), the sidebar footer (`SidebarFooter`) and the phone's
- * Fleet menu (`MobileTabBar`) render their nav from this descriptor so the
- * surfaces can't silently drift apart again.
+ * Single source of truth for the fleet's destinations. The phone's More > Go to
+ * menu (`MobileTabBar`) and the views' title-bar buttons render from this
+ * descriptor, and the Settings & tools menu (`components/nav/settings-menu.ts`)
+ * is held against it by tests, so the surfaces can't silently drift apart again.
  *
  * The `aria-label`s here are the canonical, descriptive ones (e.g. "Dispatch
  * (GitHub issues to agents)"). The onClick handlers DIFFER per surface — they
@@ -159,10 +159,10 @@ export function fleetNavEntry(id: string): FleetNavEntry {
 
 /**
  * The "needs me" count pill — an amber badge tucked into the icon button's
- * top-right corner. Mirrors the SessionListHeader attention pill's amber palette
- * (`bg-amber-500/15` + amber text) so the fleet's two attention signals read the
- * same; >9 collapses to "9+" so it never widens the icon button. Decorative — the
- * count is also voiced in the button's `aria-label`, so this is `aria-hidden`.
+ * top-right corner, in the amber palette (`bg-amber-500/15` + amber text) the
+ * app uses for "needs you"; >9 collapses to "9+" so it never widens the icon
+ * button. Decorative — the count is also voiced in the button's `aria-label`,
+ * so this is `aria-hidden`.
  */
 export function CountBadge({ count }: { count: number }) {
   return (
@@ -178,7 +178,7 @@ export function CountBadge({ count }: { count: number }) {
 /**
  * Renders one {@link FleetNavEntry} as a tooltipped icon button. `variant`
  * picks the surface styling: "header" uses the shared ui `Button` (ghost,
- * icon-sm) as in the desktop header; "footer" uses the footer's raw muted
+ * icon-sm) as in the views' title bars; "footer" uses the footer's raw muted
  * button. The onClick is supplied by the caller so each surface keeps its own
  * wiring (e.g. the footer also closes the sidebar).
  *
