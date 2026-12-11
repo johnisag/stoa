@@ -421,6 +421,11 @@ function SessionCardComponent({
     const MenuSubContent = isContextMenu
       ? ContextMenuSubContent
       : DropdownMenuSubContent;
+    // A long project or group list scrolls instead of running off a phone,
+    // where its items are 44 px; the submenu wrappers set no height limit.
+    const subMenuScroll = isContextMenu
+      ? "max-h-(--radix-context-menu-content-available-height) overflow-y-auto"
+      : "max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto";
     // The row's signals and the PR link head the menu, and Stop sits at its
     // destructive end: on touch (and from the keyboard) the menu is the way to
     // read and reach them.
@@ -445,7 +450,7 @@ function SessionCardComponent({
         {signals.map((signal) => (
           <div
             key={signal.id}
-            className="text-muted-foreground flex items-center gap-2 px-2 py-1 text-xs"
+            className="text-muted-foreground flex items-baseline gap-2 px-2 py-1 text-xs"
           >
             <span
               className={cn(
@@ -623,7 +628,7 @@ function SessionCardComponent({
               <FolderInput className="mr-2 h-3 w-3" />
               Move to project...
             </MenuSubTrigger>
-            <MenuSubContent>
+            <MenuSubContent className={subMenuScroll}>
               {projects
                 .filter((p) => p.id !== session.project_id)
                 .map((project) => (
@@ -644,7 +649,7 @@ function SessionCardComponent({
               <FolderInput className="mr-2 h-3 w-3" />
               Move to group...
             </MenuSubTrigger>
-            <MenuSubContent>
+            <MenuSubContent className={subMenuScroll}>
               {groups
                 .filter((g) => g.path !== session.group_path)
                 .map((group) => (
@@ -874,6 +879,9 @@ function SessionCardComponent({
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
+            // Radix sizes a menu to its longest line: the signal lines wrap at
+            // the tooltip's width instead of running off a phone screen.
+            className="max-w-xs"
             onClick={(e) => e.stopPropagation()}
             onCloseAutoFocus={keepRenameFocus}
           >
@@ -890,7 +898,12 @@ function SessionCardComponent({
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>{cardContent}</ContextMenuTrigger>
-        <ContextMenuContent onCloseAutoFocus={keepRenameFocus}>
+        <ContextMenuContent
+          // As More: long lines wrap, and a menu taller than the screen (44 px
+          // items on a phone) scrolls; the wrapper sets neither limit.
+          className="max-h-(--radix-context-menu-content-available-height) max-w-xs overflow-y-auto"
+          onCloseAutoFocus={keepRenameFocus}
+        >
           {renderMenuItems(true)}
         </ContextMenuContent>
       </ContextMenu>

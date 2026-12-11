@@ -584,6 +584,46 @@ describe("SessionCard row", () => {
     expectTouchHeight();
   });
 
+  it("the menus wrap long lines and scroll on a short screen", () => {
+    // Radix sizes a menu to its longest line: unwrapped, the shared-checkout
+    // advice makes it about 800 px wide, off a phone. With 44 px items the
+    // long-press menu and a long Move list outgrow a phone's height, so they
+    // scroll, as More already does.
+    const projects = [
+      { id: "p1", name: "Other project", devServers: [] },
+    ] as unknown as Props["projects"];
+    for (const path of ["More", "context menu"] as const) {
+      const { row } = renderCard({
+        conflictCount: 3,
+        projects,
+        onMoveToProject: vi.fn(),
+      });
+      if (path === "More") openMenu();
+      else fireEvent.contextMenu(row);
+      const scroll = [
+        path === "More"
+          ? "max-h-(--radix-dropdown-menu-content-available-height)"
+          : "max-h-(--radix-context-menu-content-available-height)",
+        "overflow-y-auto",
+      ];
+      expect(tokens(screen.getByRole("menu")), path).toEqual(
+        expect.arrayContaining(["max-w-xs", ...scroll])
+      );
+
+      fireEvent.keyDown(
+        screen.getByRole("menuitem", { name: "Move to project..." }),
+        { key: "ArrowRight" }
+      );
+      const sub = screen
+        .getByRole("menuitem", { name: "Other project" })
+        .closest('[role="menu"]');
+      expect(tokens(sub!), `${path} submenu`).toEqual(
+        expect.arrayContaining(scroll)
+      );
+      cleanup();
+    }
+  });
+
   it("choosing from More does not select the row", () => {
     // The menu is portalled, but React bubbles its clicks to the row; the
     // content's click guard keeps a choice from also opening the session.
