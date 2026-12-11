@@ -28,6 +28,28 @@ describe("pane UI wiring", () => {
     expect(src.split(squash("renderPaneView(tab)")).length - 1).toBe(2);
   });
 
+  it("maps each phone Fleet-menu handler to its own view", () => {
+    const page = source("app", "page.tsx");
+    for (const [prop, view] of [
+      ["onDispatchClick", "dispatch"],
+      ["onVerdictInboxClick", "verdict-inbox"],
+      ["onFleetBoardClick", "fleet-board"],
+      ["onAskStoaClick", "ask"],
+      ["onFleetManagementClick", "fleet-management"],
+      ["onLiveWallClick", "live-wall"],
+      ["onAgentMonitorClick", "agent-monitor"],
+      ["onInsightClick", "analytics"],
+      ["onActivityClick", "activity"],
+    ]) {
+      expect(page).toContain(
+        squash(`${prop}={() => addViewTab(paneId, "${view}")}`)
+      );
+    }
+    expect(page).toContain(
+      squash("onQuickSwitchClick={() => setShowQuickSwitcher(true)}")
+    );
+  });
+
   it("gates the split-pane chord on canSplit (no hidden split on mobile)", () => {
     expect(source("app", "page.tsx")).toContain(
       squash(

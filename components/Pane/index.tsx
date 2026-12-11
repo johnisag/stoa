@@ -153,7 +153,7 @@ interface PaneProps {
   onVerdictInboxClick?: () => void;
   onFleetBoardClick?: () => void;
   onAskStoaClick?: () => void;
-  /** Mobile-only Fleet-menu destinations (desktop reaches them from the header). */
+  /** Mobile-only tab-bar destinations (desktop reaches them from the header). */
   onFleetManagementClick?: () => void;
   onLiveWallClick?: () => void;
   onAgentMonitorClick?: () => void;

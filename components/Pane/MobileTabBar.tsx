@@ -260,12 +260,9 @@ export function MobileTabBar({
         </Button>
       )}
 
-      {/* Fleet launcher — one button folding every fleet destination (from
-          FLEET_NAV) into a single labeled dropdown. This replaces the
-          former separate Dispatch + Workflows buttons: it makes the
-          two buried review surfaces (Verdict Inbox, Fleet Board) reachable in
-          ≤2 taps WITHOUT adding net always-on buttons — two fixed buttons become
-          one — which hands the min-w-0 session name back its width. */}
+      {/* Fleet launcher — one button folding every wired fleet destination
+          (in FLEET_NAV order) into a dropdown, so the min-w-0 session name
+          keeps its width. */}
       {hasFleetNav && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
@@ -292,7 +289,7 @@ export function MobileTabBar({
                   key={entry.id}
                   onSelect={() => fleetHandlers[entry.id]?.()}
                 >
-                  <Icon className="mr-2 h-4 w-4" />
+                  <Icon className="h-4 w-4" />
                   {entry.label}
                   {entry.id === "verdict-inbox" && attentionCount > 0 && (
                     <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
@@ -365,7 +362,7 @@ export function MobileTabBar({
                   <Search className="h-4 w-4" />
                   Search sessions, code &amp; output
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
+                {order.length > 0 && <DropdownMenuSeparator />}
               </>
             )}
             {order.map((id) => {

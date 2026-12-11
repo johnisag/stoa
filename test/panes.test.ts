@@ -41,11 +41,11 @@ describe("lib/panes", () => {
     expect(isViewTab("ask")).toBe(true);
   });
 
-  it("keepViewMountedWhenHidden: only the Live Wall unmounts when hidden", () => {
+  it("keepViewMountedWhenHidden: only Live Wall + Agent Monitor unmount when hidden", () => {
     expect(keepViewMountedWhenHidden("live-wall")).toBe(false);
+    expect(keepViewMountedWhenHidden("agent-monitor")).toBe(false);
     expect(keepViewMountedWhenHidden("workflows")).toBe(true);
     expect(keepViewMountedWhenHidden("ask")).toBe(true);
-    expect(keepViewMountedWhenHidden("agent-monitor")).toBe(true);
   });
 
   it("createPaneData seeds a terminal tab", () => {

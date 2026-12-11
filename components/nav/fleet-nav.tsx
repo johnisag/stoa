@@ -25,12 +25,10 @@ import {
 } from "@/components/ui/tooltip";
 
 /**
- * Single source of truth for the fleet's icon-button destinations (Insight,
- * Dispatch, Workflows, Verdict Inbox, Fleet Board, Live Wall, Ask Stoa, Notes,
- * Commands, Notifications, Guide, Quick switch). The desktop header
- * (`DesktopView`), the sidebar footer (`SidebarFooter`) and the phone's Fleet
- * menu (`MobileTabBar`) render their nav from this descriptor so the surfaces
- * can't silently drift apart again.
+ * Single source of truth for the fleet's icon-button destinations. The desktop
+ * header (`DesktopView`), the sidebar footer (`SidebarFooter`) and the phone's
+ * Fleet menu (`MobileTabBar`) render their nav from this descriptor so the
+ * surfaces can't silently drift apart again.
  *
  * The `aria-label`s here are the canonical, descriptive ones (e.g. "Dispatch
  * (GitHub issues to agents)"). The onClick handlers DIFFER per surface — they

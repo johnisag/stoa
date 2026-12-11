@@ -195,7 +195,7 @@ const COCKPIT: Item[] = [
     icon: LayoutGrid,
     title: "Live Wall",
     blurb:
-      "A read-only grid of every agent's live terminal — the control-plane view — streamed over the same WebSockets the panes use (open it from the header, ⌘K, ⌘⇧M, or the phone's Fleet menu). Needs the native pty backend.",
+      "A read-only grid of every agent's live terminal — the control-plane view — streamed over the same WebSockets the panes use (open it from the header, ⌘K, ⌘⇧M, or the Fleet menu on a phone). Needs the native pty backend.",
   },
   {
     icon: Gauge,
