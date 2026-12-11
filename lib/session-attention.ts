@@ -1,7 +1,7 @@
 /**
  * "Needs attention" helpers for the session list — pure and deterministic so the
- * count + jump-to-next logic is unit-testable and shared between the header badge
- * and any keyboard shortcut. A session needs attention when it is WAITING for
+ * count + jump-to-next logic is unit-testable and shared between the attention
+ * bar and any keyboard shortcut. A session needs attention when it is WAITING for
  * input or has ERRORED.
  *
  * Client-safe: only a type-import of Session.
@@ -127,10 +127,10 @@ export function attentionRank(status: SessionStatusValue | undefined): number {
  * result is deterministic regardless of the engine's Array.sort stability. Pure →
  * unit-tested; drives the fleet bar's chip order.
  */
-export function rankSessionsByAttention(
-  sessions: Session[],
+export function rankSessionsByAttention<T extends { id: string }>(
+  sessions: T[],
   statuses: StatusMap | undefined
-): Session[] {
+): T[] {
   return sessions
     .map((session, index) => ({ session, index }))
     .sort((a, b) => {
@@ -140,4 +140,35 @@ export function rankSessionsByAttention(
       return byRank !== 0 ? byRank : a.index - b.index;
     })
     .map((x) => x.session);
+}
+
+/** What the attention bar shows. */
+export interface AttentionBarState<T> {
+  /** Sessions that need you, most urgent first (order of rankSessionsByAttention). */
+  chips: T[];
+  /** chips.length */
+  count: number;
+  /** true when at least one chip is not the session in view */
+  visible: boolean;
+}
+
+/**
+ * The attention bar's one rule: list every session that needs you (waiting or
+ * error), most urgent first, and show the bar only while at least one of them is
+ * not the session already in view — a bar that points at what you are looking at
+ * is noise. `count` still includes the session in view.
+ */
+export function attentionBarState<T extends { id: string }>(
+  sessions: T[],
+  statuses: Record<string, { status: SessionStatusValue }> | undefined,
+  activeSessionId?: string | null
+): AttentionBarState<T> {
+  const chips = rankSessionsByAttention(sessions, statuses).filter((s) =>
+    needsAttention(statuses?.[s.id]?.status)
+  );
+  return {
+    chips,
+    count: chips.length,
+    visible: chips.some((s) => s.id !== activeSessionId),
+  };
 }
