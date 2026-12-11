@@ -35,6 +35,11 @@ export async function getActiveBackend(): Promise<"pty" | "tmux"> {
   }
 }
 
+/** How long a tmux launch may take. The caller holds the terminal's attach
+ * lock meanwhile, so a stalled request must not hold it forever (picks parked
+ * behind it would never run). */
+export const LAUNCH_TIMEOUT_MS = 15_000;
+
 /** Ask the server-owned tmux backend to create a session, then return its exact
  * backend key for the terminal's attach-only command. */
 export async function launchTmuxSession(
@@ -47,6 +52,7 @@ export async function launchTmuxSession(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ initialPrompt }),
+      signal: AbortSignal.timeout(LAUNCH_TIMEOUT_MS),
     }
   );
   const data = (await response.json().catch(() => null)) as {

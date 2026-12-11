@@ -35,7 +35,7 @@ export function VerdictInboxView({
   onClose,
 }: {
   /** Jump into a row's live worker session (ceremony items carry a session id).
-   * Wired in the pane like WorkflowsView (opens the worker in a new tab). */
+   * Wired in the pane like WorkflowsView (opens it beside this view). */
   onOpenSession?: (sessionId: string) => void;
   /** Jump to a sibling fleet view — each renders an icon in the header; wired in
    * the pane (opens that view's tab). Optional. */

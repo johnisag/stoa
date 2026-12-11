@@ -482,6 +482,7 @@ export function DesktopTabBar({
                 }}
                 disabled={!canClose}
                 aria-label="Close pane"
+                data-no-pane-focus
                 className="h-6 w-6"
               >
                 <X className="h-3 w-3" />

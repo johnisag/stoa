@@ -58,6 +58,53 @@ describe("pane UI wiring", () => {
     );
   });
 
+  it("unregisters a closed tab's terminal from the page registry", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash(
+        "for (const tabId of prevTabIdsRef.current) { if (!tabIdsRef.current.includes(tabId)) { onRegisterTerminal(paneId, tabId, null); } } prevTabIdsRef.current = tabIdsRef.current; }, [tabIdsKey, paneId, onRegisterTerminal]);"
+      )
+    );
+  });
+
+  it("focuses the pane in the capture phase, before (and despite) a child's click", () => {
+    const pane = source("components", "Pane", "index.tsx");
+    expect(pane).toContain(squash("onClickCapture={handleFocus}"));
+    expect(pane).not.toContain(squash("onClick={handleFocus}"));
+  });
+
+  it("doesn't focus the pane that Close pane is closing", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash(
+        'if ((e.target as Element).closest?.("[data-no-pane-focus]")) return;'
+      )
+    );
+    expect(source("components", "Pane", "DesktopTabBar.tsx")).toContain(
+      squash('aria-label="Close pane" data-no-pane-focus')
+    );
+  });
+
+  it("quotes the session name in the tmux reconnect", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash("`tmux attach -t ${shellQuoteArg(sessionName)}`")
+    );
+  });
+
+  it("attaches a worker through the page's attach (it records the tab's session)", () => {
+    const pane = source("components", "Pane", "index.tsx");
+    expect(pane.split(squash("onSelectSession?.(workerId);")).length - 1).toBe(
+      2
+    );
+    expect(pane).not.toContain("handleAttachToWorker");
+  });
+
+  it("binds each pane's session handlers to that pane, not the focused one", () => {
+    expect(source("app", "page.tsx")).toContain(
+      squash(
+        "onSelectSession={(id) => handleSelectSession(id, paneId)} onOpenSessionInNewTab={(id) => handleOpenSessionFromView(id, paneId)}"
+      )
+    );
+  });
+
   it("gates the split-pane chord on canSplit (no hidden split on mobile)", () => {
     expect(source("app", "page.tsx")).toContain(
       squash(

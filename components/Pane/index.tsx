@@ -15,6 +15,7 @@ import type {
 } from "@/components/Terminal";
 import type { Session, Project } from "@/lib/db";
 import { sessionKey } from "@/lib/providers/registry";
+import { shellQuoteArg } from "@/lib/providers";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
 import { sessionRegistry } from "@/lib/client/session-registry";
 import { getActiveBackend, buildSpawnForSession } from "@/lib/client/backend";
@@ -161,8 +162,8 @@ interface PaneProps {
   onActivityClick?: () => void;
   onQuickSwitchClick?: () => void;
   onSelectSession?: (sessionId: string) => void;
-  /** Open a session in a new tab (side-by-side). Used by Workflows to surface a
-   * run's worker next to the workflows tab rather than replacing it. */
+  /** Open a session from one of this pane's views, beside the view: switch to
+   * a tab already showing it, else a new tab (the page's viewOpenTarget). */
   onOpenSessionInNewTab?: (sessionId: string) => void;
 }
 
@@ -370,14 +371,20 @@ export const Pane = memo(function Pane({
     paneCommandActions.clear();
   }, [paneCommand, isFocused, paneData, paneId, switchTab, terminalRef]);
 
-  const handleFocus = useCallback(() => {
-    // Don't steal focus on the click that completes a drag-select in this pane's
-    // terminal — focus() clears the xterm selection on mouse-up (so it can't be
-    // copied). Mirrors the guard on the terminal host div in
-    // components/Terminal/index.tsx. A plain click (no selection) still focuses.
-    if (!shouldFocusPaneOnClick(terminalRef)) return;
-    focusPane(paneId);
-  }, [focusPane, paneId, terminalRef]);
+  const handleFocus = useCallback(
+    (e: React.MouseEvent) => {
+      // Close pane mustn't focus the pane it closes: focus would then pass to
+      // an arbitrary remaining pane instead of staying where the user was.
+      if ((e.target as Element).closest?.("[data-no-pane-focus]")) return;
+      // Don't steal focus on the click that completes a drag-select in this pane's
+      // terminal — focus() clears the xterm selection on mouse-up (so it can't be
+      // copied). Mirrors the guard on the terminal host div in
+      // components/Terminal/index.tsx. A plain click (no selection) still focuses.
+      if (!shouldFocusPaneOnClick(terminalRef)) return;
+      focusPane(paneId);
+    },
+    [focusPane, paneId, terminalRef]
+  );
 
   const handleDetach = useCallback(() => {
     void getActiveBackend().then((backend) => {
@@ -460,46 +467,16 @@ export const Pane = memo(function Pane({
           handle.attachSession({ key: sessionName, spawn });
         } else {
           setTimeout(
-            () => handle.sendCommand(`tmux attach -t ${sessionName}`),
+            () =>
+              handle.sendCommand(
+                `tmux attach -t ${shellQuoteArg(sessionName)}`
+              ),
             100
           );
         }
       });
     },
     [paneId, sessions, onRegisterTerminal]
-  );
-
-  // Attach the pane's terminal to a worker session (from the conductor panel),
-  // backend-aware: native re-subscribe vs the legacy tmux detach/attach dance.
-  const handleAttachToWorker = useCallback(
-    (workerId: string) => {
-      const worker = sessions.find((s) => s.id === workerId);
-      if (!worker || !terminalRef) return;
-      const sessionName =
-        worker.tmux_name ||
-        sessionKey({
-          kind: "agent",
-          provider: worker.agent_type,
-          id: workerId,
-        });
-      void getActiveBackend().then((backend) => {
-        if (backend === "pty") {
-          terminalRef.attachSession({
-            key: sessionName,
-            spawn: buildSpawnForSession(worker, { allSessions: sessions }),
-          });
-        } else {
-          terminalRef.sendInput("\x02d");
-          setTimeout(() => {
-            terminalRef.sendInput("\x15");
-            setTimeout(() => {
-              terminalRef.sendCommand(`tmux attach -t ${sessionName}`);
-            }, 50);
-          }, 100);
-        }
-      });
-    },
-    [sessions, terminalRef]
   );
 
   // Inject a file/folder path from the tree into the active agent's prompt
@@ -569,6 +546,19 @@ export const Pane = memo(function Pane({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, onRegisterTerminal]);
+
+  // A closed tab's terminal dies too: drop it from the page's registry, where
+  // its stale handle (and the xterm behind it) would otherwise linger.
+  const tabIdsKey = tabIdsRef.current.join(" ");
+  const prevTabIdsRef = useRef(tabIdsRef.current);
+  useEffect(() => {
+    for (const tabId of prevTabIdsRef.current) {
+      if (!tabIdsRef.current.includes(tabId)) {
+        onRegisterTerminal(paneId, tabId, null);
+      }
+    }
+    prevTabIdsRef.current = tabIdsRef.current;
+  }, [tabIdsKey, paneId, onRegisterTerminal]);
 
   // Swipe gesture handling for mobile session switching (terminal view only).
   // Cycle over the shared sidebar order so swipe agrees with the chevrons and
@@ -721,7 +711,9 @@ export const Pane = memo(function Pane({
         "flex h-full w-full flex-col overflow-hidden",
         !isMobile && "rounded-lg shadow-lg shadow-black/10 dark:shadow-black/30"
       )}
-      onClick={handleFocus}
+      // Capture: a click anywhere in the pane focuses it, even one a child
+      // stops (a tab in the tab bar).
+      onClickCapture={handleFocus}
     >
       {/* Tab Bar - Mobile vs Desktop */}
       {isMobile ? (
@@ -900,7 +892,7 @@ export const Pane = memo(function Pane({
               conductorSessionId={session.id}
               onAttachToWorker={(workerId) => {
                 setViewMode("terminal");
-                handleAttachToWorker(workerId);
+                onSelectSession?.(workerId);
               }}
             />
           )}
@@ -999,7 +991,7 @@ export const Pane = memo(function Pane({
                       conductorSessionId={session.id}
                       onAttachToWorker={(workerId) => {
                         setViewMode("terminal");
-                        handleAttachToWorker(workerId);
+                        onSelectSession?.(workerId);
                       }}
                     />
                   )}
