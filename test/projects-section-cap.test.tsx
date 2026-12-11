@@ -308,6 +308,21 @@ describe("ProjectsSection idle cap", () => {
     expect(screen.getByRole("button", { name: "Show 3 more" })).toBeTruthy();
   });
 
+  it("Show less stays while a row holds focus, with one row past the cap", () => {
+    renderSection({ sessions: idle(6) });
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
+    for (const name of ["s1", "s3", "s6"]) {
+      act(() => screen.getByRole("button", { name }).focus());
+      expect(rows()).toHaveLength(6);
+      expect(screen.getByRole("button", { name: "Show less" })).toBeTruthy();
+    }
+    const less = screen.getByRole("button", { name: "Show less" });
+    act(() => less.focus());
+    fireEvent.click(less);
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    expect(screen.getByRole("button", { name: "Show 1 more" })).toBeTruthy();
+  });
+
   it("a row keeps its pin while focus crosses to its menu, for one render", () => {
     const props: Props = {
       projects: [project("p1")],
@@ -492,5 +507,27 @@ describe("ProjectsSection idle cap", () => {
     });
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     expect(screen.getByRole("textbox", { name: "Project name" })).toBeTruthy();
+  });
+
+  it("choosing Rename from a menu keeps focus in the input", async () => {
+    // A closing menu returns focus: Actions to its trigger, the context menu to what was
+    // focused before it opened. The input takes focus in a timeout, so wait past it.
+    for (const path of ["Actions", "context menu"] as const) {
+      renderSection({ onRenameProject: vi.fn() });
+      const actions = screen.getByRole("button", { name: "Project actions" });
+      if (path === "Actions") {
+        fireEvent.keyDown(actions, { key: "Enter" });
+      } else {
+        act(() => actions.focus());
+        fireEvent.contextMenu(
+          screen.getByRole("button", { name: "Project p1" })
+        );
+      }
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+      const input = screen.getByRole("textbox", { name: "Project name" });
+      await act(() => new Promise((r) => setTimeout(r, 150)));
+      expect(document.activeElement, path).toBe(input);
+      cleanup();
+    }
   });
 });

@@ -275,6 +275,11 @@ export function ProjectsSection({
         // Multi-select needs every row on screen: a selected row must never be hidden.
         const visibleSessions =
           isInSelectMode || expandedAll ? projectSessions : capped.visible;
+        // Expanded, Show less stays while collapsing would hide a row. The focus pin is left
+        // out: it frees a slot, so one row past the cap plus a focused row would remove it.
+        const showToggle = expandedAll
+          ? capIdleSessions(projectSessions, pinnedByState).hiddenCount > 0
+          : capped.hiddenCount > 0;
 
         return (
           <div key={project.id} className="mt-2 first:mt-0">
@@ -537,7 +542,7 @@ export function ProjectsSection({
                     })
                   )}
 
-                  {!isInSelectMode && capped.hiddenCount > 0 && (
+                  {!isInSelectMode && showToggle && (
                     <button
                       type="button"
                       aria-expanded={expandedAll}

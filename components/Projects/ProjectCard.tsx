@@ -107,6 +107,12 @@ export function ProjectCard({
     setIsEditing(false);
   };
 
+  // A closing menu hands focus back (Actions to its trigger, the context menu to what had it
+  // before) after the rename input took it; while renaming, both leave focus where it is.
+  const keepRenameFocus = (e: Event) => {
+    if (isEditing) e.preventDefault();
+  };
+
   const handleClick = (e: React.MouseEvent) => {
     if (isEditing) return;
     onClick?.();
@@ -239,7 +245,11 @@ export function ProjectCard({
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuContent
+            align="end"
+            onClick={(e) => e.stopPropagation()}
+            onCloseAutoFocus={keepRenameFocus}
+          >
             {renderMenuItems(false)}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -252,7 +262,9 @@ export function ProjectCard({
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild>{cardContent}</ContextMenuTrigger>
-        <ContextMenuContent>{renderMenuItems(true)}</ContextMenuContent>
+        <ContextMenuContent onCloseAutoFocus={keepRenameFocus}>
+          {renderMenuItems(true)}
+        </ContextMenuContent>
       </ContextMenu>
     );
   }
