@@ -136,6 +136,21 @@ export function inVisibleRoot(
   return target instanceof Node && root.contains(target);
 }
 
+/**
+ * Whether Delete/Backspace pressed on `target` means "delete the selection".
+ * Not from inside `editor`, the panel editing the selected item (Delete on
+ * one of its buttons isn't about the item), nor from a focused item outside
+ * the selection (items mark it with `aria-pressed`).
+ */
+export function deleteActsOnSelection(
+  target: EventTarget | null,
+  editor: Element | null
+): boolean {
+  if (!(target instanceof Element)) return true;
+  if (editor?.contains(target)) return false;
+  return target.closest('[aria-pressed="false"]') === null;
+}
+
 /** Heuristic platform check for the `mod` key (⌘ vs Ctrl). */
 export function isMacPlatform(): boolean {
   if (typeof navigator === "undefined") return false;

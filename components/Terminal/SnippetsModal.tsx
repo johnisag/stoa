@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { X, Plus, Trash2 } from "lucide-react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   type Snippet,
   getStoredSnippets,
@@ -134,14 +135,7 @@ export function SnippetsModal({
 
   // Escape closes (parity with the other modals). While the fill-in dialog is
   // on top it owns Escape — closing just the dialog, not the whole modal.
-  useEffect(() => {
-    if (!open || fillIn) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, fillIn, onClose]);
+  useEscapeToClose(open && !fillIn, onClose);
 
   if (!open) return null;
 

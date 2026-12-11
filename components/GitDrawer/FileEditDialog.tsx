@@ -15,6 +15,7 @@ import {
   Code2,
 } from "lucide-react";
 import { DiffEditor, type Monaco } from "@monaco-editor/react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import type { editor } from "monaco-editor";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -203,14 +204,7 @@ export function FileEditDialog({
   }, [hasChanges, confirm, onOpenChange]);
 
   // Esc closes the modal (this is a hand-rolled overlay, not a Radix dialog).
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") void handleClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, handleClose]);
+  useEscapeToClose(open, () => void handleClose());
 
   const handleEditorMount = useCallback((ed: editor.IStandaloneDiffEditor) => {
     editorRef.current = ed;

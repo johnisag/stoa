@@ -6,7 +6,14 @@
  * already handled (Radix prevents the Escape that closes a dialog or menu).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SelectionToolbar } from "@/components/SessionList/SelectionToolbar";
 import { selectionActions, selectionStore } from "@/stores/sessionSelection";
@@ -22,11 +29,16 @@ function renderToolbar() {
   );
 }
 
-function press(target: Element, key: string): KeyboardEvent {
+function press(
+  target: Element,
+  key: string,
+  init: KeyboardEventInit = {}
+): KeyboardEvent {
   const e = new KeyboardEvent("keydown", {
     key,
     bubbles: true,
     cancelable: true,
+    ...init,
   });
   act(() => {
     target.dispatchEvent(e);
@@ -89,6 +101,35 @@ describe("SelectionToolbar keys", () => {
     expect(screen.getByText("Delete 2 sessions?")).toBeTruthy();
     press(document.activeElement ?? document.body, "Escape");
     expect(screen.queryByText("Delete 2 sessions?")).toBeNull();
+    expect(selectionStore.selectedIds.size).toBe(2);
+  });
+
+  it("leaves chords and held keys alone", () => {
+    renderToolbar();
+    for (const init of [
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { repeat: true },
+    ]) {
+      expect(press(document.body, "Backspace", init).defaultPrevented).toBe(
+        false
+      );
+      expect(press(document.body, "Delete", init).defaultPrevented).toBe(false);
+      press(document.body, "Escape", init);
+    }
+    expect(screen.queryByText("Delete 2 sessions?")).toBeNull();
+    expect(selectionStore.selectedIds.size).toBe(2);
+  });
+
+  it("an Escape that closed a hand-rolled overlay keeps the selection", () => {
+    // The toolbar's window listener registered first; the overlay's runs
+    // on the document, so before it, and marks the key handled.
+    renderToolbar();
+    const onClose = vi.fn();
+    renderHook(() => useEscapeToClose(true, onClose));
+    press(document.body, "Escape");
+    expect(onClose).toHaveBeenCalledTimes(1);
     expect(selectionStore.selectedIds.size).toBe(2);
   });
 

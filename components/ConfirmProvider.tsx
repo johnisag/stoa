@@ -57,6 +57,12 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   });
   // Resolver for the in-flight promise; settled exactly once per open dialog.
   const resolveRef = React.useRef<((confirmed: boolean) => void) | null>(null);
+  // What had focus when the dialog opened, and its nearest focusable ancestor
+  // (looked up while still attached). See onCloseAutoFocus below.
+  const openerRef = React.useRef<{
+    opener: HTMLElement | SVGElement | null;
+    fallback: HTMLElement | null;
+  }>({ opener: null, fallback: null });
 
   const settle = React.useCallback((confirmed: boolean) => {
     resolveRef.current?.(confirmed);
@@ -67,6 +73,18 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
   const confirm = React.useCallback<ConfirmFn>(
     (options = {}) =>
       new Promise<boolean>((resolve) => {
+        if (!resolveRef.current) {
+          const active = document.activeElement;
+          const opener =
+            active instanceof HTMLElement || active instanceof SVGElement
+              ? active
+              : null;
+          openerRef.current = {
+            opener,
+            fallback:
+              opener?.parentElement?.closest<HTMLElement>("[tabindex]") ?? null,
+          };
+        }
         // A second call while one is open cancels the previous (no leaked promise).
         resolveRef.current?.(false);
         resolveRef.current = resolve;
@@ -93,7 +111,27 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
       >
         {/* Cancel is first in the DOM, so Radix focuses it on open — a stray
             Enter cancels rather than confirming a destructive action. */}
-        <DialogContent showCloseButton={false} className="sm:max-w-md">
+        <DialogContent
+          showCloseButton={false}
+          className="sm:max-w-md"
+          onCloseAutoFocus={(e) => {
+            // Radix returns focus to a DialogTrigger, and there is none here,
+            // so it would land on <body>. Return it to what had focus when the
+            // dialog opened — or, if the confirmed action removed that (a
+            // deleted canvas node), to its nearest focusable ancestor, so the
+            // user stays in their view (the builder's Undo needs focus in it).
+            const { opener, fallback } = openerRef.current;
+            const target = opener?.isConnected
+              ? opener
+              : fallback?.isConnected
+                ? fallback
+                : null;
+            if (target) {
+              e.preventDefault();
+              target.focus({ preventScroll: true });
+            }
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{options.title ?? "Are you sure?"}</DialogTitle>
             {options.description ? (
