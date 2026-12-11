@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
+import { getProviderDefinition } from "@/lib/providers/registry";
 import type { AgentType } from "@/lib/providers";
 import type { DispatchRepo } from "@/lib/dispatch/types";
 import { RECURRENCE_OPTIONS } from "@/lib/dispatch/recurrence";
@@ -44,6 +45,13 @@ import { AGENT_BADGE, repoUrl } from "./shared";
 import { OpenIssuesBrowser } from "./OpenIssuesBrowser";
 import { LessonsDialog } from "./LessonsDialog";
 import { WebhookIntakePanel } from "./WebhookIntakePanel";
+
+// Dispatch delivers the task solely via the CLI's launch-prompt flag; providers
+// without one (FreeHand) would launch with no task and are excluded here (and
+// rejected server-side by dispatchProviderError).
+const DISPATCH_AGENT_OPTIONS = AGENT_OPTIONS.filter(
+  (o) => getProviderDefinition(o.value).supportsInitialPrompt !== false
+);
 
 const EMPTY: CreateRepoInput = {
   repoPath: "",
@@ -175,7 +183,16 @@ function RepoRow({ repo }: { repo: DispatchRepo }) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {AGENT_OPTIONS.map((o) => (
+            {!DISPATCH_AGENT_OPTIONS.some(
+              (o) => o.value === repo.agent_type
+            ) && (
+              <SelectItem value={repo.agent_type} disabled>
+                {AGENT_OPTIONS.find((o) => o.value === repo.agent_type)
+                  ?.label ?? repo.agent_type}{" "}
+                (unsupported)
+              </SelectItem>
+            )}
+            {DISPATCH_AGENT_OPTIONS.map((o) => (
               <SelectItem key={o.value} value={o.value}>
                 {o.label}
               </SelectItem>
@@ -724,7 +741,7 @@ function AddRepoForm() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {AGENT_OPTIONS.map((o) => (
+            {DISPATCH_AGENT_OPTIONS.map((o) => (
               <SelectItem key={o.value} value={o.value}>
                 {o.label}
               </SelectItem>
@@ -842,7 +859,7 @@ export function AllocationConsole({ open }: { open: boolean }) {
       <WebhookIntakePanel />
       {/* legend */}
       <div className="text-muted-foreground flex flex-wrap gap-3 pt-1 text-[11px]">
-        {AGENT_OPTIONS.map((o) => (
+        {DISPATCH_AGENT_OPTIONS.map((o) => (
           <span key={o.value} className="inline-flex items-center gap-1">
             <span
               className={cn(

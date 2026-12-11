@@ -137,7 +137,7 @@ describe("validateCreateSessionParams — per-field rules", () => {
     expect(res.ok && res.params.name).toBeUndefined();
   });
 
-  it("allows the AI agents claude/codex/hermes/kilo/kimi/prime only (not shell)", () => {
+  it("allows the AI agents claude/codex/hermes/kilo/kimi/prime/opencode/freehand only (not shell)", () => {
     expect([...SESSION_AGENT_IDS]).toEqual([
       "claude",
       "codex",
@@ -145,6 +145,8 @@ describe("validateCreateSessionParams — per-field rules", () => {
       "kilo",
       "kimi",
       "prime",
+      "opencode",
+      "freehand",
     ]);
   });
 });

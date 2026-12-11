@@ -322,6 +322,132 @@ describe("Prime Agent provider wiring", () => {
   });
 });
 
+describe("OpenCode provider wiring", () => {
+  it("has the expected registry definition (Kimi default, mini TUI, fresh-launch only)", () => {
+    const def = getProviderDefinition("opencode");
+    expect(def.cli).toBe("opencode");
+    // Verified on opencode v2.5.1: `opencode mini` rejects `--auto` (exit 1).
+    expect(def.autoApproveFlag).toBeUndefined();
+    expect(def.resumeFlag).toBe("--session");
+    expect(def.supportsResume).toBe(false); // fresh-launch-only until id-capture
+    expect(def.supportsFork).toBe(false); // native fork uses --fork, not --fork-session
+    expect(def.modelFlag).toBe("-m");
+    expect(def.defaultArgs).toEqual(["mini"]);
+    expect(def.initialPromptFlag).toBe("--prompt");
+    expect(def.supportsOrchestration).toBe(false);
+    expect(isFreeTextModelAgent("opencode")).toBe(true);
+    expect(getModelOptions("opencode")).toEqual([]);
+  });
+
+  it("emits the model on both spawn paths without an unsupported mini --auto flag", () => {
+    const { binary, args } = buildAgentArgs("opencode", {
+      autoApprove: true,
+      model: "kimi/k3.1-pro",
+    });
+    expect(binary).toBe("opencode");
+    expect(args).toEqual(["mini", "-m", "kimi/k3.1-pro"]);
+    expect(
+      getProvider("opencode").buildFlags({
+        autoApprove: true,
+        model: "kimi/k3.1-pro",
+      })
+    ).toEqual(["mini", "-m kimi/k3.1-pro"]);
+  });
+
+  it("supports an interactive initial prompt through opencode mini", () => {
+    const { args } = buildAgentArgs("opencode", {
+      initialPrompt: "fix the tests",
+    });
+    expect(args).toEqual(["mini", "--prompt", "fix the tests"]);
+  });
+
+  it("does not resume when supportsResume is false", () => {
+    const id = "session_must_not_resume";
+    expect(buildAgentArgs("opencode", { sessionId: id }).args).toEqual([
+      "mini",
+    ]);
+    expect(buildAgentArgs("freehand", { sessionId: id }).args).toEqual([
+      "--provider",
+      "openai-chat",
+      "--api-base",
+      "https://api.z.ai/api/coding/paas/v4",
+      "--api-key-env",
+      "GLM_API_KEY",
+    ]);
+  });
+
+  it("is fresh-launch-only until session-id capture is wired", () => {
+    expect(getProviderDefinition("opencode").supportsResume).toBe(false);
+    expect(getProviderDefinition("opencode").supportsFork).toBe(false);
+    expect(getProvider("opencode").supportsResume).toBe(false);
+    expect(AGENT_OPTIONS.some((o) => o.value === "opencode")).toBe(true);
+  });
+});
+
+describe("FreeHand provider wiring", () => {
+  it("has the expected registry definition (GLM default, fresh-launch only)", () => {
+    const def = getProviderDefinition("freehand");
+    expect(def.cli).toBe("freehand");
+    expect(def.autoApproveFlag).toBeUndefined();
+    expect(def.resumeFlag).toBe("--resume");
+    expect(def.supportsResume).toBe(false); // fresh-launch-only until id-capture
+    expect(def.supportsFork).toBe(false); // native --fork/--fork-session stay off until id-capture
+    expect(def.modelFlag).toBe("--model");
+    expect(def.defaultArgs).toEqual([
+      "--provider",
+      "openai-chat",
+      "--api-base",
+      "https://api.z.ai/api/coding/paas/v4",
+      "--api-key-env",
+      "GLM_API_KEY",
+    ]);
+    expect(def.supportsInitialPrompt).toBe(false);
+    expect(def.supportsOrchestration).toBe(false);
+    expect(isFreeTextModelAgent("freehand")).toBe(true);
+    expect(getModelOptions("freehand")).toEqual([]);
+  });
+
+  it("emits provider/base/key-env and the raw GLM model slug on both spawn paths", () => {
+    const { binary, args } = buildAgentArgs("freehand", {
+      autoApprove: true,
+      model: "glm-5.4",
+    });
+    expect(binary).toBe("freehand");
+    expect(args).toEqual([
+      "--provider",
+      "openai-chat",
+      "--api-base",
+      "https://api.z.ai/api/coding/paas/v4",
+      "--api-key-env",
+      "GLM_API_KEY",
+      "--model",
+      "glm-5.4",
+    ]);
+    expect(
+      getProvider("freehand").buildFlags({
+        autoApprove: true,
+        model: "glm-5.4",
+      })
+    ).toEqual([
+      "--provider",
+      "openai-chat",
+      "--api-base",
+      "https://api.z.ai/api/coding/paas/v4",
+      "--api-key-env",
+      "GLM_API_KEY",
+      "--model glm-5.4",
+    ]);
+  });
+
+  it("is fresh-launch-only until session-id capture is wired", () => {
+    expect(getProviderDefinition("freehand").supportsResume).toBe(false);
+    expect(getProviderDefinition("freehand").supportsFork).toBe(false);
+    expect(getProvider("freehand").supportsResume).toBe(false);
+    expect(getProvider("freehand").supportsFork).toBe(false);
+    expect(AGENT_OPTIONS.some((o) => o.value === "freehand")).toBe(true);
+  });
+});
+
 // Guards against half-wiring a provider (registry entry without a provider
 // object, a picker option for a non-existent id, etc.).
 describe("provider registry integrity", () => {
@@ -402,7 +528,11 @@ describe("orchestration readiness contract", () => {
   // The New Session box and create/repair routes gate on this flag.
   // Providers whose orchestration wiring is not yet verified (Prime Agent's
   // MCP config convention) are exempt until a follow-up lands their wiring.
-  const ORCHESTRATION_PENDING = new Set<ProviderId>(["prime"]);
+  const ORCHESTRATION_PENDING = new Set<ProviderId>([
+    "prime",
+    "opencode",
+    "freehand",
+  ]);
   it("every agent provider advertises supportsOrchestration; shell does not", () => {
     for (const id of PROVIDER_IDS) {
       if (ORCHESTRATION_PENDING.has(id)) {

@@ -26,6 +26,8 @@ export const AGENT_BADGE: Record<string, string> = {
   shell: "bg-slate-500/15 text-slate-600 dark:text-slate-400",
   kilo: "bg-sky-500/15 text-sky-600 dark:text-sky-400",
   kimi: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+  opencode: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+  freehand: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
 };
 
 export const STATUS_META: Record<

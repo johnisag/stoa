@@ -1,5 +1,7 @@
 import type { AgentType } from "@/lib/providers";
 
+export { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
+
 export const CLONE_STEP = {
   IDLE: "idle",
   CLONING: "cloning",
@@ -27,12 +29,6 @@ export interface NewProjectDialogProps {
 
 export const RECENT_DIRS_KEY = "stoa:recentDirectories";
 export const MAX_RECENT_DIRS = 5;
-
-export const AGENT_OPTIONS: { value: AgentType; label: string }[] = [
-  { value: "claude", label: "Claude Code" },
-  { value: "codex", label: "Codex" },
-  { value: "hermes", label: "Hermes Agent" },
-];
 
 export function extractRepoName(url: string): string | null {
   const match = url.match(

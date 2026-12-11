@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   Dialog,
   DialogContent,
@@ -35,7 +35,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { devServerKeys } from "@/data/dev-servers";
 import { repositoryKeys } from "@/data/repositories";
 import type { AgentType } from "@/lib/providers";
+import { getProviderDefinition } from "@/lib/providers/registry";
 import { baseName } from "@/lib/path-display";
+import { useFreehandAvailability } from "@/hooks/useFreehandAvailability";
+import {
+  freehandAvailabilityHint,
+  shouldResetFreehandSelection,
+} from "@/lib/provider-availability";
+import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
 import {
   getDefaultModelForAgent,
   getModelOptions,
@@ -47,12 +54,6 @@ import type {
   ProjectWithRepositories,
   DetectedDevServer,
 } from "@/lib/projects";
-
-const AGENT_OPTIONS: { value: AgentType; label: string }[] = [
-  { value: "claude", label: "Claude Code" },
-  { value: "codex", label: "Codex" },
-  { value: "hermes", label: "Hermes Agent" },
-];
 
 interface DevServerConfig {
   id: string;
@@ -556,12 +557,19 @@ export function ProjectSettingsDialog({
   const visibleStartupCommands = startupCommands.filter((sc) => !sc.isDeleted);
   const visibleRepositories = repositories.filter((repo) => !repo.isDeleted);
 
-  const handleAgentTypeChange = (value: AgentType) => {
+  const handleAgentTypeChange = useCallback((value: AgentType) => {
     setAgentType(value);
     // Reset the model across the static/free-text boundary so a static model
     // name can't leak into a free-text agent's field (and vice versa).
     setDefaultModel((current) => nextModelOnAgentChange(value, current));
-  };
+  }, []);
+
+  const freehandAvailability = useFreehandAvailability();
+  useEffect(() => {
+    if (shouldResetFreehandSelection(agentType, freehandAvailability)) {
+      handleAgentTypeChange("claude");
+    }
+  }, [agentType, freehandAvailability, handleAgentTypeChange]);
 
   if (!project) return null;
 
@@ -607,10 +615,20 @@ export function ProjectSettingsDialog({
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="max-h-[40vh] overflow-y-auto">
                   {AGENT_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
+                    <SelectItem
+                      key={opt.value}
+                      value={opt.value}
+                      disabled={
+                        opt.value === "freehand" &&
+                        freehandAvailability !== "available"
+                      }
+                    >
                       {opt.label}
+                      {opt.value === "freehand"
+                        ? freehandAvailabilityHint(freehandAvailability)
+                        : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -662,6 +680,15 @@ export function ProjectSettingsDialog({
                 This prompt will be automatically prepended to all new sessions
                 created in this project.
               </p>
+              {getProviderDefinition(agentType).supportsInitialPrompt ===
+                false && (
+                <p className="text-muted-foreground text-xs">
+                  Note: {getProviderDefinition(agentType).name} doesn&apos;t
+                  accept a launch prompt yet — sessions started with it will
+                  wait for your first message in the terminal. The prompt is
+                  kept for prompt-capable agents.
+                </p>
+              )}
             </div>
 
             {/* Dev Servers */}

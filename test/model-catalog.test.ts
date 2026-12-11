@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { getProviderDefinition } from "@/lib/providers/registry";
 import {
   getModelOptions,
   getDefaultModelForAgent,
@@ -177,6 +178,25 @@ describe("model catalog — free-text agents (kilo + kimi)", () => {
         "anthropic/claude-opus-4.8"
       );
     }
+  });
+});
+
+describe("model catalog — OpenCode and FreeHand defaults", () => {
+  it("OpenCode defaults to Kimi K3.1 Pro with free-text models", () => {
+    expect(isFreeTextModelAgent("opencode")).toBe(true);
+    expect(getModelOptions("opencode")).toEqual([]);
+    expect(getDefaultModelForAgent("opencode")).toBe("kimi/k3.1-pro");
+    expect(resolveModelForAgent("opencode", null)).toBe("kimi/k3.1-pro");
+    expect(resolveModelForAgent("opencode", "sonnet")).toBe("kimi/k3.1-pro");
+  });
+
+  it("FreeHand defaults to Z.AI GLM 5.4 with free-text models", () => {
+    expect(isFreeTextModelAgent("freehand")).toBe(true);
+    expect(getModelOptions("freehand")).toEqual([]);
+    expect(getDefaultModelForAgent("freehand")).toBe("glm-5.4");
+    expect(resolveModelForAgent("freehand", null)).toBe("glm-5.4");
+    expect(resolveModelForAgent("freehand", "sonnet")).toBe("glm-5.4");
+    expect(getProviderDefinition("freehand").supportsInitialPrompt).toBe(false);
   });
 });
 

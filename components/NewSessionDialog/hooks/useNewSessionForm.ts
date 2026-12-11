@@ -19,6 +19,7 @@ import {
   generateFeatureName,
 } from "../NewSessionDialog.types";
 import { isNewSessionWorktreeSelectionValid } from "../worktree-validation";
+import { launchPromptForAgent } from "@/lib/provider-availability";
 
 interface UseNewSessionFormOptions {
   open: boolean;
@@ -364,7 +365,7 @@ export function useNewSessionForm({
         autoApprove: skipPermissions,
         enableOrchestration,
         useTmux,
-        initialPrompt: initialPrompt.trim() || null,
+        initialPrompt: launchPromptForAgent(agentType, initialPrompt),
         // #21: a finite positive number or nothing (invalid input = no budget).
         budgetUsd:
           budgetUsd.trim() &&
