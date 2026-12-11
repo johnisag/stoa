@@ -72,6 +72,22 @@ describe("useCanvasSelection", () => {
     expect(result.current.primaryId).toBe("a");
   });
 
+  it("a lasso's clear and adds in one event compose", () => {
+    const { result } = renderHook(() => useCanvasSelection());
+    act(() => result.current.handleSelectNode("x"));
+    // PipelineCanvas's lasso: clear, add each hit, then focus the first hit.
+    act(() => {
+      const select = result.current.handleSelectNode;
+      select(null);
+      select("a", { addToSelection: true });
+      select("b", { addToSelection: true });
+      select("c", { addToSelection: true });
+      select("a", { keepSelection: true });
+    });
+    expect([...result.current.selectedIds].sort()).toEqual(["a", "b", "c"]);
+    expect(result.current.primaryId).toBe("a");
+  });
+
   it("clearSelection empties the set and drops the primary", () => {
     const { result } = renderHook(() => useCanvasSelection());
     act(() => result.current.handleSelectNode("x"));

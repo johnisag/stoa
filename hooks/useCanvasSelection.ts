@@ -28,12 +28,18 @@ export interface CanvasSelection {
   setPrimaryId: React.Dispatch<React.SetStateAction<string | null>>;
 }
 
+function toggled(set: Set<string>, id: string): Set<string> {
+  const next = new Set(set);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
 /**
  * Node/note selection state for the visual workflow builder canvas.
  *
- * Extracted from WorkflowBuilder with NO behavior change — `handleSelectNode`
- * and `clearSelection` are the former inline handlers verbatim (recreated each
- * render, reading the live `selectedIds` closure). Doc mutations that also
+ * Extracted from WorkflowBuilder: `handleSelectNode` and `clearSelection` are
+ * recreated each render. Doc mutations that also
  * change the selection (add/duplicate/delete/rename) live in useWorkflowDoc and
  * drive selection through the raw `setSelectedIds`/`setPrimaryId` setters,
  * keeping this selection store free of any BuilderDoc knowledge.
@@ -58,10 +64,11 @@ export function useCanvasSelection(): CanvasSelection {
     }
     const shift = opts?.shiftKey ?? opts?.addToSelection ?? false;
     if (shift) {
-      const next = new Set(selectedIds);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      setSelectedIds(next);
+      // Functional update: a lasso adds many ids in one event, and each add
+      // must build on the last (the `selectedIds` closure is stale until the
+      // next render). The lasso then sets the primary itself.
+      setSelectedIds((prev) => toggled(prev, id));
+      const next = toggled(selectedIds, id);
       setPrimaryId(next.has(id) ? id : next.size > 0 ? [...next][0] : null);
     } else {
       setSelectedIds(new Set([id]));

@@ -140,8 +140,9 @@ export function useWorkflowDoc(
   }
 
   function handleDeleteItem(id: string) {
-    const next = deleteNodes(doc, [id]);
-    setDoc(next);
+    // Functional: the caller awaits a confirm first, and the doc may have
+    // changed meanwhile (e.g. an AI design landed); don't revert it.
+    setDoc((d) => deleteNodes(d, [id]));
     const remaining = new Set(selectedIds);
     remaining.delete(id);
     setSelectedIds(remaining);

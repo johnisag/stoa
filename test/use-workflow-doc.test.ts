@@ -109,6 +109,18 @@ describe("useWorkflowDoc", () => {
     expect([...result.current.selection.selectedIds]).toEqual([a]);
   });
 
+  it("handleDeleteItem deletes from the latest doc, not the one it closed over", () => {
+    const { result } = setup();
+    act(() => result.current.doc.handleAdd());
+    const a = result.current.doc.doc.nodes[0].step.id;
+    // Captured before the doc changes, as across the confirm's await.
+    const deleteItem = result.current.doc.handleDeleteItem;
+    act(() => result.current.doc.handleAdd());
+    const b = result.current.doc.doc.nodes[1].step.id;
+    act(() => deleteItem(a));
+    expect(result.current.doc.doc.nodes.map((n) => n.step.id)).toEqual([b]);
+  });
+
   it("handleUndo/handleRedo revert doc frames and drop the selection", () => {
     const { result } = setup();
     act(() => result.current.doc.handleAdd());
