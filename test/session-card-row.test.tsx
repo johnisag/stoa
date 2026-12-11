@@ -412,6 +412,16 @@ describe("SessionCard row", () => {
     );
   });
 
+  it("offers the PR link only for a web URL", () => {
+    renderCard({
+      session: makeSession({ ...PR, pr_url: "javascript:alert(1)" }),
+    });
+    openMenu();
+    expect(
+      menuItemTexts().some((text) => text?.startsWith("Open pull request"))
+    ).toBe(false);
+  });
+
   it("actions are revealed, not laid out", () => {
     renderCard();
     const more = screen.getByRole("button", { name: "Session actions" });

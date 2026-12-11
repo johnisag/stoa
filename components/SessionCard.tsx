@@ -368,9 +368,14 @@ function SessionCardComponent({
       : DropdownMenuSubContent;
     // The row's signals, Stop and the PR link head the menu: on touch (and from
     // the keyboard) the menu is the way to read and reach them.
-    const prUrl = session.pr_url;
+    // Web links only: the PR badge this replaces was an <a href>, where React
+    // already refuses a javascript: URL; window.open has no such guard.
+    const prUrl =
+      session.pr_url && /^https?:\/\//i.test(session.pr_url)
+        ? session.pr_url
+        : null;
     // The onCreatePR item further down already reads "Open PR" in that case.
-    const showOpenPr = !!prUrl && !(onCreatePR && session.branch_name);
+    const showOpenPr = !(onCreatePR && session.branch_name);
     const hasInfoLines =
       autoApprove || signals.length > 0 || !!session.branch_name;
 
