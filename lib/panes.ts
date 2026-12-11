@@ -67,29 +67,32 @@ export interface PaneState {
 }
 
 /**
- * The terminal registered for a pane's active tab — undefined when that tab is
- * a view tab or its terminal isn't mounted yet. Deliberately NO fallback to
- * another tab's terminal: a hidden tab's terminal belongs to a different
- * (possibly running) agent, and attaching through it would Ctrl-C that agent
+ * Where a session picked in `pane` should go. Never a hidden tab's terminal
+ * that's running something else: attaching through it would Ctrl-C that agent
  * and type the attach command into it as a prompt.
+ * - "attach": the active tab is a terminal — attach in place (as before);
+ * - "show": a terminal tab already shows the session — just switch to it;
+ * - "attach" to the first terminal tab when `reuseTerminalTab` (a phone: no
+ *   tab strip to find or close hidden tabs, so don't add any);
+ * - "new": otherwise, open it in a new tab.
  */
-export function activeTabTerminal<T>(
-  paneId: string,
-  tab: TabData | null | undefined,
-  terminals: ReadonlyMap<string, T>
-): T | undefined {
-  if (!tab || isViewTab(tab.view)) return undefined;
-  return terminals.get(`${paneId}:${tab.id}`);
-}
+export type AttachTarget =
+  { kind: "attach" | "show"; tab: TabData } | { kind: "new" };
 
-/** A terminal tab in this pane that already shows `sessionId`, if any. */
-export function findSessionTab(
+export function attachTarget(
   pane: PaneData | undefined,
-  sessionId: string
-): TabData | undefined {
-  return pane?.tabs.find(
-    (tab) => !isViewTab(tab.view) && tab.sessionId === sessionId
-  );
+  sessionId: string,
+  reuseTerminalTab: boolean
+): AttachTarget {
+  const active = pane?.tabs.find((tab) => tab.id === pane.activeTabId);
+  if (active && !isViewTab(active.view)) return { kind: "attach", tab: active };
+  const terminals = pane?.tabs.filter((tab) => !isViewTab(tab.view)) ?? [];
+  const showing = terminals.find((tab) => tab.sessionId === sessionId);
+  if (showing) return { kind: "show", tab: showing };
+  if (reuseTerminalTab && terminals[0]) {
+    return { kind: "attach", tab: terminals[0] };
+  }
+  return { kind: "new" };
 }
 
 /**
@@ -303,7 +306,18 @@ export function loadPaneState(): PaneState | null {
   try {
     const saved = localStorage.getItem(PANE_STATE_KEY);
     if (saved) {
-      return JSON.parse(saved);
+      const state: PaneState = JSON.parse(saved);
+      // A view never runs a session; an old bug stamped one onto view tabs,
+      // which then mislabeled the pane and Alt+arrow's starting point.
+      for (const pane of Object.values(state.panes ?? {})) {
+        for (const tab of pane?.tabs ?? []) {
+          if (isViewTab(tab?.view)) {
+            tab.sessionId = null;
+            tab.attachedTmux = null;
+          }
+        }
+      }
+      return state;
     }
   } catch {
     // localStorage might be unavailable or data corrupt

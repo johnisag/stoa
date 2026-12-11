@@ -48,7 +48,7 @@ import { MobileView } from "@/components/views/MobileView";
 import { getPendingPrompt, clearPendingPrompt } from "@/stores/initialPrompt";
 import { paneCommandActions } from "@/stores/paneCommands";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
-import { activeTabTerminal, findSessionTab } from "@/lib/panes";
+import { attachTarget } from "@/lib/panes";
 import { nextAttentionSession } from "@/lib/session-attention";
 import { parseAppAction } from "@/lib/share-intake";
 import { parseDeepLink } from "@/lib/session-deep-link";
@@ -431,81 +431,63 @@ function HomeContent() {
     [attachSession]
   );
 
-  // Open session in new tab
+  // Open a session in a NEW tab of the focused pane. A tab's terminal registers
+  // only once its socket connects, so wait for exactly THIS tab's terminal —
+  // never "any new terminal": after a reload that can be a restored tab
+  // running another agent.
   const openSessionInNewTab = useCallback(
-    (session: Session) => {
-      const existingKeys = new Set(terminalRefs.current.keys());
-      addTab(focusedPaneId);
-
-      let attempts = 0;
-      const maxAttempts = 20;
-
-      const waitForNewTerminal = () => {
-        attempts++;
-
-        for (const key of terminalRefs.current.keys()) {
-          if (!existingKeys.has(key) && key.startsWith(`${focusedPaneId}:`)) {
-            const terminal = terminalRefs.current.get(key);
-            if (terminal) {
-              const tabId = key.slice(focusedPaneId.length + 1);
-              buildSessionLaunch(session).then(async (sessionInfo) => {
-                const backend = await getActiveBackend();
-                await runSessionInTerminal(
-                  terminal,
-                  focusedPaneId,
-                  tabId,
-                  session,
-                  sessionInfo,
-                  backend
-                );
-              });
-              return;
-            }
-          }
-        }
-
-        if (attempts < maxAttempts) {
-          setTimeout(waitForNewTerminal, 50);
-        } else {
-          debugLog(`Failed to find new terminal after ${maxAttempts} attempts`);
-          toast.error("Could not open a terminal", {
-            description: `${session.name} wasn't attached — try again.`,
-          });
-        }
-      };
-
-      setTimeout(waitForNewTerminal, 50);
+    async (session: Session) => {
+      const paneId = focusedPaneId;
+      const tabId = addTab(paneId);
+      const key = `${paneId}:${tabId}`;
+      for (let i = 0; i < 100 && !terminalRefs.current.has(key); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const terminal = terminalRefs.current.get(key);
+      if (!terminal) {
+        debugLog(`No terminal registered for new tab ${key} after 5s`);
+        toast.error("Could not open a terminal", {
+          description: `${session.name} wasn't attached — try again.`,
+        });
+        return;
+      }
+      const sessionInfo = await buildSessionLaunch(session);
+      const backend = await getActiveBackend();
+      await runSessionInTerminal(
+        terminal,
+        paneId,
+        tabId,
+        session,
+        sessionInfo,
+        backend
+      );
     },
     [addTab, focusedPaneId, buildSessionLaunch, runSessionInTerminal]
   );
 
-  // Attach session to the focused pane's active terminal tab
+  // Show a session in the focused pane — attachTarget decides which tab.
   const attachToSession = useCallback(
     async (session: Session) => {
       const paneId = focusedPaneId;
-      const activeTab = getActiveTab(paneId);
-      const terminal = activeTabTerminal(
-        paneId,
-        activeTab,
-        terminalRefs.current
-      );
-      if (!terminal || !activeTab) {
-        // A view tab (Ask, Live Wall, …) or a terminal that isn't mounted yet.
-        // Never borrow another tab's hidden — possibly running — terminal:
-        // show the tab that already has this session (e.g. back from Ask
-        // Stoa), else open the session in a new tab beside the view.
-        const existing = findSessionTab(getPaneData(paneId), session.id);
-        if (existing) {
-          switchTab(paneId, existing.id);
-          return;
-        }
-        debugLog(
-          `No terminal on active tab of ${paneId}; opening ${session.name} in a new tab`
-        );
-        openSessionInNewTab(session);
+      const pane = getPaneData(paneId);
+      const target = attachTarget(pane, session.id, isMobile);
+      if (target.kind === "new") {
+        await openSessionInNewTab(session);
         return;
       }
-      const tabId = activeTab.id;
+      const { tab } = target;
+      if (tab.id !== pane?.activeTabId) switchTab(paneId, tab.id);
+      if (target.kind === "show") return;
+      const terminal = terminalRefs.current.get(`${paneId}:${tab.id}`);
+      if (!terminal) {
+        // It registers once its socket connects (and then reattaches its own
+        // session) — don't race that with a second attach.
+        toast.error("Terminal still connecting", {
+          description: `Try ${session.name} again in a moment.`,
+        });
+        return;
+      }
+      const tabId = tab.id;
       const backend = await getActiveBackend();
 
       if (backend === "pty") {
@@ -524,7 +506,7 @@ function HomeContent() {
         return;
       }
 
-      const isInTmux = !!activeTab?.attachedTmux;
+      const isInTmux = !!tab.attachedTmux;
 
       if (isInTmux) {
         terminal.sendInput("\x02d");
@@ -550,8 +532,8 @@ function HomeContent() {
     },
     [
       focusedPaneId,
-      getActiveTab,
       getPaneData,
+      isMobile,
       switchTab,
       openSessionInNewTab,
       buildSessionLaunch,

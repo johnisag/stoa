@@ -1,10 +1,10 @@
 import { readFileSync } from "fs";
 import { join } from "path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  activeTabTerminal,
   attachSessionToTab,
-  findSessionTab,
+  attachTarget,
+  loadPaneState,
   type PaneData,
   type PaneState,
   type TabData,
@@ -18,49 +18,53 @@ const tab = (id: string, extra: Partial<TabData> = {}): TabData => ({
   ...extra,
 });
 
-describe("activeTabTerminal — never borrows another tab's terminal", () => {
-  // tab-a runs agent A (hidden); the pane's active tab is a Live Wall view.
-  const terminals = new Map([["p1:tab-a", "terminal-of-agent-A"]]);
-
-  it("returns nothing for a view tab, even when other terminals exist", () => {
-    expect(
-      activeTabTerminal("p1", tab("tab-v", { view: "live-wall" }), terminals)
-    ).toBeUndefined();
-  });
-
-  it("returns nothing for an unmounted terminal tab instead of a fallback", () => {
-    expect(activeTabTerminal("p1", tab("tab-new"), terminals)).toBeUndefined();
-    expect(activeTabTerminal("p2", tab("tab-a"), terminals)).toBeUndefined();
-    expect(activeTabTerminal("p1", null, terminals)).toBeUndefined();
-  });
-
-  it("returns the active terminal tab's own terminal (legacy view-less tabs too)", () => {
-    expect(activeTabTerminal("p1", tab("tab-a"), terminals)).toBe(
-      "terminal-of-agent-A"
-    );
-    expect(
-      activeTabTerminal("p1", tab("tab-a", { view: undefined }), terminals)
-    ).toBe("terminal-of-agent-A");
-  });
+const pane = (activeTabId: string, tabs: TabData[]): PaneData => ({
+  activeTabId,
+  tabs,
 });
 
-describe("findSessionTab", () => {
-  const pane: PaneData = {
-    activeTabId: "tab-v",
-    tabs: [
-      // A view tab stamped with a session by the old bug must not count.
-      tab("tab-v", { view: "ask", sessionId: "s1" }),
-      tab("tab-a", { sessionId: "s1", attachedTmux: "stoa-s1" }),
-    ],
-  };
+describe("attachTarget — never another tab's hidden terminal", () => {
+  // tab-a runs agent A; tab-b shows s1; the Live Wall view is active.
+  const onView = pane("tab-v", [
+    tab("tab-a", { sessionId: "sA", attachedTmux: "stoa-a" }),
+    // A view tab stamped with a session by the old bug must not count.
+    tab("tab-v", { view: "live-wall", sessionId: "s2" }),
+    tab("tab-b", { sessionId: "s1" }),
+  ]);
 
-  it("finds the terminal tab already showing the session", () => {
-    expect(findSessionTab(pane, "s1")?.id).toBe("tab-a");
+  it("attaches in place when the active tab is a terminal (legacy view-less too)", () => {
+    const p = pane("tab-a", [tab("tab-a"), tab("tab-b", { sessionId: "s1" })]);
+    expect(attachTarget(p, "s9", false)).toEqual({
+      kind: "attach",
+      tab: p.tabs[0],
+    });
+    const legacy = pane("tab-l", [tab("tab-l", { view: undefined })]);
+    expect(attachTarget(legacy, "s9", true).kind).toBe("attach");
   });
 
-  it("finds nothing for another session or a missing pane", () => {
-    expect(findSessionTab(pane, "s2")).toBeUndefined();
-    expect(findSessionTab(undefined, "s1")).toBeUndefined();
+  it("from a view, switches to the terminal tab already showing the session", () => {
+    expect(attachTarget(onView, "s1", false)).toEqual({
+      kind: "show",
+      tab: onView.tabs[2],
+    });
+    expect(attachTarget(onView, "s1", true).kind).toBe("show");
+  });
+
+  it("from a view on desktop, opens a new tab rather than borrow tab-a", () => {
+    expect(attachTarget(onView, "s2", false)).toEqual({ kind: "new" });
+  });
+
+  it("from a view on a phone, reuses the first terminal tab (no hidden pile-up)", () => {
+    expect(attachTarget(onView, "s2", true)).toEqual({
+      kind: "attach",
+      tab: onView.tabs[0],
+    });
+  });
+
+  it("opens a new tab when the pane has no terminal tab or is missing", () => {
+    const viewsOnly = pane("tab-v", [tab("tab-v", { view: "ask" })]);
+    expect(attachTarget(viewsOnly, "s1", true)).toEqual({ kind: "new" });
+    expect(attachTarget(undefined, "s1", true)).toEqual({ kind: "new" });
   });
 });
 
@@ -69,10 +73,7 @@ describe("attachSessionToTab", () => {
     layout: { type: "leaf", paneId: "p1" },
     focusedPaneId: "p1",
     panes: {
-      p1: {
-        activeTabId: "tab-v",
-        tabs: [tab("tab-a"), tab("tab-v", { view: "live-wall" })],
-      },
+      p1: pane("tab-v", [tab("tab-a"), tab("tab-v", { view: "live-wall" })]),
     },
   });
 
@@ -91,12 +92,48 @@ describe("attachSessionToTab", () => {
   });
 });
 
-describe("attachToSession wiring (app/page.tsx)", () => {
-  const page = readFileSync(join(process.cwd(), "app", "page.tsx"), "utf8");
+describe("loadPaneState", () => {
+  afterEach(() => vi.unstubAllGlobals());
 
-  it("has no 'first available terminal' fallback left", () => {
-    expect(page).not.toContain("terminalRefs.current.entries().next()");
-    expect(page).not.toContain("getTerminalWithFallback");
-    expect(page).toContain("activeTabTerminal(");
+  const stubSaved = (value: unknown) =>
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(value) });
+
+  it("clears sessions the old bug stamped onto view tabs, keeps terminal tabs", () => {
+    stubSaved({
+      layout: { type: "leaf", paneId: "p1" },
+      focusedPaneId: "p1",
+      panes: {
+        p1: pane("tab-v", [
+          tab("tab-a", { sessionId: "s1", attachedTmux: "stoa-s1" }),
+          tab("tab-v", { view: "ask", sessionId: "s2", attachedTmux: "x" }),
+        ]),
+      },
+    });
+    expect(loadPaneState()?.panes.p1.tabs).toEqual([
+      tab("tab-a", { sessionId: "s1", attachedTmux: "stoa-s1" }),
+      tab("tab-v", { view: "ask" }),
+    ]);
+  });
+
+  it("tolerates odd saved shapes without throwing", () => {
+    stubSaved({ panes: { p1: null, p2: { tabs: [null] } } });
+    expect(loadPaneState()).toEqual({
+      panes: { p1: null, p2: { tabs: [null] } },
+    });
+  });
+});
+
+describe("attachToSession wiring (app/page.tsx)", () => {
+  // Whitespace-free so prettier reflow can't hide a regression.
+  const squash = (code: string) => code.replace(/\s+/g, "");
+  const page = squash(
+    readFileSync(join(process.cwd(), "app", "page.tsx"), "utf8")
+  );
+
+  it("routes through attachTarget and waits for its own new tab's terminal", () => {
+    expect(page).toContain(squash("attachTarget(pane, session.id, isMobile)"));
+    expect(page).toContain(squash("const key = `${paneId}:${tabId}`;"));
+    expect(page).not.toContain("existingKeys");
+    expect(page).not.toContain("entries().next()");
   });
 });

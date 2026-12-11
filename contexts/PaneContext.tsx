@@ -39,7 +39,9 @@ interface PaneContextValue {
   splitVertical: (paneId: string) => void;
   close: (paneId: string) => void;
   // Tab management
-  addTab: (paneId: string, view?: TabData["view"]) => void;
+  /** Appends + activates a tab; returns its id (so a caller can wait for
+   * exactly that tab's terminal). */
+  addTab: (paneId: string, view?: TabData["view"]) => string;
   closeTab: (paneId: string, tabId: string) => void;
   switchTab: (paneId: string, tabId: string) => void;
   /** Open a fleet VIEW (workflows/fleet-board/…) as a pane tab — focusing the
@@ -142,10 +144,10 @@ export function PaneProvider({ children }: { children: ReactNode }) {
 
   // Tab management
   const addTab = useCallback((paneId: string, view?: TabData["view"]) => {
+    const newTab = createTab(view);
     setState((prev) => {
       const pane = prev.panes[paneId];
       if (!pane) return prev;
-      const newTab = createTab(view);
       return {
         ...prev,
         panes: {
@@ -158,6 +160,7 @@ export function PaneProvider({ children }: { children: ReactNode }) {
         },
       };
     });
+    return newTab.id;
   }, []);
 
   // Open a fleet view as a pane tab. At most one tab of a given view per pane:
