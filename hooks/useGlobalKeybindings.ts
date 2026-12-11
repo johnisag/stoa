@@ -45,7 +45,6 @@ export function useGlobalKeybindings(
   useEffect(() => {
     const isMac = isMacPlatform();
     const handler = (e: KeyboardEvent) => {
-      if (scopeRef.current && !scopeRef.current(e)) return;
       const hit = resolveShortcut(
         {
           key: e.key,
@@ -63,7 +62,8 @@ export function useGlobalKeybindings(
         bindingsRef.current,
         isMac
       );
-      if (!hit) return;
+      // Ask scope only on a match: it may read layout, and this runs per keydown.
+      if (!hit || (scopeRef.current && !scopeRef.current(e))) return;
       e.preventDefault();
       if (stopPropagation) e.stopImmediatePropagation();
       onActionRef.current(hit.action, e);

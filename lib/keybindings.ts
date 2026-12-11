@@ -4,7 +4,8 @@
  *
  * `mod` is the platform-primary modifier: ⌘ on macOS, Ctrl elsewhere. The hook
  * (useGlobalKeybindings) supplies isMac and the real event; everything here
- * operates on a minimal event/target shape so it runs under a node test env.
+ * operates on a minimal event/target shape so it runs under a node test env —
+ * except inVisibleRoot, which takes a real DOM element.
  */
 
 export interface Keybinding {
@@ -120,15 +121,17 @@ export function resolveShortcut(
 
 /**
  * True when a key event belongs to a kept-mounted view: its root is laid out
- * (not a display:none background tab) and focus is inside it or on the page
- * itself — not another pane or a portaled dialog/menu, which own their keys.
+ * (not a display:none background tab) and focus is inside it — not another
+ * pane or a portaled dialog/menu, which own their keys. Focus on the page
+ * itself (after a click on something unfocusable) counts only while the
+ * pointer is over the view, so the sidebar or an overlay keeps its keys.
  */
 export function inVisibleRoot(
   root: Element | null,
   target: EventTarget | null
 ): boolean {
   if (!root || root.getClientRects().length === 0) return false;
-  if (typeof document !== "undefined" && target === document.body) return true;
+  if (target === root.ownerDocument.body) return root.matches(":hover");
   return target instanceof Node && root.contains(target);
 }
 
@@ -166,8 +169,9 @@ const KEY_GLYPHS: Record<string, string> = {
 export function formatChord(chord: string, isMac: boolean): string {
   const mods = isMac ? MOD_GLYPHS_MAC : MOD_GLYPHS_OTHER;
   const parts = chord.split("+").map((p) => {
-    if (p in mods) return mods[p];
-    if (p in KEY_GLYPHS) return KEY_GLYPHS[p];
+    const k = p.toLowerCase(); // chords may be written like key names ("Escape")
+    if (k in mods) return mods[k];
+    if (k in KEY_GLYPHS) return KEY_GLYPHS[k];
     return p.length === 1 ? p.toUpperCase() : p;
   });
   // macOS convention concatenates glyphs (⌘K); elsewhere join with "+" (Ctrl+K).

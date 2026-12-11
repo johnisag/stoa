@@ -9,7 +9,7 @@ import { useGlobalKeybindings } from "@/hooks/useGlobalKeybindings";
 import { inVisibleRoot, type Keybinding } from "@/lib/keybindings";
 
 const BINDINGS: Keybinding[] = [
-  { chord: "Escape", action: "clear", description: "Clear selection" },
+  { chord: "escape", action: "clear", description: "Clear selection" },
 ];
 
 function press(target: EventTarget, key = "Escape") {
@@ -22,10 +22,14 @@ function press(target: EventTarget, key = "Escape") {
   return e;
 }
 
-// jsdom has no layout: stub whether an element is laid out.
-function laidOut(el: Element, visible: boolean) {
-  el.getClientRects = () =>
-    ({ length: visible ? 1 : 0 }) as unknown as DOMRectList;
+// jsdom has no layout or hover: stub both on a fake view root.
+function makeRoot(state = { visible: true, hovered: false }) {
+  const root = document.createElement("div");
+  root.getClientRects = () =>
+    ({ length: state.visible ? 1 : 0 }) as unknown as DOMRectList;
+  root.matches = (sel: string) => sel === ":hover" && state.hovered;
+  document.body.append(root);
+  return { root, state };
 }
 
 afterEach(() => {
@@ -33,12 +37,23 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("useGlobalKeybindings scope", () => {
+describe("useGlobalKeybindings", () => {
   it("matches a chord written like a key name (Escape)", () => {
     const onAction = vi.fn();
-    renderHook(() => useGlobalKeybindings(BINDINGS, onAction));
+    const named: Keybinding[] = [{ chord: "Escape", action: "clear" }];
+    renderHook(() => useGlobalKeybindings(named, onAction));
     const e = press(document.body);
     expect(onAction).toHaveBeenCalledWith("clear", e);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
+  it("acts on an in-scope event", () => {
+    const onAction = vi.fn();
+    renderHook(() =>
+      useGlobalKeybindings(BINDINGS, onAction, { scope: () => true })
+    );
+    const e = press(document.body);
+    expect(onAction).toHaveBeenCalledTimes(1);
     expect(e.defaultPrevented).toBe(true);
   });
 
@@ -60,36 +75,46 @@ describe("useGlobalKeybindings scope", () => {
     expect(e.defaultPrevented).toBe(false);
     expect(reached).toBe(1); // a dialog's own Escape still runs
   });
+
+  it("asks scope only for a matching chord (it may read layout)", () => {
+    const scope = vi.fn(() => true);
+    renderHook(() => useGlobalKeybindings(BINDINGS, vi.fn(), { scope }));
+    press(document.body, "x"); // every terminal keystroke, say
+    expect(scope).not.toHaveBeenCalled();
+    press(document.body);
+    expect(scope).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("inVisibleRoot", () => {
-  it("accepts focus inside a laid-out root, or on the page itself", () => {
-    const root = document.createElement("div");
+  it("accepts focus inside a laid-out root", () => {
+    const { root } = makeRoot();
     const button = document.createElement("button");
     root.append(button);
-    document.body.append(root);
-    laidOut(root, true);
     expect(inVisibleRoot(root, button)).toBe(true);
-    expect(inVisibleRoot(root, document.body)).toBe(true);
+  });
+
+  it("accepts focus on the page itself only while the pointer is over it", () => {
+    const { root, state } = makeRoot();
+    expect(inVisibleRoot(root, document.body)).toBe(false); // e.g. sidebar
+    state.hovered = true;
+    expect(inVisibleRoot(root, document.body)).toBe(true); // blank canvas
   });
 
   it("rejects a hidden root (display:none background tab)", () => {
-    const root = document.createElement("div");
+    const { root } = makeRoot({ visible: false, hovered: true });
     const button = document.createElement("button");
     root.append(button);
-    document.body.append(root);
-    laidOut(root, false);
     expect(inVisibleRoot(root, button)).toBe(false);
     expect(inVisibleRoot(root, document.body)).toBe(false);
   });
 
   it("rejects focus in another pane or a portaled dialog", () => {
-    const root = document.createElement("div");
+    const { root } = makeRoot({ visible: true, hovered: true });
     const portal = document.createElement("div");
     const field = document.createElement("button");
     portal.append(field);
-    document.body.append(root, portal);
-    laidOut(root, true);
+    document.body.append(portal);
     expect(inVisibleRoot(root, field)).toBe(false);
     expect(inVisibleRoot(null, document.body)).toBe(false);
   });
@@ -108,7 +133,7 @@ describe("workflow builder wiring", () => {
       "utf8"
     ).replace(/\s+/g, "");
     expect(src).toContain("scope:(e)=>inVisibleRoot(rootRef.current,e.target)");
-    expect(src).toContain('<divref={rootRef}className="flexh-fullmin-h-0');
+    expect(src).toContain("return(<divref={rootRef}");
     // The Mac "delete" key sends Backspace: both keys delete the selection.
     for (const key of ["Delete", "Backspace"]) {
       expect(src).toContain(`chord:"${key}",action:"deleteSelected"`);

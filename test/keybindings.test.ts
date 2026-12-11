@@ -195,6 +195,11 @@ describe("formatChord", () => {
     expect(formatChord("mod+k", false)).toBe("Ctrl+K");
   });
 
+  it("formats chords written like key names (Escape -> Esc)", () => {
+    expect(formatChord("Escape", false)).toBe("Esc");
+    expect(formatChord("Delete", true)).toBe("Delete");
+  });
+
   it("renders arrow keys as glyphs", () => {
     expect(formatChord("alt+arrowdown", true)).toBe("⌥↓");
     expect(formatChord("alt+arrowdown", false)).toBe("Alt+↓");
