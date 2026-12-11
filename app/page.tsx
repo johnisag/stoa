@@ -274,6 +274,7 @@ function HomeContent() {
     addWorkflowsTab,
     addViewTab,
     splitHorizontal,
+    canSplit,
     reconcileSessions,
   } = usePanes();
   const focusedActiveTab = getActiveTab(focusedPaneId);
@@ -695,7 +696,9 @@ function HomeContent() {
     else if (action === "prev-session") selectRelativeSession(-1);
     else if (action === "next-attention") jumpToNextAttention();
     else if (action === "toggle-sidebar") setSidebarOpen((v) => !v);
-    else if (action === "split-pane") splitHorizontal(focusedPaneId);
+    // canSplit is false on mobile (single pane): no hidden split from the chord.
+    else if (action === "split-pane" && canSplit)
+      splitHorizontal(focusedPaneId);
     else if (action === "pane-toggle-git")
       paneCommandActions.send("toggle-git");
     else if (action === "pane-toggle-files")

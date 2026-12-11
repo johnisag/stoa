@@ -9,6 +9,7 @@ import {
   Gauge,
   History,
   Network,
+  LayoutGrid,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { ViewKind } from "@/lib/panes";
@@ -24,7 +25,9 @@ export interface ViewMeta {
   Icon: ComponentType<{ className?: string }>;
 }
 
-export const VIEW_META: Partial<Record<ViewKind, ViewMeta>> = {
+// A full Record (not Partial): adding a ViewKind without display metadata is a
+// type error instead of a tab that silently renders as "New Tab" with no icon.
+export const VIEW_META: Record<Exclude<ViewKind, "terminal">, ViewMeta> = {
   workflows: { label: "Workflows", Icon: Workflow },
   "fleet-board": { label: "Fleet Board", Icon: Columns3 },
   analytics: { label: "Insight", Icon: BarChart3 },
@@ -35,11 +38,18 @@ export const VIEW_META: Partial<Record<ViewKind, ViewMeta>> = {
   "best-of-n": { label: "Best of N", Icon: Layers },
   "agent-monitor": { label: "Agent Monitor", Icon: Gauge },
   activity: { label: "Activity", Icon: History },
+  "live-wall": { label: "Live Wall", Icon: LayoutGrid },
 };
 
 /** The display metadata for a tab's view, or undefined for a terminal/unknown one. */
 export function viewMeta(view: ViewKind | undefined): ViewMeta | undefined {
-  return view ? VIEW_META[view] : undefined;
+  // Own keys only: a corrupted persisted `view` like "constructor" must not
+  // resolve to an inherited Object member (an undefined Icon crashes the tab).
+  return view &&
+    view !== "terminal" &&
+    Object.prototype.hasOwnProperty.call(VIEW_META, view)
+    ? VIEW_META[view]
+    : undefined;
 }
 
 /** The tab-strip icon for a view (null for a terminal/unknown one). */
