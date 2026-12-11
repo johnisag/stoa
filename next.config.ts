@@ -4,6 +4,12 @@ import { withSerwist } from "@serwist/turbopack";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  experimental: {
+    // Next 16.4's persistent Turbopack build cache rebuilt a changed
+    // app/globals.css from a stale cached copy (old tokens, no status-*
+    // utilities), and `stoa update` builds over the old cache. Builds start clean.
+    turbopackFileSystemCacheForBuild: false,
+  },
   // Keep packages that ship native binaries out of the bundle so Turbopack
   // doesn't try to trace/bundle their executables (e.g. ripgrep's rg.exe).
   // better-sqlite3 ships prebuilds on Mac/Linux (prebuilds/darwin-*/, linux-*/);
