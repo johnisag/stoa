@@ -243,7 +243,11 @@ export function PipelineCanvas({
   function onNodePointerDown(e: ReactPointerEvent, id: string) {
     // Space held = pan mode: don’t grab the node; let it bubble to the wrapper
     // pan handler (so a Space-drag started over a node still pans).
-    if (spaceHeld) return;
+    // preventDefault also stops the context menu's touch/pen long-press timer.
+    if (spaceHeld) {
+      e.preventDefault();
+      return;
+    }
     // Only the primary button starts a drag / long-press.
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -442,7 +446,7 @@ export function PipelineCanvas({
     // Primary button only — a middle/right press while Space is held must not
     // start a pan (and the context menu is already prevented above).
     if (e.button !== 0) return;
-    const el = scrollRef?.current;
+    const el = scrollRef.current;
     if (!el) return;
     pan.current = {
       pointerId: e.pointerId,
@@ -459,7 +463,7 @@ export function PipelineCanvas({
     // Also require spaceHeld so a leaked capture (no pointerup/cancel) can’t
     // keep panning on a plain no-button mouse move.
     if (!pan.current || !spaceHeld) return;
-    const el = scrollRef?.current;
+    const el = scrollRef.current;
     if (!el) return;
     el.scrollLeft = pan.current.scrollLeft - (e.clientX - pan.current.startX);
     el.scrollTop = pan.current.scrollTop - (e.clientY - pan.current.startY);
@@ -503,7 +507,7 @@ export function PipelineCanvas({
         if (!snippetId || !onDropSnippet) return;
         e.preventDefault();
         const r = svgRef.current?.getBoundingClientRect();
-        const el = scrollRef?.current;
+        const el = scrollRef.current;
         const x = e.clientX - (r?.left ?? 0) + (el?.scrollLeft ?? 0);
         const y = e.clientY - (r?.top ?? 0) + (el?.scrollTop ?? 0);
         onDropSnippet(snippetId, Math.max(0, x - 80), Math.max(0, y - 24));

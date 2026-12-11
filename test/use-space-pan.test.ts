@@ -231,6 +231,7 @@ describe("useSpacePan", () => {
     act(() => {
       spaceDown();
     });
+    expect(result.current).toBe(true);
     act(() => {
       window.dispatchEvent(
         new KeyboardEvent("keyup", {
@@ -249,12 +250,24 @@ describe("useSpacePan", () => {
     act(() => {
       spaceDown();
     });
+    expect(result.current).toBe(true);
     act(() => {
       window.dispatchEvent(
         new KeyboardEvent("keyup", { key: "Meta", code: "MetaLeft" })
       );
     });
     expect(result.current).toBe(false);
+
+    // Cmd only tapped: Space is still down, and its repeats stay the pan's —
+    // never handed to the focused button (which would click on keyup).
+    const button = document.createElement("button");
+    document.body.append(button);
+    let e!: KeyboardEvent;
+    act(() => {
+      e = spaceDown(button, true);
+    });
+    expect(e.defaultPrevented).toBe(true);
+    expect(result.current).toBe(true);
   });
 
   it("releases the held flag on window blur (alt-tab safety)", () => {
@@ -284,7 +297,7 @@ describe("useSpacePan", () => {
     expect(result.current).toBe(false);
     let e!: KeyboardEvent;
     act(() => {
-      e = spaceDown(); // listeners really gone (capture flags matched)
+      e = spaceDown(); // listeners really gone
     });
     expect(e.defaultPrevented).toBe(false);
   });

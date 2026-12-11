@@ -96,6 +96,7 @@ describe("a11y wiring", () => {
       "if (spaceHeld) return; e.stopPropagation(); onDisconnect(depId, n.step.id);",
       "if (spaceHeld) return; e.stopPropagation(); onDeleteItem(n.step.id);",
       "onPointerDown={(e) => { if (!spaceHeld) e.stopPropagation(); }}",
+      "if (spaceHeld) { e.preventDefault(); return; }", // node: no long-press menu
     ]) {
       expect(code).toContain(squash(guarded));
     }

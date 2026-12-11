@@ -19,7 +19,8 @@ import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
  *   pointer leaves the canvas mid-drag.
  * - Never hijacks typing (the shared isEditableTarget guard), held or not.
  * - Releases on Space keyup, on Meta keyup (macOS drops a key's keyup while Cmd
- *   is down), and on blur/visibilitychange (e.g. alt-tab).
+ *   is down; a Space still held re-pans on its next repeat), and on
+ *   blur/visibilitychange (e.g. alt-tab).
  *
  * Returns the live held state; the canvas reads it to switch cursor + drag mode.
  */
@@ -39,6 +40,10 @@ export function useSpacePan(
       return;
     }
 
+    // The Space press now down was claimed: its repeats stay the pan's, even
+    // after a Cmd tap released the held flag (see onKeyUp).
+    let pressOurs = false;
+
     function pointerOnCanvas() {
       const canvas = canvasRef.current;
       return (
@@ -50,26 +55,33 @@ export function useSpacePan(
 
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== " " && e.code !== "Space") return;
+      if (!e.repeat) pressOurs = false; // each new press decides afresh
       if (isEditableTarget(e.target as TargetLike | null)) return;
       // Alt: window menu (Win), NBSP (mac); Ctrl/Meta: IME, Spotlight, layout.
       const modified = e.altKey || e.ctrlKey || e.metaKey;
       // A repeat on <body> armed nothing, so Space held before reaching the
       // canvas still pans; a repeat on a focused element stays its own.
       const givenAway = e.repeat && e.target !== document.body;
-      if (!heldRef.current && (givenAway || modified || !pointerOnCanvas())) {
-        return;
-      }
+      if (!pressOurs && (givenAway || modified || !pointerOnCanvas())) return;
+      pressOurs = true;
       e.preventDefault();
       e.stopPropagation();
       if (!heldRef.current) setSpaceHeld(true);
     }
 
     function onKeyUp(e: KeyboardEvent) {
-      if (e.key !== " " && e.code !== "Space" && e.key !== "Meta") return;
-      if (heldRef.current) setSpaceHeld(false);
+      // macOS drops a key's keyup while Cmd is down, so a Cmd keyup releases
+      // too — but keeps pressOurs, so a Space still held re-pans on its repeat.
+      if (e.key === "Meta") {
+        if (heldRef.current) setSpaceHeld(false);
+        return;
+      }
+      if (e.key !== " " && e.code !== "Space") return;
+      release();
     }
 
     function release() {
+      pressOurs = false;
       if (heldRef.current) setSpaceHeld(false);
     }
 
