@@ -142,7 +142,8 @@ export function createTab(view: TabData["view"] = "terminal"): TabData {
 
 /** Show a Best-of-N run in `pane`: focus its tab if it's already open; else,
  * when `reuseTab` (the mobile layout: no tab strip to find or close tabs, so
- * don't pile them up), reuse the pane's Best-of-N tab; else open a new one. */
+ * don't pile them up), reuse the pane's Best-of-N tab; else open a new one.
+ * A replaced run keeps running, like one whose tab was closed on desktop. */
 export function showBonRun(
   pane: PaneData,
   runId: string,

@@ -3,24 +3,20 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
 
-// Native controls whose DEFAULT action is Space-activation. Custom
-// [role=button] canvas nodes handle keys in their own onKeyDown (which runs
-// before this window listener), so they must NOT be excluded — a focused node
-// is the usual state right before a Space-drag pan.
-const SPACE_ACTIVATED = "button, summary";
-
 /**
  * Tracks whether the spacebar is currently held, for "hold Space + drag to pan"
  * on the workflow canvas (the de-facto gesture in Figma/Miro/Excalidraw/tldraw).
  *
- * - Ignores Space pressed while typing in an input/textarea/contenteditable/xterm
- *   (via the shared isEditableTarget guard) so it never hijacks the task field,
- *   and on a focused native button, where Space activates it — unless a pan is
- *   already held (auto-repeat landing on a button stays a pan).
- * - Ignores Space entirely while `canvasRef`'s element isn't laid out: the builder
- *   stays mounted (display:none) while its tab is hidden, and this window
- *   listener must not swallow the rest of the app's Space then.
- * - Calls preventDefault on the held Space keydown so the page doesn't page-scroll
+ * - Claims Space only while the pointer is over the (laid-out) canvas — panning
+ *   is a pointer gesture. Everywhere else Space keeps its normal meaning: a
+ *   focused button activates, the page scrolls, other panes and dialogs work,
+ *   and a hidden (display:none) builder tab never swallows it. Over the canvas,
+ *   Space pans even if a button kept focus from an earlier click.
+ * - Never hijacks typing: Space in an input/textarea/contenteditable/xterm is
+ *   left alone (the shared isEditableTarget guard), held or not.
+ * - Once held, keeps claiming the auto-repeat even if the pointer leaves the
+ *   canvas mid-drag, so a control under it isn't activated by the keyup.
+ * - Calls preventDefault on the claimed keydown so the page doesn't page-scroll
  *   while panning — only while `enabled`.
  * - Clears the held flag on blur/visibilitychange so a Space-down that loses focus
  *   (e.g. alt-tab) can't leave the canvas stuck in pan mode.
@@ -29,7 +25,7 @@ const SPACE_ACTIVATED = "button, summary";
  */
 export function useSpacePan(
   enabled: boolean,
-  canvasRef?: RefObject<Element | null>
+  canvasRef: RefObject<Element | null>
 ): boolean {
   const [spaceHeld, setSpaceHeld] = useState(false);
   // Mirror into a ref so the keyup/blur handlers are stable yet see fresh state.
@@ -43,17 +39,19 @@ export function useSpacePan(
       return;
     }
 
+    function pointerOnCanvas() {
+      const canvas = canvasRef.current;
+      return (
+        !!canvas &&
+        canvas.matches(":hover") &&
+        canvas.getClientRects().length > 0 // hover can lag a tab hide
+      );
+    }
+
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== " " && e.code !== "Space") return;
-      const canvas = canvasRef?.current;
-      if (canvas && canvas.getClientRects().length === 0) return; // hidden
-      const target = e.target as TargetLike | null;
-      if (
-        !heldRef.current &&
-        (isEditableTarget(target) || target?.closest?.(SPACE_ACTIVATED))
-      ) {
-        return;
-      }
+      if (isEditableTarget(e.target as TargetLike | null)) return;
+      if (!heldRef.current && !pointerOnCanvas()) return;
       // Hold-to-pan: suppress the browser's Space = page-down while held.
       e.preventDefault();
       if (!heldRef.current) setSpaceHeld(true);

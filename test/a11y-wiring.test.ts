@@ -49,4 +49,16 @@ describe("a11y wiring", () => {
       squash("key={tab.bonRunId}")
     );
   });
+
+  it("only phones reuse a Best-of-N tab (desktop keeps one per run)", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash("addBonRunTab(paneId, runId, isMobile)")
+    );
+  });
+
+  it("Space-pan is scoped to the canvas scroll wrapper (the pan surface)", () => {
+    expect(
+      source("components", "views", "WorkflowsView", "PipelineCanvas.tsx")
+    ).toContain(squash("useSpacePan(panEnabled, scrollRef ?? svgRef)"));
+  });
 });

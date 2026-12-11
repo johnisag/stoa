@@ -95,7 +95,8 @@ export function PipelineCanvas({
   const svgRef = useRef<SVGSVGElement | null>(null);
   // Hold-Space-to-pan: while Space is held the cursor is a grab hand and a drag
   // scrolls the wrapper instead of lassoing/moving nodes (Figma/Miro gesture).
-  const spaceHeld = useSpacePan(panEnabled, svgRef);
+  // The scroll wrapper is the pan surface (it can be larger than the svg).
+  const spaceHeld = useSpacePan(panEnabled, scrollRef ?? svgRef);
   // Active pan drag: pointer origin + the wrapper scroll offset at press, in px.
   const pan = useRef<{
     pointerId: number;
@@ -609,7 +610,14 @@ export function PipelineCanvas({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      onSelectNode(note.id);
+                      // Like a click: keep a group selection; once per press,
+                      // not per auto-repeat (Space is often held to pan).
+                      if (!e.repeat) {
+                        onSelectNode(
+                          note.id,
+                          selected ? { keepSelection: true } : undefined
+                        );
+                      }
                     }
                   }}
                 >
@@ -680,7 +688,12 @@ export function PipelineCanvas({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      onSelectNode(n.step.id);
+                      if (!e.repeat) {
+                        onSelectNode(
+                          n.step.id,
+                          selected ? { keepSelection: true } : undefined
+                        );
+                      }
                     }
                   }}
                 >

@@ -2,21 +2,34 @@
 /**
  * useSpacePan — hook tests.
  *
- * Locks the "hold Space to pan" contract: held state flips on Space keydown/keyup,
- * is suppressed while typing in an input/textarea/contenteditable and on a focused
- * native button (Space activates it) but not on a focused canvas node, prevents the
- * page-scroll default while held, releases on blur, binds nothing when disabled,
- * and ignores Space while its canvas is hidden.
+ * Locks the "hold Space to pan" contract: held state flips on Space keydown/keyup
+ * only while the pointer is over the laid-out canvas (Space elsewhere — a focused
+ * button, the page, a hidden builder tab — is left alone), a focused button
+ * doesn't block a pan over the canvas, a held pan keeps its auto-repeat, typing
+ * in an input is never hijacked (held or not), page-scroll is prevented while
+ * held, blur releases, and nothing binds when disabled.
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import { useSpacePan } from "@/hooks/useSpacePan";
 
-function spaceDown(target?: EventTarget) {
+// jsdom has no hover or layout: stub both on a fake canvas.
+function makeCanvas() {
+  const state = { hovered: true, laidOut: true };
+  const canvas = document.createElement("div");
+  canvas.matches = (sel: string) => sel === ":hover" && state.hovered;
+  canvas.getClientRects = () =>
+    ({ length: state.laidOut ? 1 : 0 }) as unknown as DOMRectList;
+  document.body.append(canvas);
+  return { state, ref: { current: canvas } };
+}
+
+function spaceDown(target?: EventTarget, repeat = false) {
   const e = new KeyboardEvent("keydown", {
     key: " ",
     code: "Space",
     cancelable: true,
+    repeat,
   });
   if (target) Object.defineProperty(e, "target", { value: target });
   window.dispatchEvent(e);
@@ -34,7 +47,8 @@ afterEach(() => {
 
 describe("useSpacePan", () => {
   it("flips held true on Space down and false on Space up", () => {
-    const { result } = renderHook(() => useSpacePan(true));
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
     expect(result.current).toBe(false);
     act(() => {
       spaceDown();
@@ -47,7 +61,8 @@ describe("useSpacePan", () => {
   });
 
   it("preventDefault on the held Space keydown (suppress page-scroll)", () => {
-    renderHook(() => useSpacePan(true));
+    const { ref } = makeCanvas();
+    renderHook(() => useSpacePan(true, ref));
     let e!: KeyboardEvent;
     act(() => {
       e = spaceDown();
@@ -55,42 +70,56 @@ describe("useSpacePan", () => {
     expect(e.defaultPrevented).toBe(true);
   });
 
-  it("leaves Space to a focused native button (it activates it)", () => {
-    const { result } = renderHook(() => useSpacePan(true));
+  it("leaves Space alone while the pointer is off the canvas", () => {
+    const { ref, state } = makeCanvas();
+    state.hovered = false;
+    const { result } = renderHook(() => useSpacePan(true, ref));
     const button = document.createElement("button");
-    const icon = document.createElement("span");
-    button.appendChild(icon);
     document.body.append(button);
-    for (const target of [button, icon]) {
+    for (const target of [undefined, button]) {
       let e!: KeyboardEvent;
       act(() => {
         e = spaceDown(target);
       });
-      expect(e.defaultPrevented).toBe(false);
+      expect(e.defaultPrevented).toBe(false); // button activates / page scrolls
       expect(result.current).toBe(false);
     }
   });
 
-  it("keeps a held pan going when auto-repeat lands on a button", () => {
-    const { result } = renderHook(() => useSpacePan(true));
+  it("pans over the canvas even if a clicked button kept focus", () => {
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
+    const button = document.createElement("button"); // e.g. "Add step"
+    document.body.append(button);
+    let e!: KeyboardEvent;
+    act(() => {
+      e = spaceDown(button);
+    });
+    expect(e.defaultPrevented).toBe(true); // no second "Add step" on keyup
+    expect(result.current).toBe(true);
+  });
+
+  it("keeps a held pan's auto-repeat after the pointer leaves the canvas", () => {
+    const { ref, state } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
     const button = document.createElement("button");
     document.body.append(button);
     act(() => {
       spaceDown();
     });
+    state.hovered = false;
     let e!: KeyboardEvent;
     act(() => {
-      e = spaceDown(button);
+      e = spaceDown(button, true);
     });
     expect(e.defaultPrevented).toBe(true);
     expect(result.current).toBe(true);
   });
 
   it("ignores Space while its canvas is hidden (a background builder tab)", () => {
-    const canvas = document.createElement("div");
-    let rects = 0;
-    canvas.getClientRects = () => ({ length: rects }) as unknown as DOMRectList;
-    const { result } = renderHook(() => useSpacePan(true, { current: canvas }));
+    const { ref, state } = makeCanvas();
+    state.laidOut = false; // hover state can lag a display:none tab switch
+    const { result } = renderHook(() => useSpacePan(true, ref));
     let e!: KeyboardEvent;
     act(() => {
       e = spaceDown();
@@ -98,7 +127,7 @@ describe("useSpacePan", () => {
     expect(e.defaultPrevented).toBe(false);
     expect(result.current).toBe(false);
 
-    rects = 1; // shown again
+    state.laidOut = true; // shown again
     act(() => {
       e = spaceDown();
     });
@@ -106,40 +135,41 @@ describe("useSpacePan", () => {
     expect(result.current).toBe(true);
   });
 
-  it("still pans from a focused canvas node (custom role=button)", () => {
-    const { result } = renderHook(() => useSpacePan(true));
-    const node = document.createElement("div");
-    node.setAttribute("role", "button");
-    node.tabIndex = 0;
-    document.body.append(node);
-    let e!: KeyboardEvent;
-    act(() => {
-      e = spaceDown(node);
-    });
-    expect(e.defaultPrevented).toBe(true);
-    expect(result.current).toBe(true);
-  });
-
-  it("ignores Space typed in an input/textarea (never hijacks the task field)", () => {
-    const { result } = renderHook(() => useSpacePan(true));
+  it("never hijacks Space typed in an input, even while a pan is held", () => {
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
     const input = document.createElement("input");
     document.body.appendChild(input);
+    let e!: KeyboardEvent;
     act(() => {
-      spaceDown(input);
+      e = spaceDown(input);
     });
+    expect(e.defaultPrevented).toBe(false);
     expect(result.current).toBe(false);
+
+    act(() => {
+      spaceDown(); // held over the canvas
+    });
+    act(() => {
+      e = spaceDown(input, true); // then a field takes focus mid-hold
+    });
+    expect(e.defaultPrevented).toBe(false);
   });
 
   it("does nothing when disabled", () => {
-    const { result } = renderHook(() => useSpacePan(false));
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(false, ref));
+    let e!: KeyboardEvent;
     act(() => {
-      spaceDown();
+      e = spaceDown();
     });
+    expect(e.defaultPrevented).toBe(false);
     expect(result.current).toBe(false);
   });
 
   it("releases the held flag on window blur (alt-tab safety)", () => {
-    const { result } = renderHook(() => useSpacePan(true));
+    const { ref } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
     act(() => {
       spaceDown();
     });
@@ -151,8 +181,9 @@ describe("useSpacePan", () => {
   });
 
   it("drops a stuck held flag when it becomes disabled", () => {
+    const { ref } = makeCanvas();
     const { result, rerender } = renderHook(
-      ({ on }: { on: boolean }) => useSpacePan(on),
+      ({ on }: { on: boolean }) => useSpacePan(on, ref),
       { initialProps: { on: true } }
     );
     act(() => {
