@@ -130,10 +130,47 @@ describe("loadPaneState", () => {
       [],
       null,
       7,
+      // Layouts that would crash the renderer or leave a leaf without a pane.
+      { layout: {}, panes: {} },
+      { layout: { type: "split" }, panes: {} },
+      { layout: { type: "split", children: [] }, panes: {} },
+      { layout: { type: "split", children: [layout, null] }, panes: {} },
+      { layout: { type: "leaf", paneId: 7 }, panes: {} },
+      { layout: { type: "leaf", paneId: "p9" }, panes: { p1: pane("t", []) } },
     ]) {
       stubSaved(odd);
       expect(loadPaneState(), JSON.stringify(odd)).toBeNull();
     }
+  });
+
+  it("loads a nested split whose every leaf has a pane", () => {
+    const saved = {
+      layout: {
+        type: "split",
+        direction: "horizontal",
+        sizes: [50, 50],
+        children: [
+          { type: "leaf", paneId: "p1" },
+          {
+            type: "split",
+            direction: "vertical",
+            sizes: [50, 50],
+            children: [
+              { type: "leaf", paneId: "p2" },
+              { type: "leaf", paneId: "p3" },
+            ],
+          },
+        ],
+      },
+      focusedPaneId: "p1",
+      panes: {
+        p1: pane("t1", [tab("t1")]),
+        p2: pane("t2", [tab("t2")]),
+        p3: pane("t3", [tab("t3")]),
+      },
+    };
+    stubSaved(saved);
+    expect(loadPaneState()).toEqual(saved);
   });
 
   it("still loads old-format panes (no tabs array) for PaneContext to migrate", () => {
@@ -233,14 +270,37 @@ describe("attachToSession wiring (app/page.tsx)", () => {
   it("routes through attachTarget and waits for its own new tab's terminal", () => {
     expect(page).toContain(
       squash(
-        "(fromView ? viewOpenTarget : attachTarget)(pane, session.id, isMobile)"
+        'const target: AttachTarget = parkedTab ? { kind: "attach", tab: parkedTab } : fromView ? viewOpenTarget(pane, session.id, isMobile) : attachTarget(pane, session.id, isMobile);'
       )
     );
     expect(page).toContain(
       squash(
-        "const tabId = addTab(paneId); const key = `${paneId}:${tabId}`; for (let i = 0; i < 100 && !terminalRefs.current.has(key); i++)"
+        "const tabId = addTab(paneId); const key = `${paneId}:${tabId}`; const pick = { session }; startAttach(attachingRef.current, key, pick); try { for (let i = 0; i < 100 && !terminalRefs.current.has(key); i++)"
       )
     );
+  });
+
+  it("falls back to the focused pane for a pane closed meanwhile", () => {
+    expect(page).toContain(
+      squash(
+        "const paneId = paneState.panes[requestedPaneId] ? requestedPaneId : focusedPaneId;"
+      )
+    );
+  });
+
+  it("moves pane focus with keyboard focus when a session opens", () => {
+    expect(page).toContain(
+      squash(
+        "focusPane(paneId); terminal.focus(); }, [attachSession, focusPane]"
+      )
+    );
+  });
+
+  it("always detaches before a tmux attach (the tab's record can lag)", () => {
+    expect(page).toContain(
+      squash('if (backend === "tmux") { terminal.sendInput(')
+    );
+    expect(page).not.toContain(squash("if (tab.attachedTmux) {"));
   });
 
   it("attaches after an await through the latest attachToSession", () => {
@@ -256,20 +316,30 @@ describe("attachToSession wiring (app/page.tsx)", () => {
 
   it("opens a view's session beside the view, through the latest attach", () => {
     expect(page).toContain(
-      squash("void attachToSessionRef.current(session, paneId, true);")
+      squash(
+        "void attachToSessionRef.current(session, paneId, { fromView: true });"
+      )
     );
   });
 
-  it("serializes attaches per terminal and runs the parked pick after", () => {
+  it("serializes attaches per terminal and runs the parked pick in the same tab", () => {
+    // The lock comes before the terminal lookup, so a pick into a tab whose
+    // terminal is still connecting parks rather than toasts.
     expect(page).toContain(
       squash(
-        "const pick = { session, fromView }; if (!startAttach(attachingRef.current, key, pick)) return; try {"
+        "const pick = { session }; if (!startAttach(attachingRef.current, key, pick)) return; try { const terminal = terminalRefs.current.get(key);"
       )
     );
     expect(page).toContain(
       squash(
-        "} finally { const next = finishAttach(attachingRef.current, key, pick); if (next) { void attachToSessionRef.current(next.session, paneId, next.fromView); } }"
+        "} finally { const next = finishAttach(attachingRef.current, key, pick); if (next) { void attachToSessionRef.current(next.session, paneId, { tabId: tab.id"
       )
     );
+    expect(page).toContain(
+      squash(
+        "} finally { const next = finishAttach(attachingRef.current, key, pick); if (next) { void attachToSessionRef.current(next.session, paneId, { tabId }); } }"
+      )
+    );
+    expect(page).toContain(squash("if (tabId && !parkedTab) return;"));
   });
 });

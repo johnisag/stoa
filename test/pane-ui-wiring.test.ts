@@ -72,6 +72,23 @@ describe("pane UI wiring", () => {
     expect(pane).not.toContain(squash("onClick={handleFocus}"));
   });
 
+  it("doesn't focus the pane that Close pane is closing", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash(
+        'if ((e.target as Element).closest?.("[data-no-pane-focus]")) return;'
+      )
+    );
+    expect(source("components", "Pane", "DesktopTabBar.tsx")).toContain(
+      squash('aria-label="Close pane" data-no-pane-focus')
+    );
+  });
+
+  it("quotes the session name in the tmux reconnect", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash("`tmux attach -t ${shellQuoteArg(sessionName)}`")
+    );
+  });
+
   it("attaches a worker through the page's attach (it records the tab's session)", () => {
     const pane = source("components", "Pane", "index.tsx");
     expect(pane.split(squash("onSelectSession?.(workerId);")).length - 1).toBe(

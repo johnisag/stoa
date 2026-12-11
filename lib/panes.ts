@@ -389,6 +389,16 @@ export function savePaneState(state: PaneState): void {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+// A leaf names its pane; a split has children, each a layout.
+const isLayout = (value: unknown): boolean =>
+  isObject(value) &&
+  (value.type === "leaf"
+    ? typeof value.paneId === "string"
+    : value.type === "split" &&
+      Array.isArray(value.children) &&
+      value.children.length > 0 &&
+      value.children.every(isLayout));
+
 export function loadPaneState(): PaneState | null {
   try {
     const saved = localStorage.getItem(PANE_STATE_KEY);
@@ -397,8 +407,12 @@ export function loadPaneState(): PaneState | null {
       // Start fresh from a shape Stoa never writes, rather than crash the
       // hydration (`"tabs" in null`, a null tab) on every load until storage
       // is cleared. Old-format panes (no `tabs` array) still migrate.
-      if (!isObject(state) || !isObject(state.layout)) return null;
+      if (!isObject(state) || !isLayout(state.layout)) return null;
       if (!isObject(state.panes)) return null;
+      const byId = state.panes;
+      if (!getAllPaneIds(state.layout).every((id) => isObject(byId[id]))) {
+        return null;
+      }
       const panes = Object.values(state.panes);
       const wellFormed = panes.every(
         (pane) =>
