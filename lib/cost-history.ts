@@ -6,14 +6,14 @@
  * sample died when the session was deleted or its transcript scrolled off, so there
  * was nothing but the current snapshot to trend. This module persists a daily
  * sample per session into the `session_costs` table (migration 43) so the history
- * survives, and aggregates it into a fleet spend curve (surfaced in the cost badge;
- * feeding it into the Insights/analytics trends is a follow-up).
+ * survives, and aggregates it into a fleet spend curve (surfaced on Insight's
+ * Cost tab).
  *
  * Split: PURE functions (mapping/aggregation/sample-gating — exhaustively unit
  * tested with no DB) + THIN DB wrappers over the prepared statements in
  * lib/db/queries/. Persistence is best-effort and never on a hot path: it runs
- * when costs are already computed (the cost badge GET, or the opt-in
- * STOA_AUTO_COST_SAMPLE background tick).
+ * when costs are already computed (the cost GET behind the spend line, or the
+ * opt-in STOA_AUTO_COST_SAMPLE background tick).
  */
 
 import type Database from "better-sqlite3";
@@ -33,7 +33,7 @@ const MS_PER_DAY = 86_400_000;
 
 /**
  * Is the opt-in background cost sampler on? Off by default — without it, history
- * still accrues whenever the cost badge is open (the GET persists), but the tick
+ * still accrues whenever a Stoa tab is open (the GET persists), but the tick
  * keeps it accruing for unattended/overnight runs. Mirrors STOA_AUTO_* opt-ins.
  */
 export function costSampleEnabled(): boolean {
