@@ -58,8 +58,10 @@ export function SelectionToolbar({
 
     const handleKeyDown = (e: KeyboardEvent) => {
       // Keys typed in a field, a code editor (CodeMirror is contenteditable)
-      // or the terminal belong there, not to the session selection.
-      if (isEditableTarget(e.target as TargetLike | null)) return;
+      // or the terminal belong there, not to the session selection; so does a
+      // key something already handled (Escape closing a dialog or menu).
+      if (e.defaultPrevented || isEditableTarget(e.target as TargetLike | null))
+        return;
 
       // Delete key - show delete confirmation
       if (e.key === "Delete" || e.key === "Backspace") {

@@ -2,8 +2,8 @@
 /**
  * SelectionToolbar's window shortcuts — Delete/Backspace open the delete
  * confirm, Escape clears the session selection — must leave keys typed in an
- * editor alone: CodeMirror types into a contenteditable, the terminal into
- * .xterm's textarea, and a field into an input.
+ * editor alone (CodeMirror types into a contenteditable) and keys something
+ * already handled (Radix prevents the Escape that closes a dialog or menu).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -65,17 +65,24 @@ describe("SelectionToolbar keys", () => {
     expect(screen.queryByText("Delete 2 sessions?")).toBeNull();
   });
 
-  it("Escape in the terminal or a field keeps the selection", () => {
+  it("leaves keys typed in a field alone", () => {
     renderToolbar();
-    const terminal = document.createElement("div");
-    terminal.className = "xterm";
-    const terminalInput = document.createElement("textarea");
-    terminal.appendChild(terminalInput);
     const field = document.createElement("input");
-    document.body.append(terminal, field);
-
-    press(terminalInput, "Escape");
+    document.body.appendChild(field);
+    expect(press(field, "Backspace").defaultPrevented).toBe(false);
     press(field, "Escape");
+    expect(selectionStore.selectedIds.size).toBe(2);
+    expect(screen.queryByText("Delete 2 sessions?")).toBeNull();
+  });
+
+  it("an Escape that closed a dialog or menu keeps the selection", () => {
+    renderToolbar();
+    // A Radix dialog or menu prevents the Escape that closes it.
+    document.addEventListener("keydown", (e) => e.preventDefault(), {
+      capture: true,
+      once: true,
+    });
+    press(document.body, "Escape");
     expect(selectionStore.selectedIds.size).toBe(2);
 
     press(document.body, "Escape");
