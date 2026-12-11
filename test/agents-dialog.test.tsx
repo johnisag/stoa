@@ -399,6 +399,11 @@ describe("describeOutcome and summarizeRun", () => {
     ).toEqual({ text: "Update failed: exit 1. Still 0.14.3.", danger: true });
     expect(
       describeOutcome(
+        ok({ agent: "kimi", status: "failed", error: "exit 1", exitCode: 1 })
+      )
+    ).toEqual({ text: "Update failed: exit 1.", danger: true });
+    expect(
+      describeOutcome(
         ok({
           agent: "kimi",
           status: "broken",
@@ -478,6 +483,24 @@ describe("AgentsDialog", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(server.fetchMock).toHaveBeenCalledTimes(1);
+
+    // Reused for a full minute, past the app's 10 s default; then fetched again.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      clock.mockReturnValue(now + 30_000);
+      setOpen(false);
+      setOpen(true);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(server.gets()).toBe(1);
+
+      clock.mockReturnValue(now + 61_000);
+      setOpen(false);
+      setOpen(true);
+      await waitFor(() => expect(server.gets()).toBe(2));
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("lists installed agents with binary and version, and names the missing ones", async () => {

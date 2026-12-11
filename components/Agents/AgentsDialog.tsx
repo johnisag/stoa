@@ -67,11 +67,14 @@ export function describeOutcome(outcome: UpdateOutcome): {
         danger: false,
       };
     }
-    case "failed":
+    case "failed": {
+      // "Still an unknown version" tells the user nothing: say it only when known.
+      const version = after ?? before;
       return {
-        text: `Update failed${error ? `: ${error}` : ""}. Still ${orUnknown(after ?? before)}.`,
+        text: `Update failed${error ? `: ${error}` : ""}.${version ? ` Still ${version}.` : ""}`,
         danger: true,
       };
+    }
     case "broken":
       return {
         text: `The new version does not start${error ? ` (${error})` : ""}. It was ${orUnknown(before)} before. Stoa does not roll back; reinstall a working version by hand.`,
