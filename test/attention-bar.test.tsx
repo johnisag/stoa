@@ -210,7 +210,30 @@ describe("FleetBar", () => {
     expect(current[0].getAttribute("aria-label")).toBe("session a, needs you");
   });
 
-  it("the phone button goes to the first session that is not in view", () => {
+  it("hovering a chip does not look like the chip in view", () => {
+    renderBar(["a", "b"], { a: "waiting", b: "error" }, "a");
+    const [current, other] = within(toolbar())
+      .getAllByRole("button")
+      .map((chip) => Array.from(chip.classList));
+    // The chip in view keeps its full fill on hover; the others get a lighter one.
+    expect(current).toContain("bg-sidebar-accent");
+    expect(current.filter((c) => c.startsWith("hover:"))).toEqual([]);
+    expect(other).toContain("hover:bg-sidebar-accent/60");
+    expect(other).not.toContain("bg-sidebar-accent");
+    expect(other).not.toContain("hover:bg-sidebar-accent");
+  });
+
+  it("the strip scrolls sideways without a scrollbar", () => {
+    // A desktop scrollbar would leave the 24 px chips too little of the 32 px
+    // strip and add a vertical bar.
+    renderBar(["a", "b"], { a: "waiting", b: "error" });
+    const classes = Array.from(toolbar().classList);
+    expect(classes).toContain("overflow-x-auto");
+    expect(classes).toContain("[scrollbar-width:none]");
+    expect(classes).toContain("[&::-webkit-scrollbar]:hidden");
+  });
+
+  it("the phone button goes to the session after the one in view", () => {
     // Ranked chips: a, c (waiting), then b (error). a is in view, so c is next.
     const { onSelect } = renderBar(
       ["a", "b", "c"],
@@ -224,6 +247,29 @@ describe("FleetBar", () => {
     fireEvent.click(button);
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith("c");
+  });
+
+  it("the phone button reaches every session that needs you, wrapping round", () => {
+    // Ranked chips: a, c (waiting), then b (error). Each tap goes to the chip
+    // after the one in view, so the errored b is reached too; from a session
+    // that is not a chip (i) it starts at the first.
+    const m: Record<string, Status> = {
+      a: "waiting",
+      b: "error",
+      c: "waiting",
+      i: "idle",
+    };
+    for (const [active, target] of [
+      ["a", "c"],
+      ["c", "b"],
+      ["b", "a"],
+      ["i", "a"],
+    ]) {
+      const { onSelect } = renderBar(["a", "b", "c", "i"], m, active);
+      fireEvent.click(phoneButton());
+      expect(onSelect).toHaveBeenCalledWith(target);
+      cleanup();
+    }
   });
 
   it("renders nothing when the only one is in view", () => {

@@ -41,6 +41,7 @@ import {
   Wand2,
   BellOff,
   Settings2,
+  ListCollapse,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -87,7 +88,19 @@ const COCKPIT: Item[] = [
     icon: Settings2,
     title: "Settings & tools",
     blurb:
-      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session needs you.",
+      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session other than the one you are viewing needs you.",
+  },
+  {
+    icon: TriangleAlert,
+    title: "Session warnings",
+    blurb:
+      "Each session row gathers its warnings (verify, budget, rate limit, shared folder) into one icon: hover or focus it, or open the row's More menu, which also has Stop session and Open pull request.",
+  },
+  {
+    icon: ListCollapse,
+    title: "Sidebar idle cap",
+    blurb:
+      "Each project lists at most five idle sessions; running, needs-you and failed sessions, and the one you are viewing, always show. Show N more lists the rest; the cap is off while you multi-select.",
   },
   {
     icon: Search,

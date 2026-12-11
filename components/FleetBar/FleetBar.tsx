@@ -5,9 +5,10 @@
  * errored), most urgent first, as clickable chips. It shows only while a session
  * other than the one in view needs you; otherwise it renders nothing, so there is
  * no "All caught up" and no idle or running totals. Clicking a chip focuses that
- * session. On a phone it is one 44 px button that goes to the first session that
- * needs you and is not in view. Reads the SAME live `sessionStatuses` the sidebar
- * does (no new polling); the show/hide rule is `attentionBarState`.
+ * session. On a phone it is one 44 px button that goes to the session after the
+ * one in view, wrapping round, so repeated taps reach every session that needs
+ * you. Reads the SAME live `sessionStatuses` the sidebar does (no new polling);
+ * the show/hide rule is `attentionBarState`.
  */
 
 import { memo, useMemo } from "react";
@@ -39,15 +40,21 @@ function FleetBarComponent({
   if (!visible) return null;
 
   const label = count === 1 ? "1 needs you" : `${count} need you`;
-  // `visible` means such a chip exists; `?? chips[0]` only satisfies the type.
-  const next = chips.find((s) => s.id !== activeSessionId) ?? chips[0];
+  // The chip after the one in view, wrapping round (the first chip when the
+  // session in view is not one), so repeated taps reach every chip, as
+  // Ctrl/Cmd+Shift+A does. `visible` means it is never the session in view.
+  const i = chips.findIndex((s) => s.id === activeSessionId);
+  const next = chips[(i + 1) % chips.length];
 
   return (
     <>
+      {/* No scrollbar: the app's 10 px desktop bar would leave the 24 px
+          chips a 22 px strip and add a vertical bar. Tab, trackpad and
+          shift+wheel still scroll it. */}
       <div
         role="toolbar"
         aria-label={`Sessions that need you: ${label}`}
-        className="bg-background hidden h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs md:flex"
+        className="bg-background hidden h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs [scrollbar-width:none] md:flex [&::-webkit-scrollbar]:hidden"
       >
         <span className="text-status-waiting shrink-0 px-1 font-medium">
           {label}
@@ -65,8 +72,8 @@ function FleetBarComponent({
               aria-label={`${session.name}, ${words}`}
               aria-current={isActive ? "true" : undefined}
               className={cn(
-                "text-foreground hover:bg-sidebar-accent focus-visible:ring-ring/60 flex h-6 max-w-[16ch] shrink-0 items-center gap-1.5 rounded-md px-1.5 transition-colors outline-none focus-visible:ring-2",
-                isActive && "bg-sidebar-accent"
+                "text-foreground focus-visible:ring-ring/60 flex h-6 max-w-[16ch] shrink-0 items-center gap-1.5 rounded-md px-1.5 transition-colors outline-none focus-visible:ring-2",
+                isActive ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
               )}
             >
               {statusGlyph(status)}

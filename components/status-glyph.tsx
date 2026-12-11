@@ -4,10 +4,12 @@ type StatusValue = SessionStatus["status"];
 
 /**
  * Small status dot: 8 px and static, because nothing in the shell animates at
- * rest. Single source so the sidebar rail, QuickSwitcher, and per-pane tabs all
- * render status identically (extracted from SidebarRail to avoid drift). The
- * shapes differ (running has a halo, waiting is a plain dot, error a diamond,
- * stopped a hollow ring) so the state does not depend on colour alone.
+ * rest. The single source of the status dot for session rows, the sidebar rail,
+ * the quick switcher and the attention bar, so they all render status the same
+ * way. Running has a halo, error is a diamond and stopped a hollow ring. Idle and
+ * waiting share the plain dot and differ only in colour: the idle dot stays quiet
+ * on purpose, so a caller that must tell them apart says "needs you" in its text
+ * or accessible name.
  */
 export function statusGlyph(status: StatusValue | undefined) {
   switch (status) {
