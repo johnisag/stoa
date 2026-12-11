@@ -507,6 +507,8 @@ export function QuickSwitcher({
             with a tooltip explaining what to install. */}
         <div className="border-border flex gap-2 border-b p-2">
           <button
+            type="button"
+            aria-pressed={mode === "sessions"}
             onClick={() => setMode("sessions")}
             className={cn(
               "rounded-full px-3 py-1 text-sm transition-colors",
@@ -526,6 +528,8 @@ export function QuickSwitcher({
             </span>
           ) : (
             <button
+              type="button"
+              aria-pressed={mode === "code"}
               onClick={() => setMode("code")}
               className={cn(
                 "rounded-full px-3 py-1 text-sm transition-colors",
@@ -538,6 +542,8 @@ export function QuickSwitcher({
             </button>
           )}
           <button
+            type="button"
+            aria-pressed={mode === "output"}
             onClick={() => setMode("output")}
             title="Search agent output across your Claude sessions"
             className={cn(

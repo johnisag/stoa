@@ -4,6 +4,7 @@ import {
   createPaneData,
   isViewTab,
   keepViewMountedWhenHidden,
+  showBonRun,
   type TabData,
   type ViewKind,
 } from "@/lib/panes";
@@ -46,6 +47,49 @@ describe("lib/panes", () => {
     expect(keepViewMountedWhenHidden("agent-monitor")).toBe(false);
     expect(keepViewMountedWhenHidden("workflows")).toBe(true);
     expect(keepViewMountedWhenHidden("ask")).toBe(true);
+  });
+
+  it("showBonRun focuses a run's open tab; a new run gets its own tab on desktop", () => {
+    const base = createPaneData();
+    const a = showBonRun(base, "run-a", false);
+    const tabA = a.tabs[1];
+    expect(tabA).toMatchObject({ view: "best-of-n", bonRunId: "run-a" });
+    expect(a.activeTabId).toBe(tabA.id);
+
+    const b = showBonRun(a, "run-b", false);
+    expect(b.tabs.map((t) => t.bonRunId)).toEqual([
+      undefined,
+      "run-a",
+      "run-b",
+    ]);
+
+    const again = showBonRun(
+      { ...b, activeTabId: base.tabs[0].id },
+      "run-a",
+      false
+    );
+    expect(again.tabs).toHaveLength(3);
+    expect(again.activeTabId).toBe(tabA.id);
+  });
+
+  it("showBonRun reuses the one Best-of-N tab in the mobile layout", () => {
+    const a = showBonRun(createPaneData(), "run-a", true);
+    const b = showBonRun(a, "run-b", true);
+    expect(b.tabs).toHaveLength(2);
+    expect(b.tabs[0]).toBe(a.tabs[0]);
+    expect(b.tabs[1]).toMatchObject({ id: a.tabs[1].id, bonRunId: "run-b" });
+    expect(b.activeTabId).toBe(a.tabs[1].id);
+  });
+
+  it("showBonRun prefers the run's own tab over reuse, even on a phone", () => {
+    const pane = showBonRun(
+      showBonRun(createPaneData(), "run-a", false),
+      "run-b",
+      false
+    );
+    const next = showBonRun(pane, "run-b", true);
+    expect(next.tabs).toEqual(pane.tabs);
+    expect(next.activeTabId).toBe(pane.tabs[2].id);
   });
 
   it("createPaneData seeds a terminal tab", () => {

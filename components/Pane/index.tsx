@@ -680,12 +680,13 @@ export const Pane = memo(function Pane({
               else if (view === "fleet-management")
                 addViewTab(paneId, "fleet-management");
             }}
-            onOpenBonRun={(runId) => addBonRunTab(paneId, runId)}
+            onOpenBonRun={(runId) => addBonRunTab(paneId, runId, isMobile)}
           />
         );
       case "best-of-n":
         return tab.bonRunId ? (
           <BestOfNView
+            key={tab.bonRunId}
             runId={tab.bonRunId}
             onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
             onClose={() => closeTab(paneId, tab.id)}

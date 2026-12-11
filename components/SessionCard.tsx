@@ -829,7 +829,7 @@ function SessionCardComponent({
               variant="ghost"
               size="icon-sm"
               aria-label="Session actions"
-              className="h-9 w-9 flex-shrink-0 opacity-100 md:h-5 md:w-5 md:opacity-0 md:group-hover:opacity-100"
+              className="h-9 w-9 flex-shrink-0 opacity-100 md:h-5 md:w-5 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100"
             >
               <MoreHorizontal className="h-3 w-3" />
             </Button>

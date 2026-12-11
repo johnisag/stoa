@@ -23,6 +23,7 @@ import {
   countPanes,
   savePaneState,
   loadPaneState,
+  showBonRun,
   MAX_PANES,
 } from "@/lib/panes";
 import { clearWorkflowsViewState } from "@/lib/workflows-view-state";
@@ -48,9 +49,9 @@ interface PaneContextValue {
    * existing one if this pane already has it, else creating it. */
   addViewTab: (paneId: string, view: ViewKind) => void;
   addWorkflowsTab: (paneId: string) => void;
-  /** Open a Best-of-N run as a dedicated pane tab. Creates a new tab each time
-   * (a run id is unique, so there is no dedupe risk). */
-  addBonRunTab: (paneId: string, runId: string) => void;
+  /** Open a Best-of-N run as a pane tab (see showBonRun: focuses an open tab
+   * for the run; `reuseTab` reuses the pane's Best-of-N tab instead of adding). */
+  addBonRunTab: (paneId: string, runId: string, reuseTab: boolean) => void;
   // Session management. attachSession records on the given tab (the one whose
   // terminal ran the attach); detachSession operates on the active tab.
   attachSession: (
@@ -201,27 +202,20 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     [addViewTab]
   );
 
-  // Open a Best-of-N run as a pane tab. A run id is unique so we always create
-  // a fresh tab (no dedupe). The runId is stored in tab.bonRunId.
-  const addBonRunTab = useCallback((paneId: string, runId: string) => {
-    setState((prev) => {
-      const pane = prev.panes[paneId];
-      if (!pane) return prev;
-      const newTab = createTab("best-of-n");
-      newTab.bonRunId = runId;
-      return {
-        ...prev,
-        panes: {
-          ...prev.panes,
-          [paneId]: {
-            ...pane,
-            tabs: [...pane.tabs, newTab],
-            activeTabId: newTab.id,
-          },
-        },
-      };
-    });
-  }, []);
+  // Open a Best-of-N run as a pane tab (runId stored in tab.bonRunId).
+  const addBonRunTab = useCallback(
+    (paneId: string, runId: string, reuseTab: boolean) => {
+      setState((prev) => {
+        const pane = prev.panes[paneId];
+        if (!pane) return prev;
+        return {
+          ...prev,
+          panes: { ...prev.panes, [paneId]: showBonRun(pane, runId, reuseTab) },
+        };
+      });
+    },
+    []
+  );
 
   const closeTab = useCallback((paneId: string, tabId: string) => {
     setState((prev) => {

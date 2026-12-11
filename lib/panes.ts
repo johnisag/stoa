@@ -140,6 +140,32 @@ export function createTab(view: TabData["view"] = "terminal"): TabData {
   };
 }
 
+/** Show a Best-of-N run in `pane`: focus its tab if it's already open; else,
+ * when `reuseTab` (the mobile layout: no tab strip to find or close tabs, so
+ * don't pile them up), reuse the pane's Best-of-N tab; else open a new one.
+ * A replaced run keeps running, like one whose tab was closed on desktop. */
+export function showBonRun(
+  pane: PaneData,
+  runId: string,
+  reuseTab: boolean
+): PaneData {
+  const bonTabs = pane.tabs.filter((tab) => tab.view === "best-of-n");
+  const existing =
+    bonTabs.find((tab) => tab.bonRunId === runId) ??
+    (reuseTab ? bonTabs[0] : undefined);
+  if (existing) {
+    return {
+      ...pane,
+      tabs: pane.tabs.map((tab) =>
+        tab.id === existing.id ? { ...tab, bonRunId: runId } : tab
+      ),
+      activeTabId: existing.id,
+    };
+  }
+  const newTab: TabData = { ...createTab("best-of-n"), bonRunId: runId };
+  return { ...pane, tabs: [...pane.tabs, newTab], activeTabId: newTab.id };
+}
+
 // Create initial pane data with one tab
 export function createPaneData(): PaneData {
   const tab = createTab();

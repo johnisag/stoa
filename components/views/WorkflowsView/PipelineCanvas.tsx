@@ -87,7 +87,7 @@ export function PipelineCanvas({
   /** Scroll the selected item's definition/edit panel into view. */
   onGoToDefinitions?: (id: string) => void;
   /** Ref to the scrollable container, used by the parent to recenter/fit-all. */
-  scrollRef?: RefObject<HTMLDivElement | null>;
+  scrollRef: RefObject<HTMLDivElement | null>;
   /** When true, hold-Space turns a drag into a canvas pan (builder tab only). */
   panEnabled?: boolean;
   onDropSnippet?: (snippetId: string, x: number, y: number) => void;
@@ -95,7 +95,8 @@ export function PipelineCanvas({
   const svgRef = useRef<SVGSVGElement | null>(null);
   // Hold-Space-to-pan: while Space is held the cursor is a grab hand and a drag
   // scrolls the wrapper instead of lassoing/moving nodes (Figma/Miro gesture).
-  const spaceHeld = useSpacePan(panEnabled);
+  // The scroll wrapper is the pan surface (it can be larger than the svg).
+  const spaceHeld = useSpacePan(panEnabled, scrollRef);
   // Active pan drag: pointer origin + the wrapper scroll offset at press, in px.
   const pan = useRef<{
     pointerId: number;
@@ -242,7 +243,12 @@ export function PipelineCanvas({
   function onNodePointerDown(e: ReactPointerEvent, id: string) {
     // Space held = pan mode: don’t grab the node; let it bubble to the wrapper
     // pan handler (so a Space-drag started over a node still pans).
-    if (spaceHeld) return;
+    // preventDefault makes Radix's ContextMenuTrigger skip its own touch/pen
+    // long-press (the wrapper's pointer capture hides the move/up cancelling it).
+    if (spaceHeld) {
+      e.preventDefault();
+      return;
+    }
     // Only the primary button starts a drag / long-press.
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -441,7 +447,7 @@ export function PipelineCanvas({
     // Primary button only — a middle/right press while Space is held must not
     // start a pan (and the context menu is already prevented above).
     if (e.button !== 0) return;
-    const el = scrollRef?.current;
+    const el = scrollRef.current;
     if (!el) return;
     pan.current = {
       pointerId: e.pointerId,
@@ -458,7 +464,7 @@ export function PipelineCanvas({
     // Also require spaceHeld so a leaked capture (no pointerup/cancel) can’t
     // keep panning on a plain no-button mouse move.
     if (!pan.current || !spaceHeld) return;
-    const el = scrollRef?.current;
+    const el = scrollRef.current;
     if (!el) return;
     el.scrollLeft = pan.current.scrollLeft - (e.clientX - pan.current.startX);
     el.scrollTop = pan.current.scrollTop - (e.clientY - pan.current.startY);
@@ -502,7 +508,7 @@ export function PipelineCanvas({
         if (!snippetId || !onDropSnippet) return;
         e.preventDefault();
         const r = svgRef.current?.getBoundingClientRect();
-        const el = scrollRef?.current;
+        const el = scrollRef.current;
         const x = e.clientX - (r?.left ?? 0) + (el?.scrollLeft ?? 0);
         const y = e.clientY - (r?.top ?? 0) + (el?.scrollTop ?? 0);
         onDropSnippet(snippetId, Math.max(0, x - 80), Math.max(0, y - 24));
@@ -556,6 +562,7 @@ export function PipelineCanvas({
                   strokeWidth={22}
                   pointerEvents="stroke"
                   onPointerDown={(e) => {
+                    if (spaceHeld) return; // a Space-drag pans, never unlinks
                     e.stopPropagation();
                     onDisconnect(depId, n.step.id);
                   }}
@@ -609,7 +616,13 @@ export function PipelineCanvas({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      onSelectNode(note.id);
+                      // Like a click: keep a group selection; act once per press.
+                      if (!e.repeat) {
+                        onSelectNode(
+                          note.id,
+                          selected ? { keepSelection: true } : undefined
+                        );
+                      }
                     }
                   }}
                 >
@@ -680,7 +693,12 @@ export function PipelineCanvas({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      onSelectNode(n.step.id);
+                      if (!e.repeat) {
+                        onSelectNode(
+                          n.step.id,
+                          selected ? { keepSelection: true } : undefined
+                        );
+                      }
                     }
                   }}
                 >
@@ -739,10 +757,13 @@ export function PipelineCanvas({
                       transform={"translate(" + (NODE_W - 10) + ", -10)"}
                       style={{ cursor: "pointer" }}
                       onClick={(e) => {
+                        if (spaceHeld) return; // a Space-drag pans, never deletes
                         e.stopPropagation();
                         onDeleteItem(n.step.id);
                       }}
-                      onPointerDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => {
+                        if (!spaceHeld) e.stopPropagation();
+                      }}
                       role="button"
                       aria-label={"Delete " + (n.step.name || n.step.id)}
                     >

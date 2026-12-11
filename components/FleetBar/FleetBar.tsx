@@ -121,6 +121,7 @@ function FleetBarComponent({
             onClick={() => onSelect(session.id)}
             title={`${session.name} — ${style.label}`}
             aria-label={`${session.name}, ${style.label}`}
+            aria-current={isActive ? "true" : undefined}
             className={cn(
               "flex max-w-[16ch] flex-shrink-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
               "hover:bg-muted",
