@@ -303,9 +303,16 @@ describe("DesktopView shell", () => {
     return button;
   };
 
+  const clearCaptured = () => {
+    for (const key of Object.keys(captured)) delete captured[key];
+  };
+
+  // Also before each: the resize tests above leave their captures behind.
+  beforeEach(clearCaptured);
+
   afterEach(() => {
     cleanup();
-    for (const key of Object.keys(captured)) delete captured[key];
+    clearCaptured();
     for (const button of appended.splice(0)) button.remove();
   });
 
