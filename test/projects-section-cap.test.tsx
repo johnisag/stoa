@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { ProjectsSection } from "@/components/Projects/ProjectsSection";
+import { selectionActions } from "@/stores/sessionSelection";
+import type { DevServer, DevServerStatus, Session } from "@/lib/db";
+import type { ProjectWithDevServers } from "@/lib/projects";
+
+vi.mock("@/components/SessionCard", async () => {
+  const React = await import("react");
+  return {
+    SessionCard: ({ session }: { session: Session }) =>
+      React.createElement("div", { "data-testid": "session" }, session.name),
+  };
+});
+vi.mock("@/components/MiniTerminal", () => ({ MiniTerminal: () => null }));
+vi.mock("@/components/DevServers/DevServerCard", async () => {
+  const React = await import("react");
+  return {
+    DevServerCard: () =>
+      React.createElement("div", { "data-testid": "server" }),
+  };
+});
+vi.mock("@/hooks/useBackendType", () => ({ useBackendType: () => "tmux" }));
+vi.mock("next-themes", () => ({
+  useTheme: () => ({ theme: "dark", resolvedTheme: "dark" }),
+}));
+
+afterEach(() => {
+  cleanup();
+  selectionActions.clear();
+});
+
+type Props = Parameters<typeof ProjectsSection>[0];
+type Status = "idle" | "running" | "waiting" | "error" | "dead";
+
+const project = (id: string, expanded = true) =>
+  ({
+    id,
+    name: `Project ${id}`,
+    expanded,
+    is_uncategorized: false,
+    devServers: [],
+    startupCommands: [],
+  }) as unknown as ProjectWithDevServers;
+
+const session = (id: string, extra: Partial<Session> = {}) =>
+  ({
+    id,
+    name: id,
+    project_id: "p1",
+    conductor_session_id: null,
+    tmux_name: `stoa-${id}`,
+    ...extra,
+  }) as unknown as Session;
+
+/** `${prefix}1` … `${prefix}N` in project `projectId`, newest first. */
+const idle = (n: number, prefix = "s", projectId = "p1") =>
+  Array.from({ length: n }, (_, i) =>
+    session(`${prefix}${i + 1}`, { project_id: projectId })
+  );
+
+const statuses = (map: Record<string, Status>) =>
+  Object.fromEntries(
+    Object.entries(map).map(([id, status]) => [id, { sessionName: id, status }])
+  );
+
+const server = (id: string, status: DevServerStatus) =>
+  ({ id, project_id: "p1", name: id, status }) as unknown as DevServer;
+
+function renderSection(overrides: Partial<Props> = {}) {
+  return render(
+    <ProjectsSection
+      projects={[project("p1")]}
+      sessions={idle(8)}
+      groups={[]}
+      onSelectSession={vi.fn()}
+      {...overrides}
+    />
+  );
+}
+
+const rows = () => screen.queryAllByTestId("session").map((r) => r.textContent);
+const showButtons = () => screen.queryAllByRole("button", { name: /^Show/ });
+
+describe("ProjectsSection idle cap", () => {
+  it("shows five idle sessions and Show 3 more", () => {
+    renderSection();
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    const more = screen.getByRole("button", { name: "Show 3 more" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("stopped sessions and sessions with no status count as idle", () => {
+    renderSection({
+      sessionStatuses: statuses({ s1: "dead", s2: "idle", s3: "dead" }),
+    });
+    expect(rows()).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Show 3 more" })).toBeTruthy();
+  });
+
+  it("Show N more reveals all, Show less caps again", () => {
+    renderSection();
+    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
+    expect(rows()).toHaveLength(8);
+    const less = screen.getByRole("button", { name: "Show less" });
+    expect(less.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(less);
+    expect(rows()).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Show 3 more" })).toBeTruthy();
+  });
+
+  it("the session in view always shows", () => {
+    renderSection({ activeSessionId: "s8" });
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "s8"]);
+    expect(screen.getByRole("button", { name: "Show 2 more" })).toBeTruthy();
+  });
+
+  it("running, needs-you and failed sessions always show and do not use up the cap", () => {
+    // The busy sessions sit after eight idle ones, beyond the cap.
+    renderSection({
+      sessions: [...idle(8), ...idle(3, "b")],
+      sessionStatuses: statuses({ b1: "running", b2: "waiting", b3: "error" }),
+    });
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "b1", "b2", "b3"]);
+    expect(screen.getByRole("button", { name: "Show 3 more" })).toBeTruthy();
+  });
+
+  it("a conductor with a busy worker always shows", () => {
+    renderSection({
+      sessions: [...idle(8), session("w1", { conductor_session_id: "s7" })],
+      sessionStatuses: statuses({ w1: "running" }),
+    });
+    expect(screen.getByText("s7")).toBeTruthy();
+    expect(screen.getByText("w1")).toBeTruthy();
+    expect(screen.queryByText("s6")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show 2 more" })).toBeTruthy();
+  });
+
+  it("a conductor whose worker is in view always shows", () => {
+    renderSection({
+      sessions: [...idle(8), session("w1", { conductor_session_id: "s7" })],
+      activeSessionId: "w1",
+    });
+    expect(screen.getByText("s7")).toBeTruthy();
+    expect(screen.getByText("w1")).toBeTruthy();
+  });
+
+  it("five idle sessions show no extra row", () => {
+    renderSection({ sessions: idle(5) });
+    expect(rows()).toHaveLength(5);
+    expect(showButtons()).toHaveLength(0);
+  });
+
+  it("multi-select turns the cap off", async () => {
+    renderSection();
+    expect(rows()).toHaveLength(5);
+    // valtio notifies subscribers after a microtask, so flush it inside act.
+    await act(async () => {
+      selectionActions.toggle("s1");
+    });
+    expect(rows()).toHaveLength(8);
+    expect(showButtons()).toHaveLength(0);
+  });
+
+  it("each project caps on its own", () => {
+    renderSection({
+      projects: [project("p1"), project("p2")],
+      sessions: [...idle(8, "a", "p1"), ...idle(8, "b", "p2")],
+    });
+    expect(rows()).toHaveLength(10);
+    const buttons = screen.getAllByRole("button", { name: "Show 3 more" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    expect(rows()).toHaveLength(13);
+    expect(screen.getByRole("button", { name: "Show less" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Show 3 more" })).toHaveLength(
+      1
+    );
+    expect(screen.queryByText("a8")).not.toBeNull();
+    expect(screen.queryByText("b8")).toBeNull();
+  });
+
+  it("servers fold into one row", () => {
+    renderSection({
+      devServers: [server("d1", "running"), server("d2", "stopped")],
+    });
+    expect(screen.queryAllByTestId("server")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /^Servers \(2\)/ }));
+    expect(screen.getAllByTestId("server")).toHaveLength(2);
+  });
+
+  it("an empty project offers one New session row", () => {
+    const onNewSession = vi.fn();
+    renderSection({ sessions: [], onNewSession });
+    fireEvent.click(screen.getByRole("button", { name: "New session" }));
+    expect(onNewSession).toHaveBeenCalledWith("p1");
+  });
+
+  it("the project label is a toggle", () => {
+    const onToggleProject = vi.fn();
+    const handlers = { onToggleProject, onRenameProject: vi.fn() };
+    const { rerender } = renderSection(handlers);
+    // The actions menu sits beside the toggle, not inside it.
+    expect(
+      screen.getByRole("button", { name: "Project actions" })
+    ).toBeTruthy();
+    const label = screen.getByRole("button", { name: "Project p1" });
+    expect(label.getAttribute("aria-expanded")).toBe("true");
+    expect(within(label).queryByText("8")).toBeNull();
+    fireEvent.click(label);
+    expect(onToggleProject).toHaveBeenCalledTimes(1);
+    expect(onToggleProject).toHaveBeenCalledWith("p1", false);
+
+    rerender(
+      <ProjectsSection
+        projects={[project("p1", false)]}
+        sessions={idle(8)}
+        groups={[]}
+        onSelectSession={vi.fn()}
+        {...handlers}
+      />
+    );
+    const collapsed = screen.getByRole("button", { name: "Project p1" });
+    expect(collapsed.getAttribute("aria-expanded")).toBe("false");
+    expect(within(collapsed).getByText("8")).toBeTruthy();
+  });
+});

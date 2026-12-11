@@ -5,13 +5,14 @@ import { useSnapshot } from "valtio";
 import { useTheme } from "next-themes";
 import { ChevronRight, Plus, SquareTerminal } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
 import { ProjectCard } from "./ProjectCard";
 import { SessionCard } from "@/components/SessionCard";
 import { MiniTerminal } from "@/components/MiniTerminal";
 import { useBackendType } from "@/hooks/useBackendType";
 import { DevServerCard } from "@/components/DevServers/DevServerCard";
+import { ProjectServersRow } from "@/components/DevServers/ProjectServersRow";
 import { selectionStore, selectionActions } from "@/stores/sessionSelection";
+import { capIdleSessions } from "@/lib/session-list-cap";
 import type { Session, Group, DevServer } from "@/lib/db";
 import type { ProjectWithDevServers } from "@/lib/projects";
 import type { RateLimitState } from "@/lib/rate-limit";
@@ -128,6 +129,17 @@ export function ProjectsSection({
     });
   }, [sessions]);
 
+  // Project ids the user expanded past the cap. Not persisted: a reload starts capped again.
+  const [showAll, setShowAll] = useState<Set<string>>(new Set());
+  const toggleShowAll = useCallback((projectId: string) => {
+    setShowAll((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      return next;
+    });
+  }, []);
+
   // Flatten all session IDs for range selection (respecting render order)
   const allSessionIds = useMemo(() => {
     const ids: string[] = [];
@@ -200,15 +212,32 @@ export function ProjectsSection({
     return { devServersByProject: all, runningDevServersByProject: running };
   }, [devServers]);
 
+  const busy = (id: string) => {
+    const s = sessionStatuses?.[id]?.status;
+    return s === "running" || s === "waiting" || s === "error";
+  };
+  // Always shown: running, needs you, failed, the session in view, and a conductor with such a worker.
+  const isPinned = (session: Session) =>
+    session.id === activeSessionId ||
+    busy(session.id) ||
+    (workersByConduct[session.id] ?? []).some(
+      (w) => w.id === activeSessionId || busy(w.id)
+    );
+
   return (
-    <div className="space-y-1">
+    <div>
       {projects.map((project) => {
         const projectSessions = sessionsByProject[project.id] || [];
         const runningServers = runningDevServersByProject[project.id] || [];
         const projectDevServers = devServersByProject[project.id] || [];
+        const capped = capIdleSessions(projectSessions, isPinned);
+        const expandedAll = showAll.has(project.id);
+        // Multi-select needs every row on screen: a selected row must never be hidden.
+        const visibleSessions =
+          isInSelectMode || expandedAll ? projectSessions : capped.visible;
 
         return (
-          <div key={project.id} className="space-y-0.5">
+          <div key={project.id} className="mt-2 first:mt-0">
             {/* Project header */}
             <ProjectCard
               project={project}
@@ -253,53 +282,27 @@ export function ProjectsSection({
               )}
             >
               <div className="overflow-hidden">
-                <div className="border-border/30 ml-3 min-h-0 space-y-px border-l pl-1.5">
-                  {/* Dev servers for this project */}
-                  {projectDevServers.length > 0 && (
-                    <div className="space-y-px pb-0.5">
-                      {projectDevServers.map((server) => (
-                        <DevServerCard
-                          key={server.id}
-                          server={server}
-                          onStart={
-                            onRestartDevServer
-                              ? (id) => onRestartDevServer(id)
-                              : async () => {}
-                          }
-                          onStop={onStopDevServer || (async () => {})}
-                          onRestart={onRestartDevServer || (async () => {})}
-                          onRemove={onRemoveDevServer || (async () => {})}
-                          onViewLogs={
-                            onViewDevServerLogs
-                              ? (id) => onViewDevServerLogs(id)
-                              : () => {}
-                          }
-                        />
-                      ))}
-                    </div>
-                  )}
-
+                <div className="min-h-0 space-y-px">
                   {/* Project sessions */}
                   {projectSessions.length === 0 &&
                   projectDevServers.length === 0 ? (
                     onNewSession ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-muted-foreground hover:text-foreground h-6 w-full justify-start gap-1 px-2 text-xs"
+                      <button
+                        type="button"
+                        className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
                         onClick={() => onNewSession(project.id)}
                       >
-                        <Plus className="h-3 w-3" />
+                        <Plus className="h-3 w-3 shrink-0" />
                         New session
-                      </Button>
+                      </button>
                     ) : null
                   ) : projectSessions.length === 0 ? null : (
-                    projectSessions.map((session) => {
+                    visibleSessions.map((session) => {
                       const workers = workersByConduct[session.id] || [];
                       const hasWorkers = workers.length > 0;
 
                       return (
-                        <div key={session.id} className="space-y-0.5">
+                        <div key={session.id} className="space-y-px">
                           <div className="flex items-center gap-1">
                             <div className="min-w-0 flex-1">
                               <SessionCard
@@ -357,7 +360,10 @@ export function ProjectsSection({
                             </div>
                             {/* Workers badge */}
                             {hasWorkers && (
-                              <span className="bg-primary/20 text-primary flex-shrink-0 rounded-full px-1.5 py-0.5 text-xs">
+                              <span
+                                title={`${workers.length} ${workers.length === 1 ? "worker" : "workers"}`}
+                                className="bg-muted text-muted-foreground shrink-0 rounded px-1 text-[10px]"
+                              >
                                 {workers.length}
                               </span>
                             )}
@@ -365,7 +371,7 @@ export function ProjectsSection({
 
                           {/* Nested workers */}
                           {hasWorkers && (
-                            <div className="border-border/30 ml-3 space-y-px border-l pl-1.5">
+                            <div className="space-y-px pl-4">
                               {workers.map((worker) => {
                                 const canPeek =
                                   backend === "pty" && !!worker.tmux_name;
@@ -386,7 +392,7 @@ export function ProjectsSection({
                                           }
                                           aria-label="Toggle live worker output"
                                           aria-expanded={expanded}
-                                          className="text-muted-foreground hover:text-foreground hover:bg-muted/50 flex w-5 flex-shrink-0 items-center justify-center rounded"
+                                          className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex w-11 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:w-5"
                                         >
                                           {expanded ? (
                                             <SquareTerminal className="h-3.5 w-3.5" />
@@ -472,6 +478,42 @@ export function ProjectsSection({
                       );
                     })
                   )}
+
+                  {!isInSelectMode && capped.hiddenCount > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={expandedAll}
+                      onClick={() => toggleShowAll(project.id)}
+                      className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
+                    >
+                      {expandedAll
+                        ? "Show less"
+                        : `Show ${capped.hiddenCount} more`}
+                    </button>
+                  )}
+
+                  {/* Dev servers for this project, folded into one row */}
+                  <ProjectServersRow servers={projectDevServers}>
+                    {projectDevServers.map((server) => (
+                      <DevServerCard
+                        key={server.id}
+                        server={server}
+                        onStart={
+                          onRestartDevServer
+                            ? (id) => onRestartDevServer(id)
+                            : async () => {}
+                        }
+                        onStop={onStopDevServer || (async () => {})}
+                        onRestart={onRestartDevServer || (async () => {})}
+                        onRemove={onRemoveDevServer || (async () => {})}
+                        onViewLogs={
+                          onViewDevServerLogs
+                            ? (id) => onViewDevServerLogs(id)
+                            : () => {}
+                        }
+                      />
+                    ))}
+                  </ProjectServersRow>
                 </div>
               </div>
             </div>
