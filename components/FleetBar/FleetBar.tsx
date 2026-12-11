@@ -1,49 +1,30 @@
 "use client";
 
 /**
- * Fleet bar (#15) — an always-visible strip that ranks live sessions by WHO NEEDS
- * YOU NOW. Actionable sessions (blocked on your input, or errored) render as ranked
- * clickable chips; the rest (idle-done, running) are summarized as trailing counts
- * so the bar stays focused on attention, not a full session dump. Clicking a chip
- * focuses that session. Reads the SAME live `sessionStatuses` the sidebar does (no
- * new polling), and reuses `countNeedsAttention` for the "N need you" count so it
- * can never drift from the sidebar badge.
+ * Attention bar (#15): the sessions that need you (blocked on your input, or
+ * errored), most urgent first, as clickable chips. It shows only while a session
+ * other than the one in view needs you; otherwise it renders nothing, so there is
+ * no "All caught up" and no idle or running totals. Clicking a chip focuses that
+ * session. On a phone it is one 44 px button that goes to the session after the
+ * one in view, wrapping round, so repeated taps reach every session that needs
+ * you. Reads the SAME live `sessionStatuses` the sidebar does (no new polling);
+ * the show/hide rule is `attentionBarState`.
  */
 
 import { memo, useMemo } from "react";
-import { AlertCircle, Circle } from "lucide-react";
 import type { Session } from "@/lib/db";
 import type { SessionStatus } from "@/components/views/types";
 import {
-  attentionTier,
-  rankSessionsByAttention,
-  countNeedsAttention,
+  attentionBarState,
+  nextAttentionSession,
 } from "@/lib/session-attention";
+import { statusGlyph } from "@/components/status-glyph";
 import { cn } from "@/lib/utils";
-
-/** Tiers surfaced as clickable chips — only the ones that actually need you now. */
-type ChipTier = "blocked" | "errored";
-
-const CHIP_STYLE: Record<
-  ChipTier,
-  { dot: string; icon: React.ReactNode; label: string }
-> = {
-  blocked: {
-    dot: "text-yellow-500",
-    icon: <AlertCircle className="h-3 w-3 animate-pulse" />,
-    label: "needs input",
-  },
-  errored: {
-    dot: "text-red-500",
-    icon: <Circle className="h-2 w-2 fill-current" />,
-    label: "errored",
-  },
-};
 
 interface FleetBarProps {
   sessions: Session[];
   sessionStatuses: Record<string, SessionStatus>;
-  /** The currently-focused session id — its chip gets a ring. */
+  /** The currently-focused session id — its chip is marked current. */
   activeSessionId?: string;
   onSelect: (id: string) => void;
 }
@@ -54,99 +35,80 @@ function FleetBarComponent({
   activeSessionId,
   onSelect,
 }: FleetBarProps) {
-  const { chips, needsYou, idleCount, runningCount } = useMemo(() => {
-    const ranked = rankSessionsByAttention(sessions, sessionStatuses);
-    const chips = ranked
-      .map((session) => ({
-        session,
-        tier: attentionTier(sessionStatuses[session.id]?.status),
-      }))
-      // Only the actionable tiers become chips; idle-done + running don't need
-      // you, so they're surfaced as trailing counts instead (see below).
-      .filter(
-        (x): x is { session: Session; tier: ChipTier } =>
-          x.tier === "blocked" || x.tier === "errored"
-      );
-    return {
-      chips,
-      needsYou: countNeedsAttention(sessions, sessionStatuses),
-      idleCount: sessions.filter(
-        (s) => sessionStatuses[s.id]?.status === "idle"
-      ).length,
-      runningCount: sessions.filter(
-        (s) => sessionStatuses[s.id]?.status === "running"
-      ).length,
-    };
-  }, [sessions, sessionStatuses]);
+  const { chips, count, visible } = useMemo(
+    () => attentionBarState(sessions, sessionStatuses, activeSessionId),
+    [sessions, sessionStatuses, activeSessionId]
+  );
 
-  // Nothing live worth surfacing → render nothing (no empty bar, no layout cost).
-  if (chips.length === 0 && idleCount === 0 && runningCount === 0) return null;
+  if (!visible) return null;
 
-  // One grammatical phrasing for the aria-label + tooltip; the pill shows a
-  // compact form. Both agree on singular/plural (no "1 need you").
-  const summary =
-    needsYou > 0
-      ? `${needsYou} ${needsYou === 1 ? "session needs" : "sessions need"} you`
-      : "All caught up";
+  const label = count === 1 ? "1 needs you" : `${count} need you`;
+  // The chip after the one in view, wrapping round (the first chip when the
+  // session in view is not one), so repeated taps reach every chip. The same
+  // jump primitive as Ctrl/Cmd+Shift+A. `visible` means there is a chip and
+  // the target is never the session in view.
+  const nextId =
+    nextAttentionSession(
+      chips.map((s) => s.id),
+      activeSessionId,
+      sessionStatuses
+    ) ?? chips[0].id;
+  const next = chips.find((s) => s.id === nextId) ?? chips[0];
 
   return (
-    <div
-      role="toolbar"
-      aria-label={`Fleet: ${summary}`}
-      className="border-border/60 bg-background/60 flex h-8 flex-shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs"
-    >
-      {/* Leading summary — amber when something needs you, muted when all clear. */}
-      <span
-        className={cn(
-          "flex-shrink-0 rounded-full px-1.5 py-0.5 font-medium",
-          needsYou > 0
-            ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-            : "text-muted-foreground"
-        )}
-        title={`Live sessions ranked by who needs you now — ${summary}`}
+    <>
+      {/* No scrollbar: the app's desktop scrollbar would leave the 24 px
+          chips too little of the 32 px strip and add a vertical bar. It is
+          the app's unlayered `scrollbar-none` class, because a bracketed
+          Tailwind utility loses to the unlayered thin-scrollbar rule in
+          Firefox. Tab, trackpad and shift+wheel still scroll it. */}
+      <div
+        role="toolbar"
+        aria-label={`Sessions that need you: ${label}`}
+        className="bg-background scrollbar-none hidden h-8 shrink-0 items-center gap-1.5 overflow-x-auto border-b px-2 text-xs md:flex"
       >
-        {needsYou > 0
-          ? `${needsYou} ${needsYou === 1 ? "needs" : "need"} you`
-          : "All caught up"}
-      </span>
-
-      {/* Ranked attention chips (blocked first, then errored). */}
-      {chips.map(({ session, tier }) => {
-        const style = CHIP_STYLE[tier];
-        const isActive = session.id === activeSessionId;
-        return (
-          <button
-            key={session.id}
-            type="button"
-            onClick={() => onSelect(session.id)}
-            title={`${session.name} — ${style.label}`}
-            aria-label={`${session.name}, ${style.label}`}
-            aria-current={isActive ? "true" : undefined}
-            className={cn(
-              "flex max-w-[16ch] flex-shrink-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors",
-              "hover:bg-muted",
-              isActive && "bg-muted ring-primary/40 ring-1"
-            )}
-          >
-            <span className={cn("flex-shrink-0", style.dot)}>{style.icon}</span>
-            <span className="truncate">{session.name}</span>
-          </button>
-        );
-      })}
-
-      {/* Trailing muted counts — idle before running, honoring the rank. These
-          don't need you, so they're a count, not chips. */}
-      {(idleCount > 0 || runningCount > 0) && (
-        <span className="text-muted-foreground flex-shrink-0 pl-1 whitespace-nowrap">
-          {[
-            idleCount > 0 ? `${idleCount} idle` : null,
-            runningCount > 0 ? `${runningCount} running` : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
+        <span className="text-status-waiting shrink-0 px-1 font-medium">
+          {label}
         </span>
-      )}
-    </div>
+        {chips.map((session) => {
+          const isActive = session.id === activeSessionId;
+          const status = sessionStatuses[session.id]?.status;
+          const words = status === "error" ? "failed" : "needs you";
+          return (
+            <button
+              key={session.id}
+              type="button"
+              onClick={() => onSelect(session.id)}
+              title={`${session.name}: ${words}`}
+              aria-label={`${session.name}, ${words}`}
+              aria-current={isActive ? "true" : undefined}
+              className={cn(
+                "text-foreground focus-visible:ring-ring/60 flex h-6 max-w-[16ch] shrink-0 items-center gap-1.5 rounded-md px-1.5 transition-colors outline-none focus-visible:ring-2",
+                isActive ? "bg-sidebar-accent" : "hover:bg-sidebar-accent/60"
+              )}
+            >
+              {statusGlyph(status)}
+              <span className="truncate">{session.name}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => onSelect(next.id)}
+        aria-label={`${label}. Go to ${next.name}`}
+        className="bg-background focus-visible:ring-ring/60 flex h-11 w-full shrink-0 items-center gap-2 border-b px-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset md:hidden"
+      >
+        {statusGlyph(sessionStatuses[next.id]?.status)}
+        <span className="text-status-waiting shrink-0 font-medium">
+          {label}
+        </span>
+        <span className="text-muted-foreground min-w-0 truncate">
+          {next.name}
+        </span>
+      </button>
+    </>
   );
 }
 

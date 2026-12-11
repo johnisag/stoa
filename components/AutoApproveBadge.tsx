@@ -19,8 +19,15 @@ const AUTO_APPROVE_WARNING =
  *
  * `label` = full pill ("⚠ Auto-approve") for roomy spots like the session top bar;
  * `label={false}` = icon-only for cramped rows (mobile tab bar, sidebar card).
+ * `className` is merged last, so a caller can resize the icon-only button.
  */
-export function AutoApproveBadge({ label = true }: { label?: boolean }) {
+export function AutoApproveBadge({
+  label = true,
+  className,
+}: {
+  label?: boolean;
+  className?: string;
+}) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -32,14 +39,21 @@ export function AutoApproveBadge({ label = true }: { label?: boolean }) {
             e.stopPropagation();
             toast.warning(AUTO_APPROVE_WARNING);
           }}
-          className={cn(
-            "focus-visible:ring-ring/60 inline-flex shrink-0 items-center gap-1 outline-none focus-visible:ring-2",
+          className={
             label
-              ? // Darker red text in light mode keeps the small label readable (AA);
-                // dark mode uses the destructive token.
-                "border-destructive/30 bg-destructive/15 dark:text-destructive rounded-full border px-2 py-0.5 text-xs font-semibold text-red-700"
-              : "text-destructive rounded-full p-0.5"
-          )}
+              ? cn(
+                  "focus-visible:ring-ring/60 inline-flex shrink-0 items-center gap-1 outline-none focus-visible:ring-2",
+                  // Darker red text in light mode keeps the small label readable (AA);
+                  // dark mode uses the destructive token.
+                  "border-destructive/30 bg-destructive/15 dark:text-destructive rounded-full border px-2 py-0.5 text-xs font-semibold text-red-700",
+                  className
+                )
+              : // Icon only: a 44 px target on phones, 28 px on desktop.
+                cn(
+                  "text-status-error focus-visible:ring-ring/60 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 md:h-7 md:w-7",
+                  className
+                )
+          }
         >
           <ShieldAlert className="h-3.5 w-3.5" />
           {label && "Auto-approve"}

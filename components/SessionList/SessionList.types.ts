@@ -28,4 +28,16 @@ export interface SessionListProps {
     workingDirectory: string;
     ports?: number[];
   }) => Promise<void>;
+  /** Collapse the desktop sidebar, or close the phone drawer. */
+  onCollapse?: () => void;
+  /** The collapse button's name (default "Collapse sidebar"). */
+  collapseLabel?: string;
+  /** Open the New Session dialog. */
+  onNewSession?: () => void;
+  /** Open the Ctrl/Cmd+K palette. */
+  onQuickSwitch?: () => void;
+  /** Open Ask Stoa. */
+  onOpenAsk?: () => void;
+  /** Open Workflows. */
+  onOpenWorkflows?: () => void;
 }

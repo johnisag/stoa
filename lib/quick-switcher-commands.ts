@@ -66,3 +66,170 @@ export function filterCommands(
   scored.sort((a, b) => b.score - a.score || a.index - b.index);
   return scored.map((x) => x.command);
 }
+
+/** A destination the palette can open; QuickSwitcher adds the handler and icon. */
+export interface NavCommandSpec {
+  /** Palette command id, e.g. "open-dispatch". */
+  id: string;
+  label: string;
+  keywords: readonly string[];
+  /** What it opens: "new-session", a FLEET_NAV id, or "theme" | "shortcuts" | "worktrees" | "agents". */
+  target: string;
+}
+
+/**
+ * Every destination command, in palette order: the thirteen the palette always
+ * had (same ids, labels and keywords), then the seven that were reachable only
+ * by mouse. `as const satisfies` keeps each target a literal, so a target that
+ * QuickSwitcher has no handler for is a compile error.
+ */
+export const NAV_COMMANDS = [
+  {
+    id: "new-session",
+    label: "New Session",
+    keywords: ["create", "start", "agent"],
+    target: "new-session",
+  },
+  {
+    id: "open-dispatch",
+    label: "Open Dispatch",
+    keywords: ["fleet", "issues", "github", "agents", "control"],
+    target: "dispatch",
+  },
+  {
+    id: "open-verdict-inbox",
+    label: "Open Verdict Inbox",
+    keywords: ["review", "queue", "verdict", "approve"],
+    target: "verdict-inbox",
+  },
+  {
+    id: "open-fleet-board",
+    label: "Open Fleet Board",
+    keywords: ["kanban", "lifecycle", "board", "stages"],
+    target: "fleet-board",
+  },
+  {
+    id: "open-fleet-management",
+    label: "Open Fleet Management",
+    keywords: ["fleet", "management", "plan", "agents", "orchestration"],
+    target: "fleet-management",
+  },
+  {
+    id: "open-insight",
+    label: "Open Insight",
+    keywords: ["analytics", "ledger", "metrics", "stats", "cost"],
+    target: "insight",
+  },
+  {
+    id: "open-workflows",
+    label: "Open Workflows",
+    keywords: ["pipeline", "template", "run"],
+    target: "workflows",
+  },
+  {
+    id: "open-ask-stoa",
+    label: "Open Ask Stoa",
+    keywords: ["chat", "ask", "question", "help", "ai", "assistant"],
+    target: "ask-stoa",
+  },
+  {
+    id: "open-notes",
+    label: "Open Notes",
+    keywords: ["note", "notes", "knowledge", "doc", "markdown", "scratchpad"],
+    target: "notes",
+  },
+  {
+    id: "open-commands",
+    label: "Open Commands",
+    keywords: ["command", "skill", "slash", "macro", "snippet"],
+    target: "commands",
+  },
+  {
+    id: "open-live-wall",
+    label: "Open Live Wall",
+    keywords: [
+      "wall",
+      "grid",
+      "terminals",
+      "monitor",
+      "live",
+      "fleet",
+      "watch",
+    ],
+    target: "live-wall",
+  },
+  {
+    id: "open-agent-monitor",
+    label: "Open Agent Monitor",
+    keywords: [
+      "monitor",
+      "telemetry",
+      "metrics",
+      "tokens",
+      "context",
+      "cost",
+      "htop",
+    ],
+    target: "agent-monitor",
+  },
+  {
+    id: "open-activity",
+    label: "Open Activity",
+    keywords: [
+      "activity",
+      "audit",
+      "timeline",
+      "events",
+      "log",
+      "history",
+      "trail",
+    ],
+    target: "activity",
+  },
+  {
+    id: "open-sharing",
+    label: "Open Sharing",
+    keywords: ["share", "devices", "link", "access", "token"],
+    target: "sharing",
+  },
+  {
+    id: "open-notifications",
+    label: "Open Notifications",
+    keywords: ["notify", "sound", "push", "bell", "quiet"],
+    target: "notifications",
+  },
+  {
+    id: "open-shortcuts",
+    label: "Keyboard shortcuts",
+    keywords: ["keys", "hotkeys", "shortcuts", "help"],
+    target: "shortcuts",
+  },
+  {
+    id: "open-guide",
+    label: "What Stoa can do",
+    keywords: ["guide", "help", "features", "tour"],
+    target: "guide",
+  },
+  {
+    id: "open-theme",
+    label: "Change theme",
+    keywords: ["theme", "dark", "light", "colors", "appearance"],
+    target: "theme",
+  },
+  {
+    id: "open-worktrees",
+    label: "Open Worktrees",
+    keywords: ["worktree", "branch", "reclaim", "git"],
+    target: "worktrees",
+  },
+  {
+    id: "open-agents",
+    label: "Agent CLI updates",
+    keywords: ["agents", "update", "version", "cli", "upgrade"],
+    target: "agents",
+  },
+] as const satisfies readonly NavCommandSpec[];
+
+/** Every target of NAV_COMMANDS. QuickSwitcher maps each one to a handler in a
+ *  Record keyed by this type, so a target without a handler is a compile error. */
+export type NavCommandTarget = (typeof NAV_COMMANDS)[number]["target"];

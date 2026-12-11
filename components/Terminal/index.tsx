@@ -373,7 +373,7 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
         toast.error(
           selectMode
             ? "Select some terminal text first"
-            : "No selection — use the select-text button to copy from a full-screen app"
+            : "No selection — use Select text to copy from a full-screen app"
         );
         return false;
       }

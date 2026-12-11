@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Eye } from "lucide-react";
 import { toast } from "sonner";
 
@@ -56,6 +56,7 @@ import {
   viewOpenTarget,
 } from "@/lib/panes";
 import { nextAttentionSession } from "@/lib/session-attention";
+import { toDisplayStatuses } from "@/lib/session-display-status";
 import { parseAppAction } from "@/lib/share-intake";
 import { parseDeepLink } from "@/lib/session-deep-link";
 import { getActiveBackend, launchTmuxSession } from "@/lib/client/backend";
@@ -166,8 +167,8 @@ const NAV_KEYBINDINGS: Keybinding[] = [
     action: "show-help",
     description: "Show keyboard shortcuts",
   },
-  // Top-level fleet views (the header icons). Same convention as the pane
-  // toggles above: mod+shift+letter (not alt+letter) to dodge the macOS
+  // Top-level fleet views (Settings & tools and Ctrl/Cmd+K). Same convention as
+  // the pane toggles above: mod+shift+letter (not alt+letter) to dodge the macOS
   // Alt-glyph normalization, and no allowInInput so the .xterm guard lets the
   // keystrokes reach a focused terminal while they still fire from the rest of
   // the UI. Letters are vetted against browser-reserved chords — the obvious
@@ -269,7 +270,6 @@ function HomeContent() {
   const [seeChangesSessionId, setSeeChangesSessionId] = useState<string | null>(
     null
   );
-  const [copiedSessionId, setCopiedSessionId] = useState(false);
   const terminalRefs = useRef<Map<string, TerminalHandle>>(new Map());
 
   // Pane context
@@ -611,12 +611,18 @@ function HomeContent() {
     onSeeChanges: setSeeChangesSessionId,
   });
 
-  // Session statuses
-  const { sessionStatuses } = useSessionStatuses({
+  // Session statuses. The poll and the notifications (checkStateChanges, inside
+  // the hook) keep the raw statuses. The shell gets display statuses: a finished
+  // turn reads idle, and only a prompt on screen reads waiting.
+  const { sessionStatuses: rawSessionStatuses } = useSessionStatuses({
     sessions,
     activeSessionId: focusedActiveTab?.sessionId,
     checkStateChanges,
   });
+  const sessionStatuses = useMemo(
+    () => toDisplayStatuses(rawSessionStatuses),
+    [rawSessionStatuses]
+  );
   // Live status push (/ws/events) merges transitions into the same cache the
   // poll above fills — instant board updates; the poll stays as the backstop.
   useStatusEventStream();
@@ -664,9 +670,10 @@ function HomeContent() {
 
   // Cycle to the next/previous individually-navigable session (wraps around),
   // over the shared sidebar order (getSwitchableSessionOrder) so Alt+arrows,
-  // mobile chevrons, and the pane swipe all agree. Workers are excluded — they
-  // aren't standalone rows. No-op if it would land on the already-focused
-  // session: a re-attach is destructive on tmux (sends Ctrl-C, restarts attach).
+  // the phone More menu's Previous/Next, and the pane swipe all agree. Workers
+  // are excluded — they aren't standalone rows. No-op if it would land on the
+  // already-focused session: a re-attach is destructive on tmux (sends Ctrl-C,
+  // restarts attach).
   const selectRelativeSession = useCallback(
     (delta: number) => {
       const order = getSwitchableSessionOrder(sessions, projects);
@@ -914,8 +921,6 @@ function HomeContent() {
     setSidebarOpen,
     activeSession,
     focusedActiveTab,
-    copiedSessionId,
-    setCopiedSessionId,
     showNewSessionDialog,
     setShowNewSessionDialog,
     newSessionProjectId,
@@ -977,7 +982,7 @@ function HomeContent() {
         open={showHelp}
         onOpenChange={setShowHelp}
       />
-      {/* Plain-English feature tour (opened from the sidebar footer). */}
+      {/* Plain-English feature tour (opened from Settings & tools and Ctrl/Cmd+K). */}
       <StoaGuide open={showGuide} onOpenChange={setShowGuide} />
       <NotesDialog open={showNotes} onOpenChange={setShowNotes} />
       <CommandsDialog open={showCommands} onOpenChange={setShowCommands} />

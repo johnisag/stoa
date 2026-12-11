@@ -5071,8 +5071,11 @@ export function FleetManagementView({
           </section>
         </aside>
 
-        <main
+        {/* A section, not <main>: this view renders inside the shell's own
+            main landmark, and a page has one. */}
+        <section
           ref={detailRef}
+          aria-label="Run detail"
           className="flex min-h-0 flex-col lg:overflow-hidden"
         >
           {selectedRunId == null ? (
@@ -5116,7 +5119,7 @@ export function FleetManagementView({
               />
             </>
           ) : null}
-        </main>
+        </section>
       </div>
     </div>
   );

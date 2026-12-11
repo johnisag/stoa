@@ -148,12 +148,10 @@ export function useRespondToSession() {
       });
       if (!res.ok) {
         const msg = respondErrorMessage(res.status);
-        if (msg) throw new Error(msg);
-        // Only treat "session already gone" as benign; real server errors should surface.
-        if (res.status === 404 || res.status === 410) {
-          return { stale: true };
-        }
-        throw new Error(`Failed to respond to session (HTTP ${res.status})`);
+        // 404/409 (already gone or no longer running) and 410 are the end state
+        // a stop wants, and a double-tap's second request 409s: benign, no error.
+        if (msg && res.status !== 410) throw new Error(msg);
+        return { stale: true };
       }
       return res.json();
     },

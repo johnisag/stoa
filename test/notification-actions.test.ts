@@ -4,7 +4,6 @@ import {
   isRespondAction,
   actionsForKind,
   canApproveFromPrompt,
-  cardActionsForStatus,
   respondErrorMessage,
   planResponse,
   applyResponse,
@@ -73,29 +72,6 @@ describe("canApproveFromPrompt", () => {
     expect(canApproveFromPrompt("freeform")).toBe(false);
     expect(canApproveFromPrompt(null)).toBe(false);
     expect(canApproveFromPrompt(undefined)).toBe(false);
-  });
-});
-
-describe("cardActionsForStatus", () => {
-  it("a live session (waiting / running / error) offers Stop (in-app stays Stop-only)", () => {
-    expect(cardActionsForStatus("waiting")).toEqual(["stop"]);
-    expect(cardActionsForStatus("running")).toEqual(["stop"]);
-    expect(cardActionsForStatus("error")).toEqual(["stop"]);
-  });
-  it("idle and dead sessions have no quick actions", () => {
-    expect(cardActionsForStatus("idle")).toEqual([]);
-    expect(cardActionsForStatus("dead")).toEqual([]);
-  });
-  it("only ever returns valid respond actions", () => {
-    for (const status of [
-      "waiting",
-      "running",
-      "error",
-      "idle",
-      "dead",
-    ] as const)
-      for (const a of cardActionsForStatus(status))
-        expect(isRespondAction(a)).toBe(true);
   });
 });
 

@@ -18,10 +18,10 @@ import {
 } from "lucide-react";
 import { FLEET_NAV, fleetNavEntry } from "@/components/nav/fleet-nav";
 
-// FLEET_NAV is the single source of truth shared by the desktop header
-// (DesktopView), the sidebar footer (SidebarFooter) and the phone's Fleet menu
-// (MobileTabBar). These assertions lock the descriptor so the surfaces can't
-// silently drift apart again.
+// FLEET_NAV is the single source of truth for the fleet destinations: the
+// phone's More > Go to menu (MobileTabBar) and the views' title bars render it,
+// and the Settings & tools menu is held against it. These assertions lock the
+// descriptor so the surfaces can't silently drift apart again.
 
 describe("FLEET_NAV", () => {
   it("contains exactly the expected destinations, in order", () => {
