@@ -65,7 +65,7 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
 // Kilo (free-text "provider/model" via the Kilo gateway, 500+) and Kimi
 // (config-defined aliases) are likewise dynamic — no static catalog, so the UI
 // shows a free-text field and any foreign static model is dropped to the default.
-// OpenCode and Cline stay listed although they pick their model in-session (see
+// OpenCode stays listed although it picks its model in-session (see
 // picksModelInSession): it keeps getModelOptions() from falling back to Claude's.
 const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "hermes",
@@ -74,7 +74,6 @@ const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "prime",
   "opencode",
   "freehand",
-  "cline",
 ]);
 
 export function isFreeTextModelAgent(agentType: AgentType): boolean {
@@ -83,9 +82,8 @@ export function isFreeTextModelAgent(agentType: AgentType): boolean {
 
 /**
  * Whether the agent picks its model INSIDE the session, not at launch: its CLI
- * has no model flag (OpenCode switches with `/models`, Cline with `/model`).
- * Stoa shows no model field for it and records no model, since none would
- * reach the launch.
+ * has no model flag (OpenCode's main TUI switches with `/models`). Stoa shows
+ * no model field for it and records no model, since none would reach the launch.
  */
 export function picksModelInSession(agentType: AgentType): boolean {
   return (
@@ -97,7 +95,7 @@ export function picksModelInSession(agentType: AgentType): boolean {
 
 /** Shown in place of the model field for an agent that picks it in-session. */
 export const IN_SESSION_MODEL_NOTE =
-  "Picked inside the session: it starts on the default model in its own config. Switch with /models in OpenCode or /model in Cline.";
+  "Picked inside the session: it starts on the default model in its own config. In OpenCode, type /models to switch.";
 
 /**
  * True if `model` is a static catalog value belonging to a DIFFERENT (static)

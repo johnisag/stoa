@@ -49,7 +49,7 @@ describe("pty registry Windows shim routing", () => {
     ].join("\r\n");
 
     const result = _resolveSpawnForTests(
-      "C:\\Users\\johnis\\AppData\\Roaming\\npm\\codex.cmd",
+      "C:\\Users\\dev\\AppData\\Roaming\\npm\\codex.cmd",
       [
         "-c",
         "mcp_servers.stoa.args=['C:\\tmp\\stoa&clean\\mcp\\orchestration-server.ts']",
@@ -67,7 +67,7 @@ describe("pty registry Windows shim routing", () => {
     expect(result).toEqual({
       file: "C:\\Program Files\\nodejs\\node.exe",
       args: [
-        "C:\\Users\\johnis\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
+        "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js",
         "-c",
         "mcp_servers.stoa.args=['C:\\tmp\\stoa&clean\\mcp\\orchestration-server.ts']",
         'prompt keeps 100% "quotes" and ^ carets',
@@ -80,7 +80,7 @@ describe("pty registry Windows shim routing", () => {
       '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*';
 
     const result = _resolveSpawnForTests(
-      "C:\\Users\\johnis\\AppData\\Roaming\\npm\\claude.cmd",
+      "C:\\Users\\dev\\AppData\\Roaming\\npm\\claude.cmd",
       ["--model", "opus"],
       {
         onWindows: true,
@@ -91,7 +91,7 @@ describe("pty registry Windows shim routing", () => {
     );
 
     expect(result).toEqual({
-      file: "C:\\Users\\johnis\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
+      file: "C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe",
       args: ["--model", "opus"],
     });
   });
@@ -105,7 +105,7 @@ describe("pty registry Windows shim routing", () => {
     ].join("\r\n");
 
     const result = _resolveSpawnForTests(
-      "C:\\Users\\johnis\\.local\\bin\\prime-agent.cmd",
+      "C:\\Users\\dev\\.local\\bin\\prime-agent.cmd",
       ["--model", "kimi-coding/k3.1-pro"],
       {
         onWindows: true,
@@ -116,7 +116,7 @@ describe("pty registry Windows shim routing", () => {
     );
 
     expect(result).toEqual({
-      file: "C:\\Users\\johnis\\.local\\bin\\..\\share\\prime-agent\\prime-agent.exe",
+      file: "C:\\Users\\dev\\.local\\bin\\..\\share\\prime-agent\\prime-agent.exe",
       args: ["--model", "kimi-coding/k3.1-pro"],
     });
   });

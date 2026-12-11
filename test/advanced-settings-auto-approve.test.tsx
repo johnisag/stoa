@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Cline's TUI auto-approves every tool call by default, and the New Session
- * dialog launches it that way, so the box must read as ON (with the warning),
- * never "not supported". Agents with a real flag keep the normal toggle.
+ * The auto-approve box shows (and the dialog submits) the user's toggle only
+ * for an agent with a bypass flag; an agent without one reads "not supported".
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -31,21 +30,8 @@ function renderFor(agentType: AgentType, skipPermissions = false) {
 }
 
 describe("AdvancedSettings auto-approve box", () => {
-  it("shows Cline's own auto-approve as on, disabled, with the warning", () => {
-    const box = renderFor("cline");
-    expect(box.checked).toBe(true);
-    expect(box.disabled).toBe(true);
-    expect(
-      screen.getByText(
-        /Cline's own setting, on by default; Shift\+Tab toggles it/
-      )
-    ).toBeTruthy();
-    expect(screen.queryByText("(not supported)")).toBeNull();
-    expect(screen.getByText(/without asking you first/)).toBeTruthy();
-  });
-
-  it("keeps 'not supported' and no warning for an agent without either", () => {
-    const box = renderFor("prime");
+  it("keeps 'not supported' and no warning for an agent without a bypass flag", () => {
+    const box = renderFor("prime", true);
     expect(box.checked).toBe(false);
     expect(box.disabled).toBe(true);
     expect(screen.getByText("(not supported)")).toBeTruthy();

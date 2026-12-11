@@ -32,11 +32,6 @@ export function AdvancedSettings({
 }: AdvancedSettingsProps) {
   const provider = getProviderDefinition(agentType);
   const supportsAutoApprove = Boolean(provider.autoApproveFlag);
-  // An agent whose own TUI auto-approves by default (Cline) is launched from
-  // this dialog with auto-approve on, so show the box as on (and disabled)
-  // rather than "not supported". Its sessions record auto_approve like any other.
-  const autoApprovesByDefault =
-    !supportsAutoApprove && Boolean(provider.autoApproveOffArgs);
   const autoApproveOn = dialogAutoApprove(agentType, skipPermissions);
   const supportsOrchestration = Boolean(provider.supportsOrchestration);
 
@@ -87,9 +82,7 @@ export function AdvancedSettings({
                 <span className="text-muted-foreground ml-1">
                   {supportsAutoApprove
                     ? `(${provider.autoApproveFlag})`
-                    : autoApprovesByDefault
-                      ? "(Cline's own setting, on by default; Shift+Tab toggles it)"
-                      : "(not supported)"}
+                    : "(not supported)"}
                 </span>
               </label>
             </div>
@@ -98,10 +91,7 @@ export function AdvancedSettings({
               // choice is informed without a wall of text by default.
               <p className="text-destructive mt-1 ml-6 text-xs">
                 The agent will edit files and run shell commands without asking
-                you first
-                {supportsAutoApprove
-                  ? " — enable only for code and machines you trust."
-                  : " — use it only on code and machines you trust."}
+                you first — enable only for code and machines you trust.
               </p>
             )}
           </div>

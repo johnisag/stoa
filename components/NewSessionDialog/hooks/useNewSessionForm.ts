@@ -366,8 +366,8 @@ export function useNewSessionForm({
             ? existingWorktreeBranch || null
             : null,
         workspaceRepos,
-        // Same rule the Advanced Settings box shows: an agent that auto-approves
-        // by default (Cline) launches with it on, so record it as such.
+        // Same rule the Advanced Settings box shows: only an agent with a bypass
+        // flag can launch with auto-approve on.
         autoApprove: dialogAutoApprove(agentType, skipPermissions),
         enableOrchestration,
         useTmux,
