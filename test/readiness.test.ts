@@ -267,7 +267,6 @@ describe("detectAgentBinaries — binary-presence mapping (injected resolver)", 
       prime: false,
       opencode: false,
       freehand: false,
-      cline: false,
     });
   });
 
@@ -348,7 +347,6 @@ describe("collectReadiness (fully injected)", () => {
         prime: false,
         opencode: false,
         freehand: false,
-        cline: false,
       },
       freehandAvailable: false,
       gh: true,

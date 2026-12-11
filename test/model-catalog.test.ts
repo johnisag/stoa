@@ -195,16 +195,6 @@ describe("model catalog — OpenCode and FreeHand defaults", () => {
     expect(nextModelOnAgentChange("opencode", "opus")).toBe("");
   });
 
-  it("Cline picks its model in-session too, so Stoa records none", () => {
-    expect(picksModelInSession("cline")).toBe(true);
-    expect(isFreeTextModelAgent("cline")).toBe(true); // never Claude's list
-    expect(getModelOptions("cline")).toEqual([]);
-    expect(getDefaultModelForAgent("cline")).toBe("");
-    expect(resolveModelForAgent("cline", null)).toBe("");
-    expect(resolveModelForAgent("cline", "glm-5.4")).toBe("");
-    expect(nextModelOnAgentChange("cline", "opus")).toBe("");
-  });
-
   it("Prime defaults to Kimi K3.1 Pro and keeps a typed provider/model", () => {
     expect(getDefaultModelForAgent("prime")).toBe("kimi-coding/k3.1-pro");
     expect(resolveModelForAgent("prime", null)).toBe("kimi-coding/k3.1-pro");

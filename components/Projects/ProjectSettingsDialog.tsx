@@ -34,7 +34,7 @@ import { useUpdateProject } from "@/data/projects";
 import { useQueryClient } from "@tanstack/react-query";
 import { devServerKeys } from "@/data/dev-servers";
 import { repositoryKeys } from "@/data/repositories";
-import type { AgentType } from "@/lib/providers";
+import { getProvider, type AgentType } from "@/lib/providers";
 import { getProviderDefinition } from "@/lib/providers/registry";
 import { baseName } from "@/lib/path-display";
 import { useFreehandAvailability } from "@/hooks/useFreehandAvailability";
@@ -131,11 +131,14 @@ export function ProjectSettingsDialog({
     if (project) {
       setName(project.name);
       setWorkingDirectory(project.working_directory);
-      setAgentType(project.agent_type);
+      // A project may name an agent Stoa no longer has (Cline): fall back to
+      // Claude, since the provider lookups while rendering throw on it.
+      const agent = getProvider(project.agent_type).id;
+      setAgentType(agent);
       setDefaultModel(
-        isSupportedModelForAgent(project.agent_type, project.default_model)
+        isSupportedModelForAgent(agent, project.default_model)
           ? project.default_model
-          : getDefaultModelForAgent(project.agent_type)
+          : getDefaultModelForAgent(agent)
       );
       setInitialPrompt(project.initial_prompt || "");
       setVerifyCommand(project.verify_command || "");

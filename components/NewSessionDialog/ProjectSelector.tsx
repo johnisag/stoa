@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/select";
 import { Plus } from "lucide-react";
 import type { ProjectWithDevServers } from "@/lib/projects";
-import type { AgentType } from "@/lib/providers";
+import { getProvider, type AgentType } from "@/lib/providers";
 
 interface ProjectSelectorProps {
   projects: ProjectWithDevServers[];
@@ -138,7 +138,7 @@ export function ProjectSelector({
         !selectedProject.is_uncategorized && (
           <p className="text-muted-foreground text-xs">
             Settings inherited: {selectedProject.working_directory},{" "}
-            {selectedProject.agent_type}
+            {getProvider(selectedProject.agent_type).id}
           </p>
         )}
     </div>

@@ -33,7 +33,6 @@ describe("Fleet unattended provider eligibility", () => {
         "opencode",
         "freehand",
         "prime",
-        "cline",
         "claude",
       ])
     ).toEqual(["codex", "claude"]);

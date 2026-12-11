@@ -141,11 +141,6 @@ export const AGENT_OPTIONS: {
     label: "FreeHand",
     description: "FreeHand — Microsoft's minimal agent harness",
   },
-  {
-    value: "cline",
-    label: "Cline",
-    description: "Cline — open-source autonomous coding agent",
-  },
 ];
 
 // Props for main dialog

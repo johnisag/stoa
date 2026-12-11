@@ -49,6 +49,20 @@ function clampForkModel(agentType: AgentType, model: string | null): string {
 }
 
 /**
+ * Whether a summarize fork keeps the original session's auto-approve. Only
+ * when the fork runs the same agent the user approved: an unknown stored agent
+ * (a removed provider such as Cline) or a shell session forks as Claude, and a
+ * bypass granted to another agent must not carry over to it.
+ */
+export function forkAutoApprove(
+  sourceAgent: string | null | undefined,
+  forkAgent: AgentType,
+  storedAutoApprove: unknown
+): boolean {
+  return Boolean(storedAutoApprove) && (sourceAgent || "claude") === forkAgent;
+}
+
+/**
  * Assemble the provider-generic spawn for the fork: the SAME provider as the
  * original session (not a hardcoded Claude). Mirrors the canonical new-session /
  * orchestration path — provider.buildFlags for the tmux command string and
@@ -322,6 +336,11 @@ export async function POST(
       const agentType: AgentType = forkProvider.command
         ? forkProvider.id
         : "claude";
+      const autoApprove = forkAutoApprove(
+        session.agent_type,
+        agentType,
+        session.auto_approve
+      );
       const tmuxName = sessionKey({
         kind: "agent",
         provider: agentType,
@@ -339,7 +358,7 @@ export async function POST(
         `Continue from previous session. Here's a summary of the work so far:\n\n${summary}`,
         session.group_path,
         agentType,
-        session.auto_approve ? 1 : 0,
+        autoApprove ? 1 : 0,
         session.project_id || "uncategorized"
       );
 
@@ -352,7 +371,6 @@ export async function POST(
       // model IS passed (clamped to the provider's static catalog inside
       // buildForkSpawn). Hand-rolling Claude's flags here is what made this path
       // both ignore the model picker AND ignore the agent type.
-      const autoApprove = Boolean(session.auto_approve);
       const isRoot = process.getuid?.() === 0;
       const { command, spawn: agentSpawn } = buildForkSpawn({
         agentType,
