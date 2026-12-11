@@ -212,6 +212,10 @@ export function ProjectsSection({
     return { devServersByProject: all, runningDevServersByProject: running };
   }, [devServers]);
 
+  // The session block that holds focus. A new list must not unmount it mid-rename or with its
+  // menu open, so it stays pinned until focus moves to something outside the block.
+  const [focusedBlock, setFocusedBlock] = useState<string | null>(null);
+
   // The pins of the last render. A pin holds until the list changes (React Query keeps
   // `sessions` between polls; the next poll moves a session whose turn just ended to the top)
   // or the session in view changes, so a status tick never hides a row, nor a view open in it.
@@ -220,36 +224,43 @@ export function ProjectsSection({
     sessions: Session[];
     activeSessionId?: string;
     ids: Set<string>;
+    focused: string | null;
   } | null>(null);
   const last = lastPins.current;
-  const heldPins =
-    last?.sessions === sessions && last.activeSessionId === activeSessionId
-      ? last.ids
-      : undefined;
+  const same =
+    last?.sessions === sessions && last.activeSessionId === activeSessionId;
+  const heldPins = same ? last.ids : undefined;
+  // The focus pin is not held, or every row focus passed through would stay. Only while no
+  // block holds focus does the last render's block stay, for one render: moving between a row
+  // and its menu (a portal) clears and sets it in two renders.
+  const focusPin = focusedBlock ?? (same ? last.focused : null);
   const pinnedIds = new Set<string>();
   useEffect(() => {
-    lastPins.current = { sessions, activeSessionId, ids: pinnedIds };
+    lastPins.current = {
+      sessions,
+      activeSessionId,
+      ids: pinnedIds,
+      focused: focusedBlock,
+    };
   });
-
-  // The session block that holds focus. A new list must not unmount it mid-rename or with its
-  // menu open, so it stays pinned until focus leaves the block.
-  const [focusedBlock, setFocusedBlock] = useState<string | null>(null);
 
   const busy = (id: string) => {
     const s = sessionStatuses?.[id]?.status;
     return s === "running" || s === "waiting" || s === "error";
   };
-  // Always shown: running, needs you, failed, the session in view, the block that holds focus,
-  // a held pin (above), and a conductor with such a worker or with a worker whose live output
-  // is open (hiding the block would close that view).
-  const isPinned = (session: Session) =>
+  // Always shown: running, needs you, failed, the session in view, a held pin (above), and a
+  // conductor with such a worker or with a worker whose live output is open (hiding the block
+  // would close that view).
+  const pinnedByState = (session: Session) =>
     session.id === activeSessionId ||
-    session.id === focusedBlock ||
     busy(session.id) ||
     !!heldPins?.has(session.id) ||
     (workersByConduct[session.id] ?? []).some(
       (w) => w.id === activeSessionId || busy(w.id) || expandedWorkers.has(w.id)
     );
+  // The block that holds focus shows too.
+  const isPinned = (session: Session) =>
+    session.id === focusPin || pinnedByState(session);
 
   return (
     <div>
@@ -258,7 +269,8 @@ export function ProjectsSection({
         const runningServers = runningDevServersByProject[project.id] || [];
         const projectDevServers = devServersByProject[project.id] || [];
         const capped = capIdleSessions(projectSessions, isPinned);
-        for (const s of capped.visible) if (isPinned(s)) pinnedIds.add(s.id);
+        for (const s of capped.visible)
+          if (pinnedByState(s)) pinnedIds.add(s.id);
         const expandedAll = showAll.has(project.id);
         // Multi-select needs every row on screen: a selected row must never be hidden.
         const visibleSessions =
@@ -337,10 +349,15 @@ export function ProjectsSection({
                           className="space-y-px"
                           // React focus events also bubble out of the row's menus (portals).
                           // A move between the row and its menu clears and sets in turn; the
-                          // held pin covers the gap. Focus leaving the page also clears.
+                          // one-render hold (above) covers the gap. Focus that goes nowhere
+                          // (a click on the text of a view open in the row, another window)
+                          // keeps the pin.
                           onFocus={() => setFocusedBlock(session.id)}
                           onBlur={(e) => {
-                            if (!e.currentTarget.contains(e.relatedTarget))
+                            if (
+                              e.relatedTarget &&
+                              !e.currentTarget.contains(e.relatedTarget)
+                            )
                               setFocusedBlock(null);
                           }}
                         >

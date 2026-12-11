@@ -284,6 +284,74 @@ describe("ProjectsSection idle cap", () => {
     expect(screen.getByRole("button", { name: "Show 1 more" })).toBeTruthy();
   });
 
+  it("moving focus from row to row shows at most one extra row", () => {
+    renderSection();
+    // Tab down the list, same sessions list throughout.
+    for (const name of ["s1", "s2", "s3"]) {
+      act(() => screen.getByRole("button", { name }).focus());
+      expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "s6"]);
+      expect(screen.getByRole("button", { name: "Show 2 more" })).toBeTruthy();
+    }
+  });
+
+  it("rows that held focus do not stop Show less from capping again", () => {
+    renderSection();
+    fireEvent.click(screen.getByRole("button", { name: "Show 3 more" }));
+    for (const name of ["s6", "s7", "s8"]) {
+      act(() => screen.getByRole("button", { name }).focus());
+    }
+    const less = screen.getByRole("button", { name: "Show less" });
+    // A click focuses the button first.
+    act(() => less.focus());
+    fireEvent.click(less);
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    expect(screen.getByRole("button", { name: "Show 3 more" })).toBeTruthy();
+  });
+
+  it("a row keeps its pin while focus crosses to its menu, for one render", () => {
+    const props: Props = {
+      projects: [project("p1")],
+      sessions: idle(5),
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(<ProjectsSection {...props} />);
+    const s5 = screen.getByRole("button", { name: "s5" });
+    act(() => s5.focus());
+    const bumped = [session("n"), ...idle(5)];
+    rerender(<ProjectsSection {...props} sessions={bumped} />);
+    // The row's menu renders in a portal, outside the row. The browser fires focusout and
+    // focusin as two events, and React renders between them.
+    const menu = document.body.appendChild(document.createElement("div"));
+    fireEvent.focusOut(s5, { relatedTarget: menu });
+    expect(rows()).toEqual(["n", "s1", "s2", "s3", "s4", "s5"]);
+    fireEvent.focusIn(s5);
+    expect(rows()).toEqual(["n", "s1", "s2", "s3", "s4", "s5"]);
+    // Focus leaves and does not come back: the next render, even with the same list, caps it.
+    fireEvent.focusOut(s5, { relatedTarget: menu });
+    rerender(<ProjectsSection {...props} sessions={bumped} />);
+    expect(rows()).toEqual(["n", "s1", "s2", "s3", "s4"]);
+    menu.remove();
+  });
+
+  it("focus that goes nowhere keeps the pin", () => {
+    const props: Props = {
+      projects: [project("p1")],
+      sessions: idle(5),
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(<ProjectsSection {...props} />);
+    const s5 = screen.getByRole("button", { name: "s5" });
+    act(() => s5.focus());
+    // A click on the text of a view open in the row (diff, summary) sends focus to <body>.
+    act(() => s5.blur());
+    rerender(
+      <ProjectsSection {...props} sessions={[session("n"), ...idle(5)]} />
+    );
+    expect(rows()).toEqual(["n", "s1", "s2", "s3", "s4", "s5"]);
+  });
+
   it("status ticks with the same list neither hide nor add rows", () => {
     const props: Props = {
       projects: [project("p1")],
