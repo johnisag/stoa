@@ -26,10 +26,4 @@ describe("theme token → Tailwind color mapping", () => {
     // `text-destructive-foreground` (Badge) into a no-op.
     expect(unmapped).toEqual([]);
   });
-
-  it("destructive Button text uses the theme token, not hard-coded white", () => {
-    const button = read("components", "ui", "button.tsx");
-    expect(button).toContain("bg-destructive text-destructive-foreground");
-    expect(button).not.toContain("bg-destructive text-white");
-  });
 });

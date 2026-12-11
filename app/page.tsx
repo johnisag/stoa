@@ -696,11 +696,10 @@ function HomeContent() {
     else if (action === "prev-session") selectRelativeSession(-1);
     else if (action === "next-attention") jumpToNextAttention();
     else if (action === "toggle-sidebar") setSidebarOpen((v) => !v);
-    // canSplit is false on mobile (one pane only) and at MAX_PANES — the same
-    // gate the split buttons use, so the chord can't create a hidden pane.
-    else if (action === "split-pane") {
-      if (canSplit) splitHorizontal(focusedPaneId);
-    } else if (action === "pane-toggle-git")
+    // canSplit is false on mobile (single pane): no hidden split from the chord.
+    else if (action === "split-pane" && canSplit)
+      splitHorizontal(focusedPaneId);
+    else if (action === "pane-toggle-git")
       paneCommandActions.send("toggle-git");
     else if (action === "pane-toggle-files")
       paneCommandActions.send("toggle-files");

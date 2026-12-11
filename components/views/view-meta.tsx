@@ -43,7 +43,13 @@ export const VIEW_META: Record<Exclude<ViewKind, "terminal">, ViewMeta> = {
 
 /** The display metadata for a tab's view, or undefined for a terminal/unknown one. */
 export function viewMeta(view: ViewKind | undefined): ViewMeta | undefined {
-  return view && view !== "terminal" ? VIEW_META[view] : undefined;
+  // Own keys only: a corrupted persisted `view` like "constructor" must not
+  // resolve to an inherited Object member (an undefined Icon crashes the tab).
+  return view &&
+    view !== "terminal" &&
+    Object.prototype.hasOwnProperty.call(VIEW_META, view)
+    ? VIEW_META[view]
+    : undefined;
 }
 
 /** The tab-strip icon for a view (null for a terminal/unknown one). */
