@@ -20,7 +20,8 @@ export interface UseGlobalKeybindingsOptions {
   /** Stop other listeners from seeing a matched shortcut (useful for scoped overlays). */
   stopPropagation?: boolean;
   /** Handle only events this accepts; any other event is left alone entirely
-   *  (no preventDefault, no stop). Need not be memoized. */
+   *  (no preventDefault, no stop). Asked only for a matching chord, so it may
+   *  read layout. Need not be memoized. */
   scope?: (e: KeyboardEvent) => boolean;
 }
 

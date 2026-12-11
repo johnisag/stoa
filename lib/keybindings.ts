@@ -1,5 +1,5 @@
 /**
- * Global keyboard shortcuts — pure, DOM-free helpers so the bug-prone bits
+ * Global keyboard shortcuts — pure helpers so the bug-prone bits
  * (chord normalization + the "don't hijack typing" guard) are unit-testable.
  *
  * `mod` is the platform-primary modifier: ⌘ on macOS, Ctrl elsewhere. The hook

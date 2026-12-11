@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // useGlobalKeybindings `scope` + inVisibleRoot — a kept-mounted view (the
-// workflow builder) handles its shortcuts only while visible and focused.
+// workflow builder) handles its shortcuts only while visible, and only for
+// focus inside it (or on the page while the pointer is over it).
 import { readFileSync } from "fs";
 import { join } from "path";
 import { describe, it, expect, afterEach, vi } from "vitest";
@@ -121,7 +122,7 @@ describe("inVisibleRoot", () => {
 });
 
 describe("workflow builder wiring", () => {
-  it("scopes its shortcuts to its own visible root; Delete/Backspace delete", () => {
+  it("scopes shortcuts to its visible root; bare keys need a selection", () => {
     const src = readFileSync(
       join(
         process.cwd(),
@@ -132,7 +133,9 @@ describe("workflow builder wiring", () => {
       ),
       "utf8"
     ).replace(/\s+/g, "");
-    expect(src).toContain("scope:(e)=>inVisibleRoot(rootRef.current,e.target)");
+    expect(src).toContain(
+      "scope:(e)=>inVisibleRoot(rootRef.current,e.target)&&(selectedIds.size>0||e.ctrlKey||e.metaKey)"
+    );
     expect(src).toContain("return(<divref={rootRef}");
     // The Mac "delete" key sends Backspace: both keys delete the selection.
     for (const key of ["Delete", "Backspace"]) {

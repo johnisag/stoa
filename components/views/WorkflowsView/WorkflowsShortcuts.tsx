@@ -55,12 +55,13 @@ export function WorkflowsShortcuts({ onClose }: { onClose: () => void }) {
       </dl>
 
       <p className="text-muted-foreground text-xs leading-relaxed">
-        Shortcuts are disabled while typing in a field. Mouse: click an item to
-        edit it, Shift+click (or drag a lasso) to multi-select, drag a
-        node&apos;s right-hand dot onto another to connect them, and click an
-        edge to remove it. Touch: long-press a step for Duplicate, Copy id, and
-        Delete, or a note for Delete. Edges can also be removed from the
-        selected step&apos;s Depends on list.
+        Shortcuts work while focus is in the builder or the pointer is over it,
+        and not while typing in a field. Mouse: click an item to edit it,
+        Shift+click (or drag a lasso) to multi-select, drag a node&apos;s
+        right-hand dot onto another to connect them, and click an edge to remove
+        it. Touch: long-press a step for Duplicate, Copy id, and Delete, or a
+        note for Delete. Edges can also be removed from the selected step&apos;s
+        Depends on list.
       </p>
     </div>
   );
