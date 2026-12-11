@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Eye } from "lucide-react";
 import { toast } from "sonner";
 
@@ -56,6 +56,7 @@ import {
   viewOpenTarget,
 } from "@/lib/panes";
 import { nextAttentionSession } from "@/lib/session-attention";
+import { toDisplayStatuses } from "@/lib/session-display-status";
 import { parseAppAction } from "@/lib/share-intake";
 import { parseDeepLink } from "@/lib/session-deep-link";
 import { getActiveBackend, launchTmuxSession } from "@/lib/client/backend";
@@ -269,7 +270,6 @@ function HomeContent() {
   const [seeChangesSessionId, setSeeChangesSessionId] = useState<string | null>(
     null
   );
-  const [copiedSessionId, setCopiedSessionId] = useState(false);
   const terminalRefs = useRef<Map<string, TerminalHandle>>(new Map());
 
   // Pane context
@@ -611,12 +611,18 @@ function HomeContent() {
     onSeeChanges: setSeeChangesSessionId,
   });
 
-  // Session statuses
-  const { sessionStatuses } = useSessionStatuses({
+  // Session statuses. The poll and the notifications (checkStateChanges, inside
+  // the hook) keep the raw statuses. The shell gets display statuses: a finished
+  // turn reads idle, and only a prompt on screen reads waiting.
+  const { sessionStatuses: rawSessionStatuses } = useSessionStatuses({
     sessions,
     activeSessionId: focusedActiveTab?.sessionId,
     checkStateChanges,
   });
+  const sessionStatuses = useMemo(
+    () => toDisplayStatuses(rawSessionStatuses),
+    [rawSessionStatuses]
+  );
   // Live status push (/ws/events) merges transitions into the same cache the
   // poll above fills — instant board updates; the poll stays as the backstop.
   useStatusEventStream();
@@ -914,8 +920,6 @@ function HomeContent() {
     setSidebarOpen,
     activeSession,
     focusedActiveTab,
-    copiedSessionId,
-    setCopiedSessionId,
     showNewSessionDialog,
     setShowNewSessionDialog,
     newSessionProjectId,
@@ -977,7 +981,7 @@ function HomeContent() {
         open={showHelp}
         onOpenChange={setShowHelp}
       />
-      {/* Plain-English feature tour (opened from the sidebar footer). */}
+      {/* Plain-English feature tour (opened from Settings & tools and Ctrl/Cmd+K). */}
       <StoaGuide open={showGuide} onOpenChange={setShowGuide} />
       <NotesDialog open={showNotes} onOpenChange={setShowNotes} />
       <CommandsDialog open={showCommands} onOpenChange={setShowCommands} />

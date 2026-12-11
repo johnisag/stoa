@@ -90,7 +90,7 @@ export function SelectionToolbar({
 
   return (
     <>
-      <div className="bg-primary/10 border-primary/20 flex items-center gap-2 border-b px-3 py-2">
+      <div className="bg-sidebar-accent flex items-center gap-2 border-b px-3 py-2">
         <span className="text-sm font-medium whitespace-nowrap">
           {selectedCount} selected
         </span>
