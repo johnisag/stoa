@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState } from "react";
 import { X, Send } from "lucide-react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   extractPlaceholders,
   substitutePlaceholders,
@@ -41,23 +42,13 @@ export function SnippetFillInDialog({
     onInsert(formatTerminalTextForAgent(substituted));
   };
 
-  // Escape closes (parity with the other modals). preventDefault so no
-  // browser default stacks on top of the close. When the snippets modal is
+  // Escape closes (parity with the other modals). When the snippets modal is
   // the parent, its own Escape listener is UNREGISTERED while this dialog is
-  // open (its effect early-returns on `fillIn`), so only this handler runs;
-  // when the chip bar is the parent there is no other Escape handler at all.
-  // xterm never sees the key either way: it reads from its own textarea, and
-  // focus is inside this dialog.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // open (it passes `open && !fillIn`), so only this one runs; when the chip
+  // bar is the parent there is no other Escape handler at all. xterm never
+  // sees the key either way: it reads from its own textarea, and focus is
+  // inside this dialog.
+  useEscapeToClose(true, onClose);
 
   return (
     <div

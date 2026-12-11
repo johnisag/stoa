@@ -7,7 +7,11 @@ import { join } from "path";
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { renderHook, cleanup } from "@testing-library/react";
 import { useGlobalKeybindings } from "@/hooks/useGlobalKeybindings";
-import { inVisibleRoot, type Keybinding } from "@/lib/keybindings";
+import {
+  deleteActsOnSelection,
+  inVisibleRoot,
+  type Keybinding,
+} from "@/lib/keybindings";
 
 const BINDINGS: Keybinding[] = [
   { chord: "escape", action: "clear", description: "Clear selection" },
@@ -121,18 +125,74 @@ describe("inVisibleRoot", () => {
   });
 });
 
+describe("deleteActsOnSelection", () => {
+  it("not from the panel editing the selected item", () => {
+    const editor = document.createElement("div");
+    const control = document.createElement("button");
+    editor.append(control);
+    document.body.append(editor);
+    expect(deleteActsOnSelection(control, editor)).toBe(false);
+    expect(deleteActsOnSelection(editor, editor)).toBe(false);
+    editor.remove();
+  });
+
+  it("yes from a focused node the selection moved off (Duplicate, Shift-click)", () => {
+    const editor = document.createElement("div");
+    const node = document.createElement("div");
+    node.setAttribute("aria-pressed", "false");
+    expect(deleteActsOnSelection(node, editor)).toBe(true);
+  });
+
+  it("yes from the page, the canvas or a toolbar button", () => {
+    const editor = document.createElement("div");
+    expect(deleteActsOnSelection(document.body, editor)).toBe(true);
+    expect(
+      deleteActsOnSelection(document.createElement("button"), editor)
+    ).toBe(true);
+    expect(deleteActsOnSelection(null, editor)).toBe(true);
+  });
+});
+
 describe("workflow builder wiring", () => {
+  const read = (...parts: string[]) =>
+    readFileSync(join(process.cwd(), ...parts), "utf8").replace(/\s+/g, "");
+  const builder = () =>
+    read("components", "views", "WorkflowsView", "WorkflowBuilder.tsx");
+
+  it("takes Delete in its root but acts only when it's about the selection", () => {
+    expect(builder()).toContain(
+      "if(deleteActsOnSelection(e.target,editPanelRef.current)){voidhandleDeleteSelected();}"
+    );
+    // The inspector takes focus on a click (Safari/Firefox don't focus its
+    // buttons), so its Delete is recognized there too.
+    expect(
+      read("components", "views", "WorkflowsView", "WorkflowInspector.tsx")
+    ).toContain("ref={editPanelRef}key={primaryId??undefined}");
+    expect(
+      read("components", "views", "WorkflowsView", "WorkflowInspector.tsx")
+    ).toContain("tabIndex={-1}");
+  });
+
+  it("drops a delete confirmed across a doc load", () => {
+    const src = builder();
+    expect(src).toContain(
+      "functionresetDoc(next:BuilderDoc){loadsRef.current+=1;reset(next);}"
+    );
+    expect(src).toContain("reset:resetDoc,");
+    expect(src).toContain("resetDoc(snapshot.doc);");
+    expect(src).not.toMatch(/[^a-zA-Z]reset\(snapshot/);
+    // Both delete paths check the load count after their confirm.
+    expect(src.split("if(loadsRef.current!==loads)return;").length - 1).toBe(2);
+  });
+
+  it("is focusable, so shortcuts follow focus and a confirm can return it", () => {
+    expect(builder()).toContain(
+      'tabIndex={-1}role="region"aria-label="Workflowbuilder"'
+    );
+  });
+
   it("scopes shortcuts to its visible root; bare keys need a selection", () => {
-    const src = readFileSync(
-      join(
-        process.cwd(),
-        "components",
-        "views",
-        "WorkflowsView",
-        "WorkflowBuilder.tsx"
-      ),
-      "utf8"
-    ).replace(/\s+/g, "");
+    const src = builder();
     expect(src).toContain(
       'scope:(e)=>inVisibleRoot(rootRef.current,e.target)&&(selectedIds.size>0||!["Delete","Backspace","Escape"].includes(e.key))'
     );

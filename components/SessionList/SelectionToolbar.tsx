@@ -62,6 +62,10 @@ export function SelectionToolbar({
       // key something already handled (Escape closing a dialog or menu).
       if (e.defaultPrevented || isEditableTarget(e.target as TargetLike | null))
         return;
+      // No Ctrl/Cmd/Alt chords (Ctrl+Backspace, Alt+Delete, …): those are
+      // someone else's. And a held key mustn't reopen the confirm it just
+      // opened.
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
 
       // Delete key - show delete confirmation
       if (e.key === "Delete" || e.key === "Backspace") {

@@ -61,7 +61,11 @@ import { useWorkflowDoc } from "@/hooks/useWorkflowDoc";
 import { useWorkflowPersistence } from "@/hooks/useWorkflowPersistence";
 import { CollapsibleSection } from "./WorkflowCollapsibleSection";
 import { WorkflowDesignPanel } from "./WorkflowDesignPanel";
-import { inVisibleRoot, type Keybinding } from "@/lib/keybindings";
+import {
+  deleteActsOnSelection,
+  inVisibleRoot,
+  type Keybinding,
+} from "@/lib/keybindings";
 
 /**
  * Visual workflow builder (Phase 3): compose a pipeline by dragging nodes on a
@@ -118,6 +122,14 @@ export function WorkflowBuilder({
     handleSnippetDrop,
     handleTidy,
   } = docApi;
+  // Every doc load (a saved workflow, a snapshot, an AI design, an import)
+  // bumps this. A delete confirmed across a load is dropped: the ids the
+  // user confirmed could name the NEW doc's steps.
+  const loadsRef = useRef(0);
+  function resetDoc(next: BuilderDoc) {
+    loadsRef.current += 1;
+    reset(next);
+  }
   const { data: projects = [] } = useProjectsQuery();
   const { data: worktrees = [] } = useWorktrees();
   const selectedProject = projects.find((p) => p.id === doc.projectId);
@@ -163,7 +175,7 @@ export function WorkflowBuilder({
     doc,
     committedDoc,
     emptyDoc: EMPTY_DOC,
-    reset,
+    reset: resetDoc,
     clearSelection,
     confirm,
   });
@@ -194,7 +206,7 @@ export function WorkflowBuilder({
     ) {
       return;
     }
-    reset(snapshot.doc);
+    resetDoc(snapshot.doc);
     clearSelection();
     toast.success("Loaded earlier version");
   }
@@ -233,6 +245,7 @@ export function WorkflowBuilder({
   }
 
   async function handleConfirmDeleteItem(id: string) {
+    const loads = loadsRef.current;
     if (
       !(await confirm({
         title: "Delete this item?",
@@ -241,6 +254,7 @@ export function WorkflowBuilder({
     ) {
       return;
     }
+    if (loadsRef.current !== loads) return;
     handleDeleteItem(id);
   }
 
@@ -249,6 +263,7 @@ export function WorkflowBuilder({
     // confirmed against, even if selection state changes during the dialog.
     const ids = [...selectedIds];
     if (ids.length === 0) return;
+    const loads = loadsRef.current;
     if (
       !(await confirm({
         title: "Delete selected items?",
@@ -257,6 +272,7 @@ export function WorkflowBuilder({
     ) {
       return;
     }
+    if (loadsRef.current !== loads) return;
     setDoc((d) => deleteNodes(d, ids));
     clearSelection();
   }
@@ -381,7 +397,7 @@ export function WorkflowBuilder({
 
   useGlobalKeybindings(
     keybindings,
-    (action) => {
+    (action, e) => {
       if (action === "undo") handleUndo();
       else if (action === "redo") handleRedo();
       else if (action === "duplicate") handleDuplicate();
@@ -393,7 +409,11 @@ export function WorkflowBuilder({
         setSelectedIds(allIds);
         setPrimaryId(doc.nodes[0]?.step.id ?? doc.notes[0]?.id ?? null);
       } else if (action === "deleteSelected") {
-        void handleDeleteSelected();
+        // Still taken (not left to the sidebar), but a Delete on one of the
+        // inspector's controls isn't "delete the selection".
+        if (deleteActsOnSelection(e.target, editPanelRef.current)) {
+          void handleDeleteSelected();
+        }
       } else if (action === "clearSelection") {
         clearSelection();
       } else if (action === "shortcuts") setShortcutsOpen(true);
@@ -510,7 +530,16 @@ export function WorkflowBuilder({
   }
 
   return (
-    <div ref={rootRef} className="flex h-full min-h-0 flex-col gap-2">
+    <div
+      ref={rootRef}
+      // Focusable, so a click anywhere in the builder puts focus in it: its
+      // shortcuts then follow focus (not the pointer), and a confirm whose
+      // opener was deleted returns focus here (ConfirmProvider).
+      tabIndex={-1}
+      role="region"
+      aria-label="Workflow builder"
+      className="flex h-full min-h-0 flex-col gap-2 outline-none"
+    >
       {/* 1. Design with AI — collapsible, closed by default */}
       <WorkflowDesignPanel
         projectId={doc.projectId}

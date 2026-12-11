@@ -5,7 +5,7 @@
  * `mod` is the platform-primary modifier: ⌘ on macOS, Ctrl elsewhere. The hook
  * (useGlobalKeybindings) supplies isMac and the real event; everything here
  * operates on a minimal event/target shape so it runs under a node test env —
- * except inVisibleRoot, which takes a real DOM element.
+ * except inVisibleRoot and deleteActsOnSelection, which take real DOM nodes.
  */
 
 export interface Keybinding {
@@ -134,6 +134,18 @@ export function inVisibleRoot(
   if (!root || root.getClientRects().length === 0) return false;
   if (target === root.ownerDocument.body) return root.matches(":hover");
   return target instanceof Node && root.contains(target);
+}
+
+/**
+ * Whether Delete/Backspace pressed on `target` means "delete the selection":
+ * yes, except from inside `editor`, the panel editing the selected item
+ * (Delete on one of its controls isn't about the item).
+ */
+export function deleteActsOnSelection(
+  target: EventTarget | null,
+  editor: Element | null
+): boolean {
+  return !(editor && target instanceof Node && editor.contains(target));
 }
 
 /** Heuristic platform check for the `mod` key (⌘ vs Ctrl). */

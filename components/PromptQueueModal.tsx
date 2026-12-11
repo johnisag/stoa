@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useEscapeToClose } from "@/hooks/useEscapeToClose";
 import {
   X,
   ListPlus,
@@ -101,15 +102,9 @@ export function PromptQueueModal({
 
   // Escape dismisses (mobile keyboards have no obvious close). The history picker
   // is a sub-layer, so Escape closes it first and only then the whole modal.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (showHistory) setShowHistory(false);
-      else onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, showHistory]);
+  useEscapeToClose(true, () =>
+    showHistory ? setShowHistory(false) : onClose()
+  );
 
   const grow = () => {
     const el = taRef.current;
