@@ -1,6 +1,7 @@
 "use client";
 
 import type { ComponentType } from "react";
+import { AgentsDialog } from "@/components/Agents/AgentsDialog";
 import { ThemeDialog } from "@/components/ThemeDialog";
 import { WorktreesDialog } from "@/components/Worktrees/WorktreesButton";
 import type { LocalDialogId } from "./settings-menu";
@@ -22,6 +23,7 @@ type LocalDialog = ComponentType<{
 export const LOCAL_DIALOGS: Partial<Record<LocalDialogId, LocalDialog>> = {
   theme: ThemeDialog,
   worktrees: WorktreesDialog,
+  agents: AgentsDialog,
 };
 
 export function hasLocalDialog(id: LocalDialogId): boolean {

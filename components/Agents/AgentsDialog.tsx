@@ -116,9 +116,11 @@ export function summarizeRun(
 export function AgentsDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { isMobile } = useViewport();
   const queryClient = useQueryClient();
@@ -201,6 +203,7 @@ export function AgentsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
         sheet={isMobile}
         className="flex max-h-[85vh] flex-col gap-4 overflow-y-auto sm:max-w-lg"
       >

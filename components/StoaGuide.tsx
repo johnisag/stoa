@@ -91,6 +91,12 @@ const COCKPIT: Item[] = [
       "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session needs you. Hover or Tab to a session row to show Stop, Rename and More; on a phone, tap the row's More. The … beside New session holds New project, Open project, Clone from GitHub and Kill all sessions. More also lists the row's notices (a triangle on the row marks a warning) and opens its pull request.",
   },
   {
+    icon: Bot,
+    title: "Agent updates",
+    blurb:
+      "Settings & tools > Agents lists each installed agent CLI with its version. Update runs the CLI's own updater, then starts the new version once to prove it works. Nothing updates by itself.",
+  },
+  {
     icon: ListCollapse,
     title: "Sidebar idle cap",
     blurb:
