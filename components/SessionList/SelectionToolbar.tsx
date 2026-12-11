@@ -5,6 +5,7 @@ import { useSnapshot } from "valtio";
 import { Button } from "@/components/ui/button";
 import { Trash2, X } from "lucide-react";
 import { selectionStore, selectionActions } from "@/stores/sessionSelection";
+import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
 import {
   Dialog,
   DialogContent,
@@ -56,15 +57,14 @@ export function SelectionToolbar({
     if (selectedCount === 0) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Keys typed in a field, a code editor (CodeMirror is contenteditable)
+      // or the terminal belong there, not to the session selection; so does a
+      // key something already handled (Escape closing a dialog or menu).
+      if (e.defaultPrevented || isEditableTarget(e.target as TargetLike | null))
+        return;
+
       // Delete key - show delete confirmation
       if (e.key === "Delete" || e.key === "Backspace") {
-        // Don't trigger if typing in an input
-        if (
-          e.target instanceof HTMLInputElement ||
-          e.target instanceof HTMLTextAreaElement
-        ) {
-          return;
-        }
         e.preventDefault();
         setShowDeleteDialog(true);
       }
