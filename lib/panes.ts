@@ -47,6 +47,14 @@ export function isViewTab(view: TabData["view"]): boolean {
   return view != null && view !== "terminal";
 }
 
+/** Hidden view tabs stay mounted to keep their state — except stateless views
+ * that are costly in the background: the Live Wall (a WebSocket per agent
+ * terminal + a screen wake lock) and the Agent Monitor (a host-wide process and
+ * port scan every 15s). Those mount only while visible. */
+export function keepViewMountedWhenHidden(view: TabData["view"]): boolean {
+  return view !== "live-wall" && view !== "agent-monitor";
+}
+
 export interface PaneData {
   tabs: TabData[];
   activeTabId: string;

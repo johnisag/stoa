@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { MiniTerminal } from "@/components/MiniTerminal";
 import { useBackendType } from "@/hooks/useBackendType";
 import { useWakeLock } from "@/hooks/useWakeLock";
+import { useViewport } from "@/hooks/useViewport";
 import {
   liveWallSessions,
   liveWallColumns,
@@ -50,6 +51,7 @@ export function LiveWallView({
   // a transient failure (null only while loading), so the grid never gets wedged
   // showing the tmux notice on a blip.
   const backend = useBackendType();
+  const { isMobile } = useViewport();
 
   // #39 watching the wall = watching live runs; keep the screen awake while
   // it's mounted. The hook itself yields to tab-hide and to a missing API.
@@ -60,7 +62,8 @@ export function LiveWallView({
   const all = liveWallSessions(sessions);
   const wall = all.slice(0, LIVE_WALL_MAX_CELLS);
   const hidden = all.length - wall.length;
-  const columns = liveWallColumns(wall.length);
+  // A phone gets one column: narrower cells wrap each agent's screen unreadably.
+  const columns = isMobile ? 1 : liveWallColumns(wall.length);
 
   return (
     <div className="bg-background flex h-full min-h-0 w-full flex-col overflow-hidden">

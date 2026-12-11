@@ -3,7 +3,11 @@
 import { useRef, useCallback, useEffect, memo, useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { usePanes } from "@/contexts/PaneContext";
-import { isViewTab, type TabData } from "@/lib/panes";
+import {
+  isViewTab,
+  keepViewMountedWhenHidden,
+  type TabData,
+} from "@/lib/panes";
 import { useViewport } from "@/hooks/useViewport";
 import type {
   TerminalHandle,
@@ -149,6 +153,13 @@ interface PaneProps {
   onVerdictInboxClick?: () => void;
   onFleetBoardClick?: () => void;
   onAskStoaClick?: () => void;
+  /** Mobile-only tab-bar destinations (desktop reaches them from the header). */
+  onFleetManagementClick?: () => void;
+  onLiveWallClick?: () => void;
+  onAgentMonitorClick?: () => void;
+  onInsightClick?: () => void;
+  onActivityClick?: () => void;
+  onQuickSwitchClick?: () => void;
   onSelectSession?: (sessionId: string) => void;
   /** Open a session in a new tab (side-by-side). Used by Workflows to surface a
    * run's worker next to the workflows tab rather than replacing it. */
@@ -168,6 +179,12 @@ export const Pane = memo(function Pane({
   onVerdictInboxClick,
   onFleetBoardClick,
   onAskStoaClick,
+  onFleetManagementClick,
+  onLiveWallClick,
+  onAgentMonitorClick,
+  onInsightClick,
+  onActivityClick,
+  onQuickSwitchClick,
   onSelectSession,
   onOpenSessionInNewTab,
 }: PaneProps) {
@@ -717,7 +734,13 @@ export const Pane = memo(function Pane({
           onWorkflowsClick={onWorkflowsClick}
           onVerdictInboxClick={onVerdictInboxClick}
           onFleetBoardClick={onFleetBoardClick}
+          onFleetManagementClick={onFleetManagementClick}
+          onLiveWallClick={onLiveWallClick}
+          onAgentMonitorClick={onAgentMonitorClick}
+          onInsightClick={onInsightClick}
+          onActivityClick={onActivityClick}
           onAskStoaClick={onAskStoaClick}
+          onQuickSwitchClick={onQuickSwitchClick}
           onComposeClick={session ? () => setShowCompose(true) : undefined}
           onViewModeChange={setViewMode}
           onSelectSession={onSelectSession}
@@ -787,7 +810,8 @@ export const Pane = memo(function Pane({
                   key={tab.id}
                   className={isActive ? "h-full w-full" : "hidden"}
                 >
-                  {renderPaneView(tab)}
+                  {(isActive || keepViewMountedWhenHidden(tab.view)) &&
+                    renderPaneView(tab)}
                 </div>
               );
             }
@@ -901,7 +925,8 @@ export const Pane = memo(function Pane({
                           key={tab.id}
                           className={isActive ? "h-full" : "hidden"}
                         >
-                          {renderPaneView(tab)}
+                          {(isActive || keepViewMountedWhenHidden(tab.view)) &&
+                            renderPaneView(tab)}
                         </div>
                       );
                     }

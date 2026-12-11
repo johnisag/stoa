@@ -19,6 +19,37 @@ describe("pane UI wiring", () => {
     );
   });
 
+  it("renders a hidden view tab only if it should stay mounted (both layouts)", () => {
+    const src = source("components", "Pane", "index.tsx");
+    const gate = squash(
+      "(isActive || keepViewMountedWhenHidden(tab.view)) && renderPaneView(tab)"
+    );
+    expect(src.split(gate).length - 1).toBe(2);
+    expect(src.split(squash("renderPaneView(tab)")).length - 1).toBe(2);
+  });
+
+  it("maps each phone Fleet-menu handler to its own view", () => {
+    const page = source("app", "page.tsx");
+    for (const [prop, view] of [
+      ["onDispatchClick", "dispatch"],
+      ["onVerdictInboxClick", "verdict-inbox"],
+      ["onFleetBoardClick", "fleet-board"],
+      ["onAskStoaClick", "ask"],
+      ["onFleetManagementClick", "fleet-management"],
+      ["onLiveWallClick", "live-wall"],
+      ["onAgentMonitorClick", "agent-monitor"],
+      ["onInsightClick", "analytics"],
+      ["onActivityClick", "activity"],
+    ]) {
+      expect(page).toContain(
+        squash(`${prop}={() => addViewTab(paneId, "${view}")}`)
+      );
+    }
+    expect(page).toContain(
+      squash("onQuickSwitchClick={() => setShowQuickSwitcher(true)}")
+    );
+  });
+
   it("gates the split-pane chord on canSplit (no hidden split on mobile)", () => {
     expect(source("app", "page.tsx")).toContain(
       squash(

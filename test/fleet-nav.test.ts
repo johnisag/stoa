@@ -19,8 +19,9 @@ import {
 import { FLEET_NAV, fleetNavEntry } from "@/components/nav/fleet-nav";
 
 // FLEET_NAV is the single source of truth shared by the desktop header
-// (DesktopView) and the sidebar footer (SidebarFooter). These assertions lock
-// the descriptor so the two surfaces can't silently drift apart again.
+// (DesktopView), the sidebar footer (SidebarFooter) and the phone's Fleet menu
+// (MobileTabBar). These assertions lock the descriptor so the surfaces can't
+// silently drift apart again.
 
 describe("FLEET_NAV", () => {
   it("contains exactly the expected destinations, in order", () => {

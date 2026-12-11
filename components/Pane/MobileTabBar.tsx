@@ -6,16 +6,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   Menu,
-  Rocket,
-  Workflow,
-  Inbox,
-  Columns3,
   Boxes,
-  Sparkles,
   PenLine,
   ChevronLeft,
   ChevronRight,
@@ -26,9 +22,10 @@ import {
   ChevronDown,
   Circle,
   ShieldAlert,
+  Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { CountBadge } from "@/components/nav/fleet-nav";
+import { CountBadge, FLEET_NAV } from "@/components/nav/fleet-nav";
 import { useAttentionCount } from "@/data/verdict-inbox/useAttentionCount";
 import { ContextMeter } from "@/components/ContextMeter";
 import { AutoApproveBadge } from "@/components/AutoApproveBadge";
@@ -39,12 +36,21 @@ import type { LucideIcon } from "lucide-react";
 
 type ViewMode = "terminal" | "files" | "git" | "workers";
 
+const VIEW_MODE_LABEL: Record<ViewMode, string> = {
+  terminal: "Terminal",
+  files: "Files",
+  git: "Git",
+  workers: "Workers",
+};
+
 interface ViewModeButtonProps {
   mode: ViewMode;
   currentMode: ViewMode;
   icon: LucideIcon;
   onClick: (mode: ViewMode) => void;
   badge?: React.ReactNode;
+  /** Accessible name override (e.g. to include a visible count badge). */
+  label?: string;
 }
 
 function ViewModeButton({
@@ -53,9 +59,13 @@ function ViewModeButton({
   icon: Icon,
   onClick,
   badge,
+  label,
 }: ViewModeButtonProps) {
   return (
     <button
+      type="button"
+      aria-label={label ?? VIEW_MODE_LABEL[mode]}
+      aria-pressed={currentMode === mode}
       onClick={(e) => {
         e.stopPropagation();
         onClick(mode);
@@ -82,6 +92,8 @@ interface MobileTabBarProps {
   isConductor: boolean;
   workerCount: number;
   onMenuClick?: () => void;
+  /** Opens Insight (analytics over the audit ledger). */
+  onInsightClick?: () => void;
   /** Opens the Dispatch control plane (GitHub issues → agent fleet). */
   onDispatchClick?: () => void;
   /** Opens the Workflows view (run a multi-step agent pipeline from a template). */
@@ -90,8 +102,19 @@ interface MobileTabBarProps {
   onVerdictInboxClick?: () => void;
   /** Opens the Fleet Board (the fleet by lifecycle stage). */
   onFleetBoardClick?: () => void;
+  /** Opens Fleet Management (plan and maintain agent fleets). */
+  onFleetManagementClick?: () => void;
+  /** Opens the Live Wall (read-only grid of agent terminals). */
+  onLiveWallClick?: () => void;
+  /** Opens the Agent Monitor (per-session telemetry). */
+  onAgentMonitorClick?: () => void;
+  /** Opens Activity (the raw audit-event timeline). */
+  onActivityClick?: () => void;
   /** Opens the Ask Stoa chatbox. */
   onAskStoaClick?: () => void;
+  /** Opens the Quick switcher (sessions / code / output search) from the top
+   * of the session menu — the touch route to Cmd/Ctrl+K. */
+  onQuickSwitchClick?: () => void;
   /** Opens the full-screen prompt composer (sends straight to this terminal). */
   onComposeClick?: () => void;
   onViewModeChange: (mode: ViewMode) => void;
@@ -110,7 +133,13 @@ export function MobileTabBar({
   onWorkflowsClick,
   onVerdictInboxClick,
   onFleetBoardClick,
+  onFleetManagementClick,
+  onLiveWallClick,
+  onAgentMonitorClick,
+  onInsightClick,
+  onActivityClick,
   onAskStoaClick,
+  onQuickSwitchClick,
   onComposeClick,
   onViewModeChange,
   onSelectSession,
@@ -130,19 +159,29 @@ export function MobileTabBar({
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < order.length - 1;
 
-  // Any fleet destination wired? Gates the single "Fleet" launcher so the bar
-  // stays empty-handed when none of the callbacks are supplied (e.g. desktop).
-  const hasFleetNav =
-    onDispatchClick ||
-    onWorkflowsClick ||
-    onVerdictInboxClick ||
-    onFleetBoardClick ||
-    onAskStoaClick;
+  // Fleet destinations in the shared FLEET_NAV order (same labels/icons as the
+  // desktop header), each shown only when its callback is wired.
+  const fleetHandlers: Partial<Record<string, () => void>> = {
+    insight: onInsightClick,
+    dispatch: onDispatchClick,
+    workflows: onWorkflowsClick,
+    "verdict-inbox": onVerdictInboxClick,
+    "fleet-board": onFleetBoardClick,
+    "fleet-management": onFleetManagementClick,
+    "live-wall": onLiveWallClick,
+    "agent-monitor": onAgentMonitorClick,
+    activity: onActivityClick,
+    "ask-stoa": onAskStoaClick,
+  };
+  const fleetItems = FLEET_NAV.filter((entry) => fleetHandlers[entry.id]);
+
+  // Any destination wired? Gates the single "Fleet" launcher.
+  const hasFleetNav = fleetItems.length > 0;
 
   // Ambient "needs me" count on the Fleet launcher — the only always-visible nav
   // on this mobile-first surface, so the signal belongs here too (shares the
   // header's 30s poll). Only run it when the launcher actually renders.
-  const attentionCount = useAttentionCount(!!hasFleetNav);
+  const attentionCount = useAttentionCount(hasFleetNav);
 
   // Debounce to prevent rapid clicking causing command interference
   const [isNavigating, setIsNavigating] = useState(false);
@@ -214,18 +253,16 @@ export function MobileTabBar({
             e.stopPropagation();
             onMenuClick();
           }}
+          aria-label="Open sessions sidebar"
           className="h-8 w-8 shrink-0"
         >
           <Menu className="h-4 w-4" />
         </Button>
       )}
 
-      {/* Fleet launcher — one button folding every fleet destination (Dispatch,
-          Workflows, Verdict Inbox, Fleet Board) into a single dropdown. This
-          replaces the former separate Dispatch + Workflows buttons: it makes the
-          two buried review surfaces (Verdict Inbox, Fleet Board) reachable in
-          ≤2 taps WITHOUT adding net always-on buttons — two fixed buttons become
-          one — which hands the min-w-0 session name back its width. */}
+      {/* Fleet launcher — one button folding every wired fleet destination
+          (in FLEET_NAV order) into a dropdown, so the min-w-0 session name
+          keeps its width. */}
       {hasFleetNav && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
@@ -245,41 +282,23 @@ export function MobileTabBar({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-[200px]">
-            {onDispatchClick && (
-              <DropdownMenuItem onSelect={() => onDispatchClick()}>
-                <Rocket className="mr-2 h-4 w-4" />
-                Dispatch
-              </DropdownMenuItem>
-            )}
-            {onWorkflowsClick && (
-              <DropdownMenuItem onSelect={() => onWorkflowsClick()}>
-                <Workflow className="mr-2 h-4 w-4" />
-                Workflows
-              </DropdownMenuItem>
-            )}
-            {onVerdictInboxClick && (
-              <DropdownMenuItem onSelect={() => onVerdictInboxClick()}>
-                <Inbox className="mr-2 h-4 w-4" />
-                Verdict Inbox
-                {attentionCount > 0 && (
-                  <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                    {attentionCount > 9 ? "9+" : attentionCount}
-                  </span>
-                )}
-              </DropdownMenuItem>
-            )}
-            {onFleetBoardClick && (
-              <DropdownMenuItem onSelect={() => onFleetBoardClick()}>
-                <Columns3 className="mr-2 h-4 w-4" />
-                Fleet Board
-              </DropdownMenuItem>
-            )}
-            {onAskStoaClick && (
-              <DropdownMenuItem onSelect={() => onAskStoaClick()}>
-                <Sparkles className="mr-2 h-4 w-4" />
-                Ask Stoa
-              </DropdownMenuItem>
-            )}
+            {fleetItems.map((entry) => {
+              const Icon = entry.icon;
+              return (
+                <DropdownMenuItem
+                  key={entry.id}
+                  onSelect={() => fleetHandlers[entry.id]?.()}
+                >
+                  <Icon className="h-4 w-4" />
+                  {entry.label}
+                  {entry.id === "verdict-inbox" && attentionCount > 0 && (
+                    <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                      {attentionCount > 9 ? "9+" : attentionCount}
+                    </span>
+                  )}
+                </DropdownMenuItem>
+              );
+            })}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
@@ -308,6 +327,7 @@ export function MobileTabBar({
           onClick={handlePrev}
           onTouchEnd={(e) => e.stopPropagation()}
           disabled={!hasPrev || isNavigating}
+          aria-label="Previous session"
           className="hover:bg-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-md disabled:pointer-events-none disabled:opacity-50"
         >
           <ChevronLeft className="h-4 w-4" />
@@ -336,6 +356,15 @@ export function MobileTabBar({
             align="center"
             className="max-h-[300px] min-w-[200px] overflow-y-auto"
           >
+            {onQuickSwitchClick && (
+              <>
+                <DropdownMenuItem onSelect={() => onQuickSwitchClick()}>
+                  <Search className="h-4 w-4" />
+                  Search sessions, code &amp; output
+                </DropdownMenuItem>
+                {order.length > 0 && <DropdownMenuSeparator />}
+              </>
+            )}
             {order.map((id) => {
               const s = sessions.find((x) => x.id === id);
               if (!s) return null;
@@ -387,6 +416,7 @@ export function MobileTabBar({
           onClick={handleNext}
           onTouchEnd={(e) => e.stopPropagation()}
           disabled={!hasNext || isNavigating}
+          aria-label="Next session"
           className="hover:bg-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-md disabled:pointer-events-none disabled:opacity-50"
         >
           <ChevronRight className="h-4 w-4" />
@@ -429,6 +459,7 @@ export function MobileTabBar({
               currentMode={viewMode}
               icon={Users}
               onClick={onViewModeChange}
+              label={`Workers (${workerCount})`}
               badge={
                 <span className="bg-primary/20 text-primary rounded px-1 text-[10px]">
                   {workerCount}

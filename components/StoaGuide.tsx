@@ -80,7 +80,7 @@ const COCKPIT: Item[] = [
     icon: Command,
     title: "Quick Switcher",
     blurb:
-      "One keystroke to anywhere (Cmd/Ctrl+K): fuzzy-jump to any session (each shown with its live status), run a command — new session, open any view — or flip to the Code Search and Output tabs.",
+      "One keystroke to anywhere (Cmd/Ctrl+K; on a phone, the search item atop the session menu): fuzzy-jump to any session (each shown with its live status), run a command — new session, open any view — or flip to the Code Search and Output tabs.",
   },
   {
     icon: Search,
@@ -195,13 +195,13 @@ const COCKPIT: Item[] = [
     icon: LayoutGrid,
     title: "Live Wall",
     blurb:
-      "A read-only grid of every agent's live terminal — the control-plane view — streamed over the same WebSockets the panes use (open it from the header, ⌘K, or ⌘⇧M). Needs the native pty backend.",
+      "A read-only grid of every agent's live terminal — the control-plane view — streamed over the same WebSockets the panes use (open it from the header, ⌘K, ⌘⇧M, or the Fleet menu on a phone). Needs the native pty backend.",
   },
   {
     icon: Gauge,
     title: "Agent Monitor",
     blurb:
-      'An "htop for your AI agents" — one row per session with status, model, context-window %, token usage, cost, each session\'s child-process + MCP-server fan-out (hover the "proc" cell for MCP server names), and the listening ports its agents opened (the "port" label turns amber + ⚠ when one is an untracked orphan; hover for the numbers), sorted so whoever needs you is on top. Opens as its own tab (header or ⌘K). A scriptable JSON snapshot of the whole fleet is at GET /api/monitor?format=json.',
+      'An "htop for your AI agents" — one row per session with status, model, context-window %, token usage, cost, each session\'s child-process + MCP-server fan-out (hover the "proc" cell for MCP server names), and the listening ports its agents opened (the "port" label turns amber + ⚠ when one is an untracked orphan; hover for the numbers), sorted so whoever needs you is on top. Opens as its own tab (header, ⌘K, or the Fleet menu on a phone). A scriptable JSON snapshot of the whole fleet is at GET /api/monitor?format=json.',
   },
   {
     icon: LineChart,
