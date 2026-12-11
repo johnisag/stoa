@@ -107,7 +107,8 @@ describe("MobileTabBar — B016 unmount clears the pending navigation timer", ()
     );
 
     // Spy on the timer APIs AFTER mount (the fake-timer clock is already in play)
-    // so we capture only the navigation's setTimeout, not React's internals.
+    // so we skip React's mount-time internals. The More menu's own timers use
+    // other delays, so the 150ms lookup below still finds only the navigation.
     const setSpy = vi.spyOn(global, "setTimeout");
     const clearSpy = vi.spyOn(global, "clearTimeout");
 
