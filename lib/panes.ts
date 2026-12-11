@@ -66,6 +66,65 @@ export interface PaneState {
   panes: Record<string, PaneData>;
 }
 
+/**
+ * Where a session picked in `pane` should go. The caller attaches only through
+ * the returned tab's OWN terminal, after activating it, with that tab's own
+ * `attachedTmux` driving the tmux detach — never through some other hidden
+ * tab's terminal (that Ctrl-C's its agent and types the attach command into it
+ * as a prompt).
+ * - "attach": the active tab is a terminal — attach in place (as before);
+ * - "show": a terminal tab already shows the session — just switch to it;
+ * - "attach" to the first terminal tab when `reuseTerminalTab` (the mobile
+ *   layout: no tab strip to find or close hidden tabs, so don't add any);
+ * - "new": otherwise, open it in a new tab.
+ */
+export type AttachTarget =
+  { kind: "attach" | "show"; tab: TabData } | { kind: "new" };
+
+export function attachTarget(
+  pane: PaneData | undefined,
+  sessionId: string,
+  reuseTerminalTab: boolean
+): AttachTarget {
+  const active = pane?.tabs.find((tab) => tab.id === pane.activeTabId);
+  if (active && !isViewTab(active.view)) return { kind: "attach", tab: active };
+  const terminals = pane?.tabs.filter((tab) => !isViewTab(tab.view)) ?? [];
+  const showing = terminals.find((tab) => tab.sessionId === sessionId);
+  if (showing) return { kind: "show", tab: showing };
+  if (reuseTerminalTab && terminals[0]) {
+    return { kind: "attach", tab: terminals[0] };
+  }
+  return { kind: "new" };
+}
+
+/**
+ * Record a session on ONE specific tab — the tab whose terminal ran the attach.
+ * Not "the active tab": that can change while the attach is in flight. No-op
+ * when the pane or tab is gone.
+ */
+export function attachSessionToTab(
+  state: PaneState,
+  paneId: string,
+  tabId: string,
+  sessionId: string,
+  tmuxName: string
+): PaneState {
+  const pane = state.panes[paneId];
+  if (!pane || !pane.tabs.some((tab) => tab.id === tabId)) return state;
+  return {
+    ...state,
+    panes: {
+      ...state.panes,
+      [paneId]: {
+        ...pane,
+        tabs: pane.tabs.map((tab) =>
+          tab.id === tabId ? { ...tab, sessionId, attachedTmux: tmuxName } : tab
+        ),
+      },
+    },
+  };
+}
+
 // Generate unique tab ID
 export function generateTabId(): string {
   return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -249,7 +308,18 @@ export function loadPaneState(): PaneState | null {
   try {
     const saved = localStorage.getItem(PANE_STATE_KEY);
     if (saved) {
-      return JSON.parse(saved);
+      const state: PaneState = JSON.parse(saved);
+      // A view never runs a session; an old bug stamped one onto view tabs,
+      // which then mislabeled the pane and Alt+arrow's starting point.
+      for (const pane of Object.values(state.panes ?? {})) {
+        for (const tab of Array.isArray(pane?.tabs) ? pane.tabs : []) {
+          if (isViewTab(tab?.view)) {
+            tab.sessionId = null;
+            tab.attachedTmux = null;
+          }
+        }
+      }
+      return state;
     }
   } catch {
     // localStorage might be unavailable or data corrupt

@@ -19,6 +19,7 @@ import {
   createTab,
   splitPane,
   closePane,
+  attachSessionToTab,
   countPanes,
   savePaneState,
   loadPaneState,
@@ -38,7 +39,9 @@ interface PaneContextValue {
   splitVertical: (paneId: string) => void;
   close: (paneId: string) => void;
   // Tab management
-  addTab: (paneId: string, view?: TabData["view"]) => void;
+  /** Appends + activates a tab; returns its id (so a caller can wait for
+   * exactly that tab's terminal). */
+  addTab: (paneId: string, view?: TabData["view"]) => string;
   closeTab: (paneId: string, tabId: string) => void;
   switchTab: (paneId: string, tabId: string) => void;
   /** Open a fleet VIEW (workflows/fleet-board/…) as a pane tab — focusing the
@@ -48,8 +51,14 @@ interface PaneContextValue {
   /** Open a Best-of-N run as a dedicated pane tab. Creates a new tab each time
    * (a run id is unique, so there is no dedupe risk). */
   addBonRunTab: (paneId: string, runId: string) => void;
-  // Session management (operates on active tab)
-  attachSession: (paneId: string, sessionId: string, tmuxName: string) => void;
+  // Session management. attachSession records on the given tab (the one whose
+  // terminal ran the attach); detachSession operates on the active tab.
+  attachSession: (
+    paneId: string,
+    tabId: string,
+    sessionId: string,
+    tmuxName: string
+  ) => void;
   detachSession: (paneId: string) => void;
   // Detach tabs whose session no longer exists (e.g. after deletion)
   reconcileSessions: (validSessionIds: Set<string>) => void;
@@ -135,10 +144,10 @@ export function PaneProvider({ children }: { children: ReactNode }) {
 
   // Tab management
   const addTab = useCallback((paneId: string, view?: TabData["view"]) => {
+    const newTab = createTab(view);
     setState((prev) => {
       const pane = prev.panes[paneId];
       if (!pane) return prev;
-      const newTab = createTab(view);
       return {
         ...prev,
         panes: {
@@ -151,6 +160,7 @@ export function PaneProvider({ children }: { children: ReactNode }) {
         },
       };
     });
+    return newTab.id;
   }, []);
 
   // Open a fleet view as a pane tab. At most one tab of a given view per pane:
@@ -258,27 +268,12 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Attach session to active tab
+  // Attach session to the tab whose terminal ran the attach
   const attachSession = useCallback(
-    (paneId: string, sessionId: string, tmuxName: string) => {
-      setState((prev) => {
-        const pane = prev.panes[paneId];
-        if (!pane) return prev;
-
-        const newTabs = pane.tabs.map((tab) =>
-          tab.id === pane.activeTabId
-            ? { ...tab, sessionId, attachedTmux: tmuxName }
-            : tab
-        );
-
-        return {
-          ...prev,
-          panes: {
-            ...prev.panes,
-            [paneId]: { ...pane, tabs: newTabs },
-          },
-        };
-      });
+    (paneId: string, tabId: string, sessionId: string, tmuxName: string) => {
+      setState((prev) =>
+        attachSessionToTab(prev, paneId, tabId, sessionId, tmuxName)
+      );
     },
     []
   );
