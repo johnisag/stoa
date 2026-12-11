@@ -81,6 +81,17 @@ describe("lib/panes", () => {
     expect(b.activeTabId).toBe(a.tabs[1].id);
   });
 
+  it("showBonRun prefers the run's own tab over reuse, even on a phone", () => {
+    const pane = showBonRun(
+      showBonRun(createPaneData(), "run-a", false),
+      "run-b",
+      false
+    );
+    const next = showBonRun(pane, "run-b", true);
+    expect(next.tabs).toEqual(pane.tabs);
+    expect(next.activeTabId).toBe(pane.tabs[2].id);
+  });
+
   it("createPaneData seeds a terminal tab", () => {
     const pane = createPaneData();
     expect(pane.tabs).toHaveLength(1);

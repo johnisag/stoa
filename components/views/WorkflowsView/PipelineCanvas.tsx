@@ -95,7 +95,7 @@ export function PipelineCanvas({
   const svgRef = useRef<SVGSVGElement | null>(null);
   // Hold-Space-to-pan: while Space is held the cursor is a grab hand and a drag
   // scrolls the wrapper instead of lassoing/moving nodes (Figma/Miro gesture).
-  const spaceHeld = useSpacePan(panEnabled);
+  const spaceHeld = useSpacePan(panEnabled, svgRef);
   // Active pan drag: pointer origin + the wrapper scroll offset at press, in px.
   const pan = useRef<{
     pointerId: number;

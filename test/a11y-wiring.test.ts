@@ -24,10 +24,9 @@ describe("a11y wiring", () => {
   });
 
   it("desktop tabs are keyboard-focusable buttons marking the current tab", () => {
-    const src = source("components", "Pane", "DesktopTabBar.tsx");
-    expect(src).toContain(squash("<button"));
-    expect(src).toContain(
-      squash('aria-current={tab.id === activeTabId ? "true" : undefined}')
+    // The aria-current must sit on a <button> tag (not the clickable div).
+    expect(source("components", "Pane", "DesktopTabBar.tsx")).toMatch(
+      /<button[^>]*aria-current=\{tab\.id===activeTabId\?"true":undefined\}/
     );
   });
 
