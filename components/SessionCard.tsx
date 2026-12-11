@@ -203,6 +203,9 @@ function SessionCardComponent({
   const [showAuto, setShowAuto] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const justStartedEditingRef = useRef(false);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  // Set when rename mode ends while the input still holds focus (see endEditing).
+  const refocusRowRef = useRef(false);
   // #52 per-session mute: a muted session sends no closed-tab push (the SW reads
   // the mute list from IndexedDB). Self-contained (no prop threading) — the mute
   // list is a per-device client concern.
@@ -265,6 +268,29 @@ function SessionCardComponent({
     }
   }, [isEditing]);
 
+  // Leaving rename mode unmounts the input. If it still held focus (Enter or
+  // Escape), focus goes back to the row's own button instead of <body>. After a
+  // blur, focus is already where the user put it, so it is left alone.
+  useEffect(() => {
+    if (!isEditing && refocusRowRef.current) {
+      refocusRowRef.current = false;
+      primaryRef.current?.focus();
+    }
+  }, [isEditing]);
+
+  // Start from the current name: editName is only seeded at mount, so a rename
+  // made elsewhere (another device, a rolled-back rename) would otherwise be
+  // written back by an Enter or a blur that changed nothing.
+  const startEditing = () => {
+    setEditName(session.name);
+    setIsEditing(true);
+  };
+
+  const endEditing = () => {
+    refocusRowRef.current = document.activeElement === inputRef.current;
+    setIsEditing(false);
+  };
+
   const handleRename = () => {
     // Ignore blur events that happen immediately after starting to edit
     if (justStartedEditingRef.current) return;
@@ -272,7 +298,7 @@ function SessionCardComponent({
     if (editName.trim() && editName !== session.name && onRename) {
       onRename(session.id, editName.trim());
     }
-    setIsEditing(false);
+    endEditing();
   };
 
   // Download the conversation transcript. A hidden-anchor click uses the
@@ -366,8 +392,9 @@ function SessionCardComponent({
     const MenuSubContent = isContextMenu
       ? ContextMenuSubContent
       : DropdownMenuSubContent;
-    // The row's signals, Stop and the PR link head the menu: on touch (and from
-    // the keyboard) the menu is the way to read and reach them.
+    // The row's signals and the PR link head the menu, and Stop sits at its
+    // destructive end: on touch (and from the keyboard) the menu is the way to
+    // read and reach them.
     // Web links only: the PR badge this replaces was an <a href>, where React
     // already refuses a javascript: URL; window.open has no such guard.
     const prUrl =
@@ -408,12 +435,6 @@ function SessionCardComponent({
           </div>
         )}
         {hasInfoLines && <MenuSeparator />}
-        {status !== "dead" && (
-          <MenuItem onClick={stopSession}>
-            <Square className="mr-2 h-3 w-3" />
-            Stop session
-          </MenuItem>
-        )}
         {prUrl && showOpenPr && (
           <MenuItem
             onClick={() => window.open(prUrl, "_blank", "noopener,noreferrer")}
@@ -435,7 +456,7 @@ function SessionCardComponent({
           Copy deep link
         </MenuItem>
         {onRename && (
-          <MenuItem onClick={() => setIsEditing(true)}>
+          <MenuItem onClick={startEditing}>
             <Pencil className="mr-2 h-3 w-3" />
             Rename
           </MenuItem>
@@ -588,17 +609,24 @@ function SessionCardComponent({
             </MenuSubContent>
           </MenuSub>
         )}
+        {/* The destructive end. Stop is never the first item: a menu opened
+            from the keyboard focuses its first item, and a second Enter must
+            not kill the session. */}
+        {(status !== "dead" || onDelete) && <MenuSeparator />}
+        {status !== "dead" && (
+          <MenuItem onClick={stopSession}>
+            <Square className="mr-2 h-3 w-3" />
+            Stop session
+          </MenuItem>
+        )}
         {onDelete && (
-          <>
-            <MenuSeparator />
-            <MenuItem
-              onClick={() => onDelete(session.id)}
-              className="text-status-error focus:text-status-error"
-            >
-              <Trash2 className="mr-2 h-3 w-3" />
-              Delete session
-            </MenuItem>
-          </>
+          <MenuItem
+            onClick={() => onDelete(session.id)}
+            className="text-status-error focus:text-status-error"
+          >
+            <Trash2 className="mr-2 h-3 w-3" />
+            Delete session
+          </MenuItem>
         )}
       </>
     );
@@ -649,7 +677,7 @@ function SessionCardComponent({
             if (e.key === "Enter") handleRename();
             if (e.key === "Escape") {
               setEditName(session.name);
-              setIsEditing(false);
+              endEditing();
             }
           }}
           onClick={(e) => e.stopPropagation()}
@@ -660,6 +688,7 @@ function SessionCardComponent({
         // No onClick of its own: the click bubbles to handleCardClick, so
         // shift-click and select mode behave exactly as a click on the row.
         <button
+          ref={primaryRef}
           type="button"
           data-row-primary
           aria-current={isActive ? "true" : undefined}
@@ -667,8 +696,10 @@ function SessionCardComponent({
           className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none"
         >
           {statusGlyph(status)}
+          {/* The tag may shrink (truncated) once the name has no room left,
+              so a narrow, hovered row never paints it over the shield. */}
           {isWorker && (
-            <span className="bg-muted text-muted-foreground shrink-0 rounded px-1 text-[10px]">
+            <span className="bg-muted text-muted-foreground min-w-0 truncate rounded px-1 text-[10px]">
               {session.agent_type}
             </span>
           )}
@@ -697,7 +728,9 @@ function SessionCardComponent({
 
       {/* The one signal: verify, budget, rate limit, shared checkout, PR, fork
           and mute fold into one icon; its tooltip lists them, most severe
-          first. On phones it is not a target; the menu lists the same lines. */}
+          first. On phones and other touch screens it is not a target (tooltips
+          never open on touch), so a tap falls through to the row; the menu
+          lists the same lines. */}
       {signalTone && (
         <Tooltip>
           <TooltipTrigger asChild>
@@ -707,14 +740,20 @@ function SessionCardComponent({
               aria-label={signals.map((s) => s.text).join(". ")}
               // Reading the signal must not select the row.
               onClick={(e) => e.stopPropagation()}
-              className="focus-visible:ring-ring/60 inline-flex h-full w-5 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset max-md:pointer-events-none md:h-6 md:w-6"
+              className="focus-visible:ring-ring/60 inline-flex h-full w-5 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset max-md:pointer-events-none md:h-6 md:w-6 md:pointer-coarse:pointer-events-none"
             >
               <SignalIcon
                 className={cn("h-3.5 w-3.5", SIGNAL_ICON_TONE[signalTone])}
               />
             </button>
           </TooltipTrigger>
-          <TooltipContent side="right" className="max-w-xs">
+          {/* Portaled, but React still bubbles its clicks to the row: selecting
+              the verify output must not open the session. */}
+          <TooltipContent
+            side="right"
+            className="max-w-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
             {signals.map((signal) => (
               <div key={signal.id}>
                 {signal.text}
@@ -766,7 +805,7 @@ function SessionCardComponent({
             title="Rename"
             onClick={(e) => {
               e.stopPropagation();
-              setIsEditing(true);
+              startEditing();
             }}
             className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 hidden h-6 w-6 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:inline-flex md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:hidden"
           >

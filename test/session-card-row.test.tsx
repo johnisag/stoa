@@ -10,10 +10,12 @@ import {
 } from "vitest";
 import type { ComponentProps } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { SessionCard } from "@/components/SessionCard";
@@ -132,7 +134,7 @@ function renderCard(props: Partial<Props> = {}) {
   const onSelect = vi.fn();
   const onToggleSelect = vi.fn();
   const onRename = vi.fn();
-  const utils = render(
+  const card = (p: Partial<Props>) => (
     <TooltipProvider>
       <SessionCard
         session={makeSession()}
@@ -140,14 +142,19 @@ function renderCard(props: Partial<Props> = {}) {
         onSelect={onSelect}
         onToggleSelect={onToggleSelect}
         onRename={onRename}
-        {...props}
+        {...p}
       />
     </TooltipProvider>
   );
+  const utils = render(card(props));
   const row = utils.container.querySelector<HTMLElement>("[data-session-row]");
   if (!row) throw new Error("no [data-session-row]");
-  return { ...utils, row, onSelect, onToggleSelect, onRename };
+  const rerenderCard = (p: Partial<Props>) => utils.rerender(card(p));
+  return { ...utils, row, onSelect, onToggleSelect, onRename, rerenderCard };
 }
+
+/** The card ignores an Enter or a blur in the first 100 ms of a rename. */
+const pastRenameGuard = () => new Promise((r) => setTimeout(r, 150));
 
 const tokens = (el: Element) => el.className.split(/\s+/).filter(Boolean);
 
@@ -246,6 +253,14 @@ describe("SessionCard row", () => {
     // Reading the signal does not select the row.
     fireEvent.click(signal);
     expect(onSelect).not.toHaveBeenCalled();
+    // On touch it is no target at any width (its tooltip never opens there),
+    // so a tap falls through to the row.
+    expect(tokens(signal)).toEqual(
+      expect.arrayContaining([
+        "max-md:pointer-events-none",
+        "md:pointer-coarse:pointer-events-none",
+      ])
+    );
     cleanup();
 
     h.muted = false;
@@ -253,6 +268,19 @@ describe("SessionCard row", () => {
     expect(plain.container.querySelectorAll("[data-row-signal]")).toHaveLength(
       0
     );
+  });
+
+  it("a click inside the signal's tooltip does not open the session", () => {
+    const { container, onSelect } = renderCard({
+      verifyStatus: "fail",
+      verifyOutput: "expected 1 to be 2",
+    });
+    // Keyboard focus opens the tooltip; it is portaled out of the row.
+    fireEvent.focus(container.querySelector("[data-row-signal]")!);
+    const [output] = screen.getAllByText("expected 1 to be 2");
+    expect(container.contains(output)).toBe(false);
+    fireEvent.click(output);
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("the shield stays", () => {
@@ -268,6 +296,15 @@ describe("SessionCard row", () => {
     expect(shield.nextElementSibling).toBe(
       container.querySelector("[data-row-signal]")
     );
+  });
+
+  it("the worker tag can shrink", () => {
+    // At the narrowest sidebar a hovered worker row leaves the name no room;
+    // a tag that cannot shrink would then paint over the shield.
+    renderCard({ session: makeSession({ conductor_session_id: "c1" }) });
+    const tag = tokens(screen.getByText("claude"));
+    expect(tag).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
+    expect(tag).not.toContain("shrink-0");
   });
 
   it("detail", () => {
@@ -355,6 +392,69 @@ describe("SessionCard row", () => {
     expect(onRename).not.toHaveBeenCalled();
   });
 
+  it("rename starts from the current name", () => {
+    for (const path of ["hover", "menu"] as const) {
+      const { rerenderCard } = renderCard();
+      // Renamed elsewhere (another device) after this card mounted.
+      rerenderCard({ session: makeSession({ name: "beta" }) });
+      if (path === "hover") {
+        fireEvent.click(screen.getByRole("button", { name: "Rename beta" }));
+      } else {
+        openMenu();
+        fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+      }
+      const input = screen.getByRole("textbox", { name: "Session name" });
+      expect((input as HTMLInputElement).value, path).toBe("beta");
+      cleanup();
+    }
+  });
+
+  it("keyboard rename and stop hand focus back to the row", async () => {
+    const { row, onRename } = renderCard({ tmuxStatus: "running" });
+    const primary = () => row.querySelector("[data-row-primary]");
+
+    // Escape: the focused input unmounts, and focus lands on the row.
+    fireEvent.click(screen.getByRole("button", { name: "Rename alpha" }));
+    let input = screen.getByRole("textbox", { name: "Session name" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(document.activeElement).toBe(primary());
+
+    // Enter commits the new name and does the same.
+    fireEvent.click(screen.getByRole("button", { name: "Rename alpha" }));
+    input = screen.getByRole("textbox", { name: "Session name" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    await pastRenameGuard();
+    fireEvent.change(input, { target: { value: "beta" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onRename).toHaveBeenCalledWith("s1", "beta");
+    expect(document.activeElement).toBe(primary());
+
+    // Stop vanishes when pressed; focus moves to the row, not to <body>.
+    const stop = screen.getByRole("button", { name: "Stop alpha" });
+    act(() => stop.focus());
+    fireEvent.click(stop);
+    expect(screen.queryByRole("button", { name: "Stop alpha" })).toBeNull();
+    expect(document.activeElement).toBe(primary());
+  });
+
+  it("a click elsewhere ends the rename and leaves focus there", async () => {
+    renderCard();
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Rename alpha" }));
+      const input = screen.getByRole("textbox", { name: "Session name" });
+      await waitFor(() => expect(document.activeElement).toBe(input));
+      await pastRenameGuard();
+      act(() => outside.focus());
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
+  });
+
   it("menu carries the touch path", () => {
     h.muted = true;
     renderCard({
@@ -381,6 +481,16 @@ describe("SessionCard row", () => {
       { sessionId: "s1", action: "stop" },
       expect.anything()
     );
+  });
+
+  it("the menu does not start on Stop", () => {
+    // A menu opened from the keyboard focuses its first item, so a second
+    // Enter there must not kill the session: Stop sits with Delete at the end.
+    renderCard({ session: makeSession(PR), onDelete: vi.fn() });
+    openMenu();
+    const items = menuItemTexts();
+    expect(items[0]).not.toBe("Stop session");
+    expect(items.slice(-2)).toEqual(["Stop session", "Delete session"]);
   });
 
   it("menu opens the pull request, and offers no Stop for a stopped session", () => {

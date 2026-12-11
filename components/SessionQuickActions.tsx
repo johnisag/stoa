@@ -34,8 +34,7 @@ export function useStopSession(sessionId: string, name: string) {
  * (reads its own mutation hook) so it doesn't thread a callback through every
  * list view and preserves the SessionCard memo. Offered for every session that
  * is not stopped: a finished turn reads idle and must stay stoppable, and the
- * server answers a session that is no longer live with 409, which the client
- * treats as success.
+ * server accepts stop for any live session.
  */
 export function SessionQuickActions({
   sessionId,
@@ -78,6 +77,12 @@ export function SessionQuickActions({
         className="text-muted-foreground hover:bg-background hover:text-status-error focus-visible:ring-ring/60 hidden h-6 w-6 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:inline-flex md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:hidden"
         onClick={(e) => {
           e.stopPropagation();
+          // The button unmounts below; hand focus to the row's own button so a
+          // keyboard user keeps their place instead of landing on <body>.
+          e.currentTarget
+            .closest("[data-session-row]")
+            ?.querySelector<HTMLElement>("[data-row-primary]")
+            ?.focus();
           setActed(true); // vanish immediately on tap
           stop();
         }}

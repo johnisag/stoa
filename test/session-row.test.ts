@@ -181,4 +181,10 @@ describe("formatRowTime", () => {
     // 11:55 UTC is 5 minutes before NOW in every time zone.
     expect(formatRowTime("2026-12-11 11:55:00", NOW)).toBe("5m");
   });
+
+  it("keeps the zone of a timestamp that already has one", () => {
+    // toISOString output, and an explicit offset (13:55+02:00 is 11:55 UTC).
+    expect(formatRowTime("2026-12-11T11:55:00.000Z", NOW)).toBe("5m");
+    expect(formatRowTime("2026-12-11T13:55:00+02:00", NOW)).toBe("5m");
+  });
 });

@@ -145,9 +145,14 @@ export function rowDetailLabel(
  * `updatedAt` is SQLite's naive UTC "YYYY-MM-DD HH:MM:SS"; it is read as UTC.
  * The space becomes a "T" so the value is ISO 8601, which every browser parses
  * (the space form is not guaranteed to parse, and this label is always visible).
+ * A value that already carries a zone (toISOString) is parsed as it is, as in
+ * QuickSwitcher's parseDbTimestamp: a second "Z" would make it Invalid Date.
  */
 export function formatRowTime(updatedAt: string, now: number): string {
-  const date = new Date(updatedAt.replace(" ", "T") + "Z");
+  const hasZone = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(updatedAt);
+  const date = new Date(
+    hasZone ? updatedAt : updatedAt.replace(" ", "T") + "Z"
+  );
   const diffMins = Math.floor((now - date.getTime()) / 60000);
 
   // Compact single-token labels: the row is narrow, so dropping " ago" hands
