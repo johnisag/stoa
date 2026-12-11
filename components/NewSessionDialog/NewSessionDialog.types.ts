@@ -131,6 +131,16 @@ export const AGENT_OPTIONS: {
     label: "Prime Agent",
     description: "Prime Agent — PrimeIntellect self-improving RLM agent",
   },
+  {
+    value: "opencode",
+    label: "OpenCode",
+    description: "OpenCode — Anomaly open-source coding agent",
+  },
+  {
+    value: "freehand",
+    label: "FreeHand",
+    description: "FreeHand — Microsoft's minimal agent harness",
+  },
 ];
 
 // Props for main dialog

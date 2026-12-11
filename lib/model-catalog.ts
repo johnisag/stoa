@@ -53,6 +53,8 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
   // the Z.AI GLM model (the team's primary backend). Users can type any
   // provider/model pattern: anthropic/claude-sonnet-4-5, kimi-coding/..., etc.
   prime: "zai/glm-5.2",
+  opencode: "kimi/k3.1-pro",
+  freehand: "glm-5.4",
 };
 
 // Agents whose models are dynamic/provider-specific (no fixed catalog). For
@@ -68,6 +70,8 @@ const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "kilo",
   "kimi",
   "prime",
+  "opencode",
+  "freehand",
 ]);
 
 export function isFreeTextModelAgent(agentType: AgentType): boolean {

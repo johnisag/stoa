@@ -179,7 +179,13 @@ describe("buildAskArgs — per-provider non-interactive argv (cross-platform gua
   });
 
   it("never adds a --dangerously-* / bypass flag (read-only Q&A)", () => {
-    for (const provider of ["claude", "codex", "hermes", "prime"] as const) {
+    for (const provider of [
+      "claude",
+      "codex",
+      "hermes",
+      "prime",
+      "opencode",
+    ] as const) {
       const { args } = buildAskArgs(provider, PROMPT);
       for (const arg of args) {
         expect(arg).not.toMatch(/dangerous|bypass|yolo|--fork/i);
@@ -210,11 +216,19 @@ describe("buildAskArgs — per-provider non-interactive argv (cross-platform gua
     expect(plan.input).toBe(PROMPT);
   });
 
+  it("opencode: run -m keeps the prompt on stdin", () => {
+    const plan = buildAskArgs("opencode", PROMPT, "kimi/k3.1-pro");
+    expect(plan.args).toEqual(["run", "-m", "kimi/k3.1-pro"]);
+    expect(plan.args).not.toContain(PROMPT);
+    expect(plan.input).toBe(PROMPT);
+  });
+
   it("uses provider defaults when no model is given", () => {
     expect(buildAskArgs("claude", PROMPT).args).toEqual(["-p"]);
     expect(buildAskArgs("codex", PROMPT).args).toEqual(["exec"]);
     expect(buildAskArgs("hermes", PROMPT).args.at(-1)).toBe("kimi-k3");
     expect(buildAskArgs("prime", PROMPT).args).toEqual(["-p"]);
+    expect(buildAskArgs("opencode", PROMPT).args).toEqual(["run"]);
   });
 });
 

@@ -11,6 +11,9 @@ describe("Fleet unattended provider eligibility", () => {
     expect(isFleetUnattendedProvider("hermes")).toBe(true);
     expect(isFleetUnattendedProvider("kimi")).toBe(true);
     expect(isFleetUnattendedProvider("kilo")).toBe(false);
+    expect(isFleetUnattendedProvider("prime")).toBe(false);
+    expect(isFleetUnattendedProvider("opencode")).toBe(false); // mini has no --auto
+    expect(isFleetUnattendedProvider("freehand")).toBe(false);
     expect(isFleetUnattendedProvider("shell")).toBe(false);
     expect(isFleetUnattendedProvider("unknown")).toBe(false);
   });
@@ -22,6 +25,9 @@ describe("Fleet unattended provider eligibility", () => {
         "codex",
         "codex",
         "shell",
+        "opencode",
+        "freehand",
+        "prime",
         "claude",
       ])
     ).toEqual(["codex", "claude"]);

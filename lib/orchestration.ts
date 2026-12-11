@@ -24,6 +24,7 @@ import {
   spawnToShellCommand,
 } from "./providers";
 import { sessionKey } from "./providers/registry";
+import { providerHostError } from "./providers/host-support";
 import { statusDetector } from "./status-detector";
 import { wrapWithBanner } from "./banner";
 import { runInBackground } from "./async-operations";
@@ -351,6 +352,10 @@ export async function spawnWorker(
     skipSetup = false,
     agentType = "claude",
   } = options;
+  // Fail fast BEFORE creating a worktree or DB row on an unsupported host
+  // (e.g. FreeHand on native Windows), so no orphaned worktree/row is left.
+  const hostError = providerHostError(agentType);
+  if (hostError) throw new Error(hostError);
   const exactModel = options.requireExactModel
     ? resolveExactModelForAgent(agentType, options.model)
     : null;

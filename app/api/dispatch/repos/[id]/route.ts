@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries } from "@/lib/db";
 import { isValidAgentType } from "@/lib/providers";
+import { dispatchProviderError } from "@/lib/providers/host-support";
 import { parseVerifySteps } from "@/lib/dispatch/verify";
 import { isSafeModel, resolveModelForAgent } from "@/lib/model-catalog";
 import { normalizeRecurrence } from "@/lib/dispatch/recurrence";
@@ -26,6 +27,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       body?.agentType !== undefined && isValidAgentType(body.agentType)
         ? body.agentType
         : repo.agent_type;
+    // Gate only an explicit agent (re)assignment so an existing row with a
+    // now-unsupported agent can still be edited/disabled or switched away.
+    if (body?.agentType !== undefined) {
+      const providerError = dispatchProviderError(agentType);
+      if (providerError) {
+        return NextResponse.json({ error: providerError }, { status: 400 });
+      }
+    }
     const dailyQuota = Number.isFinite(body?.dailyQuota)
       ? Math.max(0, body.dailyQuota)
       : repo.daily_quota;

@@ -543,6 +543,117 @@ export const primeProvider: AgentProvider = {
 };
 
 /**
+ * OpenCode (Anomaly) — open-source coding agent. Launches the interactive
+ * `opencode mini` TUI, which accepts `-m <provider/model>` (free-text, default
+ * `kimi/k3.1-pro`) and `--prompt <text>` (verified on v2.5.1). `mini` has no
+ * `--auto` flag, so auto-approve stays off; Ask Stoa uses `opencode run -m`.
+ * Fresh-launch-only until TUI session-id capture is wired.
+ */
+export const opencodeProvider: AgentProvider = {
+  id: "opencode",
+  name: "OpenCode",
+  description: "Anomaly open-source coding agent",
+  command: "opencode",
+  configDir: "~/.config/opencode",
+
+  supportsResume: false,
+  supportsFork: false,
+
+  buildFlags(options: BuildFlagsOptions): string[] {
+    const def = getProviderDefinition("opencode");
+    const flags = def.defaultArgs ? [...def.defaultArgs] : [];
+    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
+      flags.push(def.autoApproveFlag);
+    }
+    if (options.sessionId && def.resumeFlag && def.supportsResume) {
+      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
+    }
+    if (shouldPassModel(def, options)) {
+      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
+    }
+    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
+      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
+      flags.push(
+        def.initialPromptFlag === ""
+          ? `'${prompt}'`
+          : `${def.initialPromptFlag} '${prompt}'`
+      );
+    }
+    return flags;
+  },
+
+  waitingPatterns: [
+    /\[Y\/n\]/i,
+    /\[y\/N\]/i,
+    /Allow\?/i,
+    /Approve\?/i,
+    /Continue\?/i,
+    /Press Enter/i,
+    /Do you want to/i,
+  ],
+  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
+  idlePatterns: [],
+  readyPatterns: [],
+  trustPromptPatterns: [],
+};
+
+/**
+ * FreeHand (Microsoft) — minimal agent harness (macOS/Linux/WSL2 only, no
+ * native Windows build). Runs against Z.AI's OpenAI-compatible chat endpoint
+ * (key from GLM_API_KEY) with a free-text model slug (default `glm-5.4`). The
+ * interactive TUI has no launch-prompt flag (`-p` is headless one-shot), so
+ * prompt inputs are gated via `supportsInitialPrompt: false`. Fresh-launch-only
+ * until session-id capture is wired.
+ */
+export const freehandProvider: AgentProvider = {
+  id: "freehand",
+  name: "FreeHand",
+  description: "Microsoft's minimal agent harness",
+  command: "freehand",
+  configDir: "~/.freehand",
+
+  supportsResume: false,
+  supportsFork: false,
+
+  buildFlags(options: BuildFlagsOptions): string[] {
+    const def = getProviderDefinition("freehand");
+    const flags = def.defaultArgs ? [...def.defaultArgs] : [];
+    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
+      flags.push(def.autoApproveFlag);
+    }
+    if (options.sessionId && def.resumeFlag && def.supportsResume) {
+      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
+    }
+    if (shouldPassModel(def, options)) {
+      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
+    }
+    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
+      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
+      flags.push(
+        def.initialPromptFlag === ""
+          ? `'${prompt}'`
+          : `${def.initialPromptFlag} '${prompt}'`
+      );
+    }
+    return flags;
+  },
+
+  waitingPatterns: [
+    /\[Y\/n\]/i,
+    /\[y\/N\]/i,
+    /Allow\?/i,
+    /Approve\?/i,
+    /Continue\?/i,
+    /Press Enter/i,
+    /Do you want to/i,
+  ],
+  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
+  idlePatterns: [],
+  readyPatterns: [],
+  trustPromptPatterns: [],
+};
+
+/**
  * Shell Provider
  * Plain terminal without any AI CLI
  */
@@ -575,6 +686,8 @@ export const providers: Record<AgentType, AgentProvider> = {
   kilo: kiloProvider,
   kimi: kimiProvider,
   prime: primeProvider,
+  opencode: opencodeProvider,
+  freehand: freehandProvider,
   shell: shellProvider,
 };
 
@@ -619,7 +732,7 @@ export function buildAgentArgs(
   if (shouldPassModel(def, options)) {
     args.push(def.modelFlag!, options.model!);
   }
-  if (options.sessionId && def.resumeFlag) {
+  if (options.sessionId && def.resumeFlag && def.supportsResume) {
     args.push(def.resumeFlag, options.sessionId);
   } else if (options.parentSessionId && def.resumeFlag && def.supportsFork) {
     // Native-fork-only (see the buildFlags note): a non-fork provider never

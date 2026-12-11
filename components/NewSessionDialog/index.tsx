@@ -27,6 +27,7 @@ import { PlaybookSelector } from "./PlaybookSelector";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { CreatingOverlay } from "./CreatingOverlay";
 import { NewSessionHelp } from "./NewSessionHelp";
+import { getProviderDefinition } from "@/lib/providers/registry";
 import type { NewSessionDialogProps } from "./NewSessionDialog.types";
 
 export function NewSessionDialog({
@@ -49,6 +50,7 @@ export function NewSessionDialog({
     onClose,
     onCreateProject,
   });
+  const provider = getProviderDefinition(form.agentType);
 
   // #17: seed the Initial Prompt from a Web Share Target redirect when the
   // dialog opens. setInitialPrompt is a stable useState setter, so this fires
@@ -180,42 +182,57 @@ export function NewSessionDialog({
                 canCreateProject={!!onCreateProject}
               />
 
-              {/* Initial Prompt */}
-              <div className="space-y-2">
-                <label htmlFor="initialPrompt" className="text-sm font-medium">
-                  Initial Prompt{" "}
-                  <span className="text-muted-foreground font-normal">
-                    (optional)
-                  </span>
-                </label>
-                <Textarea
-                  id="initialPrompt"
-                  value={form.initialPrompt}
-                  onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                    form.setInitialPrompt(e.target.value)
-                  }
-                  placeholder="Enter a prompt to send when the session starts..."
-                  className="min-h-[80px] resize-none text-sm"
-                  rows={3}
-                />
-                {/* Playbooks + auto-recalled knowledge (#13): load a saved recipe into
+              {/* Initial Prompt (providers without an interactive prompt flag
+                  get an explicit note; the typed text stays in form state so
+                  switching back to a prompt-capable agent restores it) */}
+              {provider.supportsInitialPrompt !== false ? (
+                <div className="space-y-2">
+                  <label
+                    htmlFor="initialPrompt"
+                    className="text-sm font-medium"
+                  >
+                    Initial Prompt{" "}
+                    <span className="text-muted-foreground font-normal">
+                      (optional)
+                    </span>
+                  </label>
+                  <Textarea
+                    id="initialPrompt"
+                    value={form.initialPrompt}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      form.setInitialPrompt(e.target.value)
+                    }
+                    placeholder="Enter a prompt to send when the session starts..."
+                    className="min-h-[80px] resize-none text-sm"
+                    rows={3}
+                  />
+                  {/* Playbooks + auto-recalled knowledge (#13): load a saved recipe into
                     the prompt, or save the current prompt as a reusable/pinned recipe. */}
-                <PlaybookSelector
-                  projectId={
-                    form.projectId && form.projectId !== "uncategorized"
-                      ? form.projectId
-                      : null
-                  }
-                  currentPrompt={form.initialPrompt}
-                  onLoadRecipe={(bodyText) =>
-                    form.setInitialPrompt(
-                      form.initialPrompt.trim()
-                        ? `${bodyText}\n\n${form.initialPrompt.trim()}`
-                        : bodyText
-                    )
-                  }
-                />
-              </div>
+                  <PlaybookSelector
+                    projectId={
+                      form.projectId && form.projectId !== "uncategorized"
+                        ? form.projectId
+                        : null
+                    }
+                    currentPrompt={form.initialPrompt}
+                    onLoadRecipe={(bodyText) =>
+                      form.setInitialPrompt(
+                        form.initialPrompt.trim()
+                          ? `${bodyText}\n\n${form.initialPrompt.trim()}`
+                          : bodyText
+                      )
+                    }
+                  />
+                </div>
+              ) : (
+                <p className="text-muted-foreground rounded-md border border-dashed px-3 py-2 text-xs">
+                  {provider.name} doesn&apos;t accept a launch prompt yet — type
+                  your first message in its terminal once it starts.
+                  {form.initialPrompt.trim()
+                    ? " Your written prompt is kept if you switch back to another agent."
+                    : ""}
+                </p>
+              )}
 
               <AdvancedSettings
                 open={form.advancedOpen}

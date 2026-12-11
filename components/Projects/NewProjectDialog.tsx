@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -19,6 +20,11 @@ import {
 import { Link, GitBranch, FolderPlus, Check } from "lucide-react";
 import type { AgentType } from "@/lib/providers";
 import { getModelOptions, isFreeTextModelAgent } from "@/lib/model-catalog";
+import { useFreehandAvailability } from "@/hooks/useFreehandAvailability";
+import {
+  freehandAvailabilityHint,
+  shouldResetFreehandSelection,
+} from "@/lib/provider-availability";
 import { AGENT_OPTIONS, CLONE_STEP } from "./NewProjectDialog.types";
 import type { NewProjectDialogProps } from "./NewProjectDialog.types";
 import { useNewProjectForm } from "./hooks/useNewProjectForm";
@@ -46,6 +52,14 @@ export function NewProjectDialog({
   const selectedModelLabel =
     modelOptions.find((option) => option.value === form.defaultModel)?.label ||
     "Select a model";
+  const freehandAvailability = useFreehandAvailability();
+  const { agentType, handleAgentTypeChange } = form;
+
+  useEffect(() => {
+    if (shouldResetFreehandSelection(agentType, freehandAvailability)) {
+      handleAgentTypeChange("claude");
+    }
+  }, [agentType, freehandAvailability, handleAgentTypeChange]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && form.handleClose()}>
@@ -123,10 +137,20 @@ export function NewProjectDialog({
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="max-h-[40vh] overflow-y-auto">
                 {AGENT_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
+                  <SelectItem
+                    key={opt.value}
+                    value={opt.value}
+                    disabled={
+                      opt.value === "freehand" &&
+                      freehandAvailability !== "available"
+                    }
+                  >
                     {opt.label}
+                    {opt.value === "freehand"
+                      ? freehandAvailabilityHint(freehandAvailability)
+                      : ""}
                   </SelectItem>
                 ))}
               </SelectContent>

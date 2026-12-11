@@ -8,6 +8,7 @@ import {
 } from "@/lib/projects";
 import { parseJsonBody } from "@/lib/api-security";
 import { parseVerifySteps } from "@/lib/dispatch/verify";
+import { isValidAgentType, type AgentType } from "@/lib/providers";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -67,6 +68,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
     }
 
+    // Validate the agent against the provider registry (same guard as POST).
+    if (agentType !== undefined && !isValidAgentType(agentType)) {
+      return NextResponse.json(
+        { error: `Invalid agent type: ${agentType}` },
+        { status: 400 }
+      );
+    }
+
     // Handle expanded toggle separately
     if (typeof expanded === "boolean") {
       toggleProjectExpanded(id, expanded);
@@ -84,8 +93,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       const project = updateProject(id, {
         name,
         working_directory: workingDirectory,
-        agent_type: agentType as
-          "claude" | "codex" | "hermes" | "kilo" | "kimi" | "shell" | undefined,
+        agent_type: agentType as AgentType | undefined,
         default_model: defaultModel,
         initial_prompt: initialPrompt,
         verify_command:

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveModelForAgent, isSafeModel } from "@/lib/model-catalog";
 import { isValidAgentType, type AgentType } from "@/lib/providers";
+import { providerHostError } from "@/lib/providers/host-support";
 import { spawnWorker } from "@/lib/orchestration";
 import {
   parseJsonBody,
@@ -33,6 +34,10 @@ export async function POST(request: Request) {
   const agentType: AgentType = isValidAgentType(rawAgentType)
     ? rawAgentType
     : "claude";
+  const hostError = providerHostError(agentType);
+  if (hostError) {
+    return NextResponse.json({ error: hostError }, { status: 400 });
+  }
   const resolvedModel = resolveModelForAgent(
     agentType,
     typeof model === "string" ? model.trim() : model

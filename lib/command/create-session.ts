@@ -15,7 +15,8 @@
 
 import { randomUUID } from "crypto";
 import { getDb, queries, type Session } from "@/lib/db";
-import { sessionKey } from "@/lib/providers/registry";
+import { sessionKey, getProviderDefinition } from "@/lib/providers/registry";
+import { providerHostError } from "@/lib/providers/host-support";
 import { resolveModelForAgent } from "@/lib/model-catalog";
 import { resolvePlaybookParts } from "@/lib/playbooks-server";
 import { composeLaunchPrompt } from "@/lib/prompt-compose";
@@ -60,6 +61,8 @@ export function executeCreateSession(
 ): CreatedSession {
   const db = getDb();
   const { agentType } = params;
+  const hostError = providerHostError(agentType);
+  if (hostError) throw new Error(hostError);
   const model = resolveModelForAgent(
     agentType,
     params.model || project.default_model
@@ -87,6 +90,10 @@ export function executeCreateSession(
   // Playbooks + auto-recalled knowledge (#13): prepend the project's pinned knowledge
   // and any selected recipe to the seed prompt (this executor bypasses /api/sessions,
   // so it resolves them the same way the route does — via the shared server helper).
+  // Providers without a launch-prompt flag (FreeHand) never receive a seed prompt.
+  if (getProviderDefinition(agentType).supportsInitialPrompt === false) {
+    return result;
+  }
   const { pinnedKnowledge, playbook } = resolvePlaybookParts(
     db,
     project.id,

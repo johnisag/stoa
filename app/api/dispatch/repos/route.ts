@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { getDb, queries } from "@/lib/db";
 import { isValidAgentType } from "@/lib/providers";
+import { dispatchProviderError } from "@/lib/providers/host-support";
 import { parseVerifySteps } from "@/lib/dispatch/verify";
 import { issueSourceKind } from "@/lib/dispatch/issue-source";
 import type { DispatchRepo } from "@/lib/dispatch/types";
@@ -61,6 +62,10 @@ export async function POST(request: NextRequest) {
     const agentType = isValidAgentType(body?.agentType)
       ? body.agentType
       : "claude";
+    const providerError = dispatchProviderError(agentType);
+    if (providerError) {
+      return NextResponse.json({ error: providerError }, { status: 400 });
+    }
     const mode = body?.mode === "auto" ? "auto" : "review";
     const verify = normalizeVerifyCommand(body?.verifyCommand);
     if ("error" in verify) {

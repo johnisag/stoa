@@ -11,6 +11,8 @@ export const PROVIDER_IDS = [
   "kilo",
   "kimi",
   "prime",
+  "opencode",
+  "freehand",
   "shell",
 ] as const;
 
@@ -46,6 +48,9 @@ export interface ProviderDefinition {
 
   // Model configuration
   modelFlag?: string; // Flag for specifying model
+  // false = the interactive TUI has no launch-prompt flag, so prompt inputs are
+  // hidden/gated instead of silently dropping the user's text (FreeHand).
+  supportsInitialPrompt?: boolean;
 
   // True when the CLI restores a resumed session's own model on `--resume`
   // (Claude does). For such a provider we DON'T re-pass `modelFlag` when
@@ -272,6 +277,65 @@ export const PROVIDERS: ProviderDefinition[] = [
     modelFlag: "--model",
     supportsResume: false,
     supportsFork: false,
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    description: "Anomaly open-source coding agent",
+    cli: "opencode",
+    configDir: "~/.config/opencode",
+    // OpenCode v2 (verified against `opencode mini --help` / `opencode run --help`
+    // on v2.5.1): the interactive `mini` TUI accepts `-m <provider/model>` and
+    // `--prompt <text>`, but does NOT accept `--auto` (`Unrecognized flag: --auto
+    // in command opencode mini`). `--auto` lives on the root TUI and `opencode
+    // run`, neither of which takes `-m`. Like Kilo, autoApproveFlag stays UNSET
+    // rather than emitting an argv that crashes at launch; OpenCode remains
+    // available for interactive sessions + Ask Stoa (`opencode run -m`).
+    //  - modelFlag is "-m": models are FREE-TEXT "provider/model" ids, so Stoa
+    //    offers a free-text field defaulting to Kimi K3.1 Pro.
+    //  - resume/fork stay OFF until session-id capture is wired (native fork is
+    //    `--fork`, not `--fork-session`, so non-native seeded fork is used).
+    autoApproveFlag: undefined,
+    resumeFlag: "--session",
+    modelFlag: "-m",
+    defaultArgs: ["mini"],
+    initialPromptFlag: "--prompt",
+    supportsResume: false,
+    supportsFork: false,
+    supportsOrchestration: false,
+  },
+  {
+    id: "freehand",
+    name: "FreeHand",
+    description: "Microsoft's minimal agent harness",
+    cli: "freehand",
+    configDir: "~/.freehand",
+    // FreeHand (microsoft/FreeHand, verified via `freehand --help` on 0.1.5):
+    // no native Windows build (macOS/Linux/WSL2 only — gated at the API and UI).
+    //  - defaultArgs select Z.AI's OpenAI-compatible chat endpoint with the key
+    //    read from GLM_API_KEY (FreeHand defaults to OpenAI Responses otherwise).
+    //  - modelFlag is "--model": FREE-TEXT model slug (raw `glm-5.4` for the
+    //    direct openai-chat endpoint, not a `provider/model` prefix).
+    //  - NO auto-approve flag on the interactive CLI, and NO launch-prompt flag
+    //    (`-p/--print` is a headless one-shot, not an interactive session), so
+    //    supportsInitialPrompt is false and Fleet/Dispatch exclude it.
+    //  - `--resume <id>` and `--fork`/`--fork-session` exist, but stay OFF until
+    //    Stoa captures FreeHand's session id.
+    autoApproveFlag: undefined,
+    resumeFlag: "--resume",
+    modelFlag: "--model",
+    defaultArgs: [
+      "--provider",
+      "openai-chat",
+      "--api-base",
+      "https://api.z.ai/api/coding/paas/v4",
+      "--api-key-env",
+      "GLM_API_KEY",
+    ],
+    supportsResume: false,
+    supportsFork: false,
+    supportsInitialPrompt: false,
+    supportsOrchestration: false,
   },
   {
     id: "shell",

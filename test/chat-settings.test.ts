@@ -29,11 +29,23 @@ describe("chat-settings — model default + per-provider persistence", () => {
     ).toBe(true);
   });
 
+  it("offers OpenCode in the Ask Stoa provider picker", () => {
+    expect(
+      CHAT_PROVIDER_OPTIONS.some((option) => option.value === "opencode")
+    ).toBe(true);
+  });
+
   it("each provider's chatbox default is a real catalog value (sync guard)", () => {
     // Locks the CHAT_DEFAULT_MODEL ↔ getModelOptions invariant: a catalog rename
     // that stranded a default would otherwise pass tsc/build and only surface as a
     // blank Select trigger + the agent silently using its own default.
-    for (const provider of ["claude", "codex", "hermes", "prime"] as const) {
+    for (const provider of [
+      "claude",
+      "codex",
+      "hermes",
+      "prime",
+      "opencode",
+    ] as const) {
       const def = defaultChatModel(provider);
       expect(getAskModelOptions(provider).some((o) => o.value === def)).toBe(
         true
@@ -50,6 +62,7 @@ describe("chat-settings — model default + per-provider persistence", () => {
     expect(loadChatModel("codex")).toBe("gpt-5.4");
     expect(loadChatModel("hermes")).toBe("kimi-k3");
     expect(loadChatModel("prime")).toBe("zai/glm-5.2");
+    expect(loadChatModel("opencode")).toBe("kimi/k3.1-pro");
   });
 
   it("round-trips a saved model, ignoring a value not in the provider catalog", () => {

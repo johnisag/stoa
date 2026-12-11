@@ -14,7 +14,7 @@
 
 import { statSync } from "fs";
 import path from "path";
-import { homeDir, resolveBinary } from "@/lib/platform";
+import { homeDir, resolveBinary, isWindows } from "@/lib/platform";
 import {
   READINESS_AGENTS,
   type ReadinessAgent,
@@ -28,6 +28,8 @@ export interface ReadinessProbes {
   resolve?: (name: string) => string | null;
   exists?: (p: string) => boolean;
   home?: () => string;
+  /** Host OS override so tests can exercise both Windows and POSIX behavior. */
+  isWindows?: boolean;
 }
 
 /** Default `exists` probe: statSync().isFile(), never throws. */
@@ -84,6 +86,7 @@ export function collectReadiness(
   const resolve = probes.resolve ?? resolveBinary;
   return {
     agents: detectAgentBinaries(resolve),
+    freehandAvailable: !(probes.isWindows ?? isWindows),
     gh: resolve("gh") !== null,
     authHint: hasAgentAuthEvidence(probes.exists, probes.home),
   };

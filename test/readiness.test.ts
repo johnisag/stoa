@@ -76,6 +76,35 @@ describe("computeOnboardingSteps — the payload → steps matrix", () => {
       "first-session",
     ]);
     expect(steps.every((s) => !s.done)).toBe(true);
+    expect(stepById(steps, "agent-cli").detail).toContain("OpenCode");
+    expect(stepById(steps, "agent-cli").detail).not.toContain("FreeHand");
+  });
+
+  it("includes FreeHand in the install hint only when the host supports it", () => {
+    const steps = computeOnboardingSteps(
+      inputs({ readiness: { ...EMPTY_READINESS, freehandAvailable: true } })
+    );
+    expect(stepById(steps, "agent-cli").detail).toContain("FreeHand");
+  });
+
+  it("does not count an unusable FreeHand binary as an installed agent on native Windows", () => {
+    const windowsOnlyFreehand = computeOnboardingSteps(
+      inputs({
+        readiness: payloadWith(["freehand"], { freehandAvailable: false }),
+      })
+    );
+    const step = stepById(windowsOnlyFreehand, "agent-cli");
+    expect(step.done).toBe(false);
+    expect(step.detail).not.toContain("Found:");
+    expect(stepById(windowsOnlyFreehand, "agent-auth").done).toBe(false);
+
+    const posixFreehand = computeOnboardingSteps(
+      inputs({
+        readiness: payloadWith(["freehand"], { freehandAvailable: true }),
+      })
+    );
+    expect(stepById(posixFreehand, "agent-cli").done).toBe(true);
+    expect(stepById(posixFreehand, "agent-cli").detail).toContain("freehand");
   });
 
   it("marks agent-cli done when any agent CLI is found, listing the found ones", () => {
@@ -236,6 +265,8 @@ describe("detectAgentBinaries — binary-presence mapping (injected resolver)", 
       kilo: true,
       kimi: false,
       prime: false,
+      opencode: false,
+      freehand: false,
     });
   });
 
@@ -288,12 +319,13 @@ describe("hasAgentAuthEvidence (injected fs)", () => {
 });
 
 describe("collectReadiness (fully injected)", () => {
-  it("assembles the payload from the probes", () => {
+  it("assembles the payload from the probes on native Windows", () => {
     const present = new Set(["codex", "gh"]);
     const payload = collectReadiness({
       resolve: (name) => (present.has(name) ? `C:\\bin\\${name}.cmd` : null),
       exists: (p) => p.endsWith(path.join(".codex", "auth.json")),
       home: () => path.join("H:", "users", "me"),
+      isWindows: true,
     });
     expect(payload).toEqual({
       agents: {
@@ -303,9 +335,22 @@ describe("collectReadiness (fully injected)", () => {
         kilo: false,
         kimi: false,
         prime: false,
+        opencode: false,
+        freehand: false,
       },
+      freehandAvailable: false,
       gh: true,
       authHint: true,
     });
+  });
+
+  it("reports freehandAvailable: true on POSIX hosts (macOS/Linux)", () => {
+    const payload = collectReadiness({
+      resolve: () => null,
+      exists: () => false,
+      home: () => "/home/me",
+      isWindows: false,
+    });
+    expect(payload.freehandAvailable).toBe(true);
   });
 });
