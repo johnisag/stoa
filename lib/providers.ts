@@ -543,11 +543,11 @@ export const primeProvider: AgentProvider = {
 };
 
 /**
- * OpenCode (Anomaly) — open-source coding agent. Launches the interactive
- * `opencode mini` TUI, which accepts `-m <provider/model>` (free-text, default
- * `kimi/k3.1-pro`) and `--prompt <text>` (verified on v2.5.1). `mini` has no
- * `--auto` flag, so auto-approve stays off; Ask Stoa uses `opencode run -m`.
- * Fresh-launch-only until TUI session-id capture is wired.
+ * OpenCode (Anomaly) — open-source coding agent. Launches the main `opencode`
+ * TUI, which accepts `--auto` and `--prompt <text>` (verified on v2.5.1). It has
+ * no model flag: it starts on OpenCode's own configured default and `/models`
+ * switches model in the session. Fresh-launch-only until TUI session-id capture
+ * is wired.
  */
 export const opencodeProvider: AgentProvider = {
   id: "opencode",

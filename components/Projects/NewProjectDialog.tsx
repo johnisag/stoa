@@ -19,7 +19,12 @@ import {
 } from "@/components/ui/select";
 import { Link, GitBranch, FolderPlus, Check } from "lucide-react";
 import type { AgentType } from "@/lib/providers";
-import { getModelOptions, isFreeTextModelAgent } from "@/lib/model-catalog";
+import {
+  getModelOptions,
+  IN_SESSION_MODEL_NOTE,
+  isFreeTextModelAgent,
+  picksModelInSession,
+} from "@/lib/model-catalog";
 import { useFreehandAvailability } from "@/hooks/useFreehandAvailability";
 import {
   freehandAvailabilityHint,
@@ -160,7 +165,11 @@ export function NewProjectDialog({
           {/* Default Model */}
           <div className="space-y-2">
             <label className="text-sm font-medium">Default Model</label>
-            {isFreeTextModelAgent(form.agentType) ? (
+            {picksModelInSession(form.agentType) ? (
+              <p className="text-muted-foreground text-xs">
+                {IN_SESSION_MODEL_NOTE}
+              </p>
+            ) : isFreeTextModelAgent(form.agentType) ? (
               // Dynamic-model agents (e.g. Hermes): free-text instead of a list.
               // Blank selects Stoa's/provider's trusted default.
               <Input
