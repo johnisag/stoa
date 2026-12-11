@@ -21,6 +21,7 @@ export const READINESS_AGENTS = [
   "prime",
   "opencode",
   "freehand",
+  "cline",
 ] as const;
 export type ReadinessAgent = (typeof READINESS_AGENTS)[number];
 
@@ -47,6 +48,7 @@ export const EMPTY_READINESS: ReadinessPayload = Object.freeze({
     prime: false,
     opencode: false,
     freehand: false,
+    cline: false,
   }),
   freehandAvailable: false,
   gh: false,
@@ -106,6 +108,7 @@ export function computeOnboardingSteps(i: OnboardingInputs): OnboardingStep[] {
     "Kimi",
     "Prime",
     "OpenCode",
+    "Cline",
   ];
   if (i.readiness.freehandAvailable) agentChoices.push("FreeHand");
   return [

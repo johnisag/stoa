@@ -15,6 +15,7 @@
 import { statSync } from "fs";
 import path from "path";
 import { homeDir, resolveBinary, isWindows } from "@/lib/platform";
+import { getProviderDefinition } from "@/lib/providers/registry";
 import {
   READINESS_AGENTS,
   type ReadinessAgent,
@@ -42,13 +43,17 @@ export function fileExists(p: string): boolean {
 }
 
 /** PATH presence for every agent CLI, via resolveBinary (`where`/`which`).
+ *  Probes the provider's real command name, which is not always its id (Prime
+ *  Agent's id is "prime", its binary `prime-agent`).
  *  NOTE: each probe SPAWNS the platform resolver (not a stat) — fine for the
  *  checklist's one-shot mount fetch; do not put this on a polling path. */
 export function detectAgentBinaries(
   resolve: (name: string) => string | null = resolveBinary
 ): Record<ReadinessAgent, boolean> {
   const out = {} as Record<ReadinessAgent, boolean>;
-  for (const agent of READINESS_AGENTS) out[agent] = resolve(agent) !== null;
+  for (const agent of READINESS_AGENTS) {
+    out[agent] = resolve(getProviderDefinition(agent).cli) !== null;
+  }
   return out;
 }
 

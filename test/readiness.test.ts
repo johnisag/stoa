@@ -267,16 +267,27 @@ describe("detectAgentBinaries — binary-presence mapping (injected resolver)", 
       prime: false,
       opencode: false,
       freehand: false,
+      cline: false,
     });
   });
 
-  it("probes exactly the READINESS_AGENTS set (no shell, no extras)", () => {
+  it("probes exactly the READINESS_AGENTS set by command name (no shell, no extras)", () => {
     const asked: string[] = [];
     detectAgentBinaries((name) => {
       asked.push(name);
       return null;
     });
-    expect(asked).toEqual([...READINESS_AGENTS]);
+    // One probe per agent, by its real binary: only Prime's differs from its id.
+    expect(asked).toEqual(
+      READINESS_AGENTS.map((a) => (a === "prime" ? "prime-agent" : a))
+    );
+  });
+
+  it("finds Prime Agent by its binary name, not its provider id", () => {
+    const only = (bin: string) => (name: string) =>
+      name === bin ? `/usr/local/bin/${bin}` : null;
+    expect(detectAgentBinaries(only("prime-agent")).prime).toBe(true);
+    expect(detectAgentBinaries(only("prime")).prime).toBe(false);
   });
 });
 
@@ -337,6 +348,7 @@ describe("collectReadiness (fully injected)", () => {
         prime: false,
         opencode: false,
         freehand: false,
+        cline: false,
       },
       freehandAvailable: false,
       gh: true,

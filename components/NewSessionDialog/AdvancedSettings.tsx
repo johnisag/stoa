@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import type { AgentType } from "@/lib/providers";
-import { getProviderDefinition } from "@/lib/providers";
+import { dialogAutoApprove, getProviderDefinition } from "@/lib/providers";
 
 interface AdvancedSettingsProps {
   open: boolean;
@@ -32,6 +32,12 @@ export function AdvancedSettings({
 }: AdvancedSettingsProps) {
   const provider = getProviderDefinition(agentType);
   const supportsAutoApprove = Boolean(provider.autoApproveFlag);
+  // An agent whose own TUI auto-approves by default (Cline) is launched from
+  // this dialog with auto-approve on, so show the box as on (and disabled)
+  // rather than "not supported". Its sessions record auto_approve like any other.
+  const autoApprovesByDefault =
+    !supportsAutoApprove && Boolean(provider.autoApproveOffArgs);
+  const autoApproveOn = dialogAutoApprove(agentType, skipPermissions);
   const supportsOrchestration = Boolean(provider.supportsOrchestration);
 
   return (
@@ -68,7 +74,7 @@ export function AdvancedSettings({
               <input
                 type="checkbox"
                 id="skipPermissions"
-                checked={skipPermissions}
+                checked={autoApproveOn}
                 disabled={!supportsAutoApprove}
                 onChange={(e) => onSkipPermissionsChange(e.target.checked)}
                 className="border-border bg-background accent-primary h-4 w-4 rounded disabled:cursor-not-allowed disabled:opacity-50"
@@ -81,16 +87,21 @@ export function AdvancedSettings({
                 <span className="text-muted-foreground ml-1">
                   {supportsAutoApprove
                     ? `(${provider.autoApproveFlag})`
-                    : "(not supported)"}
+                    : autoApprovesByDefault
+                      ? "(Cline's own setting, on by default; Shift+Tab toggles it)"
+                      : "(not supported)"}
                 </span>
               </label>
             </div>
-            {skipPermissions && supportsAutoApprove && (
+            {autoApproveOn && (
               // Plain-language consequence, shown only once it's enabled — so the
               // choice is informed without a wall of text by default.
               <p className="text-destructive mt-1 ml-6 text-xs">
                 The agent will edit files and run shell commands without asking
-                you first — enable only for code and machines you trust.
+                you first
+                {supportsAutoApprove
+                  ? " — enable only for code and machines you trust."
+                  : " — use it only on code and machines you trust."}
               </p>
             )}
           </div>

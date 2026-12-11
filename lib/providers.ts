@@ -100,6 +100,21 @@ export function shouldBypassPrompts(options: BuildFlagsOptions): boolean {
   return false;
 }
 
+/**
+ * Whether a session created from the New Session dialog launches with
+ * auto-approve on: the user's toggle for an agent with a bypass flag, always on
+ * for an agent whose own TUI auto-approves by default (Cline), never otherwise.
+ * The box the dialog SHOWS and the value it SUBMITS both come from here.
+ */
+export function dialogAutoApprove(
+  agentType: AgentType,
+  toggled: boolean
+): boolean {
+  const def = getProviderDefinition(agentType);
+  if (def.autoApproveFlag) return toggled;
+  return Boolean(def.autoApproveOffArgs);
+}
+
 // Common spinner characters used across CLIs
 const SPINNER_CHARS = /⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/;
 
@@ -654,6 +669,64 @@ export const freehandProvider: AgentProvider = {
 };
 
 /**
+ * Cline — open-source autonomous coding agent. Launches `cline --tui` (a bare
+ * positional prompt would run one-shot and exit); a launch prompt goes after
+ * `--` so it can never parse as a flag. No model flag: the session starts on
+ * Cline's configured default and `/model` switches inside it. Cline
+ * auto-approves by default, so a launch that does not bypass prompts passes
+ * `--auto-approve=false`. Fresh-launch-only until session-id capture is wired.
+ */
+export const clineProvider: AgentProvider = {
+  id: "cline",
+  name: "Cline",
+  description: "Open-source autonomous coding agent",
+  command: "cline",
+  configDir: "~/.cline",
+
+  supportsResume: false,
+  supportsFork: false,
+
+  buildFlags(options: BuildFlagsOptions): string[] {
+    const def = getProviderDefinition("cline");
+    const flags = def.defaultArgs ? [...def.defaultArgs] : [];
+    if (shouldBypassPrompts(options)) {
+      if (def.autoApproveFlag) flags.push(def.autoApproveFlag);
+    } else if (def.autoApproveOffArgs) {
+      flags.push(...def.autoApproveOffArgs);
+    }
+    if (options.sessionId && def.resumeFlag && def.supportsResume) {
+      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
+    }
+    if (shouldPassModel(def, options)) {
+      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
+    }
+    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
+      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
+      flags.push(
+        def.initialPromptFlag === ""
+          ? `'${prompt}'`
+          : `${def.initialPromptFlag} '${prompt}'`
+      );
+    }
+    return flags;
+  },
+
+  waitingPatterns: [
+    /\[Y\/n\]/i,
+    /\[y\/N\]/i,
+    /Allow\?/i,
+    /Approve\?/i,
+    /Continue\?/i,
+    /Press Enter/i,
+    /Do you want to/i,
+  ],
+  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
+  idlePatterns: [],
+  readyPatterns: [],
+  trustPromptPatterns: [],
+};
+
+/**
  * Shell Provider
  * Plain terminal without any AI CLI
  */
@@ -688,6 +761,7 @@ export const providers: Record<AgentType, AgentProvider> = {
   prime: primeProvider,
   opencode: opencodeProvider,
   freehand: freehandProvider,
+  cline: clineProvider,
   shell: shellProvider,
 };
 
@@ -726,8 +800,11 @@ export function buildAgentArgs(
 
   if (def.defaultArgs) args.push(...def.defaultArgs);
 
-  if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-    args.push(def.autoApproveFlag);
+  if (shouldBypassPrompts(options)) {
+    if (def.autoApproveFlag) args.push(def.autoApproveFlag);
+  } else if (def.autoApproveOffArgs) {
+    // An agent that auto-approves by default must be told to ask (fail closed).
+    args.push(...def.autoApproveOffArgs);
   }
   if (shouldPassModel(def, options)) {
     args.push(def.modelFlag!, options.model!);

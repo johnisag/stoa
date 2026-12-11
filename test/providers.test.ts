@@ -4,6 +4,7 @@ import {
   getAllProviders,
   isValidAgentType,
   buildAgentArgs,
+  dialogAutoApprove,
   shellQuoteArg,
   parseMcpLaunchArgs,
 } from "@/lib/providers";
@@ -451,6 +452,100 @@ describe("FreeHand provider wiring", () => {
   });
 });
 
+describe("Cline provider wiring", () => {
+  it("has the expected registry definition (--tui, no model/auto-approve flag, fresh-launch only)", () => {
+    const def = getProviderDefinition("cline");
+    expect(def.cli).toBe("cline");
+    // Verified on cline v3.0.71: a bare positional prompt runs one-shot and
+    // exits, so the TUI is forced with --tui; the model is picked in-session
+    // (/model) and auto-approve is Cline's own default (Shift+Tab toggles it).
+    expect(def.defaultArgs).toEqual(["--tui"]);
+    expect(def.initialPromptFlag).toBe("--");
+    expect(def.modelFlag).toBeUndefined();
+    // Cline auto-approves by default: bypassing needs no flag, NOT bypassing
+    // passes --auto-approve=false as ONE token (verified live: the TUI then
+    // asks first). One token so a future bare-switch --auto-approve can never
+    // read it as "on" plus a stray "false" prompt.
+    expect(def.autoApproveFlag).toBeUndefined();
+    expect(def.autoApproveOffArgs).toEqual(["--auto-approve=false"]);
+    expect(def.supportsResume).toBe(false);
+    expect(def.supportsFork).toBe(false);
+    expect(def.supportsOrchestration).toBe(false);
+    expect(isFreeTextModelAgent("cline")).toBe(true);
+    expect(getModelOptions("cline")).toEqual([]);
+    expect(AGENT_OPTIONS.some((o) => o.value === "cline")).toBe(true);
+  });
+
+  it("a bypassing launch is the bare TUI: no model, resume or auto-approve flag", () => {
+    const opts = { autoApprove: true, model: "glm-5.4", sessionId: "s1" };
+    const { binary, args } = buildAgentArgs("cline", opts);
+    expect(binary).toBe("cline");
+    expect(args).toEqual(["--tui"]);
+    expect(getProvider("cline").buildFlags(opts)).toEqual(["--tui"]);
+  });
+
+  it("fails closed: every launch that does not bypass turns auto-approve off", () => {
+    const off = ["--tui", "--auto-approve=false"];
+    // No autoApprove at all (Command Stoa, a plain API create).
+    expect(buildAgentArgs("cline", {}).args).toEqual(off);
+    expect(getProvider("cline").buildFlags({})).toEqual(off);
+    // Explicit prompt tier, and sandboxed-auto whose sandbox did NOT come up.
+    for (const options of [
+      { approvalMode: "prompt" as const, autoApprove: true },
+      { approvalMode: "sandboxed-auto" as const, sandboxActive: false },
+    ]) {
+      expect(buildAgentArgs("cline", options).args).toEqual(off);
+      expect(getProvider("cline").buildFlags(options)).toEqual(off);
+    }
+    // A confined sandboxed-auto launch may bypass.
+    expect(
+      buildAgentArgs("cline", {
+        approvalMode: "sandboxed-auto",
+        sandboxActive: true,
+      }).args
+    ).toEqual(["--tui"]);
+  });
+
+  it("puts the initial prompt after -- so a leading dash stays prompt text", () => {
+    const initialPrompt = "--json fix the tests";
+    expect(buildAgentArgs("cline", { initialPrompt }).args).toEqual([
+      "--tui",
+      "--auto-approve=false",
+      "--",
+      "--json fix the tests",
+    ]);
+    expect(
+      getProvider("cline").buildFlags({ initialPrompt, autoApprove: true })
+    ).toEqual(["--tui", "-- '--json fix the tests'"]);
+  });
+
+  it("only Cline declares auto-approve-off args; no other launch gains a token", () => {
+    for (const id of PROVIDER_IDS) {
+      if (id === "cline") continue;
+      expect(getProviderDefinition(id).autoApproveOffArgs).toBeUndefined();
+    }
+    expect(buildAgentArgs("claude", {}).args).toEqual([]);
+    expect(buildAgentArgs("opencode", {}).args).toEqual([]);
+  });
+});
+
+describe("dialogAutoApprove — what the New Session box shows and submits", () => {
+  it("follows the toggle for an agent with a bypass flag", () => {
+    expect(dialogAutoApprove("claude", true)).toBe(true);
+    expect(dialogAutoApprove("claude", false)).toBe(false);
+  });
+
+  it("is always on for Cline, whose own TUI auto-approves by default", () => {
+    expect(dialogAutoApprove("cline", false)).toBe(true);
+    expect(dialogAutoApprove("cline", true)).toBe(true);
+  });
+
+  it("is never on for an agent with neither (a stale toggle can't leak in)", () => {
+    expect(dialogAutoApprove("prime", true)).toBe(false);
+    expect(dialogAutoApprove("shell", true)).toBe(false);
+  });
+});
+
 // Guards against half-wiring a provider (registry entry without a provider
 // object, a picker option for a non-existent id, etc.).
 describe("provider registry integrity", () => {
@@ -535,6 +630,7 @@ describe("orchestration readiness contract", () => {
     "prime",
     "opencode",
     "freehand",
+    "cline",
   ]);
   it("every agent provider advertises supportsOrchestration; shell does not", () => {
     for (const id of PROVIDER_IDS) {

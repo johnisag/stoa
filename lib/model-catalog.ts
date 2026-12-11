@@ -50,10 +50,10 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
   claude: "sonnet",
   codex: "gpt-5.5",
   hermes: HERMES_DEFAULT_MODEL,
-  // Prime Agent models are free-text "provider/id" patterns. The default uses
-  // the Z.AI GLM model (the team's primary backend). Users can type any
-  // provider/model pattern: anthropic/claude-sonnet-4-5, kimi-coding/..., etc.
-  prime: "zai/glm-5.2",
+  // Prime Agent models are free-text "provider/id" patterns. The default is
+  // Kimi K3.1 Pro (1M context) via Prime's kimi-coding login. Users can type any
+  // provider/model pattern: anthropic/claude-sonnet-4-5, zai/glm-5.4, etc.
+  prime: "kimi-coding/k3.1-pro",
   freehand: "glm-5.4",
 };
 
@@ -65,7 +65,7 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
 // Kilo (free-text "provider/model" via the Kilo gateway, 500+) and Kimi
 // (config-defined aliases) are likewise dynamic — no static catalog, so the UI
 // shows a free-text field and any foreign static model is dropped to the default.
-// OpenCode stays listed although it picks its model in-session (see
+// OpenCode and Cline stay listed although they pick their model in-session (see
 // picksModelInSession): it keeps getModelOptions() from falling back to Claude's.
 const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "hermes",
@@ -74,6 +74,7 @@ const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "prime",
   "opencode",
   "freehand",
+  "cline",
 ]);
 
 export function isFreeTextModelAgent(agentType: AgentType): boolean {
@@ -82,8 +83,9 @@ export function isFreeTextModelAgent(agentType: AgentType): boolean {
 
 /**
  * Whether the agent picks its model INSIDE the session, not at launch: its CLI
- * has no model flag (OpenCode's main TUI switches with `/models`). Stoa shows
- * no model field for it and records no model, since none would reach the launch.
+ * has no model flag (OpenCode switches with `/models`, Cline with `/model`).
+ * Stoa shows no model field for it and records no model, since none would
+ * reach the launch.
  */
 export function picksModelInSession(agentType: AgentType): boolean {
   return (
@@ -95,7 +97,7 @@ export function picksModelInSession(agentType: AgentType): boolean {
 
 /** Shown in place of the model field for an agent that picks it in-session. */
 export const IN_SESSION_MODEL_NOTE =
-  "Picked inside the session: it starts on the default model in its own config. In OpenCode, type /models to switch.";
+  "Picked inside the session: it starts on the default model in its own config. Switch with /models in OpenCode or /model in Cline.";
 
 /**
  * True if `model` is a static catalog value belonging to a DIFFERENT (static)

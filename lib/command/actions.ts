@@ -57,6 +57,7 @@ export const SESSION_AGENT_IDS = [
   "prime",
   "opencode",
   "freehand",
+  "cline",
 ] as const;
 export type SessionAgentId = (typeof SESSION_AGENT_IDS)[number];
 
