@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
@@ -20,7 +20,13 @@ vi.mock("@/components/SessionCard", async () => {
       React.createElement("div", { "data-testid": "session" }, session.name),
   };
 });
-vi.mock("@/components/MiniTerminal", () => ({ MiniTerminal: () => null }));
+vi.mock("@/components/MiniTerminal", async () => {
+  const React = await import("react");
+  return {
+    MiniTerminal: () =>
+      React.createElement("div", { "data-testid": "live-output" }),
+  };
+});
 vi.mock("@/components/DevServers/DevServerCard", async () => {
   const React = await import("react");
   return {
@@ -28,14 +34,31 @@ vi.mock("@/components/DevServers/DevServerCard", async () => {
       React.createElement("div", { "data-testid": "server" }),
   };
 });
-vi.mock("@/hooks/useBackendType", () => ({ useBackendType: () => "tmux" }));
+// The live-output toggle exists only on the pty backend; one test switches to it.
+const backend = vi.hoisted(() => ({ type: "tmux" as "pty" | "tmux" }));
+vi.mock("@/hooks/useBackendType", () => ({
+  useBackendType: () => backend.type,
+}));
 vi.mock("next-themes", () => ({
   useTheme: () => ({ theme: "dark", resolvedTheme: "dark" }),
 }));
 
+beforeAll(() => {
+  // Radix Popper measures its anchor; jsdom has no ResizeObserver.
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+});
+
 afterEach(() => {
   cleanup();
   selectionActions.clear();
+  backend.type = "tmux";
 });
 
 type Props = Parameters<typeof ProjectsSection>[0];
@@ -153,6 +176,32 @@ describe("ProjectsSection idle cap", () => {
     expect(screen.getByText("w1")).toBeTruthy();
   });
 
+  it("a conductor stays while its worker's live output is open", () => {
+    backend.type = "pty";
+    const props: Props = {
+      projects: [project("p1")],
+      sessions: [...idle(8), session("w1", { conductor_session_id: "s7" })],
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(
+      <ProjectsSection
+        {...props}
+        sessionStatuses={statuses({ w1: "running" })}
+      />
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Toggle live worker output" })
+    );
+    expect(screen.getByTestId("live-output")).toBeTruthy();
+    // The worker's turn ends: nothing in the block is busy any more.
+    rerender(
+      <ProjectsSection {...props} sessionStatuses={statuses({ w1: "idle" })} />
+    );
+    expect(screen.getByText("s7")).toBeTruthy();
+    expect(screen.getByTestId("live-output")).toBeTruthy();
+  });
+
   it("five idle sessions show no extra row", () => {
     renderSection({ sessions: idle(5) });
     expect(rows()).toHaveLength(5);
@@ -231,5 +280,34 @@ describe("ProjectsSection idle cap", () => {
     const collapsed = screen.getByRole("button", { name: "Project p1" });
     expect(collapsed.getAttribute("aria-expanded")).toBe("false");
     expect(within(collapsed).getByText("8")).toBeTruthy();
+  });
+
+  it("a collapsed project's rows are inert, so Tab skips them", () => {
+    const base: Props = {
+      projects: [project("p1", false)],
+      sessions: idle(8),
+      groups: [],
+      onSelectSession: vi.fn(),
+    };
+    const { rerender } = render(<ProjectsSection {...base} />);
+    const more = screen.getByRole("button", { name: "Show 3 more" });
+    expect(more.closest("[inert]")).not.toBeNull();
+    // The label that expands it again stays reachable.
+    const label = screen.getByRole("button", { name: "Project p1" });
+    expect(label.closest("[inert]")).toBeNull();
+
+    rerender(<ProjectsSection {...base} projects={[project("p1")]} />);
+    expect(
+      screen.getByRole("button", { name: "Show 3 more" }).closest("[inert]")
+    ).toBeNull();
+  });
+
+  it("the rename input says what it edits", () => {
+    renderSection({ onRenameProject: vi.fn() });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Project actions" }), {
+      key: "Enter",
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    expect(screen.getByRole("textbox", { name: "Project name" })).toBeTruthy();
   });
 });

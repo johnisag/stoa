@@ -184,6 +184,7 @@ export function ProjectCard({
         <input
           ref={inputRef}
           type="text"
+          aria-label="Project name"
           value={editName}
           onChange={(e) => setEditName(e.target.value)}
           onBlur={handleRename}

@@ -216,12 +216,13 @@ export function ProjectsSection({
     const s = sessionStatuses?.[id]?.status;
     return s === "running" || s === "waiting" || s === "error";
   };
-  // Always shown: running, needs you, failed, the session in view, and a conductor with such a worker.
+  // Always shown: running, needs you, failed, the session in view, and a conductor with such a
+  // worker or with a worker whose live output is open (hiding the block would close that view).
   const isPinned = (session: Session) =>
     session.id === activeSessionId ||
     busy(session.id) ||
     (workersByConduct[session.id] ?? []).some(
-      (w) => w.id === activeSessionId || busy(w.id)
+      (w) => w.id === activeSessionId || busy(w.id) || expandedWorkers.has(w.id)
     );
 
   return (
@@ -281,7 +282,9 @@ export function ProjectsSection({
                 project.expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
               )}
             >
-              <div className="overflow-hidden">
+              {/* A collapsed project stays mounted for the animation; inert keeps its
+                  rows out of the Tab order and the accessibility tree. */}
+              <div className="overflow-hidden" inert={!project.expanded}>
                 <div className="min-h-0 space-y-px">
                   {/* Project sessions */}
                   {projectSessions.length === 0 &&
