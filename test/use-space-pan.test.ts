@@ -244,7 +244,7 @@ describe("useSpacePan", () => {
     expect(result.current).toBe(false);
   });
 
-  it("releases on a Meta keyup (macOS drops Space's keyup while Cmd is down)", () => {
+  it("a Cmd keyup releases; a Space still held re-pans on its repeat", () => {
     const { ref } = makeCanvas();
     const { result } = renderHook(() => useSpacePan(true, ref));
     act(() => {
@@ -270,6 +270,29 @@ describe("useSpacePan", () => {
     expect(result.current).toBe(true);
   });
 
+  it("a new press decides afresh after a Cmd-dropped Space keyup", () => {
+    const { ref, state } = makeCanvas();
+    const { result } = renderHook(() => useSpacePan(true, ref));
+    act(() => {
+      spaceDown();
+    });
+    act(() => {
+      // Space released under Cmd: its keyup never came, only Cmd's.
+      window.dispatchEvent(
+        new KeyboardEvent("keyup", { key: "Meta", code: "MetaLeft" })
+      );
+    });
+    state.hovered = false;
+    const button = document.createElement("button");
+    document.body.append(button);
+    let e!: KeyboardEvent;
+    act(() => {
+      e = spaceDown(button); // fresh press, off the canvas
+    });
+    expect(e.defaultPrevented).toBe(false); // the button gets its Space
+    expect(result.current).toBe(false);
+  });
+
   it("releases the held flag on window blur (alt-tab safety)", () => {
     const { ref } = makeCanvas();
     const { result } = renderHook(() => useSpacePan(true, ref));
@@ -281,6 +304,13 @@ describe("useSpacePan", () => {
       window.dispatchEvent(new Event("blur"));
     });
     expect(result.current).toBe(false);
+    const button = document.createElement("button");
+    document.body.append(button);
+    let e!: KeyboardEvent;
+    act(() => {
+      e = spaceDown(button, true); // a repeat after blur isn't the pan's
+    });
+    expect(e.defaultPrevented).toBe(false);
   });
 
   it("drops a stuck held flag when it becomes disabled", () => {

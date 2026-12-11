@@ -243,7 +243,8 @@ export function PipelineCanvas({
   function onNodePointerDown(e: ReactPointerEvent, id: string) {
     // Space held = pan mode: don’t grab the node; let it bubble to the wrapper
     // pan handler (so a Space-drag started over a node still pans).
-    // preventDefault also stops the context menu's touch/pen long-press timer.
+    // preventDefault makes Radix's ContextMenuTrigger skip its own touch/pen
+    // long-press (the wrapper's pointer capture hides the move/up cancelling it).
     if (spaceHeld) {
       e.preventDefault();
       return;

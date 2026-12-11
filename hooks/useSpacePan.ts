@@ -15,8 +15,8 @@ import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
  *   not on an auto-repeat of a Space already given to a focused element.
  * - A claimed Space is preventDefault'ed (no page-scroll, no armed button) and
  *   stopped in the capture phase, so a focused node, minimap or menu trigger
- *   doesn't act on it too. Once held, the auto-repeat stays claimed even if the
- *   pointer leaves the canvas mid-drag.
+ *   doesn't act on it too. Once claimed, a press's auto-repeat stays claimed
+ *   even if the pointer leaves the canvas mid-drag.
  * - Never hijacks typing (the shared isEditableTarget guard), held or not.
  * - Releases on Space keyup, on Meta keyup (macOS drops a key's keyup while Cmd
  *   is down; a Space still held re-pans on its next repeat), and on
@@ -40,8 +40,7 @@ export function useSpacePan(
       return;
     }
 
-    // The Space press now down was claimed: its repeats stay the pan's, even
-    // after a Cmd tap released the held flag (see onKeyUp).
+    // Whether the Space press now down was claimed; its repeats stay the pan's.
     let pressOurs = false;
 
     function pointerOnCanvas() {
