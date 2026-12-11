@@ -136,8 +136,9 @@ function paletteStorage(): PaletteStorage | null {
 
 // SQLite's datetime("now") yields a naive UTC string ("YYYY-MM-DD HH:MM:SS")
 // with no zone. `new Date()` would parse the space-separated, offset-less form
-// as LOCAL time, skewing "Xm ago" by the viewer's TZ offset. Mirror
-// SessionCard.getTimeAgo: treat a zone-less value as UTC by appending "Z".
+// as LOCAL time, skewing "Xm ago" by the viewer's TZ offset. Mirror the
+// session row's formatRowTime (lib/session-row.ts): treat a zone-less value as
+// UTC by appending "Z".
 export function parseDbTimestamp(dateStr: string): Date {
   const hasZone = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(dateStr);
   return new Date(hasZone ? dateStr : `${dateStr.replace(" ", "T")}Z`);

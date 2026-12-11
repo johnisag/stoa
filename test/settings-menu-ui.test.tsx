@@ -24,6 +24,11 @@ import {
   type NavHandlerKey,
 } from "@/components/nav/settings-menu";
 import { ThemeDialog } from "@/components/ThemeDialog";
+import { SidebarRail } from "@/components/SidebarRail";
+import { QuickSwitcher } from "@/components/QuickSwitcher";
+import { NAV_COMMANDS } from "@/lib/quick-switcher-commands";
+import type { Session } from "@/lib/db";
+import type { SessionStatus } from "@/components/views/types";
 
 const state = vi.hoisted(() => ({
   reviews: 0,
@@ -68,6 +73,10 @@ vi.mock("@/components/nav/local-dialogs", async () => {
 });
 vi.mock("next-themes", () => ({
   useTheme: () => ({ theme: themeState.theme, setTheme: themeState.setTheme }),
+}));
+// The palette's ripgrep probe is a React Query hook; the command lane does not need it.
+vi.mock("@/data/code-search", () => ({
+  useRipgrepAvailable: () => ({ data: false }),
 }));
 
 beforeAll(() => {
@@ -329,6 +338,21 @@ describe("SettingsMenu", () => {
     expect(withReviews.querySelector(".bg-status-waiting")).not.toBeNull();
   });
 
+  it("the rail trigger shows the open fill, and no tooltip after a selection", async () => {
+    const handlers = makeHandlers();
+    renderMenu(handlers, "rail");
+    const button = trigger();
+    openMenu();
+    // R-ICON's data-[state=open] fill needs the menu's own state on the button.
+    expect(button.getAttribute("data-state")).toBe("open");
+
+    fireEvent.click(menuItem("Insight"));
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    expect(handlers.onShowAnalytics).toHaveBeenCalledTimes(1);
+    // Focus coming back to the trigger must not pop a label up beside the rail.
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
   it("only wired items show", () => {
     renderMenu({ onShowNotes: vi.fn() });
     openMenu();
@@ -409,5 +433,152 @@ describe("ThemeDialog", () => {
         .getByRole("button", { name: "Match the system" })
         .getAttribute("aria-pressed")
     ).toBe("true");
+  });
+});
+
+describe("SidebarRail", () => {
+  const railSession = (id: string, name: string) =>
+    ({ id, name, project_id: null }) as unknown as Session;
+  const statusOf = (status: SessionStatus["status"]) =>
+    ({ sessionName: "", status }) as SessionStatus;
+
+  function renderRail(
+    nav: Partial<Record<NavHandlerKey, () => void>>,
+    sessions: Session[] = [],
+    sessionStatuses: Record<string, SessionStatus> = {}
+  ) {
+    const own = { onSelect: vi.fn(), onExpand: vi.fn(), onNewSession: vi.fn() };
+    render(
+      <TooltipProvider>
+        <SidebarRail
+          sessions={sessions}
+          projects={[]}
+          sessionStatuses={sessionStatuses}
+          activeSessionId="a"
+          {...own}
+          {...nav}
+        />
+      </TooltipProvider>
+    );
+    return own;
+  }
+
+  it("shows an action only when it is wired", () => {
+    const onQuickSwitch = vi.fn();
+    renderRail({ onQuickSwitch });
+    for (const name of ["Expand sidebar", "New session", "Search"]) {
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: "Ask Stoa" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(onQuickSwitch).toHaveBeenCalledTimes(1);
+    expect(document.querySelectorAll("[data-settings-trigger]")).toHaveLength(
+      1
+    );
+  });
+
+  it("each action runs only its own handler", () => {
+    const nav = makeHandlers();
+    const own = renderRail(nav);
+    const all = [...Object.values(own), ...Object.values(nav)];
+    for (const [name, fn] of [
+      ["Expand sidebar", own.onExpand],
+      ["New session", own.onNewSession],
+      ["Search", nav.onQuickSwitch],
+      ["Ask Stoa", nav.onShowChat],
+      ["Workflows", nav.onShowWorkflows],
+    ] as const) {
+      for (const f of all) f.mockClear();
+      fireEvent.click(screen.getByRole("button", { name }));
+      for (const f of all) {
+        expect(f, name).toHaveBeenCalledTimes(f === fn ? 1 : 0);
+      }
+    }
+  });
+
+  it("tooltips show each chord in this platform's notation", () => {
+    renderRail(makeHandlers());
+    for (const [name, chord] of [
+      ["Expand sidebar", "Ctrl+B"],
+      ["Search", "Ctrl+K"],
+      ["Ask Stoa", "Ctrl+Shift+C"],
+      ["Workflows", "Ctrl+Shift+Z"],
+    ]) {
+      const button = screen.getByRole("button", { name });
+      fireEvent.focus(button);
+      expect(screen.getByRole("tooltip").textContent, name).toContain(chord);
+      fireEvent.blur(button);
+    }
+  });
+
+  it("a dot's name carries its state, and the dot selects its session", () => {
+    const own = renderRail(
+      {},
+      [
+        railSession("a", "alpha"),
+        railSession("b", "beta"),
+        railSession("c", "gamma"),
+        railSession("d", "delta"),
+      ],
+      { a: statusOf("waiting"), b: statusOf("error"), c: statusOf("idle") }
+    );
+    const alpha = screen.getByRole("button", { name: "alpha, needs you" });
+    expect(alpha.getAttribute("aria-current")).toBe("true");
+    const beta = screen.getByRole("button", { name: "beta, failed" });
+    expect(beta.getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("button", { name: "gamma" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "delta" })).toBeTruthy();
+    fireEvent.click(beta);
+    expect(own.onSelect).toHaveBeenCalledWith("b");
+  });
+});
+
+describe("QuickSwitcher", () => {
+  // The palette prop behind every NAV_COMMANDS target that takes a handler
+  // (theme, worktrees and agents open a local dialog instead).
+  const PROP_FOR: Record<string, string> = {
+    "new-session": "onNewSession",
+    dispatch: "onOpenDispatch",
+    "verdict-inbox": "onOpenVerdictInbox",
+    "fleet-board": "onOpenFleetBoard",
+    "fleet-management": "onOpenFleetManagement",
+    insight: "onOpenInsight",
+    workflows: "onOpenWorkflows",
+    "ask-stoa": "onOpenAskStoa",
+    notes: "onOpenNotes",
+    commands: "onOpenCommands",
+    "live-wall": "onOpenLiveWall",
+    "agent-monitor": "onOpenAgentMonitor",
+    activity: "onOpenActivity",
+    sharing: "onShowSharing",
+    notifications: "onShowNotifications",
+    shortcuts: "onShowShortcuts",
+    guide: "onShowGuide",
+  };
+
+  it("each command runs only its own handler", () => {
+    const handlers = Object.fromEntries(
+      Object.values(PROP_FOR).map((prop) => [prop, vi.fn()])
+    );
+    render(
+      <QuickSwitcher
+        sessions={[]}
+        open
+        onOpenChange={vi.fn()}
+        onSelectSession={vi.fn()}
+        {...handlers}
+      />
+    );
+    const wired = NAV_COMMANDS.filter((c) => c.target in PROP_FOR);
+    expect(wired).toHaveLength(17);
+    for (const command of wired) {
+      for (const fn of Object.values(handlers)) fn.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: command.label }));
+      const own = handlers[PROP_FOR[command.target]];
+      for (const fn of Object.values(handlers)) {
+        expect(fn, command.id).toHaveBeenCalledTimes(fn === own ? 1 : 0);
+      }
+    }
   });
 });
