@@ -1,6 +1,5 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
 import {
   SplitSquareHorizontal,
   SplitSquareVertical,
@@ -9,21 +8,36 @@ import {
   Plus,
   FolderOpen,
   GitBranch,
-  Users,
-  Home,
   Copy,
   ClipboardPaste,
   Paperclip,
   PenLine,
   MessageSquarePlus,
   FileText,
+  Fingerprint,
+  MoreHorizontal,
+  Terminal as TerminalIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { copyText } from "@/lib/clipboard";
+import { formatChord, isMacPlatform } from "@/lib/keybindings";
 import { ContextMeter } from "@/components/ContextMeter";
 import { AutoApproveBadge } from "@/components/AutoApproveBadge";
 import { SnippetsModal } from "@/components/Terminal/SnippetsModal";
@@ -76,19 +90,33 @@ interface DesktopTabBarProps {
   onCompose?: () => void;
 }
 
-// A view-toggle icon button: labelled + focus-ringed in one place so every
-// toggle is keyboard-accessible (icon-only buttons otherwise announce as "button").
-function ViewToggleButton({
+// Contract R-ICON (28 px icon button, 16 px icon). Complete literals:
+// Tailwind only generates classes it sees as whole strings.
+const ICON =
+  "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50";
+// R-ICON toggle variant: a pressed toggle gets the same fill as an open menu.
+const TOGGLE =
+  "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground aria-pressed:bg-sidebar-accent aria-pressed:text-foreground inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50";
+// Contract R-MENU parts for the More menu (28 px items on desktop).
+const MENU_LABEL = "text-muted-foreground px-2 pt-2 pb-1 text-xs font-normal";
+const MENU_ITEM = "min-h-11 md:min-h-7 md:py-1";
+const MENU_SHORTCUT = "hidden tracking-normal md:inline";
+
+// One icon button of the bar: named for screen readers, with a tooltip that
+// adds the chord when there is one. A toggle passes `pressed`.
+function BarButton({
   label,
-  active,
+  chord,
+  pressed,
+  disabled,
   onClick,
-  className,
   children,
 }: {
   label: string;
-  active: boolean;
+  chord?: string;
+  pressed?: boolean;
+  disabled?: boolean;
   onClick: () => void;
-  className?: string;
   children: ReactNode;
 }) {
   return (
@@ -96,26 +124,32 @@ function ViewToggleButton({
       <TooltipTrigger asChild>
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onClick();
-          }}
           aria-label={label}
-          aria-pressed={active}
-          className={cn(
-            "focus-visible:ring-ring/60 rounded px-2 py-1 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset",
-            active
-              ? "bg-secondary text-foreground"
-              : "text-muted-foreground hover:text-foreground",
-            className
-          )}
+          aria-pressed={pressed}
+          disabled={disabled}
+          onClick={() => onClick()}
+          className={pressed === undefined ? ICON : TOGGLE}
         >
           {children}
         </button>
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent side="bottom">
+        <p>{label}</p>
+        {chord && (
+          <p className="text-muted-foreground">
+            {formatChord(chord, isMacPlatform())}
+          </p>
+        )}
+      </TooltipContent>
     </Tooltip>
   );
+}
+
+// Copies the id other tools use to address this session (orchestration).
+// copyText falls back to execCommand where the Clipboard API is missing.
+async function copySessionId(id: string) {
+  if (await copyText(id)) toast.success("Session ID copied");
+  else toast.error("Could not copy the session ID");
 }
 
 export function DesktopTabBar({
@@ -153,6 +187,11 @@ export function DesktopTabBar({
   onCompose,
 }: DesktopTabBarProps) {
   const [showSnippets, setShowSnippets] = useState(false);
+  const isMac = isMacPlatform();
+  // Files, Git and the View group follow the drawers' own gate (they render
+  // only with session?.working_directory, components/Pane/index.tsx): without
+  // a working directory they would do nothing.
+  const hasWorkspace = Boolean(session?.working_directory);
 
   const getTabName = (tab: TabData) => {
     const meta = viewMeta(tab.view);
@@ -173,323 +212,290 @@ export function DesktopTabBar({
         onInsert={onSnippetInsert}
       />
       <div
-        className={cn(
-          "flex items-center gap-1 overflow-x-auto px-1 pt-1 transition-colors",
-          isFocused ? "bg-muted" : "bg-muted/50"
-        )}
+        data-pane-bar
+        className="bg-background flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b px-2"
       >
-        {/* Tabs */}
-        <div className="flex min-w-0 flex-1 items-center gap-0.5">
-          {tabs.map((tab) => (
-            <div
-              key={tab.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                onTabSwitch(tab.id);
-              }}
-              className={cn(
-                "group flex cursor-pointer items-center gap-1.5 rounded-t-md px-3 py-1.5 text-xs transition-colors",
-                tab.id === activeTabId
-                  ? "bg-background text-foreground"
-                  : "text-muted-foreground hover:text-foreground/80 hover:bg-accent/50"
-              )}
-            >
-              {/* The div handles the click; this button makes the tab
-                  focusable and Enter/Space-activatable (its click bubbles). */}
-              <button
-                type="button"
-                aria-current={tab.id === activeTabId ? "true" : undefined}
-                className="focus-visible:ring-ring/60 flex items-center gap-1.5 rounded outline-none focus-visible:ring-2"
-              >
-                <ViewTabIcon view={tab.view} className="h-3.5 w-3.5" />
-                <span className="max-w-[120px] truncate">
-                  {getTabName(tab)}
-                </span>
-              </button>
-              {tabs.length > 1 && (
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onTabClose(tab.id);
-                  }}
-                  aria-label="Close tab"
-                  className="hover:text-foreground focus-visible:ring-ring/60 ml-1 rounded opacity-0 outline-none group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          ))}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
+        {/* Tabs. The strip scrolls sideways without a scrollbar; New tab sits
+            outside it so it can never scroll out of reach. */}
+        <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {tabs.map((tab) => {
+            const name = getTabName(tab);
+            return (
+              <div
+                key={tab.id}
                 onClick={(e) => {
                   e.stopPropagation();
-                  onTabAdd();
+                  onTabSwitch(tab.id);
                 }}
-                aria-label="New tab"
-                className="mx-1 h-6 w-6"
+                className={cn(
+                  "group flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors",
+                  tab.id !== activeTabId
+                    ? "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"
+                    : isFocused
+                      ? "bg-sidebar-accent text-foreground font-medium"
+                      : "bg-sidebar-accent/50 text-foreground"
+                )}
               >
-                <Plus className="h-3 w-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>New tab</TooltipContent>
-          </Tooltip>
+                {/* The div handles the click; this button makes the tab
+                  focusable and Enter/Space-activatable (its click bubbles). */}
+                <button
+                  type="button"
+                  aria-current={tab.id === activeTabId ? "true" : undefined}
+                  className="focus-visible:ring-ring/60 flex items-center gap-1.5 rounded outline-none focus-visible:ring-2"
+                >
+                  <ViewTabIcon view={tab.view} className="h-3.5 w-3.5" />
+                  <span className="max-w-[160px] truncate" title={name}>
+                    {name}
+                  </span>
+                </button>
+                {tabs.length > 1 && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTabClose(tab.id);
+                    }}
+                    aria-label="Close tab"
+                    className="hover:text-foreground focus-visible:ring-ring/60 rounded opacity-0 outline-none group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
+        <BarButton label="New tab" onClick={onTabAdd}>
+          <Plus className="h-4 w-4" />
+        </BarButton>
 
-        {/* Live context-window meter for this session (Claude-only; self-hides). */}
-        {session && <ContextMeter sessionId={session.id} />}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          {/* Live context-window meter for this session (Claude-only; self-hides). */}
+          {session && <ContextMeter sessionId={session.id} />}
 
-        {/* Persistent danger signal when this session auto-approves all tool calls
+          {/* Persistent danger signal when this session auto-approves all tool calls
             (auto_approve is a SQLite 0/1 — coerce so it can't render a stray "0"). */}
-        {session && Boolean(session.auto_approve) && <AutoApproveBadge />}
+          {session && Boolean(session.auto_approve) && (
+            <AutoApproveBadge label={false} />
+          )}
 
-        {/* View Toggle */}
-        {session?.working_directory && (
-          <div className="bg-accent/50 mx-2 flex items-center rounded-md p-0.5">
-            <ViewToggleButton
-              label="Terminal"
-              active={viewMode === "terminal"}
+          {/* The only way back from a full-pane view: files, workers, or the
+              phone-only git view a pane keeps after a resize. */}
+          {viewMode !== "terminal" && (
+            <BarButton
+              label="Back to terminal"
               onClick={() => onViewModeChange("terminal")}
             >
-              <Home className="h-3.5 w-3.5" />
-            </ViewToggleButton>
-            <ViewToggleButton
-              label="Files"
-              active={rightDrawer === "files"}
-              onClick={onFilesDrawerToggle}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-            </ViewToggleButton>
-            <ViewToggleButton
-              label="Git"
-              active={rightDrawer === "git"}
-              onClick={onGitDrawerToggle}
-            >
-              <GitBranch className="h-3.5 w-3.5" />
-            </ViewToggleButton>
-            <ViewToggleButton
-              label="Shell"
-              active={shellDrawerOpen}
-              onClick={onShellDrawerToggle}
-              className="font-mono text-xs"
-            >
-              {">_"}
-            </ViewToggleButton>
-            {isConductor && (
-              <ViewToggleButton
-                label="Workers"
-                active={viewMode === "workers"}
-                onClick={() => onViewModeChange("workers")}
-                className="relative"
-              >
-                <Users className="h-3.5 w-3.5" />
-                <span className="bg-primary text-primary-foreground absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full text-[9px] font-medium">
-                  {workerCount}
-                </span>
-              </ViewToggleButton>
-            )}
-          </div>
-        )}
+              <TerminalIcon className="h-4 w-4" />
+            </BarButton>
+          )}
 
-        {/* Pane Controls */}
-        <div className="ml-auto flex items-center gap-0.5 px-2">
-          {/* Terminal actions (copy / paste / attach), separated from the pane
-            controls. Only in terminal view — they act on the active terminal. */}
-          {showTerminalActions && (
+          {hasWorkspace && (
             <>
-              {onCompose && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onCompose();
-                      }}
-                      aria-label="Compose prompt"
-                      className="h-6 w-6"
-                    >
-                      <PenLine className="h-3 w-3" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Compose prompt</TooltipContent>
-                </Tooltip>
-              )}
-              {/* Snippets — same localStorage-backed store as the mobile toolbar;
-                selecting one inserts its text into the active terminal. */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowSnippets(true);
-                    }}
-                    aria-label="Snippets"
-                    className="h-6 w-6"
-                  >
-                    <FileText className="h-3 w-3" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Snippets</TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onTerminalCopy();
-                    }}
-                    aria-label="Select text to copy"
-                    className="h-6 w-6"
-                  >
-                    <Copy className="h-3 w-3" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Select text to copy</TooltipContent>
-              </Tooltip>
-              {showTerminalAttach && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      // preventDefault on mousedown so the click doesn't collapse
-                      // the text selection we're about to read.
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTerminalAttachSelection();
-                      }}
-                      aria-label="Add selected text to agent"
-                      className="h-6 w-6"
-                    >
-                      <MessageSquarePlus className="h-3 w-3" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Add selection to agent</TooltipContent>
-                </Tooltip>
-              )}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onTerminalPaste();
-                    }}
-                    aria-label="Paste from clipboard"
-                    className="h-6 w-6"
-                  >
-                    <ClipboardPaste className="h-3 w-3" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Paste from clipboard</TooltipContent>
-              </Tooltip>
-              {showTerminalAttach && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTerminalAttach();
-                      }}
-                      aria-label="Attach file"
-                      className="h-6 w-6"
-                    >
-                      <Paperclip className="h-3 w-3" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Attach file</TooltipContent>
-                </Tooltip>
-              )}
-              <div className="bg-border mx-1 h-4 w-px" aria-hidden />
+              <BarButton
+                label="Files"
+                chord="mod+shift+e"
+                pressed={rightDrawer === "files"}
+                onClick={onFilesDrawerToggle}
+              >
+                <FolderOpen className="h-4 w-4" />
+              </BarButton>
+              <BarButton
+                label="Git"
+                chord="mod+shift+g"
+                pressed={rightDrawer === "git"}
+                onClick={onGitDrawerToggle}
+              >
+                <GitBranch className="h-4 w-4" />
+              </BarButton>
             </>
           )}
-          {hasAttachedTmux && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDetach();
-                  }}
-                  aria-label="Detach from tmux"
-                  className="h-6 w-6"
-                >
-                  <Unplug className="h-3 w-3" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Detach from tmux</TooltipContent>
-            </Tooltip>
+
+          {showTerminalActions && onCompose && (
+            <BarButton label="Compose prompt" onClick={onCompose}>
+              <PenLine className="h-4 w-4" />
+            </BarButton>
           )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSplitHorizontal();
-                }}
-                disabled={!canSplit}
-                aria-label="Split pane horizontally"
-                className="h-6 w-6"
-              >
-                <SplitSquareHorizontal className="h-3 w-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Split horizontal</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSplitVertical();
-                }}
-                disabled={!canSplit}
-                aria-label="Split pane vertically"
-                className="h-6 w-6"
-              >
-                <SplitSquareVertical className="h-3 w-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Split vertical</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose();
-                }}
-                disabled={!canClose}
-                aria-label="Close pane"
+
+          <BarButton
+            label="Split right"
+            disabled={!canSplit}
+            onClick={onSplitHorizontal}
+          >
+            <SplitSquareHorizontal className="h-4 w-4" />
+          </BarButton>
+
+          {/* More. data-no-pane-focus: opening it must not focus this pane, or
+              Close pane would hand focus to another pane (#433). No tooltip:
+              a TooltipTrigger would replace the menu's data-state. */}
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Pane actions"
                 data-no-pane-focus
-                className="h-6 w-6"
+                className={ICON}
               >
-                <X className="h-3 w-3" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Close pane</TooltipContent>
-          </Tooltip>
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56 rounded-lg">
+              {/* Each optional group ends with a separator and Pane is always
+                  last, so a separator never dangles. Items run directly in
+                  onSelect: none opens a Radix dialog, and Paste needs the
+                  click's user gesture. */}
+              {hasWorkspace && (
+                <>
+                  <DropdownMenuGroup aria-label="View">
+                    <DropdownMenuLabel className={MENU_LABEL}>
+                      View
+                    </DropdownMenuLabel>
+                    <DropdownMenuCheckboxItem
+                      className={MENU_ITEM}
+                      checked={shellDrawerOpen}
+                      onCheckedChange={() => onShellDrawerToggle()}
+                    >
+                      Shell drawer
+                      <DropdownMenuShortcut className={MENU_SHORTCUT}>
+                        {formatChord("mod+shift+s", isMac)}
+                      </DropdownMenuShortcut>
+                    </DropdownMenuCheckboxItem>
+                    {isConductor && (
+                      <DropdownMenuCheckboxItem
+                        className={MENU_ITEM}
+                        checked={viewMode === "workers"}
+                        onCheckedChange={(checked) =>
+                          onViewModeChange(checked ? "workers" : "terminal")
+                        }
+                      >
+                        Workers ({workerCount})
+                      </DropdownMenuCheckboxItem>
+                    )}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {showTerminalActions && (
+                <>
+                  <DropdownMenuGroup aria-label="Terminal">
+                    <DropdownMenuLabel className={MENU_LABEL}>
+                      Terminal
+                    </DropdownMenuLabel>
+                    {/* Snippets — same localStorage-backed store as the mobile
+                        toolbar; selecting one inserts its text into the
+                        active terminal. */}
+                    <DropdownMenuItem
+                      className={MENU_ITEM}
+                      onSelect={() => setShowSnippets(true)}
+                    >
+                      <FileText className="h-4 w-4" />
+                      Snippets
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      className={MENU_ITEM}
+                      onSelect={() => onTerminalCopy()}
+                    >
+                      <Copy className="h-4 w-4" />
+                      Select text to copy
+                    </DropdownMenuItem>
+                    {showTerminalAttach && (
+                      <DropdownMenuItem
+                        className={MENU_ITEM}
+                        // preventDefault on mousedown so the click doesn't collapse
+                        // the text selection we're about to read.
+                        onMouseDown={(e) => e.preventDefault()}
+                        onSelect={() => onTerminalAttachSelection()}
+                      >
+                        <MessageSquarePlus className="h-4 w-4" />
+                        Add selection to agent
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem
+                      className={MENU_ITEM}
+                      onSelect={() => onTerminalPaste()}
+                    >
+                      <ClipboardPaste className="h-4 w-4" />
+                      Paste from clipboard
+                    </DropdownMenuItem>
+                    {showTerminalAttach && (
+                      <DropdownMenuItem
+                        className={MENU_ITEM}
+                        onSelect={() => onTerminalAttach()}
+                      >
+                        <Paperclip className="h-4 w-4" />
+                        Attach file
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {(session || hasAttachedTmux) && (
+                <>
+                  <DropdownMenuGroup aria-label="Session">
+                    <DropdownMenuLabel className={MENU_LABEL}>
+                      Session
+                    </DropdownMenuLabel>
+                    {session?.tmux_name && (
+                      <DropdownMenuLabel
+                        title={session.tmux_name}
+                        className="text-muted-foreground truncate px-2 pt-0 pb-1 font-mono text-xs font-normal"
+                      >
+                        {session.tmux_name}
+                      </DropdownMenuLabel>
+                    )}
+                    {session && (
+                      <DropdownMenuItem
+                        className={MENU_ITEM}
+                        onSelect={() => void copySessionId(session.id)}
+                      >
+                        <Fingerprint className="h-4 w-4" />
+                        Copy session ID
+                        <span
+                          aria-hidden="true"
+                          className="text-muted-foreground ml-auto font-mono text-xs"
+                        >
+                          {session.id.slice(0, 8)}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                    {hasAttachedTmux && (
+                      <DropdownMenuItem
+                        className={MENU_ITEM}
+                        onSelect={() => onDetach()}
+                      >
+                        <Unplug className="h-4 w-4" />
+                        Detach from tmux
+                      </DropdownMenuItem>
+                    )}
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuGroup aria-label="Pane">
+                <DropdownMenuLabel className={MENU_LABEL}>
+                  Pane
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  className={MENU_ITEM}
+                  disabled={!canSplit}
+                  onSelect={() => onSplitVertical()}
+                >
+                  <SplitSquareVertical className="h-4 w-4" />
+                  Split down
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  aria-label="Close pane"
+                  data-no-pane-focus
+                  className={MENU_ITEM}
+                  disabled={!canClose}
+                  onSelect={() => onClose()}
+                >
+                  <X className="h-4 w-4" />
+                  Close pane
+                </DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
     </>
