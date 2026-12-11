@@ -7,7 +7,7 @@ describe("KIMI_SESSION_ID_RE — Kimi Code startup-banner session-id capture", (
   it("captures session_<uuid> from the banner 'Session:' line", () => {
     const banner =
       "Welcome to Kimi Code!\n" +
-      "  Directory: C:\\Users\\johnis\n" +
+      "  Directory: C:\\Users\\dev\n" +
       "  Session:   session_670b0345-ec99-4395-ac2a-c78fc4ca3291\n" +
       "  Model:     K2.7 Code\n" +
       "  Version:   0.14.3";

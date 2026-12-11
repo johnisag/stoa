@@ -192,7 +192,7 @@ describe("GET /api/monitor (M5 telemetry snapshot)", () => {
         agentType: "codex",
         sessionId: "outside",
         name: "codex outside",
-        cwd: "C:/Users/johnis/secret-repo",
+        cwd: "C:/Users/dev/secret-repo",
         model: "gpt-5-external",
         status: "waiting",
         branch: null,
@@ -215,7 +215,7 @@ describe("GET /api/monitor (M5 telemetry snapshot)", () => {
     });
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain("cwd");
-    expect(serialized).not.toContain("C:/Users/johnis/secret-repo");
+    expect(serialized).not.toContain("C:/Users/dev/secret-repo");
   });
 
   it("excludes internal sessions and every abtop identifier that could rematerialize them", async () => {

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   dialogAutoApprove,
+  getProvider,
   getProviderDefinition,
   type AgentType,
 } from "@/lib/providers";
@@ -216,7 +217,9 @@ export function useNewSessionForm({
         const project = projects.find((p) => p.id === selectedProjectId);
         if (project && !project.is_uncategorized) {
           setWorkingDirectory(project.working_directory);
-          setAgentType(project.agent_type);
+          // A project may name an agent Stoa no longer has (Cline): fall back
+          // to Claude, since every provider lookup below throws on it.
+          setAgentType(getProvider(project.agent_type).id);
         }
       } else {
         // Otherwise, select first non-uncategorized project
@@ -224,7 +227,7 @@ export function useNewSessionForm({
         if (firstProject) {
           setProjectId(firstProject.id);
           setWorkingDirectory(firstProject.working_directory);
-          setAgentType(firstProject.agent_type);
+          setAgentType(getProvider(firstProject.agent_type).id);
         }
       }
     }
@@ -262,7 +265,9 @@ export function useNewSessionForm({
         const project = projects.find((p) => p.id === newProjectId);
         if (project && !project.is_uncategorized) {
           setWorkingDirectory(project.working_directory);
-          setAgentType(project.agent_type);
+          // A project may name an agent Stoa no longer has (Cline): fall back
+          // to Claude, since every provider lookup below throws on it.
+          setAgentType(getProvider(project.agent_type).id);
         }
       }
     },

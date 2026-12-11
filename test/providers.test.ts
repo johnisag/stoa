@@ -458,7 +458,7 @@ describe("dialogAutoApprove — what the New Session box shows and submits", () 
     expect(dialogAutoApprove("claude", false)).toBe(false);
   });
 
-  it("is never on for an agent with neither (a stale toggle can't leak in)", () => {
+  it("is never on for an agent without a bypass flag (a stale toggle can't leak in)", () => {
     expect(dialogAutoApprove("prime", true)).toBe(false);
     expect(dialogAutoApprove("shell", true)).toBe(false);
   });

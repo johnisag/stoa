@@ -154,7 +154,7 @@ describe("parseAbtopSnapshot (M6 optional external sensor)", () => {
         {
           agent_cli: "codex",
           session_id: "codex:secret-session",
-          project_name: "C:/Users/johnis/secret-repo",
+          project_name: "C:/Users/dev/secret-repo",
           context_percent: 100,
           context_window: Number.MAX_SAFE_INTEGER * 2,
           input_tokens: Number.MAX_SAFE_INTEGER * 2,
