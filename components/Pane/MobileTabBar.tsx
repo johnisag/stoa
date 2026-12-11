@@ -1,17 +1,20 @@
 "use client";
 
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
   Menu,
-  Boxes,
+  MoreHorizontal,
   PenLine,
   ChevronLeft,
   ChevronRight,
@@ -25,14 +28,13 @@ import {
   Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { CountBadge, FLEET_NAV } from "@/components/nav/fleet-nav";
+import { FLEET_NAV } from "@/components/nav/fleet-nav";
 import { useAttentionCount } from "@/data/verdict-inbox/useAttentionCount";
 import { ContextMeter } from "@/components/ContextMeter";
 import { AutoApproveBadge } from "@/components/AutoApproveBadge";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
 import { getActiveBackend } from "@/lib/client/backend";
 import type { Session, Project } from "@/lib/db";
-import type { LucideIcon } from "lucide-react";
 
 type ViewMode = "terminal" | "files" | "git" | "workers";
 
@@ -43,46 +45,13 @@ const VIEW_MODE_LABEL: Record<ViewMode, string> = {
   workers: "Workers",
 };
 
-interface ViewModeButtonProps {
-  mode: ViewMode;
-  currentMode: ViewMode;
-  icon: LucideIcon;
-  onClick: (mode: ViewMode) => void;
-  badge?: React.ReactNode;
-  /** Accessible name override (e.g. to include a visible count badge). */
-  label?: string;
-}
-
-function ViewModeButton({
-  mode,
-  currentMode,
-  icon: Icon,
-  onClick,
-  badge,
-  label,
-}: ViewModeButtonProps) {
-  return (
-    <button
-      type="button"
-      aria-label={label ?? VIEW_MODE_LABEL[mode]}
-      aria-pressed={currentMode === mode}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick(mode);
-      }}
-      className={cn(
-        "rounded p-1.5 transition-colors",
-        badge && "flex items-center gap-0.5",
-        currentMode === mode
-          ? "bg-secondary text-foreground"
-          : "text-muted-foreground"
-      )}
-    >
-      <Icon className="h-4 w-4" />
-      {badge}
-    </button>
-  );
-}
+/** 44 px icon button of the phone bar (contract R-ICON, touch size). */
+const BAR_BUTTON =
+  "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md outline-none transition-colors focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50";
+/** Menu row: 44 px on a phone (contract R-MENU). */
+const MENU_ITEM = "min-h-11 md:min-h-7 md:py-1";
+/** Menu group label (contract R-MENU). */
+const MENU_LABEL = "text-muted-foreground px-2 pt-2 pb-1 text-xs font-normal";
 
 interface MobileTabBarProps {
   session: Session | null | undefined;
@@ -144,7 +113,7 @@ export function MobileTabBar({
   onViewModeChange,
   onSelectSession,
 }: MobileTabBarProps) {
-  // Shared sidebar order (worker sessions excluded) so the chevrons, the
+  // Shared sidebar order (worker sessions excluded) so More's Previous/Next, the
   // dropdown, the pane swipe, and Alt+arrows all switch in the same order.
   const order = useMemo(
     () => getSwitchableSessionOrder(sessions, projects),
@@ -159,8 +128,8 @@ export function MobileTabBar({
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < order.length - 1;
 
-  // Fleet destinations in the shared FLEET_NAV order (same labels/icons as the
-  // desktop header), each shown only when its callback is wired.
+  // More > Go to: the fleet destinations in the shared FLEET_NAV order (same
+  // labels/icons as the other surfaces), each shown only when its callback is wired.
   const fleetHandlers: Partial<Record<string, () => void>> = {
     insight: onInsightClick,
     dispatch: onDispatchClick,
@@ -175,13 +144,19 @@ export function MobileTabBar({
   };
   const fleetItems = FLEET_NAV.filter((entry) => fleetHandlers[entry.id]);
 
-  // Any destination wired? Gates the single "Fleet" launcher.
+  // Any destination wired? Gates More's "Go to" group.
   const hasFleetNav = fleetItems.length > 0;
 
-  // Ambient "needs me" count on the Fleet launcher — the only always-visible nav
-  // on this mobile-first surface, so the signal belongs here too (shares the
-  // header's 30s poll). Only run it when the launcher actually renders.
-  const attentionCount = useAttentionCount(hasFleetNav);
+  // Reviews (verdict inbox, agent questions, fleet runs) are a different source
+  // from "needs you" (contract D13). They are resolved in Verdict Inbox and
+  // Fleet Board, so the count shows, and polls, only when one of them is wired:
+  // in More's name, as a dot on More, and beside both items in Go to.
+  const hasReviewTarget = Boolean(onVerdictInboxClick || onFleetBoardClick);
+  const attentionCount = useAttentionCount(hasReviewTarget);
+  const reviews = hasReviewTarget ? attentionCount : 0;
+  const moreLabel = reviews > 0 ? `More, ${reviews} to review` : "More";
+  // The view switch needs a working directory, as today's toggle did.
+  const showView = Boolean(session?.working_directory);
 
   // Debounce to prevent rapid clicking causing command interference
   const [isNavigating, setIsNavigating] = useState(false);
@@ -221,210 +196,120 @@ export function MobileTabBar({
     []
   );
 
-  const handlePrev = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (hasPrev && !isNavigating) {
-      handleNavigate(order[currentIndex - 1]);
-    }
+  // Run from a menu item's onSelect. No preventDefault: that would keep the
+  // menu open.
+  const handlePrev = () => {
+    if (hasPrev && !isNavigating) handleNavigate(order[currentIndex - 1]);
+  };
+  const handleNext = () => {
+    if (hasNext && !isNavigating) handleNavigate(order[currentIndex + 1]);
   };
 
-  const handleNext = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (hasNext && !isNavigating) {
-      handleNavigate(order[currentIndex + 1]);
-    }
-  };
-
+  // One 48px row of at most five 44px controls (drawer, session picker, shield
+  // when on, Compose or Back to terminal, More), so it fits a 360px phone.
+  // Everything else lives in More.
   return (
     <div
-      className="bg-muted flex items-center gap-1 px-2 py-1.5"
+      className="bg-background flex h-12 items-center gap-1 border-b px-1.5"
+      // Keep taps and swipes on the bar (and on its portaled menus, whose React
+      // events bubble up through here) away from the pane's session swipe.
       onClick={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
       onTouchEnd={(e) => e.stopPropagation()}
     >
       {/* Menu button */}
       {onMenuClick && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
+        <button
+          type="button"
           onClick={(e) => {
             e.stopPropagation();
             onMenuClick();
           }}
           aria-label="Open sessions sidebar"
-          className="h-8 w-8 shrink-0"
+          className={BAR_BUTTON}
         >
           <Menu className="h-4 w-4" />
-        </Button>
-      )}
-
-      {/* Fleet launcher — one button folding every wired fleet destination
-          (in FLEET_NAV order) into a dropdown, so the min-w-0 session name
-          keeps its width. */}
-      {hasFleetNav && (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={
-                attentionCount > 0
-                  ? `Fleet — ${attentionCount} ${attentionCount === 1 ? "needs" : "need"} you`
-                  : "Fleet"
-              }
-              onClick={(e) => e.stopPropagation()}
-              className="relative h-8 w-8 shrink-0"
-            >
-              <Boxes className="h-4 w-4" />
-              {attentionCount > 0 && <CountBadge count={attentionCount} />}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-[200px]">
-            {fleetItems.map((entry) => {
-              const Icon = entry.icon;
-              return (
-                <DropdownMenuItem
-                  key={entry.id}
-                  onSelect={() => fleetHandlers[entry.id]?.()}
-                >
-                  <Icon className="h-4 w-4" />
-                  {entry.label}
-                  {entry.id === "verdict-inbox" && attentionCount > 0 && (
-                    <span className="ml-auto rounded-full bg-amber-500/15 px-1.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                      {attentionCount > 9 ? "9+" : attentionCount}
-                    </span>
-                  )}
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-
-      {/* Compose — a roomy full-screen prompt that sends straight to the active
-          terminal, far easier than typing a long prompt into the xterm on a phone. */}
-      {onComposeClick && (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Compose prompt"
-          onClick={(e) => {
-            e.stopPropagation();
-            onComposeClick();
-          }}
-          className="h-8 w-8 shrink-0"
-        >
-          <PenLine className="h-4 w-4" />
-        </Button>
-      )}
-
-      {/* Session/Tab navigation */}
-      <div className="flex min-w-0 flex-1 items-center gap-1">
-        <button
-          type="button"
-          onClick={handlePrev}
-          onTouchEnd={(e) => e.stopPropagation()}
-          disabled={!hasPrev || isNavigating}
-          aria-label="Previous session"
-          className="hover:bg-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-md disabled:pointer-events-none disabled:opacity-50"
-        >
-          <ChevronLeft className="h-4 w-4" />
         </button>
+      )}
 
-        {/* Session selector dropdown */}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className="hover:bg-accent active:bg-accent flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1"
-            >
-              <span className="truncate text-sm font-medium">
-                {session?.name || "No session"}
-                {projectName && projectName !== "Uncategorized" && (
-                  <span className="text-muted-foreground font-normal">
-                    {" "}
-                    [{projectName}]
+      {/* Session picker: the phone's tab strip. */}
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            className="hover:bg-sidebar-accent/60 focus-visible:ring-ring/60 flex h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 outline-none focus-visible:ring-2"
+          >
+            <span className="truncate text-sm font-medium">
+              {session?.name || "No session"}
+              {projectName && projectName !== "Uncategorized" && (
+                <span className="text-muted-foreground font-normal">
+                  {" "}
+                  [{projectName}]
+                </span>
+              )}
+            </span>
+            <ChevronDown className="text-muted-foreground h-3 w-3 shrink-0" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="center"
+          className="max-h-[300px] max-w-[calc(100vw-1rem)] min-w-[200px] overflow-y-auto rounded-lg"
+        >
+          {onQuickSwitchClick && (
+            <>
+              <DropdownMenuItem
+                className={MENU_ITEM}
+                onSelect={() => onQuickSwitchClick()}
+              >
+                <Search className="h-4 w-4" />
+                Search sessions, code &amp; output
+              </DropdownMenuItem>
+              {order.length > 0 && <DropdownMenuSeparator />}
+            </>
+          )}
+          {order.map((id) => {
+            const s = sessions.find((x) => x.id === id);
+            if (!s) return null;
+            const sessionProject = s.project_id
+              ? projects.find((p) => p.id === s.project_id)
+              : null;
+            const isActive = s.id === session?.id;
+
+            return (
+              <DropdownMenuItem
+                key={s.id}
+                onSelect={() => onSelectSession?.(s.id)}
+                className={cn(MENU_ITEM, isActive && "bg-sidebar-accent")}
+              >
+                {/* size-*, not h-* w-*: the item forces size-4 on any svg
+                    whose class has no size- token. */}
+                <Circle
+                  className={cn(
+                    "size-2",
+                    isActive
+                      ? "fill-foreground text-foreground"
+                      : "text-muted-foreground"
+                  )}
+                />
+                <span className="flex-1 truncate">{s.name}</span>
+                {Boolean(s.auto_approve) && (
+                  // On a phone this dropdown is the primary session list, so flag
+                  // YOLO sessions here too (plain icon — no button in a menuitem).
+                  <ShieldAlert
+                    className="text-status-error size-3 shrink-0"
+                    aria-label="Auto-approve on"
+                  />
+                )}
+                {sessionProject && sessionProject.name !== "Uncategorized" && (
+                  <span className="text-muted-foreground text-xs">
+                    [{sessionProject.name}]
                   </span>
                 )}
-              </span>
-              <ChevronDown className="text-muted-foreground h-3 w-3 shrink-0" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="center"
-            className="max-h-[300px] min-w-[200px] overflow-y-auto"
-          >
-            {onQuickSwitchClick && (
-              <>
-                <DropdownMenuItem onSelect={() => onQuickSwitchClick()}>
-                  <Search className="h-4 w-4" />
-                  Search sessions, code &amp; output
-                </DropdownMenuItem>
-                {order.length > 0 && <DropdownMenuSeparator />}
-              </>
-            )}
-            {order.map((id) => {
-              const s = sessions.find((x) => x.id === id);
-              if (!s) return null;
-              const sessionProject = s.project_id
-                ? projects.find((p) => p.id === s.project_id)
-                : null;
-              const isActive = s.id === session?.id;
-
-              return (
-                <DropdownMenuItem
-                  key={s.id}
-                  onSelect={() => onSelectSession?.(s.id)}
-                  className={cn(
-                    "flex items-center gap-2",
-                    isActive && "bg-accent"
-                  )}
-                >
-                  <Circle
-                    className={cn(
-                      "h-2 w-2",
-                      isActive
-                        ? "fill-primary text-primary"
-                        : "text-muted-foreground"
-                    )}
-                  />
-                  <span className="flex-1 truncate">{s.name}</span>
-                  {Boolean(s.auto_approve) && (
-                    // On a phone this dropdown is the primary session list, so flag
-                    // YOLO sessions here too (plain icon — no button in a menuitem).
-                    <ShieldAlert
-                      className="text-destructive h-3 w-3 shrink-0"
-                      aria-label="Auto-approve on"
-                    />
-                  )}
-                  {sessionProject &&
-                    sessionProject.name !== "Uncategorized" && (
-                      <span className="text-muted-foreground text-xs">
-                        [{sessionProject.name}]
-                      </span>
-                    )}
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <button
-          type="button"
-          onClick={handleNext}
-          onTouchEnd={(e) => e.stopPropagation()}
-          disabled={!hasNext || isNavigating}
-          aria-label="Next session"
-          className="hover:bg-accent flex h-8 w-8 shrink-0 items-center justify-center rounded-md disabled:pointer-events-none disabled:opacity-50"
-        >
-          <ChevronRight className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* Live context-window meter for this session (Claude-only; self-hides). */}
-      {session && <ContextMeter sessionId={session.id} />}
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
 
       {/* Danger signal when this session auto-approves all tool calls (icon-only
           here — the bar is cramped; auto_approve is a SQLite 0/1, so coerce). */}
@@ -432,42 +317,160 @@ export function MobileTabBar({
         <AutoApproveBadge label={false} />
       )}
 
-      {/* View mode toggle */}
-      {session?.working_directory && (
-        <div className="bg-accent/50 flex shrink-0 items-center rounded-md p-0.5">
-          <ViewModeButton
-            mode="terminal"
-            currentMode={viewMode}
-            icon={TerminalIcon}
-            onClick={onViewModeChange}
-          />
-          <ViewModeButton
-            mode="files"
-            currentMode={viewMode}
-            icon={FolderOpen}
-            onClick={onViewModeChange}
-          />
-          <ViewModeButton
-            mode="git"
-            currentMode={viewMode}
-            icon={GitBranch}
-            onClick={onViewModeChange}
-          />
-          {isConductor && (
-            <ViewModeButton
-              mode="workers"
-              currentMode={viewMode}
-              icon={Users}
-              onClick={onViewModeChange}
-              label={`Workers (${workerCount})`}
-              badge={
-                <span className="bg-primary/20 text-primary rounded px-1 text-[10px]">
-                  {workerCount}
-                </span>
-              }
-            />
-          )}
-        </div>
+      {/* Compose — a roomy full-screen prompt that sends straight to the active
+          terminal, far easier than typing a long prompt into the xterm on a phone.
+          Off the terminal view, the same slot is the one-tap way back. */}
+      {viewMode !== "terminal" ? (
+        <button
+          type="button"
+          aria-label="Back to terminal"
+          className={BAR_BUTTON}
+          onClick={(e) => {
+            e.stopPropagation();
+            onViewModeChange("terminal");
+          }}
+        >
+          <TerminalIcon className="h-4 w-4" />
+        </button>
+      ) : (
+        onComposeClick && (
+          <button
+            type="button"
+            aria-label="Compose prompt"
+            className={BAR_BUTTON}
+            onClick={(e) => {
+              e.stopPropagation();
+              onComposeClick();
+            }}
+          >
+            <PenLine className="h-4 w-4" />
+          </button>
+        )
+      )}
+
+      {/* More: views, Previous/Next, the context meter and every fleet
+          destination. Only rendered when it has something to hold. */}
+      {(session || hasFleetNav) && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={moreLabel}
+              className={cn(BAR_BUTTON, "relative")}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              {reviews > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="bg-status-waiting absolute top-2 right-2 h-1.5 w-1.5 rounded-full"
+                />
+              )}
+            </button>
+          </DropdownMenuTrigger>
+          {/* Items run directly in onSelect: none opens a dialog, so nothing
+              has to wait for the menu to close and hand focus back to More. */}
+          <DropdownMenuContent align="end" className="w-56 rounded-lg">
+            {showView && (
+              <DropdownMenuGroup aria-label="View">
+                <DropdownMenuLabel className={MENU_LABEL}>
+                  View
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={viewMode}
+                  // The values are the four ViewMode literals written below.
+                  onValueChange={(value) => onViewModeChange(value as ViewMode)}
+                >
+                  <DropdownMenuRadioItem value="terminal" className={MENU_ITEM}>
+                    <TerminalIcon className="h-4 w-4" />
+                    {VIEW_MODE_LABEL.terminal}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="files" className={MENU_ITEM}>
+                    <FolderOpen className="h-4 w-4" />
+                    {VIEW_MODE_LABEL.files}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="git" className={MENU_ITEM}>
+                    <GitBranch className="h-4 w-4" />
+                    {VIEW_MODE_LABEL.git}
+                  </DropdownMenuRadioItem>
+                  {isConductor && (
+                    <DropdownMenuRadioItem
+                      value="workers"
+                      className={MENU_ITEM}
+                    >
+                      <Users className="h-4 w-4" />
+                      {`Workers (${workerCount})`}
+                    </DropdownMenuRadioItem>
+                  )}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            )}
+
+            {session && (
+              <>
+                {showView && <DropdownMenuSeparator />}
+                <DropdownMenuGroup aria-label="Session">
+                  <DropdownMenuLabel className={MENU_LABEL}>
+                    Session
+                  </DropdownMenuLabel>
+                  <DropdownMenuItem
+                    className={MENU_ITEM}
+                    disabled={!hasPrev || isNavigating}
+                    onSelect={handlePrev}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Previous session
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    className={MENU_ITEM}
+                    disabled={!hasNext || isNavigating}
+                    onSelect={handleNext}
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                    Next session
+                  </DropdownMenuItem>
+                  {/* The context meter as a line. It renders nothing for an
+                      untracked agent; empty:hidden then drops the empty padding. */}
+                  <div className="px-2 py-1.5 empty:hidden">
+                    <ContextMeter sessionId={session.id} />
+                  </div>
+                </DropdownMenuGroup>
+              </>
+            )}
+
+            {hasFleetNav && (
+              <>
+                {session && <DropdownMenuSeparator />}
+                <DropdownMenuGroup aria-label="Go to">
+                  <DropdownMenuLabel className={MENU_LABEL}>
+                    Go to
+                  </DropdownMenuLabel>
+                  {fleetItems.map((entry) => {
+                    const Icon = entry.icon;
+                    const showsReviews =
+                      reviews > 0 &&
+                      (entry.id === "verdict-inbox" ||
+                        entry.id === "fleet-board");
+                    return (
+                      <DropdownMenuItem
+                        key={entry.id}
+                        className={MENU_ITEM}
+                        onSelect={() => fleetHandlers[entry.id]?.()}
+                      >
+                        <Icon className="h-4 w-4" />
+                        {entry.label}
+                        {showsReviews && (
+                          <span className="text-status-waiting ml-auto text-xs tabular-nums">
+                            {reviews}
+                          </span>
+                        )}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuGroup>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </div>
   );

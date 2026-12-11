@@ -8,14 +8,29 @@
  *
  * The fix adds `useEffect(() => () => clearTimeout(debounceRef.current), [])`.
  *
- * This test navigates (which awaits the backend probe and then schedules the
- * debounce setTimeout), captures that timer's id, unmounts while it is still
- * pending, and asserts the unmount cleanup called clearTimeout with exactly that
- * id. Before the fix nothing clears it on unmount, so the assertion fails.
+ * This test navigates through More > Next session (which awaits the backend
+ * probe and then schedules the debounce setTimeout), captures that timer's id,
+ * unmounts while it is still pending, and asserts the unmount cleanup called
+ * clearTimeout with exactly that id. Before the fix nothing clears it on
+ * unmount, so the assertion fails.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterEach,
+} from "vitest";
 import { createElement } from "react";
-import { act, fireEvent, render, cleanup } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  cleanup,
+  screen,
+} from "@testing-library/react";
 
 // Backend probe drives the debounce delay; resolve it to "pty" (150ms guard).
 const getActiveBackend = vi.fn(() => Promise.resolve("pty" as const));
@@ -50,6 +65,17 @@ function makeSession(id: string, name: string): Session {
 }
 
 describe("MobileTabBar — B016 unmount clears the pending navigation timer", () => {
+  beforeAll(() => {
+    // The More menu's popper measures its anchor; jsdom has no ResizeObserver.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     getActiveBackend.mockClear();
@@ -67,7 +93,7 @@ describe("MobileTabBar — B016 unmount clears the pending navigation timer", ()
     ];
     const projects: Project[] = [];
 
-    const { container, unmount } = render(
+    const { unmount } = render(
       createElement(MobileTabBar, {
         session: sessions[0],
         sessions,
@@ -85,19 +111,17 @@ describe("MobileTabBar — B016 unmount clears the pending navigation timer", ()
     const setSpy = vi.spyOn(global, "setTimeout");
     const clearSpy = vi.spyOn(global, "clearTimeout");
 
-    // current index is 0 of 2 → "prev" is disabled, "next" is enabled. Clicking
-    // the enabled chevron runs handleNavigate, which awaits getActiveBackend()
-    // and then schedules the debounce setTimeout.
-    const navButtons = Array.from(
-      container.querySelectorAll("button")
-    ) as HTMLButtonElement[];
-    const enabledChevron = navButtons.find(
-      (b) => !b.disabled && b.querySelector("svg.lucide-chevron-right")
-    );
-    expect(enabledChevron).toBeTruthy();
+    // current index is 0 of 2 → "Previous session" is disabled, "Next session"
+    // is enabled. Choosing it in More runs handleNavigate, which awaits
+    // getActiveBackend() and then schedules the debounce setTimeout.
+    fireEvent.keyDown(screen.getByRole("button", { name: "More" }), {
+      key: "Enter",
+    });
+    const next = screen.getByRole("menuitem", { name: "Next session" });
+    expect(next.hasAttribute("aria-disabled")).toBe(false);
 
     await act(async () => {
-      fireEvent.click(enabledChevron!);
+      fireEvent.click(next);
       // Flush the getActiveBackend().then() microtask so the timer is scheduled.
       await Promise.resolve();
       await Promise.resolve();
