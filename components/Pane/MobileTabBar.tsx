@@ -211,8 +211,8 @@ export function MobileTabBar({
   return (
     <div
       className="bg-background flex h-12 items-center gap-1 border-b px-1.5"
-      // Keep taps and swipes on the bar (and on its portaled menus, whose React
-      // events bubble up through here) away from the pane's session swipe.
+      // Keep taps and swipes on the bar, and on its portaled menus (whose React
+      // events bubble up through here), from reaching anything above the bar.
       onClick={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
       onTouchEnd={(e) => e.stopPropagation()}

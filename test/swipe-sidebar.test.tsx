@@ -15,6 +15,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   outside.remove();
+  vi.restoreAllMocks();
 });
 
 function renderSidebar(isOpen: boolean) {
@@ -132,6 +133,25 @@ describe("SwipeSidebar", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("a gesture whose touchend was lost cannot drive the next touch", () => {
+    const { aside, inside, onClose } = renderSidebar(true);
+    // A row icon a status poll swaps out mid-swipe: the touchend then fires at
+    // a detached node and never reaches the document.
+    const icon = document.createElement("span");
+    inside.appendChild(icon);
+    fireEvent.touchStart(icon, touch(200, 100));
+    fireEvent.touchMove(icon, touch(100, 100));
+    expect(aside.style.transform).toBe("translateX(-100px)");
+    icon.remove();
+    fireEvent.touchEnd(icon);
+
+    // The next touch lands on a portaled menu: it drops the stale gesture.
+    fireEvent.touchStart(outside, touch(100, 100));
+    expect(aside.style.transform).toBe("");
+    fireEvent.touchEnd(outside);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("the closed drawer is inert", () => {
     const { aside, setOpen } = renderSidebar(false);
     expect(aside.hasAttribute("inert")).toBe(true);
@@ -162,11 +182,16 @@ describe("SwipeSidebar", () => {
   });
 
   it("stops listening when unmounted", () => {
-    const { unmount, onOpen } = renderSidebar(false);
+    // After unmount the ref is null, so a leaked listener could not move or
+    // open the drawer anyway: check that each listener added is removed.
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    const { unmount } = renderSidebar(false);
     unmount();
-    fireEvent.touchStart(outside, touch(5, 300));
-    fireEvent.touchMove(outside, touch(80, 300));
-    fireEvent.touchEnd(outside);
-    expect(onOpen).not.toHaveBeenCalled();
+    for (const type of ["touchstart", "touchmove", "touchend", "touchcancel"]) {
+      const added = add.mock.calls.find(([t]) => t === type);
+      expect(added, type).toBeDefined();
+      expect(remove).toHaveBeenCalledWith(type, added?.[1]);
+    }
   });
 });

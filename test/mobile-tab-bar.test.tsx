@@ -358,6 +358,9 @@ describe("MobileTabBar", () => {
   it("the review count is on More and beside Verdict Inbox and Fleet Board, and polls only when one is wired", () => {
     reviews.count = 3;
     renderBar(allWired());
+    // Verdict Inbox and Fleet Board are wired: the count polls.
+    expect(reviews.enabled.length).toBeGreaterThan(0);
+    expect(reviews.enabled.every(Boolean)).toBe(true);
     const more = screen.getByRole("button", { name: "More, 3 to review" });
     expect(more.querySelector(".bg-status-waiting")).not.toBeNull();
     openMore();

@@ -55,7 +55,12 @@ export function SwipeSidebar({
       const starts = isOpen
         ? !!sidebar && e.target instanceof Node && sidebar.contains(e.target)
         : touch.clientX < EDGE_ZONE;
-      if (!starts) return;
+      if (!starts) {
+        // Still drop a leftover gesture: a touchend fired at a node removed
+        // mid-swipe never reaches the document, and would drive this touch.
+        if (touchStart.current) reset();
+        return;
+      }
       touchStart.current = { x: touch.clientX, y: touch.clientY };
       touchCurrentX.current = null;
       isSwipe.current = false;
