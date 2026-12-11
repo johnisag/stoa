@@ -142,16 +142,16 @@ const EMPTY_GROUPS: Group[] = [];
 const EMPTY_PROJECTS: ProjectWithDevServers[] = [];
 
 // Tone colours of the row's one signal: its icon (danger or warn only, since
-// info lines never put it on the row; warn is grey because amber means needs
-// you), and the dot before each of its lines in the menu. Complete literals, so
-// Tailwind sees every class.
+// info lines never put it on the row), and the dot before each of its lines in
+// the menu. Warn is grey in both, because amber means needs you. Complete
+// literals, so Tailwind sees every class.
 const SIGNAL_ICON_TONE: Record<"danger" | "warn", string> = {
   danger: "text-status-error",
   warn: "text-muted-foreground",
 };
 const SIGNAL_DOT_TONE: Record<RowSignalTone, string> = {
   danger: "bg-status-error",
-  warn: "bg-status-waiting",
+  warn: "bg-muted-foreground",
   info: "bg-muted-foreground/50",
 };
 // Every item of the session menu, in More and in the context menu: 44 px on
@@ -320,6 +320,14 @@ function SessionCardComponent({
       onRename(session.id, editName.trim());
     }
     endEditing();
+  };
+
+  // Rename chosen from More or the context menu: a closing menu returns focus
+  // (More to its trigger, the context menu to what was focused before it
+  // opened) after its exit animation, later than the 100 ms blur guard above,
+  // and that blur would end the rename at once. While editing, focus stays.
+  const keepRenameFocus = (e: Event) => {
+    if (isEditing) e.preventDefault();
   };
 
   // Download the conversation transcript. A hidden-anchor click uses the
@@ -864,7 +872,11 @@ function SessionCardComponent({
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuContent
+            align="end"
+            onClick={(e) => e.stopPropagation()}
+            onCloseAutoFocus={keepRenameFocus}
+          >
             {renderMenuItems(false)}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -878,7 +890,9 @@ function SessionCardComponent({
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>{cardContent}</ContextMenuTrigger>
-        <ContextMenuContent>{renderMenuItems(true)}</ContextMenuContent>
+        <ContextMenuContent onCloseAutoFocus={keepRenameFocus}>
+          {renderMenuItems(true)}
+        </ContextMenuContent>
       </ContextMenu>
       {showDiff && (
         <SessionDiffModal

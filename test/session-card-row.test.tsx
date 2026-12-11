@@ -31,7 +31,8 @@ const h = vi.hoisted(() => ({
 vi.mock("@/hooks/useSessionMute", () => ({
   useSessionMute: () => ({ muted: h.muted, toggle: h.toggleMute }),
 }));
-vi.mock("@/data/sessions/queries", () => ({
+vi.mock("@/data/sessions/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/data/sessions/queries")>()),
   useRespondToSession: () => ({ mutate: h.mutate, isPending: false }),
 }));
 // Stream calm owns the dot's shapes and colours (tested in its own file). A
@@ -40,8 +41,11 @@ vi.mock("@/data/sessions/queries", () => ({
 vi.mock("@/components/status-glyph", async () => {
   const { createElement } = await import("react");
   return {
-    statusGlyph: (status?: string) =>
-      createElement("span", { "aria-hidden": "true", "data-dot": status }),
+    statusGlyph: (s?: string) =>
+      createElement("span", {
+        "data-testid": "status-dot",
+        "data-status": s ?? "none",
+      }),
   };
 });
 // The modals mount only from menu items, and none is opened here.
@@ -243,12 +247,12 @@ describe("SessionCard row", () => {
   it("draws its dot through statusGlyph", () => {
     const { row } = renderCard({ tmuxStatus: "waiting" });
     expect(
-      row.querySelector('[data-row-primary] [data-dot="waiting"]')
+      row.querySelector('[data-row-primary] [data-status="waiting"]')
     ).toBeTruthy();
     cleanup();
     // No status entry yet reads as stopped, as before.
     const { row: unknown } = renderCard({ tmuxStatus: undefined });
-    expect(unknown.querySelector('[data-dot="dead"]')).toBeTruthy();
+    expect(unknown.querySelector('[data-status="dead"]')).toBeTruthy();
   });
 
   it("one signal icon", () => {
@@ -261,6 +265,10 @@ describe("SessionCard row", () => {
         name.includes("Verify failed") && name.includes("Notifications muted"),
     });
     expect(signal).toBe(signals[0]);
+    // The status dot is still drawn, with the row's status (idle here).
+    expect(screen.getByTestId("status-dot").getAttribute("data-status")).toBe(
+      "idle"
+    );
     // Reading the signal does not select the row.
     fireEvent.click(signal);
     expect(onSelect).not.toHaveBeenCalled();
@@ -306,6 +314,23 @@ describe("SessionCard row", () => {
 
     const danger = renderCard({ verifyStatus: "fail" });
     expect(icon(danger.container)).toContain("text-status-error");
+  });
+
+  it("the menu's line dots: red for danger, grey for warn", () => {
+    // Amber means needs you only: a warn line's dot is grey like the row's
+    // warn icon, and an info line's dot is fainter still.
+    renderCard({
+      session: makeSession({ pr_number: 12, pr_status: "open" }),
+      verifyStatus: "fail",
+      conflictCount: 2,
+    });
+    const menu = openMenu();
+    const dot = (line: RegExp) =>
+      tokens(within(menu).getByText(line).querySelector("span")!);
+    expect(dot(/^Verify failed/)).toContain("bg-status-error");
+    expect(dot(/^2 sessions share/)).toContain("bg-muted-foreground");
+    expect(dot(/^2 sessions share/)).not.toContain("bg-status-waiting");
+    expect(dot(/^Pull request #12/)).toContain("bg-muted-foreground/50");
   });
 
   it("reset time is kept", () => {
@@ -572,6 +597,31 @@ describe("SessionCard row", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     expect(screen.getByRole("textbox", { name: "Session name" })).toBeTruthy();
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("choosing Rename from a menu keeps focus in the input", async () => {
+    // A closing menu returns focus: More to its trigger, the context menu to
+    // what was focused before it opened. In a browser that comes after the
+    // exit animation, past the 100 ms blur guard, and the blur would end the
+    // rename at once. jsdom has no animation, so here the return comes inside
+    // the guard and shows only as an input that lost its focus.
+    for (const path of ["More", "context menu"] as const) {
+      const { row } = renderCard();
+      if (path === "More") {
+        openMenu();
+      } else {
+        // Focus on a part of the row that stays mounted while renaming.
+        act(() =>
+          screen.getByRole("button", { name: "Session actions" }).focus()
+        );
+        fireEvent.contextMenu(row);
+      }
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+      const input = screen.getByRole("textbox", { name: "Session name" });
+      await pastRenameGuard();
+      expect(document.activeElement, path).toBe(input);
+      cleanup();
+    }
   });
 
   it("the menu does not start on Stop", () => {
