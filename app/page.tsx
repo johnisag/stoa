@@ -773,6 +773,24 @@ function HomeContent() {
         onVerdictInboxClick={() => addViewTab(paneId, "verdict-inbox")}
         onFleetBoardClick={() => addViewTab(paneId, "fleet-board")}
         onAskStoaClick={isMobile ? () => addViewTab(paneId, "ask") : undefined}
+        onFleetManagementClick={
+          isMobile ? () => addViewTab(paneId, "fleet-management") : undefined
+        }
+        onLiveWallClick={
+          isMobile ? () => addViewTab(paneId, "live-wall") : undefined
+        }
+        onAgentMonitorClick={
+          isMobile ? () => addViewTab(paneId, "agent-monitor") : undefined
+        }
+        onInsightClick={
+          isMobile ? () => addViewTab(paneId, "analytics") : undefined
+        }
+        onActivityClick={
+          isMobile ? () => addViewTab(paneId, "activity") : undefined
+        }
+        onQuickSwitchClick={
+          isMobile ? () => setShowQuickSwitcher(true) : undefined
+        }
         onSelectSession={handleSelectSession}
         onOpenSessionInNewTab={handleOpenSessionInNewTab}
       />

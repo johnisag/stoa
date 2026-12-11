@@ -108,7 +108,10 @@ export function MobileView({
           </div>
 
           <SidebarFooter
-            onShowShortcuts={onShowShortcuts}
+            onShowShortcuts={() => {
+              onShowShortcuts();
+              setSidebarOpen(false);
+            }}
             onShowGuide={() => {
               onShowGuide();
               setSidebarOpen(false);
@@ -218,6 +221,7 @@ export function MobileView({
         sessions={sessions}
         open={showQuickSwitcher}
         onOpenChange={setShowQuickSwitcher}
+        sessionStatuses={sessionStatuses}
         currentSessionId={focusedActiveTab?.sessionId ?? undefined}
         activeSessionWorkingDir={activeSession?.working_directory ?? undefined}
         onOpenDispatch={onOpenDispatch}
