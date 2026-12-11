@@ -27,7 +27,6 @@ import {
   ListPlus,
   Zap,
   TriangleAlert,
-  Info,
   Bell,
   BellOff,
   Monitor,
@@ -71,6 +70,7 @@ import {
   rowSignals,
   statusWords,
   worstTone,
+  type RowSignal,
   type RowSignalTone,
 } from "@/lib/session-row";
 import { useSessionMute } from "@/hooks/useSessionMute";
@@ -141,18 +141,23 @@ interface SessionCardProps {
 const EMPTY_GROUPS: Group[] = [];
 const EMPTY_PROJECTS: ProjectWithDevServers[] = [];
 
-// Tone colours of the row's one signal: its icon, and the dot before each of its
-// lines in the menu. Complete literals, so Tailwind sees every class.
-const SIGNAL_ICON_TONE: Record<RowSignalTone, string> = {
+// Tone colours of the row's one signal: its icon (danger or warn only, since
+// info lines never put it on the row; warn is grey because amber means needs
+// you), and the dot before each of its lines in the menu. Complete literals, so
+// Tailwind sees every class.
+const SIGNAL_ICON_TONE: Record<"danger" | "warn", string> = {
   danger: "text-status-error",
-  warn: "text-status-waiting",
-  info: "text-muted-foreground",
+  warn: "text-muted-foreground",
 };
 const SIGNAL_DOT_TONE: Record<RowSignalTone, string> = {
   danger: "bg-status-error",
   warn: "bg-status-waiting",
   info: "bg-muted-foreground/50",
 };
+// Every item of the session menu, in More and in the context menu: 44 px on
+// phones, where More is the only way to Stop, Rename or read the signal lines;
+// 28 px on desktop.
+const MENU_ITEM = "min-h-11 md:min-h-7 md:py-1";
 
 function SessionCardComponent({
   session,
@@ -235,7 +240,23 @@ function SessionCardComponent({
     Date.now()
   );
   const signalTone = worstTone(signals);
-  const SignalIcon = signalTone === "info" ? Info : TriangleAlert;
+  // Status by exception: only a danger or warn line puts the signal on the
+  // row; info lines (verify passed, verifying, PR, fork, muted) stay in More.
+  const showSignal = signalTone === "danger" || signalTone === "warn";
+  // One text per line for the tooltip, the signal's accessible name and the
+  // menu, so the three always agree. The clock times are added here, which
+  // keeps lib/session-row.ts free of locale formatting. verifyRanAt is SQLite's
+  // naive UTC time; the "T" makes it ISO 8601, which every browser parses.
+  const lineText = (signal: RowSignal) =>
+    signal.text +
+    (signal.id === "verify" && verifyRanAt
+      ? ` · ${new Date(verifyRanAt.replace(" ", "T") + "Z").toLocaleTimeString()}`
+      : "") +
+    (signal.id === "rate-limit" &&
+    rateLimitResetAt != null &&
+    rateLimitResetAt > Date.now()
+      ? ` · ${new Date(rateLimitResetAt).toLocaleTimeString()}`
+      : "");
   const detail = rowDetailLabel(status);
 
   // #28 live preview: derive a candidate dev-server URL from the session's
@@ -424,7 +445,7 @@ function SessionCardComponent({
                 SIGNAL_DOT_TONE[signal.tone]
               )}
             />
-            {signal.text}
+            {lineText(signal)}
           </div>
         ))}
         {/* Branch info for worktree sessions */}
@@ -437,6 +458,7 @@ function SessionCardComponent({
         {hasInfoLines && <MenuSeparator />}
         {prUrl && showOpenPr && (
           <MenuItem
+            className={MENU_ITEM}
             onClick={() => window.open(prUrl, "_blank", "noopener,noreferrer")}
           >
             <GitPullRequest className="mr-2 h-3 w-3" />
@@ -446,23 +468,26 @@ function SessionCardComponent({
           </MenuItem>
         )}
         {onOpenInTab && (
-          <MenuItem onClick={() => onOpenInTab(session.id)}>
+          <MenuItem
+            className={MENU_ITEM}
+            onClick={() => onOpenInTab(session.id)}
+          >
             <ExternalLink className="mr-2 h-3 w-3" />
             Open in new tab
           </MenuItem>
         )}
-        <MenuItem onClick={copyDeepLink}>
+        <MenuItem className={MENU_ITEM} onClick={copyDeepLink}>
           <Link2 className="mr-2 h-3 w-3" />
           Copy deep link
         </MenuItem>
         {onRename && (
-          <MenuItem onClick={startEditing}>
+          <MenuItem className={MENU_ITEM} onClick={startEditing}>
             <Pencil className="mr-2 h-3 w-3" />
             Rename
           </MenuItem>
         )}
         {/* #52 per-session mute — silence this session's closed-tab pushes. */}
-        <MenuItem onClick={toggleMute}>
+        <MenuItem className={MENU_ITEM} onClick={toggleMute}>
           {muted ? (
             <Bell className="mr-2 h-3 w-3" />
           ) : (
@@ -475,13 +500,14 @@ function SessionCardComponent({
             fresh session with the parent's recent scrollback. The plain shell has
             no conversation to fork. */}
         {onFork && session.agent_type !== "shell" && (
-          <MenuItem onClick={() => onFork(session.id)}>
+          <MenuItem className={MENU_ITEM} onClick={() => onFork(session.id)}>
             <GitFork className="mr-2 h-3 w-3" />
             Fork session
           </MenuItem>
         )}
         {onSummarize && (
           <MenuItem
+            className={MENU_ITEM}
             onClick={() => onSummarize(session.id)}
             disabled={isSummarizing}
           >
@@ -495,33 +521,40 @@ function SessionCardComponent({
         )}
         {/* Read-only digest of what the agent did — no fork, no compaction.
             Lets you catch up on a long autonomous run without scrolling. */}
-        <MenuItem onClick={() => setShowSummary(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowSummary(true)}>
           <ScrollText className="mr-2 h-3 w-3" />
           Summarize (read-only)
         </MenuItem>
         <MenuSeparator />
-        <MenuItem onClick={() => setShowDiff(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowDiff(true)}>
           <GitCompare className="mr-2 h-3 w-3" />
           Review changes
         </MenuItem>
         {previewUrl && (
-          <MenuItem onClick={() => setShowLivePreview(true)}>
+          <MenuItem
+            className={MENU_ITEM}
+            onClick={() => setShowLivePreview(true)}
+          >
             <Monitor className="mr-2 h-3 w-3" />
             Live preview
           </MenuItem>
         )}
-        <MenuItem onClick={() => setShowHistory(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowHistory(true)}>
           <History className="mr-2 h-3 w-3" />
           Turn history
         </MenuItem>
-        <MenuItem onClick={() => setShowQueue(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowQueue(true)}>
           <ListPlus className="mr-2 h-3 w-3" />
           Queue tasks
         </MenuItem>
         {/* Copy the agent's last reply as clean markdown (transcript JSONL), not
             the hard-wrapped terminal selection. Claude-only. */}
         {session.agent_type === "claude" && (
-          <MenuItem onClick={copyLastReply} disabled={copyingReply}>
+          <MenuItem
+            className={MENU_ITEM}
+            onClick={copyLastReply}
+            disabled={copyingReply}
+          >
             {copyingReply ? (
               <Loader2 className="mr-2 h-3 w-3" />
             ) : (
@@ -531,21 +564,28 @@ function SessionCardComponent({
           </MenuItem>
         )}
         <MenuSub>
-          <MenuSubTrigger>
+          <MenuSubTrigger className={MENU_ITEM}>
             <Download className="mr-2 h-3 w-3" />
             Export
           </MenuSubTrigger>
           <MenuSubContent>
-            <MenuItem onClick={() => exportConversation("md")}>
+            <MenuItem
+              className={MENU_ITEM}
+              onClick={() => exportConversation("md")}
+            >
               Markdown (.md)
             </MenuItem>
-            <MenuItem onClick={() => exportConversation("json")}>
+            <MenuItem
+              className={MENU_ITEM}
+              onClick={() => exportConversation("json")}
+            >
               JSON (.json)
             </MenuItem>
           </MenuSubContent>
         </MenuSub>
         {onCreatePR && session.branch_name && (
           <MenuItem
+            className={MENU_ITEM}
             onClick={() => {
               if (session.pr_url) {
                 window.open(session.pr_url, "_blank");
@@ -564,14 +604,14 @@ function SessionCardComponent({
         {session.branch_name &&
           PROVIDER_MAP.get(session.agent_type)?.supportsInitialPrompt !==
             false && (
-            <MenuItem onClick={() => setShowAuto(true)}>
+            <MenuItem className={MENU_ITEM} onClick={() => setShowAuto(true)}>
               <Zap className="mr-2 h-3 w-3" />
               Auto mode
             </MenuItem>
           )}
         {onMoveToProject && projects.length > 0 && (
           <MenuSub>
-            <MenuSubTrigger>
+            <MenuSubTrigger className={MENU_ITEM}>
               <FolderInput className="mr-2 h-3 w-3" />
               Move to project...
             </MenuSubTrigger>
@@ -581,6 +621,7 @@ function SessionCardComponent({
                 .map((project) => (
                   <MenuItem
                     key={project.id}
+                    className={MENU_ITEM}
                     onClick={() => onMoveToProject(session.id, project.id)}
                   >
                     {project.name}
@@ -591,7 +632,7 @@ function SessionCardComponent({
         )}
         {onMove && groups.length > 0 && (
           <MenuSub>
-            <MenuSubTrigger>
+            <MenuSubTrigger className={MENU_ITEM}>
               <FolderInput className="mr-2 h-3 w-3" />
               Move to group...
             </MenuSubTrigger>
@@ -601,6 +642,7 @@ function SessionCardComponent({
                 .map((group) => (
                   <MenuItem
                     key={group.path}
+                    className={MENU_ITEM}
                     onClick={() => onMove(session.id, group.path)}
                   >
                     {group.name}
@@ -614,7 +656,7 @@ function SessionCardComponent({
             not kill the session. */}
         {(status !== "dead" || onDelete) && <MenuSeparator />}
         {status !== "dead" && (
-          <MenuItem onClick={stopSession}>
+          <MenuItem className={MENU_ITEM} onClick={stopSession}>
             <Square className="mr-2 h-3 w-3" />
             Stop session
           </MenuItem>
@@ -622,7 +664,10 @@ function SessionCardComponent({
         {onDelete && (
           <MenuItem
             onClick={() => onDelete(session.id)}
-            className="text-status-error focus:text-status-error"
+            className={cn(
+              MENU_ITEM,
+              "text-status-error focus:text-status-error"
+            )}
           >
             <Trash2 className="mr-2 h-3 w-3" />
             Delete session
@@ -726,23 +771,23 @@ function SessionCardComponent({
           Each worktree gets a unique port (3100, 3110, etc.) for running dev servers.
           See lib/ports.ts and ideas.md for the planned feature. */}
 
-      {/* The one signal: verify, budget, rate limit, shared checkout, PR, fork
-          and mute fold into one icon; its tooltip lists them, most severe
-          first. On phones and other touch screens it is not a target (tooltips
-          never open on touch), so a tap falls through to the row; the menu
-          lists the same lines. */}
-      {signalTone && (
+      {/* The one signal, shown only when a line is danger or warn: verify,
+          budget, rate limit, shared checkout, PR, fork and mute fold into one
+          icon; its tooltip lists them, most severe first. On phones and other
+          touch screens it is not a target (tooltips never open on touch), so a
+          tap falls through to the row; the menu lists the same lines. */}
+      {showSignal && (
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type="button"
               data-row-signal
-              aria-label={signals.map((s) => s.text).join(". ")}
+              aria-label={signals.map(lineText).join(". ")}
               // Reading the signal must not select the row.
               onClick={(e) => e.stopPropagation()}
               className="focus-visible:ring-ring/60 inline-flex h-full w-5 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset max-md:pointer-events-none md:h-6 md:w-6 md:pointer-coarse:pointer-events-none"
             >
-              <SignalIcon
+              <TriangleAlert
                 className={cn("h-3.5 w-3.5", SIGNAL_ICON_TONE[signalTone])}
               />
             </button>
@@ -756,10 +801,7 @@ function SessionCardComponent({
           >
             {signals.map((signal) => (
               <div key={signal.id}>
-                {signal.text}
-                {signal.id === "verify" && verifyRanAt
-                  ? ` · ${new Date(verifyRanAt + "Z").toLocaleTimeString()}`
-                  : null}
+                {lineText(signal)}
                 {signal.id === "verify" && signal.detail && (
                   <pre className="mt-1 max-w-xs text-[10px] whitespace-pre-wrap">
                     {signal.detail}

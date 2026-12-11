@@ -96,7 +96,7 @@ export function rowSignals(input: RowSignalInput, now: number): RowSignal[] {
     signals.push({
       id: "shared-checkout",
       tone: "warn",
-      text: `${conflictCount} sessions share this working directory; their edits can overwrite each other`,
+      text: `${conflictCount} sessions share this working directory; their edits can overwrite each other. Run agents in separate git worktrees to isolate them`,
     });
   }
   if (verifyStatus === "pass") {

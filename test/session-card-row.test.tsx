@@ -156,7 +156,9 @@ function renderCard(props: Partial<Props> = {}) {
 /** The card ignores an Enter or a blur in the first 100 ms of a rename. */
 const pastRenameGuard = () => new Promise((r) => setTimeout(r, 150));
 
-const tokens = (el: Element) => el.className.split(/\s+/).filter(Boolean);
+// The class attribute, not className: an svg's className is not a string.
+const tokens = (el: Element) =>
+  (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 
 const CASES: { name: string; props: () => Partial<Props>; muted?: boolean }[] =
   [
@@ -189,6 +191,15 @@ function openMenu() {
 
 const menuItemTexts = () =>
   screen.getAllByRole("menuitem").map((item) => item.textContent?.trim());
+
+/** Every open menu item is 44 px on phones and 28 px on desktop. */
+const expectTouchHeight = () => {
+  for (const item of screen.getAllByRole("menuitem")) {
+    expect(tokens(item), item.textContent ?? "").toEqual(
+      expect.arrayContaining(["min-h-11", "md:min-h-7", "md:py-1"])
+    );
+  }
+};
 
 const SHIELD = "Auto-approve is on — this agent runs tool calls without asking";
 
@@ -268,6 +279,57 @@ describe("SessionCard row", () => {
     expect(plain.container.querySelectorAll("[data-row-signal]")).toHaveLength(
       0
     );
+  });
+
+  it("signal by exception", () => {
+    const icon = (container: HTMLElement) =>
+      tokens(container.querySelector("[data-row-signal] svg")!);
+
+    // Info lines only (a pull request, a muted session): nothing on the row,
+    // the lines are in More.
+    h.muted = true;
+    const info = renderCard({
+      session: makeSession({ pr_number: 12, pr_status: "open" }),
+    });
+    expect(info.container.querySelector("[data-row-signal]")).toBeNull();
+    const menu = openMenu();
+    expect(within(menu).getByText("Pull request #12: open")).toBeTruthy();
+    expect(within(menu).getByText("Notifications muted")).toBeTruthy();
+    cleanup();
+    h.muted = false;
+
+    // Warn is grey: amber means needs you only.
+    const warn = renderCard({ conflictCount: 2 });
+    expect(icon(warn.container)).toContain("text-muted-foreground");
+    expect(icon(warn.container)).not.toContain("text-status-waiting");
+    cleanup();
+
+    const danger = renderCard({ verifyStatus: "fail" });
+    expect(icon(danger.container)).toContain("text-status-error");
+  });
+
+  it("reset time is kept", () => {
+    // The clock times ride on every copy of a line: the signal's name, its
+    // tooltip, and the menu (the only path on a phone).
+    const rateLimitResetAt = Date.now() + 5 * 60_000;
+    const reset = `Rate limited, resets in about 5m · ${new Date(rateLimitResetAt).toLocaleTimeString()}`;
+    const verify = `Verify could not run · ${new Date("2026-12-11T11:59:00Z").toLocaleTimeString()}`;
+    const { container } = renderCard({
+      rateLimited: true,
+      rateLimitResetAt,
+      verifyStatus: "error",
+      verifyRanAt: "2026-12-11 11:59:00",
+    });
+    const signal = container.querySelector("[data-row-signal]")!;
+    expect(signal.getAttribute("aria-label")).toBe(`${verify}. ${reset}`);
+
+    fireEvent.focus(signal); // opens the tooltip
+    expect(document.body.textContent).toContain(reset);
+    expect(document.body.textContent).toContain(verify);
+
+    const menu = openMenu();
+    expect(menu.textContent).toContain(reset);
+    expect(menu.textContent).toContain(verify);
   });
 
   it("a click inside the signal's tooltip does not open the session", () => {
@@ -475,12 +537,41 @@ describe("SessionCard row", () => {
       expect(within(menu).getByText(line)).toBeTruthy();
     }
 
+    // Touch height on every item, a submenu's items included.
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Export" }), {
+      key: "ArrowRight",
+    });
+    expect(menuItemTexts()).toContain("Markdown (.md)");
+    expectTouchHeight();
+
     fireEvent.click(screen.getByRole("menuitem", { name: "Stop session" }));
     expect(h.mutate).toHaveBeenCalledTimes(1);
     expect(h.mutate).toHaveBeenCalledWith(
       { sessionId: "s1", action: "stop" },
       expect.anything()
     );
+    cleanup();
+
+    // The context menu renders the same items, at the same height.
+    const { row } = renderCard({ session: makeSession(PR) });
+    fireEvent.contextMenu(row);
+    expect(menuItemTexts()).toContain("Stop session");
+    expectTouchHeight();
+  });
+
+  it("choosing from More does not select the row", () => {
+    // The menu is portalled, but React bubbles its clicks to the row; the
+    // content's click guard keeps a choice from also opening the session.
+    // Stop comes first: while renaming, the row ignores clicks anyway.
+    const { onSelect } = renderCard({ tmuxStatus: "running" });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stop session" }));
+    expect(h.mutate).toHaveBeenCalledTimes(1);
+
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    expect(screen.getByRole("textbox", { name: "Session name" })).toBeTruthy();
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("the menu does not start on Stop", () => {

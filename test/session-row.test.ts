@@ -105,7 +105,7 @@ describe("rowSignals", () => {
       {
         id: "shared-checkout",
         tone: "warn",
-        text: "3 sessions share this working directory; their edits can overwrite each other",
+        text: "3 sessions share this working directory; their edits can overwrite each other. Run agents in separate git worktrees to isolate them",
       },
     ]);
   });
