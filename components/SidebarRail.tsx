@@ -32,11 +32,14 @@ function RailButton({
   label,
   chord,
   onClick,
+  sidebarToggle,
   children,
 }: {
   label: string;
   chord?: string;
   onClick: () => void;
+  /** Expand only: DesktopView moves focus between this and the sidebar's collapse button (contract 3.4, 3.6). */
+  sidebarToggle?: boolean;
   children: React.ReactNode;
 }) {
   return (
@@ -46,6 +49,7 @@ function RailButton({
           type="button"
           aria-label={label}
           onClick={onClick}
+          data-sidebar-toggle={sidebarToggle ? "" : undefined}
           className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
         >
           {children}
@@ -107,7 +111,12 @@ export function SidebarRail({
   return (
     <div className="flex h-full w-12 flex-col items-center">
       <div className="flex h-11 w-full shrink-0 items-center justify-center border-b">
-        <RailButton label="Expand sidebar" chord="mod+b" onClick={onExpand}>
+        <RailButton
+          label="Expand sidebar"
+          chord="mod+b"
+          onClick={onExpand}
+          sidebarToggle
+        >
           <PanelLeft className="h-4 w-4" />
         </RailButton>
       </div>
@@ -152,6 +161,13 @@ export function SidebarRail({
                         : "hover:bg-sidebar-accent/60"
                     )}
                   >
+                    {/* The fill alone barely shows on the background and the rail shows no names, so a neutral bar marks the session in view. */}
+                    {isActive && (
+                      <span
+                        aria-hidden="true"
+                        className="bg-foreground absolute top-1/2 left-0 h-4 w-0.5 -translate-y-1/2 rounded-r"
+                      />
+                    )}
                     {statusGlyph(status)}
                   </button>
                 </TooltipTrigger>

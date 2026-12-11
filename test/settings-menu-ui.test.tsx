@@ -262,13 +262,15 @@ describe("SettingsMenu", () => {
     await waitFor(() => expect(document.activeElement).toBe(trigger()));
   });
 
-  it("reviews show on the row and beside Verdict Inbox and Fleet Board", () => {
+  it("reviews show as a dot on the row and as a number beside Verdict Inbox and Fleet Board", () => {
     state.reviews = 3;
     renderMenu(makeHandlers());
     const button = screen.getByRole("button", {
       name: "Settings & tools, 3 to review",
     });
-    expect(button.textContent).toContain("3");
+    // Needs you is counted once, in the attention bar: the closed row shows a dot, not the number.
+    expect(button.querySelector(".bg-status-waiting")).not.toBeNull();
+    expect(button.textContent).not.toMatch(/\d/);
     openMenu();
     for (const label of ["Verdict Inbox", "Fleet Board"]) {
       const item = menuItem(label);
@@ -336,21 +338,30 @@ describe("SettingsMenu", () => {
     });
     expect(withReviews.hasAttribute("data-settings-trigger")).toBe(true);
     expect(withReviews.querySelector(".bg-status-waiting")).not.toBeNull();
+    // The rail shows no text, so the tooltip explains the dot.
+    fireEvent.focus(withReviews);
+    expect(screen.getByRole("tooltip").textContent).toBe(
+      "Settings & tools, 2 to review"
+    );
   });
 
-  it("the rail trigger shows the open fill, and no tooltip after a selection", async () => {
+  it("the rail trigger shows the open fill through aria-expanded", async () => {
     const handlers = makeHandlers();
     renderMenu(handlers, "rail");
     const button = trigger();
+    // The tooltip's data-state overrides the menu's on this button, so the
+    // open fill keys off aria-expanded, which only the menu sets (R-ICON).
+    const classes = button.className.split(/\s+/);
+    expect(classes).toContain("aria-expanded:bg-sidebar-accent");
+    expect(classes).not.toContain("data-[state=open]:bg-sidebar-accent");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
     openMenu();
-    // R-ICON's data-[state=open] fill needs the menu's own state on the button.
-    expect(button.getAttribute("data-state")).toBe("open");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(menuItem("Insight"));
     await waitFor(() => expect(document.activeElement).toBe(button));
     expect(handlers.onShowAnalytics).toHaveBeenCalledTimes(1);
-    // Focus coming back to the trigger must not pop a label up beside the rail.
-    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(button.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("only wired items show", () => {
@@ -531,6 +542,41 @@ describe("SidebarRail", () => {
     expect(screen.getByRole("button", { name: "delta" })).toBeTruthy();
     fireEvent.click(beta);
     expect(own.onSelect).toHaveBeenCalledWith("b");
+  });
+
+  it("the session in view keeps a neutral bar", () => {
+    // "a" is the active id, here the second dot.
+    renderRail({}, [
+      railSession("x", "one"),
+      railSession("a", "two"),
+      railSession("z", "three"),
+    ]);
+    const hasBar = (button: HTMLElement) =>
+      Array.from(button.querySelectorAll("span")).some(
+        (s) =>
+          s.classList.contains("bg-foreground") && s.classList.contains("w-0.5")
+      );
+    for (const [name, current] of [
+      ["one", false],
+      ["two", true],
+      ["three", false],
+    ] as const) {
+      const button = screen.getByRole("button", { name });
+      expect(button.getAttribute("aria-current"), name).toBe(
+        current ? "true" : null
+      );
+      expect(hasBar(button), name).toBe(current);
+    }
+  });
+
+  it("only Expand carries data-sidebar-toggle, and it expands", () => {
+    const own = renderRail(makeHandlers(), [railSession("a", "alpha")]);
+    const expand = screen.getByRole("button", { name: "Expand sidebar" });
+    // DesktopView moves focus to [data-sidebar-toggle] after a collapse (contract 3.4).
+    expect(expand.hasAttribute("data-sidebar-toggle")).toBe(true);
+    expect(document.querySelectorAll("[data-sidebar-toggle]")).toHaveLength(1);
+    fireEvent.click(expand);
+    expect(own.onExpand).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -12,6 +12,11 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useAttentionCount } from "@/data/verdict-inbox/useAttentionCount";
 import { useSessionCosts } from "@/hooks/useSessionCosts";
 import { formatChord, isMacPlatform } from "@/lib/keybindings";
@@ -81,38 +86,42 @@ export function SettingsMenu({
         >
           <Settings2 className="text-muted-foreground h-4 w-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate">Settings &amp; tools</span>
+          {/* A dot, never the number: needs you is counted once, in the attention bar (contract D13). */}
           {reviews > 0 && (
             <span
               aria-hidden="true"
-              className="text-status-waiting ml-auto text-xs tabular-nums"
-            >
-              {reviews}
-            </span>
-          )}
-        </button>
-      </DropdownMenuTrigger>
-    ) : (
-      // No tooltip, as on the pane's More: a TooltipTrigger around a menu trigger
-      // overrides the menu's data-state, so the open fill would never show, and
-      // focus returning after a selection would pop the tooltip up. The
-      // aria-label names the button.
-      <DropdownMenuTrigger asChild>
-        <button
-          ref={triggerRef}
-          type="button"
-          data-settings-trigger
-          aria-label={label}
-          className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
-        >
-          <Settings2 className="h-4 w-4" />
-          {reviews > 0 && (
-            <span
-              aria-hidden="true"
-              className="bg-status-waiting absolute top-1 right-1 h-1.5 w-1.5 rounded-full"
+              className="bg-status-waiting ml-auto h-1.5 w-1.5 rounded-full"
             />
           )}
         </button>
       </DropdownMenuTrigger>
+    ) : (
+      // The TooltipTrigger's data-state overrides the menu's on this button, so the
+      // open fill keys off aria-expanded, which only the menu sets (R-ICON).
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <button
+              ref={triggerRef}
+              type="button"
+              data-settings-trigger
+              aria-label={label}
+              className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 aria-expanded:bg-sidebar-accent aria-expanded:text-foreground relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
+            >
+              <Settings2 className="h-4 w-4" />
+              {reviews > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="bg-status-waiting absolute top-1 right-1 h-1.5 w-1.5 rounded-full"
+                />
+              )}
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="right">
+          <p>{label}</p>
+        </TooltipContent>
+      </Tooltip>
     );
 
   return (
