@@ -50,6 +50,14 @@ describe("pane UI wiring", () => {
     );
   });
 
+  it("unregisters every tab's terminal when the pane unmounts", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash(
+        "for (const tabId of tabIdsRef.current) { onRegisterTerminal(paneId, tabId, null); }"
+      )
+    );
+  });
+
   it("gates the split-pane chord on canSplit (no hidden split on mobile)", () => {
     expect(source("app", "page.tsx")).toContain(
       squash(

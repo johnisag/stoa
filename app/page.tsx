@@ -447,7 +447,7 @@ function HomeContent() {
       if (!terminal) {
         debugLog(`No terminal registered for new tab ${key} after 5s`);
         toast.error("Could not open a terminal", {
-          id: "terminal-open-failed",
+          id: `terminal-open-failed:${session.id}`,
           description: `${session.name} wasn't attached — try again.`,
         });
         return;
@@ -547,6 +547,11 @@ function HomeContent() {
       runSessionInTerminal,
     ]
   );
+  // Views may open a session long after the click (Best-of-N's "Pick winner"
+  // awaits the server first), so they get the LATEST attachToSession — one
+  // reading the current tabs, not those captured at click time.
+  const attachToSessionRef = useRef(attachToSession);
+  attachToSessionRef.current = attachToSession;
 
   // Notification click handler
   const handleNotificationClick = useCallback(
@@ -616,10 +621,10 @@ function HomeContent() {
         toast.error("Session not found — it may have been deleted.");
         return;
       }
-      if (isMobile) attachToSession(session);
+      if (isMobile) attachToSessionRef.current(session);
       else openSessionInNewTab(session);
     },
-    [sessions, isMobile, attachToSession, openSessionInNewTab]
+    [sessions, isMobile, openSessionInNewTab]
   );
 
   // Cycle to the next/previous individually-navigable session (wraps around),

@@ -54,7 +54,7 @@ describe("attachTarget — never another tab's hidden terminal", () => {
     expect(attachTarget(onView, "s2", false)).toEqual({ kind: "new" });
   });
 
-  it("from a view on a phone, reuses the first terminal tab (no hidden pile-up)", () => {
+  it("from a view in the mobile layout, reuses the first terminal tab (no hidden pile-up)", () => {
     expect(attachTarget(onView, "s2", true)).toEqual({
       kind: "attach",
       tab: onView.tabs[0],
@@ -131,13 +131,17 @@ describe("attachToSession wiring (app/page.tsx)", () => {
 
   it("routes through attachTarget and waits for its own new tab's terminal", () => {
     expect(page).toContain(squash("attachTarget(pane, session.id, isMobile)"));
-    expect(page).toContain(squash("const key = `${paneId}:${tabId}`;"));
+    expect(page).toContain(
+      squash(
+        "const tabId = addTab(paneId); const key = `${paneId}:${tabId}`; for (let i = 0; i < 100 && !terminalRefs.current.has(key); i++)"
+      )
+    );
   });
 
   it("never opens a view's session in a new tab on the mobile layout", () => {
     expect(page).toContain(
       squash(
-        "if (isMobile) attachToSession(session); else openSessionInNewTab(session);"
+        "if (isMobile) attachToSessionRef.current(session); else openSessionInNewTab(session);"
       )
     );
   });

@@ -548,9 +548,11 @@ export const Pane = memo(function Pane({
     [terminalRef]
   );
 
-  // Track current tab ID for cleanup
-  const activeTabIdRef = useRef<string | null>(null);
-  activeTabIdRef.current = activeTab?.id || null;
+  // Every tab's terminal dies with the Pane, so unregister them ALL on unmount
+  // (not just the active tab's): a stale handle would read as connected until
+  // the remounted tab reconnects, and an attach through it would be lost.
+  const tabIdsRef = useRef<string[]>([]);
+  tabIdsRef.current = paneData.tabs.map((tab) => tab.id);
 
   // Cleanup on unmount only
   useEffect(() => {
@@ -559,10 +561,10 @@ export const Pane = memo(function Pane({
     );
     return () => {
       console.log(
-        `[Stoa] Pane ${paneId} unmounting, clearing terminal ref for tab: ${activeTabIdRef.current}`
+        `[Stoa] Pane ${paneId} unmounting, clearing terminal refs for ${tabIdsRef.current.length} tab(s)`
       );
-      if (activeTabIdRef.current) {
-        onRegisterTerminal(paneId, activeTabIdRef.current, null);
+      for (const tabId of tabIdsRef.current) {
+        onRegisterTerminal(paneId, tabId, null);
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
