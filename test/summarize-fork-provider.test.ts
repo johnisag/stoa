@@ -26,7 +26,10 @@ vi.mock("@/lib/session-backend", () => ({
   getSessionBackend: () => ({}),
 }));
 
-import { buildForkSpawn } from "@/app/api/sessions/[id]/summarize/route";
+import {
+  buildForkSpawn,
+  forkAutoApprove,
+} from "@/app/api/sessions/[id]/summarize/route";
 
 describe("F-A — buildForkSpawn (fork spawns the original provider, not claude)", () => {
   it("spawns the CODEX CLI (binary + flags) for a codex fork, never claude", () => {
@@ -153,5 +156,22 @@ describe("F-A — buildForkSpawn (fork spawns the original provider, not claude)
     // Kimi has no static catalog, so the free-text model is dropped to the agent
     // default (empty → no -m flag). --yolo is still passed.
     expect(spawn.args).toEqual(["--yolo"]);
+  });
+});
+
+describe("forkAutoApprove: a bypass never moves to a different agent", () => {
+  it("keeps auto-approve when the fork runs the same agent", () => {
+    expect(forkAutoApprove("codex", "codex", 1)).toBe(true);
+    // Legacy rows with no agent_type are Claude sessions.
+    expect(forkAutoApprove(null, "claude", 1)).toBe(true);
+  });
+
+  it("drops it when a removed agent (Cline) falls back to Claude", () => {
+    expect(forkAutoApprove("cline", "claude", 1)).toBe(false);
+  });
+
+  it("drops it for the shell fallback and keeps it off when it was off", () => {
+    expect(forkAutoApprove("shell", "claude", 1)).toBe(false);
+    expect(forkAutoApprove("claude", "claude", 0)).toBe(false);
   });
 });

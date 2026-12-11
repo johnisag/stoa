@@ -40,6 +40,8 @@ export interface PromptState {
   line: string;
 }
 
+// Cline is no longer a Stoa provider, but its CLI can still run in a shell
+// session, and pasting into this dialog would approve a tool call, so it stays.
 // Cline's tool-approval dialog ("Cline needs permission / Approve tool call? / …"),
 // matched on its key line. Enter APPROVES it, so it must always read as a prompt:
 // the queue and channel delivery then never paste into it. The status detector
