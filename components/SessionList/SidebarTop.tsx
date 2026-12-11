@@ -42,8 +42,10 @@ export interface SidebarTopProps {
 }
 
 // R-ACTION (contract 2.2): one row, 32 px on desktop, 44 px on phones.
+// group-hover: New session keeps its fill while the pointer is on its menu
+// trigger, a sibling; no other row sits in a group.
 const ROW =
-  "text-foreground hover:bg-sidebar-accent/60 focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset md:h-8";
+  "text-foreground hover:bg-sidebar-accent/60 group-hover:bg-sidebar-accent/60 focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset md:h-8";
 
 // Menu item (R-MENU): 28 px on desktop, 44 px on phones.
 const MENU_ITEM = "min-h-11 md:min-h-7 md:py-1";
@@ -138,12 +140,22 @@ export function SidebarTop({
           <div className="group relative">
             <ActionRow icon={Plus} label="New session" onClick={onNewSession} />
             {/* "Projects and sessions": a sibling of the row button, never
-                inside it. Revealed on hover and focus without moving the row. */}
-            <DropdownMenu modal={false}>
+                inside it. Revealed on hover and focus without moving the row.
+                Its title is plain, not a Tooltip: a TooltipTrigger's data-state
+                would override the menu's and break data-[state=open]. */}
+            <DropdownMenu
+              modal={false}
+              onOpenChange={(open) => {
+                // Reopened during the close animation, the first close never
+                // runs its action; drop it so a later Escape runs nothing.
+                if (open) pending.current = null;
+              }}
+            >
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   aria-label="Projects and sessions"
+                  title="New project, open project, clone, kill all"
                   className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 absolute top-1/2 right-1 inline-flex h-11 w-11 shrink-0 -translate-y-1/2 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />

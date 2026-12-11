@@ -225,8 +225,10 @@ export function DesktopView({
   // Collapsing or expanding with the button unmounts that button. If focus was on it,
   // move focus to the other toggle once React has rendered. Ctrl/Cmd+B does not come here.
   const setSidebarOpenKeepFocus = (open: boolean) => {
+    const el = document.activeElement; // keyboard only: a mouse click focuses the button too, and moving focus would open the other toggle's tooltip
     const fromToggle =
-      document.activeElement?.closest("[data-sidebar-toggle]") != null;
+      el?.closest("[data-sidebar-toggle]") != null &&
+      el.matches(":focus-visible");
     setSidebarOpen(open);
     if (fromToggle)
       setTimeout(
@@ -358,7 +360,8 @@ export function DesktopView({
       {/* Desktop Sidebar — full list (w-60) or a thin icon rail (w-12). The
           container animates the width; the inner content is fixed-width so it
           slides cleanly instead of squishing during the transition. */}
-      <div
+      <aside
+        aria-label="Sessions"
         className={cn(
           "bg-background flex-shrink-0 overflow-hidden",
           // Open, the resize handle draws the 1 px edge; collapsed, the container does.
@@ -406,7 +409,7 @@ export function DesktopView({
             {...nav}
           />
         )}
-      </div>
+      </aside>
 
       {sidebarOpen && (
         <div
@@ -426,7 +429,7 @@ export function DesktopView({
       )}
 
       {/* Main content */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <main className="flex min-w-0 flex-1 flex-col">
         {/* Attention bar (#15): shows only while a session other than the one
             in view needs you; it hides itself otherwise. Reads the same display
             statuses as the sidebar. */}
@@ -451,7 +454,7 @@ export function DesktopView({
         <div className="min-h-0 flex-1">
           <PaneLayout renderPane={renderPane} />
         </div>
-      </div>
+      </main>
 
       {/* Dialogs */}
       {/* Notification settings, opened from Settings & tools and Ctrl/Cmd+K. Always

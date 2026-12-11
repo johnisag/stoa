@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { toDisplayStatuses } from "@/lib/session-display-status";
 import {
@@ -119,5 +121,28 @@ describe("toDisplayStatuses", () => {
     expect(nextAttentionSession(order, undefined, display)).toBe("b");
     expect(nextAttentionSession(order, "b", display)).toBe("c");
     expect(nextAttentionSession(order, "c", display)).toBe("b");
+  });
+});
+
+describe("app/page.tsx maps the statuses once (D10)", () => {
+  // Whitespace is stripped so a prettier reflow cannot break the pin.
+  const squash = (code: string) => code.replace(/\s+/g, "");
+
+  it("the views get display statuses; the poll and notifications keep the raw ones", () => {
+    const page = squash(
+      readFileSync(join(process.cwd(), "app", "page.tsx"), "utf8")
+    );
+    expect(page).toContain(
+      squash(
+        "const { sessionStatuses: rawSessionStatuses } = useSessionStatuses("
+      )
+    );
+    expect(page).toContain(
+      squash(
+        "const sessionStatuses = useMemo(() => toDisplayStatuses(rawSessionStatuses), [rawSessionStatuses]);"
+      )
+    );
+    // Nothing else reads the raw map: the destructure, the map, the memo deps.
+    expect(page.split("rawSessionStatuses").length - 1).toBe(3);
   });
 });

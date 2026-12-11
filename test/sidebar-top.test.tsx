@@ -227,6 +227,50 @@ describe("SidebarTop", () => {
     }
   });
 
+  it("reopening the menu drops a choice that has not run yet", async () => {
+    // In a browser the menu stays mounted for its exit animation; reopened in
+    // that window, the first close never runs its action. jsdom has no
+    // animation, so reopen before the deferred action's tick instead.
+    const { props } = renderTop();
+    openProjectsMenu();
+    fireEvent.click(
+      screen
+        .getAllByRole("menuitem")
+        .find((el) => el.textContent === "New project")!
+    );
+    const { menu } = openProjectsMenu();
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    for (const [, prop] of PROJECT_ITEMS) {
+      expect(props[prop], prop).not.toHaveBeenCalled();
+    }
+  });
+
+  it("the trigger names its actions in a plain title", () => {
+    renderTop();
+    const trigger = screen.getByRole("button", {
+      name: "Projects and sessions",
+    });
+    expect(trigger.getAttribute("title")).toBe(
+      "New project, open project, clone, kill all"
+    );
+  });
+
+  it("the New session row keeps its fill while the pointer is on the trigger", () => {
+    renderTop();
+    // The trigger is the row's sibling, so the group carries the hover fill.
+    const row = screen.getByRole("button", { name: "New session" });
+    expect(classes(row)).toContain("group-hover:bg-sidebar-accent/60");
+    expect(classes(row.parentElement!)).toContain("group");
+    // The other rows share the class but sit in no group, so it never fires.
+    for (const name of ["Search", "Ask Stoa", "Workflows"]) {
+      expect(screen.getByRole("button", { name }).closest(".group"), name).toBe(
+        null
+      );
+    }
+  });
+
   it("the trigger is revealed without moving the row", () => {
     renderTop();
     const trigger = screen.getByRole("button", {

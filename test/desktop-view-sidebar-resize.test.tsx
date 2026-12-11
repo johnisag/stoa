@@ -307,12 +307,27 @@ describe("DesktopView shell", () => {
     for (const key of Object.keys(captured)) delete captured[key];
   };
 
+  // jsdom never matches :focus-visible after .focus(), so stand in for the
+  // browser: true is keyboard focus, false is the focus a mouse click gives.
+  const stubFocusVisible = (visible: boolean) => {
+    const matches = Element.prototype.matches;
+    vi.spyOn(Element.prototype, "matches").mockImplementation(function (
+      this: Element,
+      selectors: string
+    ) {
+      return selectors === ":focus-visible"
+        ? visible
+        : matches.call(this, selectors);
+    });
+  };
+
   // Also before each: the resize tests above leave their captures behind.
   beforeEach(clearCaptured);
 
   afterEach(() => {
     cleanup();
     clearCaptured();
+    vi.restoreAllMocks();
     for (const button of appended.splice(0)) button.remove();
   });
 
@@ -412,6 +427,7 @@ describe("DesktopView shell", () => {
   it("the sidebar toggles keep keyboard focus", async () => {
     // The children are mocked, so plain buttons stand in for the collapse
     // button (SidebarTop) and the rail's Expand button.
+    stubFocusVisible(true);
     const props = viewProps();
     render(createElement(DesktopView, props));
     const first = appendButton(true);
@@ -435,7 +451,24 @@ describe("DesktopView shell", () => {
     await waitFor(() => expect(document.activeElement).toBe(collapse));
   });
 
+  it("a mouse click on a toggle leaves focus alone", async () => {
+    // A click focuses the button but not :focus-visible. Moving focus then
+    // would pop the other toggle's tooltip open.
+    stubFocusVisible(false);
+    const props = viewProps();
+    render(createElement(DesktopView, props));
+    const clicked = appendButton(true);
+    clicked.focus();
+    handler("SessionList", "onCollapse")();
+    expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
+    clicked.remove();
+    const other = appendButton(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).not.toBe(other);
+  });
+
   it("leaves focus alone when the toggle was not focused", async () => {
+    stubFocusVisible(true);
     render(createElement(DesktopView, viewProps()));
     const plain = appendButton(false);
     plain.focus();
@@ -443,6 +476,17 @@ describe("DesktopView shell", () => {
     appendButton(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(document.activeElement).toBe(plain);
+  });
+
+  it("the sidebar and the pane area are landmarks", () => {
+    for (const sidebarOpen of [true, false]) {
+      render(createElement(DesktopView, viewProps({ sidebarOpen })));
+      expect(
+        screen.getByRole("complementary", { name: "Sessions" })
+      ).toBeTruthy();
+      expect(screen.getByRole("main")).toBeTruthy();
+      cleanup();
+    }
   });
 
   it("the sidebar surface is calm", () => {
