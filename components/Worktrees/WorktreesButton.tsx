@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Trash2, Loader2, AlertTriangle } from "lucide-react";
 import {
@@ -10,11 +9,6 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useConfirm } from "@/components/ConfirmProvider";
 
 interface WorktreeRow {
@@ -49,7 +43,7 @@ function WorktreeRowItem({
           <span className="truncate text-sm font-medium">{wt.branch}</span>
           {wt.dirty && (
             <span
-              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-500"
+              className="bg-muted text-status-waiting inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
               title="Uncommitted changes"
             >
               <AlertTriangle className="h-3 w-3" /> dirty
@@ -65,9 +59,9 @@ function WorktreeRowItem({
         <div className="text-muted-foreground truncate text-xs">
           {baseName(wt.path)}
           {wt.attached ? (
-            <span className="text-primary"> · in use: {wt.sessionName}</span>
+            <span className="text-foreground"> · in use: {wt.sessionName}</span>
           ) : (
-            <span className="text-amber-500/80"> · orphan</span>
+            <span className="text-status-waiting"> · orphan</span>
           )}
         </div>
       </div>
@@ -91,7 +85,11 @@ function WorktreeRowItem({
   );
 }
 
-function WorktreesModal({
+/**
+ * The worktree reclaim panel. Opened from Settings & tools and Ctrl/Cmd+K
+ * (components/nav/local-dialogs.tsx); it asks git only while it is open.
+ */
+export function WorktreesDialog({
   open,
   onOpenChange,
 }: {
@@ -135,7 +133,7 @@ function WorktreesModal({
           Removes the worktree at <code>{wt.path}</code> and deletes its branch{" "}
           <code>{wt.branch}</code>.
           {wt.dirty && (
-            <span className="mt-1 block font-medium text-amber-500">
+            <span className="text-status-waiting mt-1 block font-medium">
               ⚠ This worktree has uncommitted changes — they will be lost.
             </span>
           )}
@@ -171,7 +169,7 @@ function WorktreesModal({
             </div>
           )}
           {isError && (
-            <p className="py-6 text-sm text-red-500">
+            <p className="text-status-error py-6 text-sm">
               Failed to load worktrees.
             </p>
           )}
@@ -182,7 +180,7 @@ function WorktreesModal({
             </p>
           )}
           {reclaim.isError && (
-            <p className="text-sm text-red-500">
+            <p className="text-status-error text-sm">
               {(reclaim.error as Error)?.message}
             </p>
           )}
@@ -197,33 +195,5 @@ function WorktreesModal({
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-/**
- * Sidebar entry for the worktree reclaim panel. Self-contained (button + modal +
- * data + confirm) so it drops into the footer with no prop threading.
- */
-export function WorktreesButton() {
-  const [open, setOpen] = useState(false);
-  return (
-    <>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            aria-label="Worktrees"
-            className="text-muted-foreground hover:text-foreground hover:bg-accent rounded p-1 transition-colors"
-          >
-            <GitBranch className="h-4 w-4" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="top">
-          <p>Worktrees</p>
-        </TooltipContent>
-      </Tooltip>
-      <WorktreesModal open={open} onOpenChange={setOpen} />
-    </>
   );
 }

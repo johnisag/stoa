@@ -13,6 +13,7 @@ import {
 } from "./ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { useWebPush } from "@/hooks/useWebPush";
+import { useViewport } from "@/hooks/useViewport";
 import type { NotificationSettings as NotificationSettingsType } from "@/lib/notifications";
 import { formatHhMm, parseHhMm } from "@/lib/notification-policy";
 
@@ -31,10 +32,9 @@ interface NotificationSettingsProps {
   onRequestPermission: () => Promise<boolean>;
   onSelectSession?: (id: string) => void;
   /**
-   * Mobile presentation: render the settings as a bottom-sheet driven purely by
-   * `open`/`onOpenChange`, without the Bell dropdown trigger (the trigger lives
-   * elsewhere, e.g. the SidebarFooter Bell). Default (false) keeps the desktop
-   * header dropdown unchanged.
+   * Render the settings driven purely by `open`/`onOpenChange`, without the
+   * Bell dropdown trigger (the panel opens from the Settings & tools menu).
+   * Default (false) keeps the Bell dropdown.
    */
   hideTrigger?: boolean;
 }
@@ -52,6 +52,7 @@ export function NotificationSettings({
 }: NotificationSettingsProps) {
   const waitingCount = waitingSessions.length;
   const webPush = useWebPush();
+  const { isMobile } = useViewport();
 
   // The menu body is identical across both presentations; only the wrapper
   // differs (anchored dropdown on desktop vs. bottom-sheet overlay on mobile).
@@ -60,7 +61,7 @@ export function NotificationSettings({
       {/* Waiting sessions section */}
       {waitingCount > 0 && (
         <>
-          <DropdownMenuLabel className="flex items-center gap-2 text-xs text-yellow-500">
+          <DropdownMenuLabel className="text-status-waiting flex items-center gap-2 text-xs">
             <AlertCircle className="h-3 w-3" />
             Waiting for input
           </DropdownMenuLabel>
@@ -281,11 +282,12 @@ export function NotificationSettings({
     </>
   );
 
-  // Mobile: no Bell trigger here (it lives in the SidebarFooter). Present the
-  // same body as a bottom-sheet overlay driven purely by `open`/`onOpenChange`.
-  // The menu items are Radix DropdownMenu primitives, so keep them inside a
-  // DropdownMenu root — here it's a controlled, always-open menu anchored to a
-  // hidden bottom-centered point, styled to read as a sheet.
+  // No Bell trigger here: the panel opens from the Settings & tools menu. Present
+  // the same body driven purely by `open`/`onOpenChange`. The menu items are
+  // Radix DropdownMenu primitives, so keep them inside a DropdownMenu root —
+  // here it's a controlled, always-open menu anchored to a hidden point: bottom
+  // centre on phones (styled to read as a sheet), bottom-left on desktop, just
+  // above the Settings & tools row.
   if (hideTrigger) {
     if (!open) return null;
     return (
@@ -293,13 +295,22 @@ export function NotificationSettings({
         <DropdownMenuTrigger
           aria-hidden
           tabIndex={-1}
-          className="pointer-events-none fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-1/2 h-0 w-0 -translate-x-1/2"
+          className="pointer-events-none fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-1/2 h-0 w-0 -translate-x-1/2 md:bottom-12 md:left-2 md:translate-x-0"
         />
         <DropdownMenuContent
           side="top"
-          align="center"
+          align={isMobile ? "center" : "start"}
           sideOffset={8}
           className="max-h-[60vh] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto"
+          onCloseAutoFocus={(e) => {
+            // Desktop: return focus to the Settings & tools row (Radix would aim at the hidden 0 px trigger).
+            // Phones keep Radix's default: the row sits in the closed drawer.
+            if (isMobile) return;
+            e.preventDefault();
+            document
+              .querySelector<HTMLElement>("[data-settings-trigger]")
+              ?.focus();
+          }}
         >
           {body}
         </DropdownMenuContent>
