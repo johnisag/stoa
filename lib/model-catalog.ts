@@ -1,4 +1,5 @@
 import type { AgentType } from "./providers";
+import { getProviderDefinition, isValidProviderId } from "./providers/registry";
 
 export interface ModelOption {
   value: string;
@@ -53,7 +54,6 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
   // the Z.AI GLM model (the team's primary backend). Users can type any
   // provider/model pattern: anthropic/claude-sonnet-4-5, kimi-coding/..., etc.
   prime: "zai/glm-5.2",
-  opencode: "kimi/k3.1-pro",
   freehand: "glm-5.4",
 };
 
@@ -77,6 +77,23 @@ const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
 export function isFreeTextModelAgent(agentType: AgentType): boolean {
   return FREE_TEXT_MODEL_AGENTS.has(agentType);
 }
+
+/**
+ * Whether the agent picks its model INSIDE the session, not at launch: its CLI
+ * has no model flag (OpenCode's main TUI switches with `/models`). Stoa shows
+ * no model field for it and records no model, since none would reach the launch.
+ */
+export function picksModelInSession(agentType: AgentType): boolean {
+  return (
+    isValidProviderId(agentType) &&
+    agentType !== "shell" &&
+    !getProviderDefinition(agentType).modelFlag
+  );
+}
+
+/** Shown in place of the model field for an agent that picks it in-session. */
+export const IN_SESSION_MODEL_NOTE =
+  "Picked inside the session: it starts on the default model in its own config. In OpenCode, type /models to switch.";
 
 /**
  * True if `model` is a static catalog value belonging to a DIFFERENT (static)
@@ -196,6 +213,9 @@ export function resolveModelForAgent(
   agentType: AgentType,
   model: string | null | undefined
 ): string {
+  // No launch model at all (the agent picks it in-session): record none.
+  if (picksModelInSession(agentType)) return "";
+
   const normalizedModel =
     typeof model === "string" && model.trim() ? model.trim() : null;
 

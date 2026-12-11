@@ -9,6 +9,7 @@ import {
   isFreeTextModelAgent,
   nextModelOnAgentChange,
   isSafeModel,
+  picksModelInSession,
 } from "@/lib/model-catalog";
 
 describe("resolveExactModelForAgent", () => {
@@ -182,12 +183,36 @@ describe("model catalog — free-text agents (kilo + kimi)", () => {
 });
 
 describe("model catalog — OpenCode and FreeHand defaults", () => {
-  it("OpenCode defaults to Kimi K3.1 Pro with free-text models", () => {
-    expect(isFreeTextModelAgent("opencode")).toBe(true);
+  it("OpenCode picks its model in-session, so Stoa records none", () => {
+    expect(picksModelInSession("opencode")).toBe(true);
+    expect(isFreeTextModelAgent("opencode")).toBe(true); // never Claude's list
     expect(getModelOptions("opencode")).toEqual([]);
-    expect(getDefaultModelForAgent("opencode")).toBe("kimi/k3.1-pro");
-    expect(resolveModelForAgent("opencode", null)).toBe("kimi/k3.1-pro");
-    expect(resolveModelForAgent("opencode", "sonnet")).toBe("kimi/k3.1-pro");
+    expect(getDefaultModelForAgent("opencode")).toBe("");
+    expect(resolveModelForAgent("opencode", null)).toBe("");
+    // A typed or stale project model would never reach the launch: dropped.
+    expect(resolveModelForAgent("opencode", "kimi/k3.1-pro")).toBe("");
+    expect(resolveModelForAgent("opencode", "sonnet")).toBe("");
+    expect(nextModelOnAgentChange("opencode", "opus")).toBe("");
+  });
+
+  it("only an agent without a launch model flag picks it in-session", () => {
+    for (const agent of [
+      "claude",
+      "codex",
+      "hermes",
+      "kilo",
+      "kimi",
+      "prime",
+      "freehand",
+    ] as const) {
+      expect(picksModelInSession(agent)).toBe(false);
+    }
+    expect(picksModelInSession("shell")).toBe(false); // no agent model at all
+    // A legacy/unknown stored agent type must not throw.
+    expect(picksModelInSession("legacy-agent" as never)).toBe(false);
+    expect(() =>
+      resolveModelForAgent("legacy-agent" as never, "opus")
+    ).not.toThrow();
   });
 
   it("FreeHand defaults to Z.AI GLM 5.4 with free-text models", () => {

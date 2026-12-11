@@ -323,49 +323,52 @@ describe("Prime Agent provider wiring", () => {
 });
 
 describe("OpenCode provider wiring", () => {
-  it("has the expected registry definition (Kimi default, mini TUI, fresh-launch only)", () => {
+  it("has the expected registry definition (main TUI, --auto, no model flag, fresh-launch only)", () => {
     const def = getProviderDefinition("opencode");
     expect(def.cli).toBe("opencode");
-    // Verified on opencode v2.5.1: `opencode mini` rejects `--auto` (exit 1).
-    expect(def.autoApproveFlag).toBeUndefined();
+    // Verified on opencode v2.5.1: the main TUI takes --auto and --prompt but no
+    // model flag (`/models` switches in-session). `opencode mini` is not used.
+    expect(def.autoApproveFlag).toBe("--auto");
     expect(def.resumeFlag).toBe("--session");
     expect(def.supportsResume).toBe(false); // fresh-launch-only until id-capture
     expect(def.supportsFork).toBe(false); // native fork uses --fork, not --fork-session
-    expect(def.modelFlag).toBe("-m");
-    expect(def.defaultArgs).toEqual(["mini"]);
+    expect(def.modelFlag).toBeUndefined();
+    expect(def.defaultArgs).toBeUndefined();
     expect(def.initialPromptFlag).toBe("--prompt");
     expect(def.supportsOrchestration).toBe(false);
     expect(isFreeTextModelAgent("opencode")).toBe(true);
     expect(getModelOptions("opencode")).toEqual([]);
   });
 
-  it("emits the model on both spawn paths without an unsupported mini --auto flag", () => {
+  it("launches the main TUI with --auto and never a model on both spawn paths", () => {
     const { binary, args } = buildAgentArgs("opencode", {
       autoApprove: true,
       model: "kimi/k3.1-pro",
     });
     expect(binary).toBe("opencode");
-    expect(args).toEqual(["mini", "-m", "kimi/k3.1-pro"]);
+    expect(args).toEqual(["--auto"]);
     expect(
       getProvider("opencode").buildFlags({
         autoApprove: true,
         model: "kimi/k3.1-pro",
       })
-    ).toEqual(["mini", "-m kimi/k3.1-pro"]);
+    ).toEqual(["--auto"]);
+    expect(buildAgentArgs("opencode", { model: "kimi/k3.1-pro" }).args).toEqual(
+      []
+    );
   });
 
-  it("supports an interactive initial prompt through opencode mini", () => {
+  it("supports an interactive initial prompt through the main TUI", () => {
     const { args } = buildAgentArgs("opencode", {
+      autoApprove: true,
       initialPrompt: "fix the tests",
     });
-    expect(args).toEqual(["mini", "--prompt", "fix the tests"]);
+    expect(args).toEqual(["--auto", "--prompt", "fix the tests"]);
   });
 
   it("does not resume when supportsResume is false", () => {
     const id = "session_must_not_resume";
-    expect(buildAgentArgs("opencode", { sessionId: id }).args).toEqual([
-      "mini",
-    ]);
+    expect(buildAgentArgs("opencode", { sessionId: id }).args).toEqual([]);
     expect(buildAgentArgs("freehand", { sessionId: id }).args).toEqual([
       "--provider",
       "openai-chat",

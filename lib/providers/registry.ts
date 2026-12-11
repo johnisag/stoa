@@ -284,21 +284,20 @@ export const PROVIDERS: ProviderDefinition[] = [
     description: "Anomaly open-source coding agent",
     cli: "opencode",
     configDir: "~/.config/opencode",
-    // OpenCode v2 (verified against `opencode mini --help` / `opencode run --help`
-    // on v2.5.1): the interactive `mini` TUI accepts `-m <provider/model>` and
-    // `--prompt <text>`, but does NOT accept `--auto` (`Unrecognized flag: --auto
-    // in command opencode mini`). `--auto` lives on the root TUI and `opencode
-    // run`, neither of which takes `-m`. Like Kilo, autoApproveFlag stays UNSET
-    // rather than emitting an argv that crashes at launch; OpenCode remains
-    // available for interactive sessions + Ask Stoa (`opencode run -m`).
-    //  - modelFlag is "-m": models are FREE-TEXT "provider/model" ids, so Stoa
-    //    offers a free-text field defaulting to Kimi K3.1 Pro.
+    // OpenCode v2 launches its main TUI (bare `opencode`, verified against
+    // `opencode --help` on v2.5.1): it takes `--auto` and `--prompt <text>`, and
+    // its `/models` command switches model inside the session. It has NO model
+    // flag, so modelFlag stays UNSET: the session starts on the default model in
+    // OpenCode's own config (`model` in ~/.config/opencode/opencode.json). The
+    // `opencode mini` TUI was dropped: it takes `-m` but has neither `--auto` nor
+    // an in-session model command.
+    //  - Fleet stays closed to OpenCode (lib/fleet/provider-eligibility.ts)
+    //    despite `--auto`: Stoa can't pin its model at launch.
     //  - resume/fork stay OFF until session-id capture is wired (native fork is
     //    `--fork`, not `--fork-session`, so non-native seeded fork is used).
-    autoApproveFlag: undefined,
+    autoApproveFlag: "--auto",
     resumeFlag: "--session",
-    modelFlag: "-m",
-    defaultArgs: ["mini"],
+    modelFlag: undefined,
     initialPromptFlag: "--prompt",
     supportsResume: false,
     supportsFork: false,

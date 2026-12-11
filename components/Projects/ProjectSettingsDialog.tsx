@@ -46,9 +46,11 @@ import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.ty
 import {
   getDefaultModelForAgent,
   getModelOptions,
+  IN_SESSION_MODEL_NOTE,
   isSupportedModelForAgent,
   isFreeTextModelAgent,
   nextModelOnAgentChange,
+  picksModelInSession,
 } from "@/lib/model-catalog";
 import type {
   ProjectWithRepositories,
@@ -638,7 +640,11 @@ export function ProjectSettingsDialog({
             {/* Default Model */}
             <div className="space-y-2">
               <label className="text-sm font-medium">Default Model</label>
-              {isFreeTextModelAgent(agentType) ? (
+              {picksModelInSession(agentType) ? (
+                <p className="text-muted-foreground text-xs">
+                  {IN_SESSION_MODEL_NOTE}
+                </p>
+              ) : isFreeTextModelAgent(agentType) ? (
                 // Dynamic-model agents (e.g. Hermes): free-text instead of a
                 // list. Blank selects Stoa's/provider's trusted default.
                 <Input

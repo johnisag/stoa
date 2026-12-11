@@ -7,7 +7,12 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import type { AgentType } from "@/lib/providers";
-import { getModelOptions, isFreeTextModelAgent } from "@/lib/model-catalog";
+import {
+  getModelOptions,
+  IN_SESSION_MODEL_NOTE,
+  isFreeTextModelAgent,
+  picksModelInSession,
+} from "@/lib/model-catalog";
 
 interface ModelSelectorProps {
   agentType: AgentType;
@@ -32,7 +37,9 @@ export function ModelSelector({
   return (
     <div className="space-y-2">
       <label className="text-sm font-medium">Model</label>
-      {isFreeTextModelAgent(agentType) ? (
+      {picksModelInSession(agentType) ? (
+        <p className="text-muted-foreground text-xs">{IN_SESSION_MODEL_NOTE}</p>
+      ) : isFreeTextModelAgent(agentType) ? (
         // Dynamic-model agents (e.g. Hermes): free-text. Blank selects the
         // trusted Stoa/provider default; Hermes resolves to kimi-k3.
         <Input
