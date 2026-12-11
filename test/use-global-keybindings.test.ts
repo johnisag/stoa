@@ -134,7 +134,7 @@ describe("workflow builder wiring", () => {
       "utf8"
     ).replace(/\s+/g, "");
     expect(src).toContain(
-      "scope:(e)=>inVisibleRoot(rootRef.current,e.target)&&(selectedIds.size>0||e.ctrlKey||e.metaKey)"
+      'scope:(e)=>inVisibleRoot(rootRef.current,e.target)&&(selectedIds.size>0||!["Delete","Backspace","Escape"].includes(e.key))'
     );
     expect(src).toContain("return(<divref={rootRef}");
     // The Mac "delete" key sends Backspace: both keys delete the selection.

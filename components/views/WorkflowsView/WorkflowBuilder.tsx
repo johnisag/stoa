@@ -236,7 +236,7 @@ export function WorkflowBuilder({
     if (
       !(await confirm({
         title: "Delete this item?",
-        description: "Undo brings it back.",
+        description: "You can undo this.",
       }))
     ) {
       return;
@@ -252,7 +252,7 @@ export function WorkflowBuilder({
     if (
       !(await confirm({
         title: "Delete selected items?",
-        description: `Delete ${ids.length} selected item${ids.length === 1 ? "" : "s"}? Undo brings ${ids.length === 1 ? "it" : "them"} back.`,
+        description: `Delete ${ids.length} selected item${ids.length === 1 ? "" : "s"}? You can undo this.`,
       }))
     ) {
       return;
@@ -403,11 +403,12 @@ export function WorkflowBuilder({
       stopPropagation: true,
       // The builder stays mounted (display:none) while its tab is hidden, and
       // its keys must not reach past a dialog, the sidebar or another pane.
-      // Bare keys (Delete/Backspace/Escape) act only on a selection: with none,
-      // they're left to the page (e.g. the sidebar's multi-select).
+      // Delete/Backspace/Escape act only on a selection: with none, they're
+      // left to the page (e.g. the sidebar's multi-select).
       scope: (e) =>
         inVisibleRoot(rootRef.current, e.target) &&
-        (selectedIds.size > 0 || e.ctrlKey || e.metaKey),
+        (selectedIds.size > 0 ||
+          !["Delete", "Backspace", "Escape"].includes(e.key)),
     }
   );
 

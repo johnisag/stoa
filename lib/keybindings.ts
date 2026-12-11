@@ -10,7 +10,8 @@
 
 export interface Keybinding {
   /**
-   * Normalized chord, e.g. "mod+k", "alt+arrowdown". The key token is the
+   * Normalized chord, e.g. "mod+k", "alt+arrowdown", matched
+   * case-insensitively (so "Escape" works too). The key token is the
    * produced `event.key`, so prefer letters / digits / named keys (arrows):
    * Shift+punctuation yields the shifted glyph (Shift+/ → "shift+?") and
    * Alt+letter on macOS yields the alternate glyph (Alt+s → "alt+ß") — both are
