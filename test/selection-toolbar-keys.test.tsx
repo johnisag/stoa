@@ -75,6 +75,23 @@ describe("SelectionToolbar keys", () => {
     expect(screen.queryByText("Delete 2 sessions?")).toBeNull();
   });
 
+  it("Delete on a focused button (e.g. a card's select toggle) opens the confirm", () => {
+    renderToolbar();
+    const button = document.createElement("button");
+    document.body.appendChild(button);
+    expect(press(button, "Delete").defaultPrevented).toBe(true);
+    expect(screen.getByText("Delete 2 sessions?")).toBeTruthy();
+  });
+
+  it("Escape cancelling the delete confirm keeps the selection", () => {
+    renderToolbar();
+    press(document.body, "Backspace");
+    expect(screen.getByText("Delete 2 sessions?")).toBeTruthy();
+    press(document.activeElement ?? document.body, "Escape");
+    expect(screen.queryByText("Delete 2 sessions?")).toBeNull();
+    expect(selectionStore.selectedIds.size).toBe(2);
+  });
+
   it("an Escape that closed a dialog or menu keeps the selection", () => {
     renderToolbar();
     // A Radix dialog or menu prevents the Escape that closes it.
