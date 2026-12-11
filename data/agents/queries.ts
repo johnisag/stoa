@@ -92,7 +92,7 @@ export async function postAgentUpdate(agent: AgentId): Promise<UpdateOutcome> {
 
 /** The list for the panel. Each fetch starts every installed agent CLI once (`--version`, a few
  *  seconds in total), so: only while the panel is open, never polled, never retried (the app
- *  default of 2 retries would turn a 403 into three rounds of probes), reused for a minute. */
+ *  default of 2 retries would turn a failed list into three rounds of probes), reused for a minute. */
 export function useAgents(open: boolean) {
   return useQuery({
     queryKey: agentKeys.all,

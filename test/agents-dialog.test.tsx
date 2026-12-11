@@ -14,17 +14,19 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import {
   AgentsDialog,
   describeOutcome,
   summarizeRun,
 } from "@/components/Agents/AgentsDialog";
 import {
+  agentKeys,
   fetchAgents,
   postAgentUpdate,
   type UpdateOutcome,
 } from "@/data/agents/queries";
+import { createQueryClient } from "@/lib/query-client";
 import type {
   AgentInfo,
   AgentsPayload,
@@ -94,9 +96,8 @@ function fakeServer(list: AgentsPayload | (() => Response)) {
 }
 
 function renderDialog(open = true) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+  // The app's own defaults (retry: 2 among them), so the tests see what useAgents overrides.
+  const client = createQueryClient();
   const onOpenChange = vi.fn();
   const ui = (isOpen: boolean) => (
     <QueryClientProvider client={client}>
@@ -105,6 +106,7 @@ function renderDialog(open = true) {
   );
   const view = render(ui(open));
   return {
+    client,
     onOpenChange,
     setOpen: (isOpen: boolean) => view.rerender(ui(isOpen)),
   };
@@ -177,10 +179,11 @@ const HERMES = agent({
   starts: null,
 });
 
-// Two rows that cannot update now: one in use, one whose CLI does not start.
+// Rows that cannot update now: two in use, one whose CLI does not start.
 const CANNOT_UPDATE_NOW = payload([
   { ...KIMI, liveSessions: ["api-fix", "docs"] },
   { ...PRIME, starts: false, version: null, versionError: "exit 0xC0000005" },
+  { ...CLAUDE, liveSessions: ["ui", "api", "db", "auth", "cli"] },
 ]);
 
 const row = (name: string) =>
@@ -376,6 +379,17 @@ describe("describeOutcome and summarizeRun", () => {
       describeOutcome(
         ok({
           agent: "kimi",
+          status: "skipped",
+          liveSessions: ["ui", "api", "db", "auth", "cli"],
+        })
+      ).text
+    ).toBe(
+      "Skipped: in use by ui, api, db and 2 more. Stop those sessions, then update."
+    );
+    expect(
+      describeOutcome(
+        ok({
+          agent: "kimi",
           status: "failed",
           before: "0.14.3",
           error: "exit 1",
@@ -499,12 +513,21 @@ describe("AgentsDialog", () => {
         "In use by api-fix, docs. Stop those sessions to update it."
       )
     ).toBeTruthy();
+    // The visible reason is also the dimmed button's description, so a screen reader hears it.
     const update = within(kimi).getByRole("button", {
       name: "Update Kimi Code",
+      description: "In use by api-fix, docs. Stop those sessions to update it.",
     });
     expect(update.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(update);
     expect(server.posts).toHaveLength(0);
+
+    // Many sessions: the first few names, then a count.
+    expect(
+      within(row("Claude Code")).getByText(
+        "In use by ui, api, db and 2 more. Stop those sessions to update it."
+      )
+    ).toBeTruthy();
 
     const prime = row("Prime Agent");
     expect(tokens(within(prime).getByText("does not start"))).toContain(
@@ -658,19 +681,25 @@ describe("AgentsDialog", () => {
     expect(server.posts).toHaveLength(4);
   });
 
-  it("Update all stops when another update holds the lock", async () => {
+  it.each([
+    {
+      when: "another update holds the lock",
+      refusal: () => answer(409, { error: "busy", running: "kimi" }),
+      said: "Update all stopped. Another update is running. Try again when it is done.",
+    },
+    {
+      // server.ts answers a denied request with an HTML page.
+      when: "the token is refused",
+      refusal: () => textAnswer(401),
+      said: "Update all stopped. The request failed: HTTP 401.",
+    },
+  ])("Update all stops when $when", async ({ refusal, said }) => {
     const server = fakeServer(payload([CLAUDE, CODEX]));
     renderDialog();
     await showList();
     fireEvent.click(screen.getByRole("button", { name: "Update all" }));
-    await act(async () =>
-      server.posts[0].reply(answer(409, { error: "busy", running: "kimi" }))
-    );
-    await waitFor(() =>
-      expect(statusText()).toBe(
-        "Update all stopped. Another update is running. Try again when it is done."
-      )
-    );
+    await act(async () => server.posts[0].reply(refusal()));
+    await waitFor(() => expect(statusText()).toBe(said));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.posts.map((post) => post.agent)).toEqual(["claude"]);
   });
@@ -697,6 +726,52 @@ describe("AgentsDialog", () => {
     await waitFor(() => expect(server.gets()).toBe(2));
   });
 
+  it("a list read during this panel's own update does not keep the panel locked after it", async () => {
+    // The first read; a Refresh while Codex updates (the server names it as running); the re-read
+    // after the run, which fails.
+    const reads = [
+      answer(200, payload([CODEX])),
+      answer(
+        200,
+        payload([{ ...CODEX, starts: null, version: null }], "codex")
+      ),
+      answer(500, { error: "boom" }),
+    ];
+    let read = 0;
+    const server = fakeServer(() => reads[read++]);
+    renderDialog();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update Codex" })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await within(row("Codex")).findByText("updating…")).toBeTruthy();
+
+    await act(async () =>
+      server.posts[0].reply(
+        answer(
+          200,
+          result({
+            agent: "codex",
+            status: "updated",
+            before: "0.144.0",
+            after: "0.145.0",
+          })
+        )
+      )
+    );
+    expect(
+      await screen.findByText(
+        "Could not list the agent CLIs. The request failed: boom."
+      )
+    ).toBeTruthy();
+    expect(server.gets()).toBe(3);
+    expect(statusText()).toBe("Codex: Updated from 0.144.0 to 0.145.0.");
+    for (const name of ["Update Codex", "Update all"])
+      expect(
+        screen.getByRole("button", { name }).getAttribute("aria-disabled")
+      ).toBeNull();
+  });
+
   it("observers get an explanation, not buttons", async () => {
     fakeServer(() => answer(403, { error: "admin token required" }));
     renderDialog();
@@ -712,22 +787,31 @@ describe("AgentsDialog", () => {
     );
   });
 
-  it("a failed list says why and keeps Refresh", async () => {
+  it("a failed list says why, is never retried, and keeps Refresh", async () => {
     const server = fakeServer(() => answer(500, { error: "boom" }));
-    renderDialog();
+    const { client } = renderDialog();
     expect(
       await screen.findByText(
         "Could not list the agent CLIs. The request failed: boom."
       )
     ).toBeTruthy();
+    // Each read starts every agent CLI, so the app default of 2 retries must not apply.
+    expect(server.gets()).toBe(1);
+    expect(
+      client.getQueryCache().find({ queryKey: agentKeys.all })?.options.retry
+    ).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(server.gets()).toBe(2));
   });
 
-  it("Escape is Radix's", async () => {
+  it("opens with focus on Refresh, and Escape is Radix's", async () => {
     fakeServer(payload([CODEX]));
     const { onOpenChange } = renderDialog();
     await showList();
+    // Radix focuses the first button: Refresh, so a stray Enter on open cannot start an update.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Refresh" })
+    );
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
@@ -790,5 +874,10 @@ describe("AgentsDialog", () => {
     expect(helpText).toContain("is skipped");
     expect(helpText).toContain("one agent at a time");
     expect(helpText).toContain("does not roll back");
+
+    // On a short screen the whole panel scrolls, so the list and this help are never cut off.
+    const content = document.querySelector('[data-slot="dialog-content"]');
+    expect(content && tokens(content)).toContain("overflow-y-auto");
+    expect(content && tokens(content)).not.toContain("overflow-hidden");
   });
 });

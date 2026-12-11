@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Dialog,
@@ -15,7 +15,7 @@ import {
   useAgents,
   type UpdateOutcome,
 } from "@/data/agents/queries";
-import type { AgentId, AgentInfo } from "@/data/agents/types";
+import type { AgentId, AgentInfo, AgentsPayload } from "@/data/agents/types";
 import { useViewport } from "@/hooks/useViewport";
 import { cn } from "@/lib/utils";
 
@@ -31,6 +31,13 @@ const OUTPUT =
   "bg-muted text-muted-foreground mt-1 max-h-48 overflow-auto rounded-md p-2 font-mono text-[11px] whitespace-pre-wrap break-words";
 
 const orUnknown = (version: string | null) => version ?? "an unknown version";
+
+// The first few session names, then a count: 50 live sessions must not turn a row into a paragraph.
+function sessionNames(names: readonly string[]): string {
+  const shown = 3;
+  if (names.length <= shown) return names.join(", ");
+  return `${names.slice(0, shown).join(", ")} and ${names.length - shown} more`;
+}
 
 /** One update's result in plain words; `danger` marks the ones that need the user. */
 export function describeOutcome(outcome: UpdateOutcome): {
@@ -56,7 +63,7 @@ export function describeOutcome(outcome: UpdateOutcome): {
         return { text: "Skipped: the agent is in use.", danger: false };
       const them = names.length === 1 ? "that session" : "those sessions";
       return {
-        text: `Skipped: in use by ${names.join(", ")}. Stop ${them}, then update.`,
+        text: `Skipped: in use by ${sessionNames(names)}. Stop ${them}, then update.`,
         danger: false,
       };
     }
@@ -112,6 +119,7 @@ export function AgentsDialog({
 }) {
   const { isMobile } = useViewport();
   const queryClient = useQueryClient();
+  const baseId = useId();
   const { data, isPending, isFetching, isError, error, refetch } =
     useAgents(open);
   // The agent this panel is updating now. The run is a plain loop in this component: closing the
@@ -142,6 +150,8 @@ export function AgentsDialog({
       return next;
     });
     const done: { name: string; outcome: UpdateOutcome }[] = [];
+    // Answered 200: the server has finished these and released its lock.
+    const finished: AgentId[] = [];
     let stopped: string | null = null;
     for (let i = 0; i < list.length; i++) {
       const agent = list[i];
@@ -151,8 +161,15 @@ export function AgentsDialog({
       );
       const outcome = await postAgentUpdate(agent.id); // one request at a time, never two in flight
       setOutcomes((prev) => ({ ...prev, [agent.id]: outcome }));
-      // Not an admin, or another update holds the server's lock: every later agent would be refused the same way.
-      if (!outcome.ok && (outcome.status === 403 || outcome.status === 409)) {
+      if (outcome.ok) finished.push(agent.id);
+      // Token refused (401), not an admin (403), or another update holds the server's lock (409):
+      // every later agent would be refused the same way.
+      if (
+        !outcome.ok &&
+        (outcome.status === 401 ||
+          outcome.status === 403 ||
+          outcome.status === 409)
+      ) {
         stopped = outcome.error;
         break;
       }
@@ -166,6 +183,14 @@ export function AgentsDialog({
           ? `Update all stopped. ${stopped}${done.length > 0 ? ` ${summarizeRun(done)}` : ""}`
           : `Update all finished. ${summarizeRun(done)}`
     );
+    // A list read during this run (Refresh, or reopening after a minute) names the agent that was
+    // updating then. If this run saw that update finish, drop the stale lock: otherwise the panel
+    // stays locked and says "is updating" until the re-read below lands, or for good if it fails.
+    const listed = queryClient.getQueryData<AgentsPayload | null>(
+      agentKeys.all
+    );
+    if (listed?.running && finished.includes(listed.running))
+      queryClient.setQueryData(agentKeys.all, { ...listed, running: null });
     // One re-read per run, not per agent: each read starts every CLI once.
     void queryClient.invalidateQueries({ queryKey: agentKeys.all });
   }
@@ -174,7 +199,7 @@ export function AgentsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         sheet={isMobile}
-        className="flex max-h-[85vh] flex-col gap-4 overflow-hidden sm:max-w-lg"
+        className="flex max-h-[85vh] flex-col gap-4 overflow-y-auto sm:max-w-lg"
       >
         <DialogHeader>
           <DialogTitle>Agents</DialogTitle>
@@ -230,12 +255,10 @@ export function AgentsDialog({
                 No agent CLIs found on Stoa&apos;s PATH.
               </p>
             ) : data ? (
-              <ul
-                aria-label="Agent CLIs"
-                className="-mx-2 min-h-0 flex-1 divide-y overflow-y-auto px-2"
-              >
+              <ul aria-label="Agent CLIs" className="divide-y">
                 {installed.map((agent) => {
                   const inUse = agent.liveSessions.length > 0;
+                  const whyId = `${baseId}-${agent.id}-why`;
                   const outcome = outcomes[agent.id];
                   return (
                     <li key={agent.id} className="space-y-1 py-2">
@@ -269,6 +292,7 @@ export function AgentsDialog({
                             type="button"
                             className={BUTTON}
                             aria-disabled={locked || inUse || undefined}
+                            aria-describedby={inUse ? whyId : undefined}
                             onClick={() => {
                               if (!inUse) void run([agent]);
                             }}
@@ -283,7 +307,10 @@ export function AgentsDialog({
                         <p className="text-status-error text-xs break-words">{`${agent.cli} --version failed${agent.versionError ? `: ${agent.versionError}` : ""}.`}</p>
                       ) : null}
                       {inUse ? (
-                        <p className="text-muted-foreground text-xs break-words">{`In use by ${agent.liveSessions.join(", ")}. Stop ${agent.liveSessions.length === 1 ? "that session" : "those sessions"} to update it.`}</p>
+                        <p
+                          id={whyId}
+                          className="text-muted-foreground text-xs break-words"
+                        >{`In use by ${sessionNames(agent.liveSessions)}. Stop ${agent.liveSessions.length === 1 ? "that session" : "those sessions"} to update it.`}</p>
                       ) : null}
                       {!agent.canUpdate ? (
                         <p className="text-muted-foreground text-xs">
@@ -305,10 +332,6 @@ export function AgentsDialog({
         <details className="text-muted-foreground shrink-0 text-xs">
           <summary className={SUMMARY}>How updates work</summary>
           <ul className="mt-1 list-disc space-y-1 pl-4">
-            <li>
-              Update runs the CLI&apos;s own updater, then starts the new
-              version once to check that it works.
-            </li>
             <li>
               An agent with a live Stoa session is skipped, so a running session
               never loses its program. Stop its sessions first.
