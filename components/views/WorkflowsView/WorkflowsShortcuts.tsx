@@ -16,6 +16,7 @@ const BUILDER_SHORTCUTS: Shortcut[] = [
   { chord: "mod+a", description: "Select all items" },
   { chord: "mod+d", description: "Duplicate the selected step(s)" },
   { chord: "Delete", description: "Delete selected item(s)" },
+  { chord: "Backspace", description: "Delete selected item(s)" },
   { chord: "Escape", description: "Clear selection" },
   { chord: "mod+shift+l", description: "Show this shortcut legend" },
 ];

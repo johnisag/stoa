@@ -19,6 +19,9 @@ export interface UseGlobalKeybindingsOptions {
   capture?: boolean;
   /** Stop other listeners from seeing a matched shortcut (useful for scoped overlays). */
   stopPropagation?: boolean;
+  /** Handle only events this accepts; any other event is left alone entirely
+   *  (no preventDefault, no stop). Need not be memoized. */
+  scope?: (e: KeyboardEvent) => boolean;
 }
 
 export function useGlobalKeybindings(
@@ -32,14 +35,17 @@ export function useGlobalKeybindings(
   // docstring says they needn't memoize) doesn't re-bind the window listener on
   // every render — the effect below depends only on the stable options.
   const bindingsRef = useRef(bindings);
+  const scopeRef = useRef(options.scope);
   useEffect(() => {
     onActionRef.current = onAction;
     bindingsRef.current = bindings;
+    scopeRef.current = options.scope;
   });
 
   useEffect(() => {
     const isMac = isMacPlatform();
     const handler = (e: KeyboardEvent) => {
+      if (scopeRef.current && !scopeRef.current(e)) return;
       const hit = resolveShortcut(
         {
           key: e.key,

@@ -110,10 +110,26 @@ export function resolveShortcut(
   // a second, and navigation/attach actions are not idempotent.
   if (e.repeat) return null;
   const chord = eventToChord(e, isMac);
-  const hit = bindings.find((b) => b.chord === chord);
+  // eventToChord lowercases the key, so a chord written like a key name
+  // ("Delete", "Escape") must compare case-insensitively or it never matches.
+  const hit = bindings.find((b) => b.chord.toLowerCase() === chord);
   if (!hit) return null;
   if (!hit.allowInInput && isEditableTarget(e.target)) return null;
   return hit;
+}
+
+/**
+ * True when a key event belongs to a kept-mounted view: its root is laid out
+ * (not a display:none background tab) and focus is inside it or on the page
+ * itself — not another pane or a portaled dialog/menu, which own their keys.
+ */
+export function inVisibleRoot(
+  root: Element | null,
+  target: EventTarget | null
+): boolean {
+  if (!root || root.getClientRects().length === 0) return false;
+  if (typeof document !== "undefined" && target === document.body) return true;
+  return target instanceof Node && root.contains(target);
 }
 
 /** Heuristic platform check for the `mod` key (⌘ vs Ctrl). */
