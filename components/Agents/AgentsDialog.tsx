@@ -138,7 +138,12 @@ export function AgentsDialog({
 
   const agents = data?.agents ?? [];
   const installed = agents.filter((agent) => agent.installed);
-  const missing = agents.filter((agent) => !agent.installed);
+  // An update can leave a CLI off PATH. Its row stays while this panel holds its result, so the
+  // "does not start" sentence and the updater's output do not vanish with the re-read.
+  const rows = agents.filter((agent) => agent.installed || outcomes[agent.id]);
+  const missing = agents.filter(
+    (agent) => !agent.installed && !outcomes[agent.id]
+  );
   const targets = installed.filter((agent) => agent.canUpdate);
   const serverRunning = data?.running ?? null;
   const locked = busy !== null || serverRunning !== null;
@@ -250,20 +255,24 @@ export function AgentsDialog({
               {statusLine}
             </p>
             {isError ? (
-              <p className="text-status-error text-sm break-words">{`Could not list the agent CLIs. ${error?.message ?? ""}`}</p>
+              <p
+                role="alert"
+                className="text-status-error text-sm break-words"
+              >{`Could not list the agent CLIs. ${error?.message ?? ""}`}</p>
             ) : null}
             {isPending ? (
               <p className="text-muted-foreground py-6 text-sm">
                 Checking versions…
               </p>
-            ) : data && installed.length === 0 ? (
+            ) : data && rows.length === 0 ? (
               <p className="text-muted-foreground py-6 text-sm">
                 No agent CLIs found on Stoa&apos;s PATH.
               </p>
             ) : data ? (
               <ul aria-label="Agent CLIs" className="divide-y">
-                {installed.map((agent) => {
-                  const inUse = agent.liveSessions.length > 0;
+                {rows.map((agent) => {
+                  const inUse =
+                    agent.installed && agent.liveSessions.length > 0;
                   const whyId = `${baseId}-${agent.id}-why`;
                   const outcome = outcomes[agent.id];
                   return (
@@ -277,23 +286,25 @@ export function AgentsDialog({
                             <span
                               className={cn(
                                 "shrink-0 text-xs tabular-nums",
-                                agent.starts === false
+                                !agent.installed || agent.starts === false
                                   ? "text-status-error"
                                   : "text-muted-foreground"
                               )}
                             >
-                              {agent.starts === null
-                                ? "updating…"
-                                : agent.starts === false
-                                  ? "does not start"
-                                  : (agent.version ?? "version unknown")}
+                              {!agent.installed
+                                ? "not found on PATH"
+                                : agent.starts === null
+                                  ? "updating…"
+                                  : agent.starts === false
+                                    ? "does not start"
+                                    : (agent.version ?? "version unknown")}
                             </span>
                           </p>
                           <p className="text-muted-foreground truncate font-mono text-xs">
                             {agent.cli}
                           </p>
                         </div>
-                        {agent.canUpdate ? (
+                        {agent.canUpdate && agent.installed ? (
                           <button
                             type="button"
                             className={BUTTON}

@@ -614,6 +614,52 @@ describe("AgentsDialog", () => {
     );
   });
 
+  it("keeps the row of an agent that its update left off PATH", async () => {
+    // The re-read after the run no longer finds Codex.
+    const reads = [
+      answer(200, payload([CODEX, CLAUDE])),
+      answer(
+        200,
+        payload([
+          { ...CODEX, installed: false, version: null, starts: null },
+          CLAUDE,
+        ])
+      ),
+    ];
+    let read = 0;
+    const server = fakeServer(() => reads[Math.min(read++, reads.length - 1)]);
+    renderDialog();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update Codex" })
+    );
+    await act(async () =>
+      server.posts[0].reply(
+        answer(
+          200,
+          result({
+            agent: "codex",
+            status: "broken",
+            before: "0.144.0",
+            error: "not found on PATH",
+          })
+        )
+      )
+    );
+    await waitFor(() => expect(server.gets()).toBe(2));
+    expect(
+      await within(row("Codex")).findByText("not found on PATH")
+    ).toBeTruthy();
+    expect(
+      within(row("Codex")).getByText(
+        "The new version does not start (not found on PATH). It was 0.144.0 before. Stoa does not roll back; reinstall a working version by hand."
+      )
+    ).toBeTruthy();
+    expect(
+      within(row("Codex")).queryByRole("button", { name: "Update Codex" })
+    ).toBeNull();
+    expect(screen.queryByText(/^Not found on Stoa's PATH/)).toBeNull();
+  });
+
   it("a running update locks every button without taking focus away", async () => {
     const server = fakeServer(payload([CLAUDE, CODEX]));
     renderDialog();
@@ -831,6 +877,10 @@ describe("AgentsDialog", () => {
         "Could not list the agent CLIs. The request failed: boom."
       )
     ).toBeTruthy();
+    // Announced: nothing else on screen changes when a read fails.
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Could not list the agent CLIs. The request failed: boom."
+    );
     // Each read starts every agent CLI, so the app default of 2 retries must not apply.
     expect(server.gets()).toBe(1);
     expect(
