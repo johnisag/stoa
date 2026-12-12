@@ -3,7 +3,7 @@
 /// <reference lib="webworker" />
 import { defaultCache } from "@serwist/turbopack/worker";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
-import { Serwist } from "serwist";
+import { NetworkOnly, Serwist } from "serwist";
 import { shouldSuppressPush } from "@/lib/push-visibility";
 import type { PushPayload } from "@/lib/push-types";
 import { decideNotify, minutesOfDay } from "@/lib/notification-policy";
@@ -22,7 +22,17 @@ const serwist = new Serwist({
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
-  runtimeCaching: defaultCache,
+  runtimeCaching: [
+    // A list round starts every agent CLI once and can take 15 s, past the 10 s
+    // after which defaultCache's /api/ rule answers from its cache: the panel
+    // would show versions from before an update. The list is never cached.
+    {
+      matcher: ({ sameOrigin, url }) =>
+        sameOrigin && url.pathname === "/api/agents",
+      handler: new NetworkOnly(),
+    },
+    ...defaultCache,
+  ],
 });
 
 serwist.addEventListeners();
