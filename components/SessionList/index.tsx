@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useRef } from "react";
 import { ServerLogsModal } from "@/components/DevServers";
 import {
   ProjectsSection,
@@ -9,7 +9,7 @@ import {
 } from "@/components/Projects";
 import { FolderPicker } from "@/components/FolderPicker";
 import { SelectionToolbar } from "./SelectionToolbar";
-import { SessionListHeader } from "./SessionListHeader";
+import { SidebarTop } from "./SidebarTop";
 import { GroupSection } from "./GroupSection";
 import { KillAllConfirm } from "./KillAllConfirm";
 import { useSessionListMutations } from "./hooks/useSessionListMutations";
@@ -29,10 +29,6 @@ import { cn } from "@/lib/utils";
 import type { Session } from "@/lib/db";
 import type { ProjectWithRepositories } from "@/lib/projects";
 import { baseName } from "@/lib/path-display";
-import {
-  countNeedsAttention,
-  nextAttentionSessionId,
-} from "@/lib/session-attention";
 import { detectSharedCheckouts } from "@/lib/worktree-conflict";
 
 // Data hooks
@@ -53,6 +49,12 @@ export function SessionList({
   onOpenTerminal,
   onStartDevServer,
   onCreateDevServer,
+  onCollapse,
+  collapseLabel,
+  onNewSession,
+  onQuickSwitch,
+  onOpenAsk,
+  onOpenWorkflows,
 }: SessionListProps) {
   // Fetch data directly with loading states
   const {
@@ -74,21 +76,6 @@ export function SessionList({
 
   const sessions = sessionsData?.sessions ?? [];
   const groups = sessionsData?.groups ?? [];
-
-  // Count of sessions needing attention (waiting/error) for the header badge,
-  // and a click handler that jumps to the next one.
-  const attentionCount = useMemo(
-    () => countNeedsAttention(sessions, sessionStatuses),
-    [sessions, sessionStatuses]
-  );
-  const handleJumpToAttention = useCallback(() => {
-    const id = nextAttentionSessionId(
-      sessions,
-      sessionStatuses,
-      activeSessionId
-    );
-    if (id) onSelect(id);
-  }, [sessions, sessionStatuses, activeSessionId, onSelect]);
 
   // All mutations via custom hook
   const mutations = useSessionListMutations({
@@ -169,8 +156,14 @@ export function SessionList({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Header */}
-      <SessionListHeader
+      {/* Sidebar top: wordmark, collapse, pinned actions, projects menu */}
+      <SidebarTop
+        onCollapse={onCollapse}
+        collapseLabel={collapseLabel}
+        onNewSession={onNewSession}
+        onQuickSwitch={onQuickSwitch}
+        onOpenAsk={onOpenAsk}
+        onOpenWorkflows={onOpenWorkflows}
         onNewProject={() => {
           setNewProjectMode("new");
           setShowNewProjectDialog(true);
@@ -181,8 +174,6 @@ export function SessionList({
           setShowNewProjectDialog(true);
         }}
         onKillAll={() => setShowKillAllConfirm(true)}
-        attentionCount={attentionCount}
-        onJumpToAttention={handleJumpToAttention}
       />
 
       {/* Kill All Confirmation */}
@@ -201,9 +192,9 @@ export function SessionList({
 
       {/* Summarizing indicator */}
       {mutations.summarizingSessionId && (
-        <div className="bg-primary/10 mx-4 mb-2 flex items-center gap-2 rounded-lg p-2 text-sm">
-          <Loader2 className="text-primary h-4 w-4 animate-spin" />
-          <span className="text-primary">Generating summary...</span>
+        <div className="bg-muted mx-4 mb-2 flex items-center gap-2 rounded-lg p-2 text-sm">
+          <Loader2 className="text-muted-foreground h-4 w-4 animate-spin" />
+          <span className="text-muted-foreground">Generating summary...</span>
         </div>
       )}
 

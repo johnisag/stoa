@@ -493,7 +493,7 @@ app.prepare().then(() => {
     );
   }
   // Background cost sampling (opt-in via STOA_AUTO_COST_SAMPLE=1). History also
-  // accrues passively whenever the cost badge is open (that GET persists); this
+  // accrues passively whenever a Stoa tab is open (the cost GET persists); this
   // tick keeps it accruing for unattended/overnight runs. Read-only w.r.t. the
   // fleet (computes cost + writes the session_costs table — never touches a
   // session), so it's safe to leave on; it's opt-in only to keep default DB
@@ -503,7 +503,7 @@ app.prepare().then(() => {
   let lastCostSampleMs: number | null = null;
   if (COST_SAMPLE_ENABLED) {
     console.log(
-      `> Cost sampling on (STOA_AUTO_COST_SAMPLE=1): the persisted spend history (session_costs) is refreshed every ${Math.round(COST_SAMPLE_INTERVAL_MS / 60000)}m so it keeps accruing even when no one's watching the cost badge.`
+      `> Cost sampling on (STOA_AUTO_COST_SAMPLE=1): the persisted spend history (session_costs) is refreshed every ${Math.round(COST_SAMPLE_INTERVAL_MS / 60000)}m so it keeps accruing even when no Stoa tab is open.`
     );
   }
   // Auto-/compact (opt-in via STOA_AUTO_COMPACT=1). Unlike the read-only cost sampler and

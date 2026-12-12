@@ -15,7 +15,9 @@ const { captured, capture } = vi.hoisted(() => {
   return { captured, capture };
 });
 
-vi.mock("@/components/SessionList", () => ({ SessionList: () => null }));
+vi.mock("@/components/SessionList", () => ({
+  SessionList: capture("SessionList"),
+}));
 vi.mock("@/components/NewSessionDialog", () => ({
   NewSessionDialog: () => null,
 }));
@@ -58,8 +60,6 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     setSidebarOpen: vi.fn(),
     activeSession: undefined,
     focusedActiveTab: null,
-    copiedSessionId: false,
-    setCopiedSessionId: vi.fn(),
     showNewSessionDialog: false,
     setShowNewSessionDialog: vi.fn(),
     newSessionProjectId: null,
@@ -102,6 +102,36 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
   };
 }
 
+// The 17 nav keys and the view prop each one opens (contract 3.4).
+const NAV_SOURCE = {
+  onShowAnalytics: "onOpenAnalytics",
+  onShowDispatch: "onOpenDispatch",
+  onShowWorkflows: "onOpenWorkflows",
+  onShowVerdictInbox: "onOpenVerdictInbox",
+  onShowFleetBoard: "onOpenFleetBoard",
+  onShowFleetManagement: "onOpenFleetManagement",
+  onShowLiveWall: "onOpenLiveWall",
+  onShowAgentMonitor: "onOpenAgentMonitor",
+  onShowActivity: "onOpenActivity",
+  onShowChat: "onOpenAsk",
+  onShowNotes: "onShowNotes",
+  onShowCommands: "onShowCommands",
+  onShowSharing: "onShowSharing",
+  onShowNotifications: "setShowNotificationSettings",
+  onShowShortcuts: "onShowShortcuts",
+  onShowGuide: "onShowGuide",
+  onQuickSwitch: "setShowQuickSwitcher",
+} as const satisfies Record<string, keyof ViewProps>;
+const NAV_ENTRIES = Object.entries(NAV_SOURCE) as [
+  keyof typeof NAV_SOURCE,
+  keyof ViewProps,
+][];
+// The two members that take an argument: both open their panel with `true`.
+const SETTERS = new Set<keyof ViewProps>([
+  "setShowNotificationSettings",
+  "setShowQuickSwitcher",
+]);
+
 describe("MobileView wiring", () => {
   it("gives the touch QuickSwitcher live session statuses, like desktop", () => {
     const sessionStatuses = {
@@ -117,5 +147,63 @@ describe("MobileView wiring", () => {
     (captured.SidebarFooter?.onShowShortcuts as () => void)();
     expect(props.onShowShortcuts).toHaveBeenCalledTimes(1);
     expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
+  });
+
+  it("every footer handler runs its action and closes the drawer", () => {
+    const props = viewProps();
+    render(<MobileView {...props} />);
+    expect(Object.keys(captured.SidebarFooter ?? {}).sort()).toEqual(
+      Object.keys(NAV_SOURCE).sort()
+    );
+    for (const [key, member] of NAV_ENTRIES) {
+      vi.clearAllMocks();
+      (captured.SidebarFooter?.[key] as () => void)();
+      expect(props[member], key).toHaveBeenCalledTimes(1);
+      if (SETTERS.has(member)) {
+        expect(props[member], key).toHaveBeenCalledWith(true);
+      }
+      expect(props.setSidebarOpen, key).toHaveBeenCalledTimes(1);
+      expect(props.setSidebarOpen, key).toHaveBeenCalledWith(false);
+      expect(captured.QuickSwitcher?.[key], key).toBe(
+        captured.SidebarFooter?.[key]
+      );
+    }
+  });
+
+  it("the sidebar top closes the drawer", () => {
+    const props = viewProps();
+    render(<MobileView {...props} />);
+    const list = captured.SessionList as Record<string, unknown>;
+    const call = (name: string) => (list[name] as () => void)();
+    expect(list.collapseLabel).toBe("Close sidebar");
+
+    vi.clearAllMocks();
+    call("onCollapse");
+    expect(props.setSidebarOpen).toHaveBeenCalledTimes(1);
+    expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
+
+    vi.clearAllMocks();
+    call("onNewSession");
+    expect(props.setShowNewSessionDialog).toHaveBeenCalledWith(true);
+    expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
+    expect(
+      vi.mocked(props.setShowNewSessionDialog).mock.invocationCallOrder[0]
+    ).toBeLessThan(vi.mocked(props.setSidebarOpen).mock.invocationCallOrder[0]);
+
+    const actions: [string, keyof ViewProps][] = [
+      ["onQuickSwitch", "setShowQuickSwitcher"],
+      ["onOpenAsk", "onOpenAsk"],
+      ["onOpenWorkflows", "onOpenWorkflows"],
+    ];
+    for (const [prop, member] of actions) {
+      vi.clearAllMocks();
+      call(prop);
+      expect(props[member], prop).toHaveBeenCalledTimes(1);
+      if (SETTERS.has(member)) {
+        expect(props[member], prop).toHaveBeenCalledWith(true);
+      }
+      expect(props.setSidebarOpen, prop).toHaveBeenCalledTimes(1);
+      expect(props.setSidebarOpen, prop).toHaveBeenCalledWith(false);
+    }
   });
 });

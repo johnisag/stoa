@@ -1,25 +1,38 @@
 "use client";
 
-import { AlertTriangle, Gauge } from "lucide-react";
+import { Gauge } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useSessionCosts } from "@/hooks/useSessionCosts";
-import { contextWindowFor, tokenMeter } from "@/lib/context-window";
+import {
+  contextWindowFor,
+  tokenMeter,
+  type ContextTone,
+} from "@/lib/context-window";
 
 const fmt = (n: number) => n.toLocaleString();
 const pctLabel = (pct: number) => `${Math.round(pct * 100)}%`;
 
+// Quiet text on the pane bar; colour only when the window is nearly full
+// (amber from 70%, red from 90%). Complete literals: Tailwind only generates
+// classes it sees as whole strings.
+const TEXT: Record<ContextTone, string> = {
+  ok: "text-muted-foreground flex shrink-0 items-center gap-1 px-1 text-[11px] tabular-nums",
+  warn: "text-status-waiting flex shrink-0 items-center gap-1 px-1 text-[11px] tabular-nums",
+  full: "text-status-error flex shrink-0 items-center gap-1 px-1 text-[11px] tabular-nums",
+};
+
 /**
- * Per-session context-window meter for the pane header: how full the agent's
- * context is (live occupancy ÷ the model's approximate window), tinted
- * muted → amber → red as it fills so silent context exhaustion is visible.
- * Self-contained (reads useSessionCosts, the same transcript-token signal
- * CostIndicator uses) so it doesn't thread token counts through every view.
- * Hidden until a tracked provider has a non-zero reading. NOT the fleet
- * $-spend badge (that's CostIndicator).
+ * Per-session context-window meter for the pane bar: how full the agent's
+ * context is (live occupancy ÷ the model's approximate window), quiet text
+ * that turns amber, then red, as it fills so silent context exhaustion is
+ * visible. Self-contained (reads useSessionCosts, the same transcript-token
+ * signal as the spend figure) so it doesn't thread token counts through every
+ * view. Hidden until a tracked provider has a non-zero reading. Not the fleet
+ * spend figure (Settings & tools > Spend).
  */
 export function ContextMeter({ sessionId }: { sessionId: string }) {
   const { data } = useSessionCosts();
@@ -32,9 +45,9 @@ export function ContextMeter({ sessionId }: { sessionId: string }) {
         <TooltipTrigger asChild>
           <span
             aria-label="Context window tracking unavailable"
-            className="flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-600 tabular-nums dark:text-amber-400"
+            className={TEXT.ok}
           >
-            <AlertTriangle className="h-3 w-3" />?
+            <Gauge className="h-3 w-3" />?
           </span>
         </TooltipTrigger>
         <TooltipContent side="bottom" className="max-w-xs">
@@ -56,19 +69,12 @@ export function ContextMeter({ sessionId }: { sessionId: string }) {
       : contextWindowFor(cost.model);
   const { pct, tone } = tokenMeter(cost.contextTokens, window);
 
-  const tint =
-    tone === "full"
-      ? "bg-red-500/15 text-red-600 dark:text-red-400"
-      : tone === "warn"
-        ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-        : "bg-muted text-muted-foreground";
-
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span
           aria-label={`Context window ${pctLabel(pct)} full`}
-          className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium tabular-nums ${tint}`}
+          className={TEXT[tone]}
         >
           <Gauge className="h-3 w-3" />
           {pctLabel(pct)}

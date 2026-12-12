@@ -2,7 +2,6 @@
 // import here would drag it into anything that uses this module (incl. the
 // client-side per-card quick actions).
 import type { PushEventKind } from "./session-status";
-import type { SessionStatus } from "./status-detector";
 import type { PromptKind } from "./auto-steer";
 
 /**
@@ -95,25 +94,6 @@ export function actionsForKind(
     case "error":
       return [BUTTONS.stop];
     case "done":
-      return [];
-  }
-}
-
-/**
- * The respond action surfaced as an in-app per-card quick button, driven by the
- * session's live status: a session whose agent is alive (running, errored, or
- * waiting) gets a one-tap Stop; an idle/dead session has nothing to act on. (No
- * approve/reject — you swap to the session and type, the terminal is the source of
- * truth; the notification already told you it's ready / needs input.)
- */
-export function cardActionsForStatus(status: SessionStatus): RespondAction[] {
-  switch (status) {
-    case "waiting":
-    case "running":
-    case "error":
-      return ["stop"];
-    case "idle":
-    case "dead":
       return [];
   }
 }

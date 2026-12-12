@@ -13,7 +13,6 @@ import {
   FolderOpen,
   Terminal,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,11 +27,6 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import type { Project, DevServer } from "@/lib/db";
 
 interface ProjectCardProps {
@@ -69,7 +63,13 @@ export function ProjectCard({
   const inputRef = useRef<HTMLInputElement>(null);
   const justStartedEditingRef = useRef(false);
 
-  const hasRunningServers = runningDevServers.length > 0;
+  // The label's hover text and accessible description. It also carries the
+  // running dev servers, which used to be a green icon on the row.
+  const runningCount = runningDevServers.length;
+  let summary = `${project.name} · ${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}`;
+  if (runningCount > 0) {
+    summary += ` · ${runningCount} dev server${runningCount > 1 ? "s" : ""} running`;
+  }
   // Uncategorized can have New Session, Open Terminal, and Rename, but not Edit/Delete/DevServer
   const hasActions = project.is_uncategorized
     ? onNewSession || onOpenTerminal || onRename
@@ -105,6 +105,12 @@ export function ProjectCard({
       onRename(editName.trim());
     }
     setIsEditing(false);
+  };
+
+  // A closing menu hands focus back (Actions to its trigger, the context menu to what had it
+  // before) after the rename input took it; while renaming, both leave focus where it is.
+  const keepRenameFocus = (e: Event) => {
+    if (isEditing) e.preventDefault();
   };
 
   const handleClick = (e: React.MouseEvent) => {
@@ -165,7 +171,7 @@ export function ProjectCard({
             <MenuSeparator />
             <MenuItem
               onClick={() => onDelete()}
-              className="text-red-500 focus:text-red-500"
+              className="text-status-error focus:text-status-error"
             >
               <Trash2 className="mr-2 h-3 w-3" />
               Delete project
@@ -176,30 +182,15 @@ export function ProjectCard({
     );
   };
 
+  // A quiet section label whose name is the collapse toggle. The click handler
+  // sits on the button only: on the row too, one click would toggle twice.
   const cardContent = (
-    <div
-      onClick={handleClick}
-      className={cn(
-        "group flex cursor-pointer items-center gap-1 rounded-md px-2 py-1.5",
-        "min-h-[36px] md:min-h-[28px]",
-        "hover:bg-accent/50"
-      )}
-    >
-      {/* Expand/collapse toggle */}
-      <button className="flex-shrink-0 p-0.5">
-        <ChevronRight
-          className={cn(
-            "text-muted-foreground h-4 w-4 transition-transform duration-200",
-            project.expanded && "rotate-90"
-          )}
-        />
-      </button>
-
-      {/* Project name */}
+    <div className="group flex h-11 w-full items-center gap-1 rounded-md px-2 md:h-7">
       {isEditing ? (
         <input
           ref={inputRef}
           type="text"
+          aria-label="Project name"
           value={editName}
           onChange={(e) => setEditName(e.target.value)}
           onBlur={handleRename}
@@ -211,51 +202,54 @@ export function ProjectCard({
             }
           }}
           onClick={(e) => e.stopPropagation()}
-          className="border-primary min-w-0 flex-1 border-b bg-transparent text-sm font-medium outline-none"
+          className="bg-background ring-ring/60 h-6 min-w-0 flex-1 rounded-sm px-1 text-xs ring-1 outline-none"
         />
       ) : (
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">
-          {project.name}
-        </span>
+        <button
+          type="button"
+          onClick={handleClick}
+          aria-expanded={project.expanded}
+          title={summary}
+          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full min-w-0 flex-1 items-center gap-1 rounded-md text-left text-xs transition-colors outline-none focus-visible:ring-2"
+        >
+          <ChevronRight
+            className={cn(
+              "h-3 w-3 shrink-0 transition-[transform,opacity] duration-200",
+              project.expanded
+                ? "rotate-90 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 pointer-coarse:opacity-100"
+                : "opacity-100"
+            )}
+          />
+          {/* Muted text is below 4.5:1 in some light themes; the name is not. */}
+          <span className="text-foreground min-w-0 flex-1 truncate">
+            {project.name}
+          </span>
+          {/* The count shows only while collapsed; the title reads it out. */}
+          {!project.expanded && (
+            <span aria-hidden="true" className="shrink-0 tabular-nums">
+              {sessionCount}
+            </span>
+          )}
+        </button>
       )}
-
-      {/* Running servers indicator */}
-      {hasRunningServers && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className="flex flex-shrink-0 items-center gap-1 text-green-500">
-              <Server className="h-3 w-3" />
-              <span className="text-xs">{runningDevServers.length}</span>
-            </div>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>
-              {runningDevServers.length} dev server
-              {runningDevServers.length > 1 ? "s" : ""} running
-            </p>
-          </TooltipContent>
-        </Tooltip>
-      )}
-
-      {/* Session count */}
-      <span className="text-muted-foreground flex-shrink-0 text-xs">
-        {sessionCount}
-      </span>
 
       {/* Actions menu */}
       {hasActions && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
+            <button
+              type="button"
               aria-label="Project actions"
-              className="h-7 w-7 flex-shrink-0 opacity-100 md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100"
+              className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
             >
-              <MoreHorizontal className="h-4 w-4" />
-            </Button>
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuContent
+            align="end"
+            onClick={(e) => e.stopPropagation()}
+            onCloseAutoFocus={keepRenameFocus}
+          >
             {renderMenuItems(false)}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -268,7 +262,9 @@ export function ProjectCard({
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild>{cardContent}</ContextMenuTrigger>
-        <ContextMenuContent>{renderMenuItems(true)}</ContextMenuContent>
+        <ContextMenuContent onCloseAutoFocus={keepRenameFocus}>
+          {renderMenuItems(true)}
+        </ContextMenuContent>
       </ContextMenu>
     );
   }

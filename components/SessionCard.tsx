@@ -10,8 +10,6 @@ import {
   GitFork,
   GitBranch,
   GitPullRequest,
-  Circle,
-  AlertCircle,
   Loader2,
   MoreHorizontal,
   FolderInput,
@@ -34,7 +32,6 @@ import {
   Monitor,
   Link2,
 } from "lucide-react";
-import { Button } from "./ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,7 +54,8 @@ import {
 } from "./ui/context-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { AutoApproveBadge } from "./AutoApproveBadge";
-import { SessionQuickActions } from "./SessionQuickActions";
+import { SessionQuickActions, useStopSession } from "./SessionQuickActions";
+import { statusGlyph } from "./status-glyph";
 import { SessionDiffModal } from "./SessionDiffModal";
 import { PreviewPanel } from "./PreviewPanel";
 import { previewUrlFromPorts } from "@/lib/preview";
@@ -66,7 +64,15 @@ import { PromptQueueModal } from "./PromptQueueModal";
 import { SessionSummaryModal } from "./SessionSummaryModal";
 import { AutoModeDialog } from "./AutoModeDialog";
 import { PROVIDER_MAP } from "@/lib/providers/registry";
-import { cardActionsForStatus } from "@/lib/notification-actions";
+import {
+  formatRowTime,
+  rowDetailLabel,
+  rowSignals,
+  statusWords,
+  worstTone,
+  type RowSignal,
+  type RowSignalTone,
+} from "@/lib/session-row";
 import { useSessionMute } from "@/hooks/useSessionMute";
 import type { Session, Group } from "@/lib/db";
 import type { ProjectWithDevServers } from "@/lib/projects";
@@ -135,44 +141,23 @@ interface SessionCardProps {
 const EMPTY_GROUPS: Group[] = [];
 const EMPTY_PROJECTS: ProjectWithDevServers[] = [];
 
-// Per-agent tint for the worker badge, so two workers with the SAME task name
-// (e.g. both "Review …") are distinguishable in the sidebar.
-const AGENT_BADGE: Record<string, string> = {
-  claude: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  codex: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-  hermes: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+// Tone colours of the row's one signal: its icon (danger or warn only, since
+// info lines never put it on the row), and the dot before each of its lines in
+// the menu. Warn is grey in both, because amber means needs you. Complete
+// literals, so Tailwind sees every class.
+const SIGNAL_ICON_TONE: Record<"danger" | "warn", string> = {
+  danger: "text-status-error",
+  warn: "text-muted-foreground",
 };
-
-const statusConfig: Record<
-  TmuxStatus,
-  { color: string; label: string; icon: React.ReactNode }
-> = {
-  idle: {
-    color: "text-muted-foreground",
-    label: "idle",
-    icon: <Circle className="h-2 w-2 fill-current" />,
-  },
-  running: {
-    color: "text-blue-500",
-    label: "running",
-    icon: <Loader2 className="h-3 w-3 animate-spin" />,
-  },
-  waiting: {
-    color: "text-yellow-500 animate-pulse",
-    label: "waiting",
-    icon: <AlertCircle className="h-3 w-3" />,
-  },
-  error: {
-    color: "text-red-500",
-    label: "error",
-    icon: <Circle className="h-2 w-2 fill-current" />,
-  },
-  dead: {
-    color: "text-muted-foreground/50",
-    label: "stopped",
-    icon: <Circle className="h-2 w-2" />,
-  },
+const SIGNAL_DOT_TONE: Record<RowSignalTone, string> = {
+  danger: "bg-status-error",
+  warn: "bg-muted-foreground",
+  info: "bg-muted-foreground/50",
 };
+// Every item of the session menu, in More and in the context menu: 44 px on
+// phones, where More is the only way to Stop, Rename or read the signal lines;
+// 28 px on desktop.
+const MENU_ITEM = "min-h-11 md:min-h-7 md:py-1";
 
 function SessionCardComponent({
   session,
@@ -205,20 +190,13 @@ function SessionCardComponent({
   onCreatePR,
 }: SessionCardProps) {
   const status = tmuxStatus || "dead";
-  const config = statusConfig[status];
   // Worker sessions share their task as a name; show which agent runs each.
   const isWorker = !!session.conductor_session_id;
-  // Quick-action buttons take the row's right edge for actionable statuses; drop
-  // the (lower-value) timestamp then so the row doesn't crowd on a phone.
-  const hasQuickActions =
-    !isInSelectMode && cardActionsForStatus(status).length > 0;
   // Live one-line preview of what the agent is doing/saying — only while it's
-  // active (running/waiting), so idle/dead cards stay a clean single line.
-  const preview = lastLine?.trim();
-  const showPreview =
-    !!preview &&
-    !isInSelectMode &&
-    (status === "running" || status === "waiting");
+  // active (running/waiting). It rides in the row's title (hover), so the row
+  // itself stays one line.
+  const preview =
+    status === "running" || status === "waiting" ? lastLine?.trim() : undefined;
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState(session.name);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -230,10 +208,56 @@ function SessionCardComponent({
   const [showAuto, setShowAuto] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const justStartedEditingRef = useRef(false);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  // Set when rename mode ends while the input still holds focus (see endEditing).
+  const refocusRowRef = useRef(false);
   // #52 per-session mute: a muted session sends no closed-tab push (the SW reads
   // the mute list from IndexedDB). Self-contained (no prop threading) — the mute
   // list is a per-device client concern.
   const { muted, toggle: toggleMute } = useSessionMute(session.id);
+  // The menu's "Stop session" (the touch and keyboard path to the hover Stop).
+  const { stop: stopSession } = useStopSession(session.id, session.name);
+
+  // Auto-approve keeps its own shield on the row (safety); every other badge
+  // folds into one signal icon, and the same lines head the session menu.
+  // auto_approve is a SQLite 0/1, so coerce.
+  const autoApprove = Boolean(session.auto_approve);
+  const signals = rowSignals(
+    {
+      verifyStatus,
+      verifyOutput,
+      verifyRanAt,
+      budgetStage,
+      budgetParked,
+      rateLimited,
+      rateLimitResetAt,
+      conflictCount,
+      prNumber: session.pr_number,
+      prStatus: session.pr_status,
+      isFork: !!session.parent_session_id,
+      muted,
+    },
+    Date.now()
+  );
+  const signalTone = worstTone(signals);
+  // Status by exception: only a danger or warn line puts the signal on the
+  // row; info lines (verify passed, verifying, PR, fork, muted) stay in More.
+  const showSignal = signalTone === "danger" || signalTone === "warn";
+  // One text per line for the tooltip, the signal's accessible name and the
+  // menu, so the three always agree. The clock times are added here, which
+  // keeps lib/session-row.ts free of locale formatting. verifyRanAt is SQLite's
+  // naive UTC time; the "T" makes it ISO 8601, which every browser parses.
+  const lineText = (signal: RowSignal) =>
+    signal.text +
+    (signal.id === "verify" && verifyRanAt
+      ? ` · ${new Date(verifyRanAt.replace(" ", "T") + "Z").toLocaleTimeString()}`
+      : "") +
+    (signal.id === "rate-limit" &&
+    rateLimitResetAt != null &&
+    rateLimitResetAt > Date.now()
+      ? ` · ${new Date(rateLimitResetAt).toLocaleTimeString()}`
+      : "");
+  const detail = rowDetailLabel(status);
 
   // #28 live preview: derive a candidate dev-server URL from the session's
   // project's FIRST configured port. Null (no configured port) hides the Preview
@@ -265,6 +289,29 @@ function SessionCardComponent({
     }
   }, [isEditing]);
 
+  // Leaving rename mode unmounts the input. If it still held focus (Enter or
+  // Escape), focus goes back to the row's own button instead of <body>. After a
+  // blur, focus is already where the user put it, so it is left alone.
+  useEffect(() => {
+    if (!isEditing && refocusRowRef.current) {
+      refocusRowRef.current = false;
+      primaryRef.current?.focus();
+    }
+  }, [isEditing]);
+
+  // Start from the current name: editName is only seeded at mount, so a rename
+  // made elsewhere (another device, a rolled-back rename) would otherwise be
+  // written back by an Enter or a blur that changed nothing.
+  const startEditing = () => {
+    setEditName(session.name);
+    setIsEditing(true);
+  };
+
+  const endEditing = () => {
+    refocusRowRef.current = document.activeElement === inputRef.current;
+    setIsEditing(false);
+  };
+
   const handleRename = () => {
     // Ignore blur events that happen immediately after starting to edit
     if (justStartedEditingRef.current) return;
@@ -272,7 +319,15 @@ function SessionCardComponent({
     if (editName.trim() && editName !== session.name && onRename) {
       onRename(session.id, editName.trim());
     }
-    setIsEditing(false);
+    endEditing();
+  };
+
+  // Rename chosen from More or the context menu: a closing menu returns focus
+  // (More to its trigger, the context menu to what was focused before it
+  // opened) after its exit animation, later than the 100 ms blur guard above,
+  // and that blur would end the rename at once. While editing, focus stays.
+  const keepRenameFocus = (e: Event) => {
+    if (isEditing) e.preventDefault();
   };
 
   // Download the conversation transcript. A hidden-anchor click uses the
@@ -366,37 +421,86 @@ function SessionCardComponent({
     const MenuSubContent = isContextMenu
       ? ContextMenuSubContent
       : DropdownMenuSubContent;
+    // A long project or group list scrolls instead of running off a phone,
+    // where its items are 44 px; the submenu wrappers set no height limit.
+    const subMenuScroll = isContextMenu
+      ? "max-h-(--radix-context-menu-content-available-height) overflow-y-auto"
+      : "max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto";
+    // The row's signals and the PR link head the menu, and Stop sits at its
+    // destructive end: on touch (and from the keyboard) the menu is the way to
+    // read and reach them.
+    // Web links only: the PR badge this replaces was an <a href>, where React
+    // already refuses a javascript: URL; window.open has no such guard.
+    const prUrl =
+      session.pr_url && /^https?:\/\//i.test(session.pr_url)
+        ? session.pr_url
+        : null;
+    // The onCreatePR item further down already reads "Open PR" in that case.
+    const showOpenPr = !(onCreatePR && session.branch_name);
+    const hasInfoLines =
+      autoApprove || signals.length > 0 || !!session.branch_name;
 
     return (
       <>
+        {autoApprove && (
+          <div className="text-status-error px-2 py-1 text-xs">
+            Auto-approve is on: this agent runs tool calls without asking
+          </div>
+        )}
+        {signals.map((signal) => (
+          <div
+            key={signal.id}
+            className="text-muted-foreground flex items-baseline gap-2 px-2 py-1 text-xs"
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 shrink-0 rounded-full",
+                SIGNAL_DOT_TONE[signal.tone]
+              )}
+            />
+            {lineText(signal)}
+          </div>
+        ))}
         {/* Branch info for worktree sessions */}
         {session.branch_name && (
-          <>
-            <div className="text-muted-foreground flex items-center gap-2 px-2 py-1.5 text-xs">
-              <GitBranch className="h-3 w-3" />
-              <span className="truncate">{session.branch_name}</span>
-            </div>
-            <MenuSeparator />
-          </>
+          <div className="text-muted-foreground flex items-center gap-2 px-2 py-1.5 text-xs">
+            <GitBranch className="h-3 w-3" />
+            <span className="truncate">{session.branch_name}</span>
+          </div>
+        )}
+        {hasInfoLines && <MenuSeparator />}
+        {prUrl && showOpenPr && (
+          <MenuItem
+            className={MENU_ITEM}
+            onClick={() => window.open(prUrl, "_blank", "noopener,noreferrer")}
+          >
+            <GitPullRequest className="mr-2 h-3 w-3" />
+            {session.pr_number != null
+              ? `Open pull request #${session.pr_number}`
+              : "Open pull request"}
+          </MenuItem>
         )}
         {onOpenInTab && (
-          <MenuItem onClick={() => onOpenInTab(session.id)}>
+          <MenuItem
+            className={MENU_ITEM}
+            onClick={() => onOpenInTab(session.id)}
+          >
             <ExternalLink className="mr-2 h-3 w-3" />
             Open in new tab
           </MenuItem>
         )}
-        <MenuItem onClick={copyDeepLink}>
+        <MenuItem className={MENU_ITEM} onClick={copyDeepLink}>
           <Link2 className="mr-2 h-3 w-3" />
           Copy deep link
         </MenuItem>
         {onRename && (
-          <MenuItem onClick={() => setIsEditing(true)}>
+          <MenuItem className={MENU_ITEM} onClick={startEditing}>
             <Pencil className="mr-2 h-3 w-3" />
             Rename
           </MenuItem>
         )}
         {/* #52 per-session mute — silence this session's closed-tab pushes. */}
-        <MenuItem onClick={toggleMute}>
+        <MenuItem className={MENU_ITEM} onClick={toggleMute}>
           {muted ? (
             <Bell className="mr-2 h-3 w-3" />
           ) : (
@@ -409,18 +513,19 @@ function SessionCardComponent({
             fresh session with the parent's recent scrollback. The plain shell has
             no conversation to fork. */}
         {onFork && session.agent_type !== "shell" && (
-          <MenuItem onClick={() => onFork(session.id)}>
+          <MenuItem className={MENU_ITEM} onClick={() => onFork(session.id)}>
             <GitFork className="mr-2 h-3 w-3" />
             Fork session
           </MenuItem>
         )}
         {onSummarize && (
           <MenuItem
+            className={MENU_ITEM}
             onClick={() => onSummarize(session.id)}
             disabled={isSummarizing}
           >
             {isSummarizing ? (
-              <Loader2 className="mr-2 h-3 w-3 animate-spin" />
+              <Loader2 className="mr-2 h-3 w-3" />
             ) : (
               <Sparkles className="mr-2 h-3 w-3" />
             )}
@@ -429,35 +534,42 @@ function SessionCardComponent({
         )}
         {/* Read-only digest of what the agent did — no fork, no compaction.
             Lets you catch up on a long autonomous run without scrolling. */}
-        <MenuItem onClick={() => setShowSummary(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowSummary(true)}>
           <ScrollText className="mr-2 h-3 w-3" />
           Summarize (read-only)
         </MenuItem>
         <MenuSeparator />
-        <MenuItem onClick={() => setShowDiff(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowDiff(true)}>
           <GitCompare className="mr-2 h-3 w-3" />
           Review changes
         </MenuItem>
         {previewUrl && (
-          <MenuItem onClick={() => setShowLivePreview(true)}>
+          <MenuItem
+            className={MENU_ITEM}
+            onClick={() => setShowLivePreview(true)}
+          >
             <Monitor className="mr-2 h-3 w-3" />
             Live preview
           </MenuItem>
         )}
-        <MenuItem onClick={() => setShowHistory(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowHistory(true)}>
           <History className="mr-2 h-3 w-3" />
           Turn history
         </MenuItem>
-        <MenuItem onClick={() => setShowQueue(true)}>
+        <MenuItem className={MENU_ITEM} onClick={() => setShowQueue(true)}>
           <ListPlus className="mr-2 h-3 w-3" />
           Queue tasks
         </MenuItem>
         {/* Copy the agent's last reply as clean markdown (transcript JSONL), not
             the hard-wrapped terminal selection. Claude-only. */}
         {session.agent_type === "claude" && (
-          <MenuItem onClick={copyLastReply} disabled={copyingReply}>
+          <MenuItem
+            className={MENU_ITEM}
+            onClick={copyLastReply}
+            disabled={copyingReply}
+          >
             {copyingReply ? (
-              <Loader2 className="mr-2 h-3 w-3 animate-spin" />
+              <Loader2 className="mr-2 h-3 w-3" />
             ) : (
               <ClipboardCopy className="mr-2 h-3 w-3" />
             )}
@@ -465,21 +577,28 @@ function SessionCardComponent({
           </MenuItem>
         )}
         <MenuSub>
-          <MenuSubTrigger>
+          <MenuSubTrigger className={MENU_ITEM}>
             <Download className="mr-2 h-3 w-3" />
             Export
           </MenuSubTrigger>
           <MenuSubContent>
-            <MenuItem onClick={() => exportConversation("md")}>
+            <MenuItem
+              className={MENU_ITEM}
+              onClick={() => exportConversation("md")}
+            >
               Markdown (.md)
             </MenuItem>
-            <MenuItem onClick={() => exportConversation("json")}>
+            <MenuItem
+              className={MENU_ITEM}
+              onClick={() => exportConversation("json")}
+            >
               JSON (.json)
             </MenuItem>
           </MenuSubContent>
         </MenuSub>
         {onCreatePR && session.branch_name && (
           <MenuItem
+            className={MENU_ITEM}
             onClick={() => {
               if (session.pr_url) {
                 window.open(session.pr_url, "_blank");
@@ -498,23 +617,24 @@ function SessionCardComponent({
         {session.branch_name &&
           PROVIDER_MAP.get(session.agent_type)?.supportsInitialPrompt !==
             false && (
-            <MenuItem onClick={() => setShowAuto(true)}>
+            <MenuItem className={MENU_ITEM} onClick={() => setShowAuto(true)}>
               <Zap className="mr-2 h-3 w-3" />
               Auto mode
             </MenuItem>
           )}
         {onMoveToProject && projects.length > 0 && (
           <MenuSub>
-            <MenuSubTrigger>
+            <MenuSubTrigger className={MENU_ITEM}>
               <FolderInput className="mr-2 h-3 w-3" />
               Move to project...
             </MenuSubTrigger>
-            <MenuSubContent>
+            <MenuSubContent className={subMenuScroll}>
               {projects
                 .filter((p) => p.id !== session.project_id)
                 .map((project) => (
                   <MenuItem
                     key={project.id}
+                    className={MENU_ITEM}
                     onClick={() => onMoveToProject(session.id, project.id)}
                   >
                     {project.name}
@@ -525,16 +645,17 @@ function SessionCardComponent({
         )}
         {onMove && groups.length > 0 && (
           <MenuSub>
-            <MenuSubTrigger>
+            <MenuSubTrigger className={MENU_ITEM}>
               <FolderInput className="mr-2 h-3 w-3" />
               Move to group...
             </MenuSubTrigger>
-            <MenuSubContent>
+            <MenuSubContent className={subMenuScroll}>
               {groups
                 .filter((g) => g.path !== session.group_path)
                 .map((group) => (
                   <MenuItem
                     key={group.path}
+                    className={MENU_ITEM}
                     onClick={() => onMove(session.id, group.path)}
                   >
                     {group.name}
@@ -543,17 +664,27 @@ function SessionCardComponent({
             </MenuSubContent>
           </MenuSub>
         )}
+        {/* The destructive end. Stop is never the first item: a menu opened
+            from the keyboard focuses its first item, and a second Enter must
+            not kill the session. */}
+        {(status !== "dead" || onDelete) && <MenuSeparator />}
+        {status !== "dead" && (
+          <MenuItem className={MENU_ITEM} onClick={stopSession}>
+            <Square className="mr-2 h-3 w-3" />
+            Stop session
+          </MenuItem>
+        )}
         {onDelete && (
-          <>
-            <MenuSeparator />
-            <MenuItem
-              onClick={() => onDelete(session.id)}
-              className="text-red-500 focus:text-red-500"
-            >
-              <Trash2 className="mr-2 h-3 w-3" />
-              Delete session
-            </MenuItem>
-          </>
+          <MenuItem
+            onClick={() => onDelete(session.id)}
+            className={cn(
+              MENU_ITEM,
+              "text-status-error focus:text-status-error"
+            )}
+          >
+            <Trash2 className="mr-2 h-3 w-3" />
+            Delete session
+          </MenuItem>
         )}
       </>
     );
@@ -561,54 +692,42 @@ function SessionCardComponent({
 
   const cardContent = (
     <div
+      data-session-row
       onClick={handleCardClick}
       className={cn(
-        "group flex w-full cursor-pointer items-center gap-2 overflow-hidden rounded-md px-2 py-1.5 text-left transition-colors",
-        "min-h-[44px] md:min-h-0", // 44px tap target on mobile; compact on desktop
-        isSelected
-          ? "bg-primary/20"
-          : isActive
-            ? "bg-primary/10"
-            : "hover:bg-accent/50",
-        status === "waiting" && !isActive && !isSelected && "bg-yellow-500/5",
-        status === "error" && !isActive && !isSelected && "bg-red-500/5"
+        // One fixed height in every state (32 px desktop, 44 px phone): the
+        // row never grows a second line or a taller control.
+        "group has-[[data-row-primary]:focus-visible]:ring-ring/60 relative flex h-11 w-full cursor-pointer items-center gap-1 rounded-md px-2 text-sm transition-colors duration-200 has-[[data-row-primary]:focus-visible]:ring-2 has-[[data-row-primary]:focus-visible]:ring-inset md:h-8",
+        // One neutral fill for the session in view and for a checked row; no
+        // tint for needs-you or failed (the dot and the detail carry that).
+        isActive || isSelected
+          ? "bg-sidebar-accent"
+          : "hover:bg-sidebar-accent/60"
       )}
     >
       {/* Selection checkbox - visible when in select mode */}
       {isInSelectMode && onToggleSelect && (
         <button
+          type="button"
           onClick={handleCheckboxClick}
           aria-label="Select session"
           aria-pressed={isSelected}
-          className="text-primary hover:text-primary/80 -m-1 flex-shrink-0 p-1"
+          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full w-4 shrink-0 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset"
         >
           {isSelected ? (
-            <CheckSquare className="h-4 w-4" />
+            <CheckSquare className="h-3.5 w-3.5" />
           ) : (
-            <Square className="h-4 w-4" />
+            <Square className="h-3.5 w-3.5" />
           )}
         </button>
       )}
 
-      {/* Status indicator - hidden when in select mode */}
-      {!isInSelectMode && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className={cn("flex-shrink-0", config.color)}>
-              {config.icon}
-            </div>
-          </TooltipTrigger>
-          <TooltipContent side="right">
-            <span className="capitalize">{config.label}</span>
-          </TooltipContent>
-        </Tooltip>
-      )}
-
-      {/* Session name */}
+      {/* Session name, or the rename input in its place (same row height) */}
       {isEditing ? (
         <input
           ref={inputRef}
           type="text"
+          aria-label="Session name"
           value={editName}
           onChange={(e) => setEditName(e.target.value)}
           onBlur={handleRename}
@@ -616,233 +735,160 @@ function SessionCardComponent({
             if (e.key === "Enter") handleRename();
             if (e.key === "Escape") {
               setEditName(session.name);
-              setIsEditing(false);
+              endEditing();
             }
           }}
           onClick={(e) => e.stopPropagation()}
-          className="border-primary min-w-0 flex-1 border-b bg-transparent text-sm outline-none"
+          className="bg-background ring-ring/60 h-6 min-w-0 flex-1 rounded-sm px-1 text-sm ring-1 outline-none"
         />
       ) : (
-        <div className="flex min-w-0 flex-1 flex-col justify-center">
-          <span className="flex items-center gap-1.5 text-sm leading-tight">
-            {isWorker && (
-              <span
-                className={cn(
-                  "flex-shrink-0 rounded px-1 text-[10px] font-medium",
-                  AGENT_BADGE[session.agent_type] ??
-                    "bg-muted text-muted-foreground"
-                )}
-              >
-                {session.agent_type}
-              </span>
-            )}
-            <span className="truncate">{session.name}</span>
-          </span>
-          {showPreview && (
-            <span
-              className="text-muted-foreground truncate text-[11px] leading-tight"
-              title={preview}
-            >
-              {preview}
+        // The row's own button: Tab reaches the row, Enter or Space opens it.
+        // No onClick of its own: the click bubbles to handleCardClick, so
+        // shift-click and select mode behave exactly as a click on the row.
+        <button
+          ref={primaryRef}
+          type="button"
+          data-row-primary
+          aria-current={isActive ? "true" : undefined}
+          title={`${session.name} · ${statusWords(status)}${preview ? ` · ${preview}` : ""}`}
+          className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none"
+        >
+          {statusGlyph(status)}
+          {/* The tag may shrink (truncated) once the name has no room left,
+              so a narrow, hovered row never paints it over the shield. */}
+          {isWorker && (
+            <span className="bg-muted text-muted-foreground min-w-0 truncate rounded px-1 text-[10px]">
+              {session.agent_type}
             </span>
           )}
-        </div>
+          <span
+            className={cn("min-w-0 flex-1 truncate", isActive && "font-medium")}
+          >
+            {session.name}
+          </span>
+          <span className="sr-only">, {statusWords(status)}</span>
+        </button>
       )}
 
       {/* Auto-approve (YOLO) danger signal — this session runs tool calls
-          unprompted, and fork inherits it, so flag it in the list too. Icon-only
-          here; auto_approve is a SQLite 0/1, so coerce. */}
-      {Boolean(session.auto_approve) && <AutoApproveBadge label={false} />}
-
-      {/* #52 muted indicator — this session's closed-tab pushes are silenced. */}
-      {muted && (
-        <BellOff
-          className="text-muted-foreground/70 h-3 w-3 flex-shrink-0"
-          aria-label="Notifications muted"
+          unprompted, and fork inherits it, so it stays visible on the row. On
+          phones a tap falls through to the row; the menu repeats the warning. */}
+      {autoApprove && (
+        <AutoApproveBadge
+          label={false}
+          className="h-full w-5 max-md:pointer-events-none md:h-6 md:w-6"
         />
-      )}
-
-      {/* Fork indicator */}
-      {session.parent_session_id && (
-        <GitFork className="text-muted-foreground h-3 w-3 flex-shrink-0" />
-      )}
-
-      {/* Worktree-conflict warning — this session shares its working directory
-          with other LIVE sessions, so their edits can clobber each other. Isolate
-          one in a git worktree (New session → "Use a git worktree") to fix it. */}
-      {conflictCount != null && conflictCount >= 2 && (
-        <span
-          className="flex flex-shrink-0 items-center gap-0.5 rounded bg-amber-500/20 px-1 text-[10px] text-amber-600 dark:text-amber-400"
-          title={`${conflictCount} sessions share this working directory — their edits can overwrite each other. Run agents in separate git worktrees to isolate them.`}
-          aria-label={`Warning: ${conflictCount} sessions share this working directory`}
-        >
-          <TriangleAlert className="h-2.5 w-2.5" />
-          <span>×{conflictCount}</span>
-        </span>
       )}
 
       {/* TODO: Show port indicator once auto dev server management is implemented.
           Each worktree gets a unique port (3100, 3110, etc.) for running dev servers.
           See lib/ports.ts and ideas.md for the planned feature. */}
 
-      {/* PR status badge */}
-      {session.pr_status && (
-        <a
-          href={session.pr_url || "#"}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className={cn(
-            "flex flex-shrink-0 items-center gap-0.5 rounded px-1 text-[10px]",
-            session.pr_status === "open" &&
-              "bg-green-500/15 text-green-600 dark:text-green-400",
-            session.pr_status === "merged" &&
-              "bg-purple-500/15 text-purple-600 dark:text-purple-400",
-            session.pr_status === "closed" &&
-              "bg-red-500/15 text-red-600 dark:text-red-400"
-          )}
-          title={`PR #${session.pr_number}: ${session.pr_status}`}
-          aria-label={`Pull request #${session.pr_number}, ${session.pr_status}`}
-        >
-          <GitPullRequest className="h-2.5 w-2.5" />
-          <span>
-            {session.pr_status === "merged"
-              ? "M"
-              : session.pr_status === "closed"
-                ? "X"
-                : "O"}
-          </span>
-        </a>
+      {/* The one signal, shown only when a line is danger or warn: verify,
+          budget, rate limit, shared checkout, PR, fork and mute fold into one
+          icon; its tooltip lists them, most severe first. On phones and other
+          touch screens it is not a target (tooltips never open on touch), so a
+          tap falls through to the row; the menu lists the same lines. */}
+      {showSignal && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              data-row-signal
+              aria-label={signals.map(lineText).join(". ")}
+              // Reading the signal must not select the row.
+              onClick={(e) => e.stopPropagation()}
+              className="focus-visible:ring-ring/60 inline-flex h-full w-5 shrink-0 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset max-md:pointer-events-none md:h-6 md:w-6 md:pointer-coarse:pointer-events-none"
+            >
+              <TriangleAlert
+                className={cn("h-3.5 w-3.5", SIGNAL_ICON_TONE[signalTone])}
+              />
+            </button>
+          </TooltipTrigger>
+          {/* Portaled, but React still bubbles its clicks to the row: selecting
+              the verify output must not open the session. */}
+          <TooltipContent
+            side="right"
+            className="max-w-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {signals.map((signal) => (
+              <div key={signal.id}>
+                {lineText(signal)}
+                {signal.id === "verify" && signal.detail && (
+                  <pre className="mt-1 max-w-xs text-[10px] whitespace-pre-wrap">
+                    {signal.detail}
+                  </pre>
+                )}
+              </div>
+            ))}
+          </TooltipContent>
+        </Tooltip>
       )}
 
-      {/* Rate-limit badge — the provider hit a usage/rate limit. Shows "resets in
-          ~Nm" when a reset time was parsed (refreshes on the next status poll). */}
-      {rateLimited && (
-        <span
-          className="flex flex-shrink-0 items-center gap-0.5 rounded bg-amber-500/20 px-1 text-[10px] text-amber-500"
-          title={
-            rateLimitResetAt
-              ? `Rate-limited — resets ${new Date(rateLimitResetAt).toLocaleTimeString()}`
-              : "Rate-limited"
-          }
-        >
-          limited
-          {rateLimitResetAt != null && rateLimitResetAt > Date.now() && (
-            <span>
-              ·{" "}
-              {Math.max(1, Math.round((rateLimitResetAt - Date.now()) / 60000))}
-              m
-            </span>
-          )}
-        </span>
-      )}
+      {/* The one quiet detail: "needs you", "failed", or how long ago. It gives
+          way to the actions on hover, on keyboard focus and while a menu is open. */}
+      <span
+        className={cn(
+          "shrink-0 text-xs tabular-nums md:group-hover:hidden md:group-has-[:focus-visible]:hidden md:group-has-[[data-state=open]]:hidden",
+          detail === "needs you"
+            ? "text-status-waiting font-medium"
+            : detail === "failed"
+              ? "text-status-error font-medium"
+              : "text-muted-foreground"
+        )}
+      >
+        {detail ?? <TimeAgo updatedAt={session.updated_at} />}
+      </span>
 
-      {/* #21 budget badge — 80% warning (amber) / at-cap (red, "parked" when the
-          opt-in park stopped feeding it work). */}
-      {budgetStage && budgetStage !== "ok" && (
-        <span
-          className={cn(
-            "flex flex-shrink-0 items-center gap-0.5 rounded px-1 text-[10px]",
-            budgetStage === "warn80" &&
-              "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-            budgetStage === "cap" &&
-              "bg-red-500/15 text-red-600 dark:text-red-400"
-          )}
-          title={
-            budgetStage === "cap"
-              ? budgetParked
-                ? "Budget cap hit — parked (no new work is fed; you can still type)"
-                : "Budget cap hit"
-              : "At 80% of this session's budget"
-          }
-          aria-label={
-            budgetStage === "cap" ? "Budget cap reached" : "Budget warning"
-          }
-        >
-          {budgetParked
-            ? "parked"
-            : budgetStage === "cap"
-              ? "budget cap"
-              : "budget 80%"}
-        </span>
-      )}
-
-      {/* #19 verify badge — a REAL red/green verdict from running the project's
-          verify command at the last turn boundary, independent of the agent's
-          self-report. Turn-scoped: cleared when a new turn starts. */}
-      {verifyStatus && (
-        <span
-          className={cn(
-            "flex flex-shrink-0 items-center gap-0.5 rounded px-1 text-[10px]",
-            verifyStatus === "pass" &&
-              "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-            verifyStatus === "fail" &&
-              "bg-red-500/15 text-red-600 dark:text-red-400",
-            verifyStatus === "error" &&
-              "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-            verifyStatus === "running" && "bg-muted text-muted-foreground"
-          )}
-          title={
-            verifyStatus === "running"
-              ? "Verifying…"
-              : `Verify ${verifyStatus === "pass" ? "passed" : verifyStatus}${
-                  verifyRanAt
-                    ? ` · ${new Date(verifyRanAt + "Z").toLocaleTimeString()}`
-                    : ""
-                }${verifyOutput ? `\n${verifyOutput}` : ""}`
-          }
-          aria-label={`Verify ${verifyStatus}`}
-        >
-          {verifyStatus === "running" ? (
-            <Loader2 className="h-2.5 w-2.5 animate-spin" />
-          ) : verifyStatus === "pass" ? (
-            "✓"
-          ) : (
-            "✗"
-          )}
-          <span>
-            {verifyStatus === "running" ? "verify" : `verify ${verifyStatus}`}
-          </span>
-        </span>
-      )}
-
-      {/* Time ago — hidden at rest so the name owns the row (scanning names
-          is the primary need); revealed on row hover, and still yields to the
-          quick actions when those are present. */}
-      {!hasQuickActions && (
-        <span className="text-muted-foreground hidden flex-shrink-0 text-[10px] sm:group-hover:block">
-          <TimeAgo updatedAt={session.updated_at} />
-        </span>
-      )}
-
-      {/* Quick action (Stop) — shown while the agent is live (running/waiting/error) */}
-      {!isInSelectMode && (
-        <SessionQuickActions
-          sessionId={session.id}
-          status={status}
-          hasPrompt={hasPrompt}
-          name={session.name}
-        />
-      )}
-
-      {/* Actions menu (button) */}
-      {
+      {/* Row actions. Zero width at rest on desktop, so revealing them never
+          changes the row height; always shown on touch, where More holds Stop
+          and Rename. */}
+      <span className="flex shrink-0 items-center overflow-hidden md:w-0 md:group-hover:w-auto md:group-has-[:focus-visible]:w-auto md:group-has-[[data-state=open]]:w-auto md:pointer-coarse:w-auto">
+        {!isInSelectMode && (
+          <SessionQuickActions
+            sessionId={session.id}
+            status={status}
+            hasPrompt={hasPrompt}
+            name={session.name}
+          />
+        )}
+        {!isInSelectMode && onRename && (
+          <button
+            type="button"
+            aria-label={`Rename ${session.name}`}
+            title="Rename"
+            onClick={(e) => {
+              e.stopPropagation();
+              startEditing();
+            }}
+            className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 hidden h-6 w-6 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:inline-flex md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:hidden"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
         <DropdownMenu onOpenChange={handleMenuOpenChange}>
           <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
+            <button
+              type="button"
               aria-label="Session actions"
-              className="h-9 w-9 flex-shrink-0 opacity-100 md:h-5 md:w-5 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100"
+              className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
             >
-              <MoreHorizontal className="h-3 w-3" />
-            </Button>
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
+          <DropdownMenuContent
+            align="end"
+            // Radix sizes a menu to its longest line: the signal lines wrap at
+            // the tooltip's width instead of running off a phone screen.
+            className="max-w-xs"
+            onClick={(e) => e.stopPropagation()}
+            onCloseAutoFocus={keepRenameFocus}
+          >
             {renderMenuItems(false)}
           </DropdownMenuContent>
         </DropdownMenu>
-      }
+      </span>
     </div>
   );
 
@@ -852,7 +898,14 @@ function SessionCardComponent({
     <>
       <ContextMenu>
         <ContextMenuTrigger asChild>{cardContent}</ContextMenuTrigger>
-        <ContextMenuContent>{renderMenuItems(true)}</ContextMenuContent>
+        <ContextMenuContent
+          // As More: long lines wrap, and a menu taller than the screen (44 px
+          // items on a phone) scrolls; the wrapper sets neither limit.
+          className="max-h-(--radix-context-menu-content-available-height) max-w-xs overflow-y-auto"
+          onCloseAutoFocus={keepRenameFocus}
+        >
+          {renderMenuItems(true)}
+        </ContextMenuContent>
       </ContextMenu>
       {showDiff && (
         <SessionDiffModal
@@ -916,25 +969,5 @@ export const SessionCard = memo(SessionCardComponent);
 // state update isn't suppressed by the parent's memo.
 function TimeAgo({ updatedAt }: { updatedAt: string }) {
   useTick30s(); // shared ~30s ticker — one interval for all cards, not N
-  return <>{getTimeAgo(updatedAt)}</>;
-}
-
-function getTimeAgo(dateStr: string): string {
-  const date = new Date(dateStr + "Z"); // Assume UTC
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-
-  // Compact single-token labels ("now"/"44m"/"2h"/"1d") — the sidebar row is
-  // narrow, so dropping " ago" hands those pixels back to the session name.
-  if (diffMins < 1) return "now";
-  if (diffMins < 60) return `${diffMins}m`;
-
-  const diffHours = Math.floor(diffMins / 60);
-  if (diffHours < 24) return `${diffHours}h`;
-
-  const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 7) return `${diffDays}d`;
-
-  return date.toLocaleDateString();
+  return <>{formatRowTime(updatedAt, Date.now())}</>;
 }

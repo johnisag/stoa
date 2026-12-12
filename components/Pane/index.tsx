@@ -19,12 +19,16 @@ import { shellQuoteArg } from "@/lib/providers";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
 import { sessionRegistry } from "@/lib/client/session-registry";
 import { getActiveBackend, buildSpawnForSession } from "@/lib/client/backend";
-import { cn } from "@/lib/utils";
 import { ConductorPanel } from "@/components/ConductorPanel";
 import { useFileEditor } from "@/hooks/useFileEditor";
 import { useSessionLiveCwd } from "@/data/statuses";
 import { useGitRepoRoot } from "@/data/git/queries";
 import { resolveGitSurfacesRoot } from "@/lib/git-surfaces-root";
+import {
+  parseRightDrawer,
+  RIGHT_DRAWER_KEY_PREFIX,
+  type RightDrawer,
+} from "@/lib/pane-drawer";
 import { MobileTabBar } from "./MobileTabBar";
 import { DesktopTabBar } from "./DesktopTabBar";
 import { shouldFocusPaneOnClick } from "./focus-guard";
@@ -154,7 +158,7 @@ interface PaneProps {
   onVerdictInboxClick?: () => void;
   onFleetBoardClick?: () => void;
   onAskStoaClick?: () => void;
-  /** Mobile-only tab-bar destinations (desktop reaches them from the header). */
+  /** Mobile-only tab-bar destinations (desktop reaches them from Settings & tools and Ctrl/Cmd+K). */
   onFleetManagementClick?: () => void;
   onLiveWallClick?: () => void;
   onAgentMonitorClick?: () => void;
@@ -215,15 +219,15 @@ export const Pane = memo(function Pane({
     requestKey: string;
   } | null>(null);
   // The right-side drawer shows Git OR Files — never both. Persisted per-pane
-  // (paneId is stable across reloads); migrates the old global `gitDrawerOpen`
-  // boolean on first run.
-  const [rightDrawer, setRightDrawer] = useState<"git" | "files" | null>(() => {
-    if (typeof window === "undefined") return "git";
-    const stored = localStorage.getItem(`rightDrawer:${paneId}`);
-    if (stored === "git" || stored === "files") return stored;
-    if (stored === "none") return null;
-    return localStorage.getItem("gitDrawerOpen") === "false" ? null : "git";
-  });
+  // (paneId is stable across reloads). Starts closed; the key is versioned so
+  // panes saved while Git was the default start closed once (lib/pane-drawer.ts).
+  const [rightDrawer, setRightDrawer] = useState<RightDrawer>(() =>
+    typeof window === "undefined"
+      ? null
+      : parseRightDrawer(
+          localStorage.getItem(`${RIGHT_DRAWER_KEY_PREFIX}${paneId}`)
+        )
+  );
   const [shellDrawerOpen, setShellDrawerOpen] = useState(() => {
     if (typeof window === "undefined") return false;
     const stored = localStorage.getItem("shellDrawerOpen");
@@ -315,7 +319,10 @@ export const Pane = memo(function Pane({
 
   // Persist drawer states
   useEffect(() => {
-    localStorage.setItem(`rightDrawer:${paneId}`, rightDrawer ?? "none");
+    localStorage.setItem(
+      `${RIGHT_DRAWER_KEY_PREFIX}${paneId}`,
+      rightDrawer ?? "none"
+    );
   }, [rightDrawer, paneId]);
 
   useEffect(() => {
@@ -561,8 +568,8 @@ export const Pane = memo(function Pane({
   }, [tabIdsKey, paneId, onRegisterTerminal]);
 
   // Swipe gesture handling for mobile session switching (terminal view only).
-  // Cycle over the shared sidebar order so swipe agrees with the chevrons and
-  // Alt+arrows (worker sessions excluded).
+  // Cycle over the shared sidebar order so swipe agrees with More's Previous/Next
+  // and Alt+arrows (worker sessions excluded).
   const touchStartX = useRef<number | null>(null);
   const switchOrder = useMemo(
     () => getSwitchableSessionOrder(sessions, projects),
@@ -707,10 +714,7 @@ export const Pane = memo(function Pane({
 
   return (
     <div
-      className={cn(
-        "flex h-full w-full flex-col overflow-hidden",
-        !isMobile && "rounded-lg shadow-lg shadow-black/10 dark:shadow-black/30"
-      )}
+      className="flex h-full w-full flex-col overflow-hidden"
       // Capture: a click anywhere in the pane focuses it, even one a child
       // stops (a tab in the tab bar).
       onClickCapture={handleFocus}
@@ -758,7 +762,14 @@ export const Pane = memo(function Pane({
           onTabSwitch={(tabId) => switchTab(paneId, tabId)}
           onTabClose={(tabId) => closeTab(paneId, tabId)}
           onTabAdd={() => addTab(paneId)}
-          onViewModeChange={setViewMode}
+          // Back on the terminal, focus it: Back to terminal unmounts once
+          // used, which would drop focus to <body>. Next frame, as in
+          // handleSnippetInsert: the terminal is hidden until this renders.
+          onViewModeChange={(mode) => {
+            setViewMode(mode);
+            if (mode === "terminal")
+              requestAnimationFrame(() => terminalRef?.focus());
+          }}
           onGitDrawerToggle={() =>
             setRightDrawer((d) => (d === "git" ? null : "git"))
           }

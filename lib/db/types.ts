@@ -167,7 +167,7 @@ export interface ChannelMessageRow {
 /**
  * A persisted token/cost sample (#15). One row per (session_key, day) holding the
  * session's cumulative usage as last sampled that UTC day. `cost_usd` is null when
- * the model is unpriced. Written best-effort (cost badge / opt-in sampler tick).
+ * the model is unpriced. Written best-effort (cost GET / opt-in sampler tick).
  */
 export interface SessionCostRow {
   session_key: string;
