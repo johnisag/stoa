@@ -50,6 +50,26 @@ vi.mock("@/components/Worktrees/WorktreesButton", async () => {
   };
 });
 
+vi.mock("@/components/Agents/AgentsDialog", async () => {
+  const { createElement } = await import("react");
+  return {
+    AgentsDialog: (p: {
+      open: boolean;
+      onOpenChange: (o: boolean) => void;
+      onCloseAutoFocus?: (event: Event) => void;
+    }) => {
+      received.set("agents", p.onCloseAutoFocus);
+      return p.open
+        ? createElement(
+            "button",
+            { type: "button", onClick: () => p.onOpenChange(false) },
+            "close agents"
+          )
+        : null;
+    },
+  };
+});
+
 afterEach(() => {
   cleanup();
   received.clear();
@@ -58,10 +78,10 @@ afterEach(() => {
 const shown = () => screen.queryAllByRole("button").map((b) => b.textContent);
 
 describe("local dialogs", () => {
-  it("Theme and Worktrees are registered; Agents comes with its own PR", () => {
+  it("Theme, Worktrees and Agents are registered", () => {
     expect(hasLocalDialog("theme")).toBe(true);
     expect(hasLocalDialog("worktrees")).toBe(true);
-    expect(hasLocalDialog("agents")).toBe(false);
+    expect(hasLocalDialog("agents")).toBe(true);
   });
 
   it("the host opens only the dialog named, and its close calls onClose", () => {
@@ -75,6 +95,11 @@ describe("local dialogs", () => {
 
     rerender(<LocalDialogHost id="worktrees" onClose={onClose} />);
     expect(shown()).toEqual(["close worktrees"]);
+
+    rerender(<LocalDialogHost id="agents" onClose={onClose} />);
+    expect(shown()).toEqual(["close agents"]);
+    fireEvent.click(screen.getByRole("button", { name: "close agents" }));
+    expect(onClose).toHaveBeenCalledTimes(2);
 
     rerender(<LocalDialogHost id={null} onClose={onClose} />);
     expect(shown()).toEqual([]);
@@ -91,5 +116,6 @@ describe("local dialogs", () => {
     );
     expect(received.get("theme")).toBe(onCloseAutoFocus);
     expect(received.get("worktrees")).toBe(onCloseAutoFocus);
+    expect(received.get("agents")).toBe(onCloseAutoFocus);
   });
 });

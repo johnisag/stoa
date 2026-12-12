@@ -84,7 +84,8 @@ export function NewSessionDialog({
             />
           )}
           <DialogHeader>
-            <div className="flex items-center justify-between">
+            {/* pr-6 keeps the help button out of the corner that Close takes. */}
+            <div className="flex items-center justify-between pr-6">
               <DialogTitle>New Session</DialogTitle>
               <Button
                 type="button"
@@ -102,7 +103,9 @@ export function NewSessionDialog({
           {showHelp ? (
             <NewSessionHelp onClose={() => setShowHelp(false)} />
           ) : (
-            <form onSubmit={form.handleSubmit} className="space-y-4">
+            // min-w-0: the dialog is a grid, whose items are never narrower than their content
+            // by default, so one long path or repo name widened the phone sheet past the screen.
+            <form onSubmit={form.handleSubmit} className="min-w-0 space-y-4">
               <AgentSelector
                 value={form.agentType}
                 onChange={form.handleAgentTypeChange}
@@ -249,7 +252,9 @@ export function NewSessionDialog({
               />
 
               {form.error && (
-                <p className="text-sm text-red-500">{form.error}</p>
+                <p className="text-sm wrap-anywhere text-red-500">
+                  {form.error}
+                </p>
               )}
 
               <DialogFooter>

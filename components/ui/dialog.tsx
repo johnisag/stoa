@@ -59,6 +59,8 @@ function DialogContent({
    * top, slides up, and pads for the safe-area inset — so an autofocused input
    * + action buttons sit above the on-screen keyboard instead of being
    * center-shoved/clipped. Default (false) is the centered dialog, unchanged.
+   * On a sheet, Close is a 44 px box from 2 to 46 px inside the top-right
+   * corner: keep every other control out of that corner.
    */
   sheet?: boolean;
 }) {
@@ -81,7 +83,13 @@ function DialogContent({
           <DialogPrimitive.Close
             type="button"
             data-slot="dialog-close"
-            className="ring-offset-background focus:ring-ring absolute top-4 right-4 rounded-sm opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className={cn(
+              "ring-offset-background focus:ring-ring absolute rounded-sm opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+              // On a phone sheet, Close is a 44 px target centred where the 16 px icon sits.
+              sheet
+                ? "top-0.5 right-0.5 inline-flex size-11 items-center justify-center focus:ring-offset-0"
+                : "top-4 right-4"
+            )}
           >
             <XIcon />
             <span className="sr-only">Close</span>
