@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Dialog,
@@ -162,6 +162,8 @@ export function AgentsDialog({
   const [busy, setBusy] = useState<AgentId | null>(null);
   const [outcomes, setOutcomes] = useState<Outcomes>({});
   const [message, setMessage] = useState("");
+  // Runs started so far: a Refresh leaves the status line alone if a run started during its read.
+  const runs = useRef(0);
 
   const agents = data?.agents ?? [];
   const installed = agents.filter((agent) => agent.installed);
@@ -181,6 +183,7 @@ export function AgentsDialog({
 
   async function run(list: readonly AgentInfo[]) {
     if (locked || list.length === 0) return;
+    runs.current += 1;
     setOutcomes((prev) => {
       const next = { ...prev };
       for (const agent of list) delete next[agent.id];
@@ -269,12 +272,13 @@ export function AgentsDialog({
                   }
                   // Otherwise the new list replaces what earlier runs said once it has come in;
                   // a failed read changes nothing.
-                  const shown = { outcomes, message };
+                  const shown = outcomes;
+                  const runsAtPress = runs.current;
                   void refetch().then(({ isError, data: fresh }) => {
                     if (isError || !fresh) return;
-                    setMessage((now) => (now === shown.message ? "" : now));
+                    if (runs.current === runsAtPress) setMessage("");
                     setOutcomes((now) =>
-                      afterRefresh(now, shown.outcomes, fresh.agents)
+                      afterRefresh(now, shown, fresh.agents)
                     );
                   });
                 }}

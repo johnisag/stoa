@@ -737,8 +737,56 @@ describe("AgentsDialog", () => {
     expect(statusText()).toBe("Codex: Updated from 0.144.0 to 0.145.0.");
   });
 
-  it("an update started while a Refresh reads keeps its result", async () => {
-    // The Refresh's read (the third) is answered only when the test says so.
+  it("an update started while a Refresh reads keeps its result and its status line", async () => {
+    // The Refresh's read (the fourth) is never answered: the update's own re-read cancels it, and
+    // React Query settles the Refresh with that re-read instead.
+    let read = 0;
+    const server = fakeServer(() =>
+      ++read === 4
+        ? new Promise<Response>(() => {})
+        : answer(200, payload([CLAUDE, CODEX]))
+    );
+    const unchanged = (agentId: "claude" | "codex", version: string) =>
+      answer(
+        200,
+        result({
+          agent: agentId,
+          status: "unchanged",
+          before: version,
+          after: version,
+        })
+      );
+    renderDialog();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update Claude Code" })
+    );
+    await act(async () =>
+      server.posts[0].reply(unchanged("claude", "2.1.337"))
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Update Codex" }));
+    await act(async () => server.posts[1].reply(unchanged("codex", "0.144.0")));
+    const said = "Codex: No new version: still 0.144.0.";
+    expect(statusText()).toBe(said);
+
+    // Refresh; while its read is out, update Codex again, which ends with the same sentence.
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(server.gets()).toBe(4));
+    fireEvent.click(screen.getByRole("button", { name: "Update Codex" }));
+    await act(async () => server.posts[2].reply(unchanged("codex", "0.144.0")));
+    await waitFor(() => expect(server.gets()).toBe(5));
+
+    // What was on screen at the press goes; what the update put in since stays.
+    await waitFor(() =>
+      expect(screen.queryByText("No new version: still 2.1.337.")).toBeNull()
+    );
+    expect(
+      within(row("Codex")).getByText("No new version: still 0.144.0.")
+    ).toBeTruthy();
+    expect(statusText()).toBe(said);
+  });
+
+  it("a Refresh whose read lands during an update leaves the update alone", async () => {
+    // The Refresh's read (the third) is answered while Codex is still updating.
     let release!: (res: Response) => void;
     const held = new Promise<Response>((resolve) => (release = resolve));
     let read = 0;
@@ -746,38 +794,39 @@ describe("AgentsDialog", () => {
       ++read === 3 ? held : answer(200, payload([CLAUDE, CODEX]))
     );
     renderDialog();
-    await showList();
-    fireEvent.click(screen.getByRole("button", { name: "Update all" }));
-    for (const [i, agentId, before] of [
-      [0, "claude", "2.1.337"],
-      [1, "codex", "0.144.0"],
-    ] as const) {
-      await waitFor(() => expect(server.posts).toHaveLength(i + 1));
-      await act(async () =>
-        server.posts[i].reply(
-          answer(
-            200,
-            result({
-              agent: agentId,
-              status: "unchanged",
-              before,
-              after: before,
-            })
-          )
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update Claude Code" })
+    );
+    await act(async () =>
+      server.posts[0].reply(
+        answer(
+          200,
+          result({
+            agent: "claude",
+            status: "unchanged",
+            before: "2.1.337",
+            after: "2.1.337",
+          })
         )
-      );
-    }
-    await waitFor(() => expect(server.gets()).toBe(2));
-    expect(
-      within(row("Codex")).getByText("No new version: still 0.144.0.")
-    ).toBeTruthy();
-
-    // Refresh, and while its read is out, update Codex again.
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      )
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(server.gets()).toBe(3));
     fireEvent.click(screen.getByRole("button", { name: "Update Codex" }));
+    const updating = "Updating Codex… This can take a few minutes.";
+    expect(statusText()).toBe(updating);
+
+    await act(async () => release(answer(200, payload([CLAUDE, CODEX]))));
+    await waitFor(() =>
+      expect(screen.queryByText("No new version: still 2.1.337.")).toBeNull()
+    );
+    expect(statusText()).toBe(updating);
+    expect(
+      screen.getByRole("button", { name: "Updating… Codex" })
+    ).toBeTruthy();
+
     await act(async () =>
-      server.posts[2].reply(
+      server.posts[1].reply(
         answer(
           200,
           result({
@@ -789,16 +838,10 @@ describe("AgentsDialog", () => {
         )
       )
     );
-    await waitFor(() => expect(server.gets()).toBe(4));
-    await act(async () => release(answer(200, payload([CLAUDE, CODEX]))));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-
-    // What was on screen when Refresh was pressed goes; what Codex's update put in since stays.
     expect(
-      within(row("Codex")).getByText("Updated from 0.144.0 to 0.145.0.")
+      await within(row("Codex")).findByText("Updated from 0.144.0 to 0.145.0.")
     ).toBeTruthy();
     expect(statusText()).toBe("Codex: Updated from 0.144.0 to 0.145.0.");
-    expect(screen.queryByText("No new version: still 2.1.337.")).toBeNull();
   });
 
   it("a running update locks every button without taking focus away", async () => {
