@@ -126,8 +126,10 @@ export function ProjectSelector({
           )}
         </div>
       )}
+      {/* wrap-anywhere: a long path has no break points, and without one it sets the
+          dialog's minimum width, which pushed the phone sheet off the screen. */}
       {showNewProject && (
-        <p className="text-muted-foreground text-xs">
+        <p className="text-muted-foreground text-xs wrap-anywhere">
           {workingDirectory && workingDirectory !== "~"
             ? `New project will use: ${workingDirectory}, ${agentType}`
             : "Enter a working directory above to create a project"}
@@ -136,7 +138,7 @@ export function ProjectSelector({
       {!showNewProject &&
         selectedProject &&
         !selectedProject.is_uncategorized && (
-          <p className="text-muted-foreground text-xs">
+          <p className="text-muted-foreground text-xs wrap-anywhere">
             Settings inherited: {selectedProject.working_directory},{" "}
             {getProvider(selectedProject.agent_type).id}
           </p>
