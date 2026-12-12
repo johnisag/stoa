@@ -84,7 +84,8 @@ export function NewSessionDialog({
             />
           )}
           <DialogHeader>
-            <div className="flex items-center justify-between">
+            {/* pr-6 keeps the help button out of the corner that Close takes. */}
+            <div className="flex items-center justify-between pr-6">
               <DialogTitle>New Session</DialogTitle>
               <Button
                 type="button"

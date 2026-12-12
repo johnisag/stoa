@@ -25,6 +25,9 @@ describe("dialog Close", () => {
     expect(className).toMatch(/\btop-0\.5\b/);
     expect(className).toMatch(/\bright-0\.5\b/);
     expect(className).not.toMatch(/\btop-4\b/);
+    // The sheet clips its content: an offset ring 2 px from the edge would be cut off.
+    expect(className).toMatch(/\bfocus:ring-offset-0\b/);
+    expect(className).not.toMatch(/focus:ring-offset-2/);
   });
 
   it("stays the corner icon in a centred dialog", () => {
