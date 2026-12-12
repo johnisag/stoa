@@ -29,6 +29,8 @@ const STATUSES: readonly AgentUpdateStatus[] = [
   "skipped",
 ];
 const UNEXPECTED = "Stoa sent an answer this page does not understand.";
+const TOKEN_REFUSED =
+  "Stoa did not accept this device's token. Open Stoa again from its tokenized link.";
 
 // Error bodies are not always JSON: server.ts answers an observer's POST in plain text and a
 // denied request with an HTML page. `null` is valid JSON too, and reading a field of it would
@@ -42,6 +44,8 @@ function errorText(status: number, data: { error?: unknown }): string {
   const said = typeof data.error === "string" && data.error ? data.error : null;
   if (status === 409)
     return "Another update is running. Try again when it is done.";
+  // server.ts answers a refused token with an HTML page.
+  if (status === 401) return TOKEN_REFUSED;
   if (status === 403)
     return `Not allowed: ${said ?? "agent updates are admin-only"}.`;
   return `The request failed: ${said ?? `HTTP ${status}`}.`;
@@ -50,7 +54,12 @@ function errorText(status: number, data: { error?: unknown }): string {
 /** The agent list, or null when this device is not an admin (403): the panel then explains
  *  instead of offering buttons the server would refuse. */
 export async function fetchAgents(): Promise<AgentsPayload | null> {
-  const res = await fetch("/api/agents");
+  let res: Response;
+  try {
+    res = await fetch("/api/agents");
+  } catch {
+    throw new Error("Lost the connection to Stoa. Press Refresh to try again.");
+  }
   if (res.status === 403) return null;
   const data = await readBody(res);
   if (!res.ok) throw new Error(errorText(res.status, data));

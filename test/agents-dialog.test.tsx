@@ -236,7 +236,19 @@ describe("data/agents/queries", () => {
     );
     await expect(fetchAgents()).rejects.toHaveProperty(
       "message",
-      "The request failed: HTTP 401."
+      "Stoa did not accept this device's token. Open Stoa again from its tokenized link."
+    );
+
+    // A lost connection is put into words, not the browser's TypeError text.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      })
+    );
+    await expect(fetchAgents()).rejects.toHaveProperty(
+      "message",
+      "Lost the connection to Stoa. Press Refresh to try again."
     );
   });
 
@@ -326,7 +338,8 @@ describe("data/agents/queries", () => {
     expect(await outcomeOf(textAnswer(401))).toEqual({
       ok: false,
       status: 401,
-      error: "The request failed: HTTP 401.",
+      error:
+        "Stoa did not accept this device's token. Open Stoa again from its tokenized link.",
     });
 
     const lost = await outcomeOf(new TypeError("Failed to fetch"));
@@ -714,7 +727,7 @@ describe("AgentsDialog", () => {
       // server.ts answers a denied request with an HTML page.
       when: "the token is refused",
       refusal: () => textAnswer(401),
-      said: "Update all stopped. The request failed: HTTP 401.",
+      said: "Update all stopped. Stoa did not accept this device's token. Open Stoa again from its tokenized link.",
     },
   ])("Update all stops when $when", async ({ refusal, said }) => {
     const server = fakeServer(payload([CLAUDE, CODEX]));

@@ -71,7 +71,9 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
    `lib/providers.ts` (provider object + the `providers` map), and
    `components/NewSessionDialog/NewSessionDialog.types.ts` (`AGENT_OPTIONS`). A
    FREE-TEXT / dynamic-model provider needs a FOURTH place too —
-   `lib/model-catalog.ts` (`FREE_TEXT_MODEL_AGENTS`).
+   `lib/model-catalog.ts` (`FREE_TEXT_MODEL_AGENTS`). Every provider also gets
+   a row in `lib/agent-updates.ts` (`AGENT_UPDATERS`): the CLI's own updater
+   argv, read from its `--help`, or `null` when it has none.
 3. Add the provider id to `lib/command/actions.ts` (`SESSION_AGENT_IDS`) so
    Command Stoa can create sessions for it. Also review agent-specific
    allowlists such as `ASK_PROVIDERS` and summarize-fork model clamping.
