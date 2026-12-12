@@ -346,6 +346,21 @@ describe("data/agents/queries", () => {
     expect(lost.ok).toBe(false);
     expect(lost).toMatchObject({ status: null });
     expect(lost.ok ? "" : lost.error).toContain("press Refresh to check");
+
+    // A proxy or tunnel that gives up on a long update answers itself, without Stoa's JSON:
+    // the update may still be running, so it reads like a lost connection.
+    expect(await outcomeOf(textAnswer(524))).toEqual({
+      ok: false,
+      status: 524,
+      error:
+        "Lost the connection to Stoa (HTTP 524). The update may still finish; press Refresh to check.",
+    });
+    // Stoa's own answer keeps its words, whatever the status.
+    expect(await outcomeOf(answer(503, { error: "busy restarting" }))).toEqual({
+      ok: false,
+      status: 503,
+      error: "The request failed: busy restarting.",
+    });
   });
 });
 
@@ -546,13 +561,14 @@ describe("AgentsDialog", () => {
     const kimi = row("Kimi Code");
     expect(
       within(kimi).getByText(
-        "In use by api-fix, docs. Stop those sessions to update it."
+        "In use by api-fix, docs. Stop those sessions, then press Refresh to update it."
       )
     ).toBeTruthy();
     // The visible reason is also the dimmed button's description, so a screen reader hears it.
     const update = within(kimi).getByRole("button", {
       name: "Update Kimi Code",
-      description: "In use by api-fix, docs. Stop those sessions to update it.",
+      description:
+        "In use by api-fix, docs. Stop those sessions, then press Refresh to update it.",
     });
     expect(update.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(update);
@@ -561,7 +577,7 @@ describe("AgentsDialog", () => {
     // Many sessions: the first few names, then a count.
     expect(
       within(row("Claude Code")).getByText(
-        "In use by ui, api, db and 2 more. Stop those sessions to update it."
+        "In use by ui, api, db and 2 more. Stop those sessions, then press Refresh to update it."
       )
     ).toBeTruthy();
 
@@ -658,6 +674,15 @@ describe("AgentsDialog", () => {
       within(row("Codex")).queryByRole("button", { name: "Update Codex" })
     ).toBeNull();
     expect(screen.queryByText(/^Not found on Stoa's PATH/)).toBeNull();
+
+    // Refresh starts from the fresh read: earlier results (perhaps fixed by hand since) go.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(
+      await screen.findByText("Not found on Stoa's PATH: Codex.")
+    ).toBeTruthy();
+    expect(row("Codex")).toBeUndefined();
+    expect(statusText()).toBe("");
+    expect(server.gets()).toBe(3);
   });
 
   it("a running update locks every button without taking focus away", async () => {
@@ -806,6 +831,35 @@ describe("AgentsDialog", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(server.gets()).toBe(2));
+  });
+
+  it("Refresh during Update all keeps the results already in", async () => {
+    const server = fakeServer(payload([CLAUDE, CODEX]));
+    renderDialog();
+    await showList();
+    fireEvent.click(screen.getByRole("button", { name: "Update all" }));
+    await act(async () =>
+      server.posts[0].reply(
+        answer(
+          200,
+          result({
+            agent: "claude",
+            status: "updated",
+            before: "2.1.337",
+            after: "2.1.340",
+          })
+        )
+      )
+    );
+    await waitFor(() => expect(server.posts).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(server.gets()).toBe(2));
+    expect(
+      within(row("Claude Code")).getByText("Updated from 2.1.337 to 2.1.340.")
+    ).toBeTruthy();
+    expect(statusText()).toBe(
+      "Updating Codex (2 of 2)… This can take a few minutes."
+    );
   });
 
   it("a list read during this panel's own update does not keep the panel locked after it", async () => {

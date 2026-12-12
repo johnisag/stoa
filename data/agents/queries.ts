@@ -29,6 +29,12 @@ const STATUSES: readonly AgentUpdateStatus[] = [
   "skipped",
 ];
 const UNEXPECTED = "Stoa sent an answer this page does not understand.";
+// A proxy or tunnel in front of Stoa (cloudflared, nginx) gives up on a minutes-long update and
+// answers the browser itself, without Stoa's JSON. As with a dropped connection, the update may
+// still be running on the server.
+const GATEWAY_STATUSES = [502, 503, 504, 524];
+const lostUpdate = (status?: number) =>
+  `Lost the connection to Stoa${status ? ` (HTTP ${status})` : ""}. The update may still finish; press Refresh to check.`;
 const TOKEN_REFUSED =
   "Stoa did not accept this device's token. Open Stoa again from its tokenized link.";
 
@@ -78,19 +84,17 @@ export async function postAgentUpdate(agent: AgentId): Promise<UpdateOutcome> {
       body: JSON.stringify({ agent }),
     });
   } catch {
-    return {
-      ok: false,
-      status: null,
-      error:
-        "Lost the connection to Stoa. The update may still finish; press Refresh to check.",
-    };
+    return { ok: false, status: null, error: lostUpdate() };
   }
   const data = await readBody(res);
   if (!res.ok)
     return {
       ok: false,
       status: res.status,
-      error: errorText(res.status, data),
+      error:
+        GATEWAY_STATUSES.includes(res.status) && typeof data.error !== "string"
+          ? lostUpdate(res.status)
+          : errorText(res.status, data),
     };
   if (!STATUSES.includes(data.status))
     return { ok: false, status: res.status, error: UNEXPECTED };

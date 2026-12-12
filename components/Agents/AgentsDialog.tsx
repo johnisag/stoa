@@ -234,7 +234,14 @@ export function AgentsDialog({
                 className={BUTTON}
                 aria-disabled={isFetching || undefined}
                 onClick={() => {
-                  if (!isFetching) void refetch();
+                  if (isFetching) return;
+                  // A fresh read replaces what earlier runs said, which may be stale by now (a
+                  // CLI reinstalled by hand, a lost connection). During a run the rows keep theirs.
+                  if (busy === null) {
+                    setOutcomes({});
+                    setMessage("");
+                  }
+                  void refetch();
                 }}
               >
                 {isFetching ? "Checking…" : "Refresh"}
@@ -327,7 +334,7 @@ export function AgentsDialog({
                         <p
                           id={whyId}
                           className="text-muted-foreground text-xs break-words"
-                        >{`In use by ${sessionNames(agent.liveSessions)}. Stop ${agent.liveSessions.length === 1 ? "that session" : "those sessions"} to update it.`}</p>
+                        >{`In use by ${sessionNames(agent.liveSessions)}. Stop ${agent.liveSessions.length === 1 ? "that session" : "those sessions"}, then press Refresh to update it.`}</p>
                       ) : null}
                       {!agent.canUpdate ? (
                         <p className="text-muted-foreground text-xs">
