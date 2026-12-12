@@ -67,8 +67,11 @@ const textAnswer = (status: number) =>
     },
   }) as unknown as Response;
 
-/** GET answers at once; each POST waits until the test calls reply(), so the test sees what is in flight. */
-function fakeServer(list: AgentsPayload | (() => Response)) {
+/** GET answers at once (or when a returned promise settles); each POST waits until the test calls
+ *  reply(), so the test sees what is in flight. */
+function fakeServer(
+  list: AgentsPayload | (() => Response | Promise<Response>)
+) {
   const posts: { agent: string; reply: (res: Response) => void }[] = [];
   const fetchMock = vi.fn(
     (url: string, init?: RequestInit): Promise<Response> => {
@@ -395,14 +398,14 @@ describe("describeOutcome and summarizeRun", () => {
         })
       )
     ).toEqual({
-      text: "Skipped: in use by api-fix, docs. Stop those sessions, then update.",
+      text: "Skipped: in use by api-fix, docs.",
       danger: false,
     });
     expect(
       describeOutcome(
         ok({ agent: "kimi", status: "skipped", liveSessions: ["api-fix"] })
       ).text
-    ).toBe("Skipped: in use by api-fix. Stop that session, then update.");
+    ).toBe("Skipped: in use by api-fix.");
     expect(
       describeOutcome(
         ok({
@@ -411,9 +414,7 @@ describe("describeOutcome and summarizeRun", () => {
           liveSessions: ["ui", "api", "db", "auth", "cli"],
         })
       ).text
-    ).toBe(
-      "Skipped: in use by ui, api, db and 2 more. Stop those sessions, then update."
-    );
+    ).toBe("Skipped: in use by ui, api, db and 2 more.");
     expect(
       describeOutcome(
         ok({
@@ -561,14 +562,14 @@ describe("AgentsDialog", () => {
     const kimi = row("Kimi Code");
     expect(
       within(kimi).getByText(
-        "In use by api-fix, docs. Stop those sessions, then press Refresh to update it."
+        "In use by api-fix, docs. Stop those sessions, press Refresh, then Update."
       )
     ).toBeTruthy();
     // The visible reason is also the dimmed button's description, so a screen reader hears it.
     const update = within(kimi).getByRole("button", {
       name: "Update Kimi Code",
       description:
-        "In use by api-fix, docs. Stop those sessions, then press Refresh to update it.",
+        "In use by api-fix, docs. Stop those sessions, press Refresh, then Update.",
     });
     expect(update.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(update);
@@ -577,7 +578,7 @@ describe("AgentsDialog", () => {
     // Many sessions: the first few names, then a count.
     expect(
       within(row("Claude Code")).getByText(
-        "In use by ui, api, db and 2 more. Stop those sessions, then press Refresh to update it."
+        "In use by ui, api, db and 2 more. Stop those sessions, press Refresh, then Update."
       )
     ).toBeTruthy();
 
@@ -630,17 +631,18 @@ describe("AgentsDialog", () => {
     );
   });
 
-  it("keeps the row of an agent that its update left off PATH", async () => {
-    // The re-read after the run no longer finds Codex.
+  it("keeps the row of an agent that its update left off PATH until a read finds it again", async () => {
+    // The re-read after the run no longer finds Codex, nor does the first Refresh; by the second
+    // Refresh it has been reinstalled by hand.
+    const offPath = payload([
+      { ...CODEX, installed: false, version: null, starts: null },
+      CLAUDE,
+    ]);
     const reads = [
       answer(200, payload([CODEX, CLAUDE])),
-      answer(
-        200,
-        payload([
-          { ...CODEX, installed: false, version: null, starts: null },
-          CLAUDE,
-        ])
-      ),
+      answer(200, offPath),
+      answer(200, offPath),
+      answer(200, payload([CODEX, CLAUDE])),
     ];
     let read = 0;
     const server = fakeServer(() => reads[Math.min(read++, reads.length - 1)]);
@@ -675,14 +677,128 @@ describe("AgentsDialog", () => {
     ).toBeNull();
     expect(screen.queryByText(/^Not found on Stoa's PATH/)).toBeNull();
 
-    // Refresh starts from the fresh read: earlier results (perhaps fixed by hand since) go.
+    const broken =
+      "The new version does not start (not found on PATH). It was 0.144.0 before. Stoa does not roll back; reinstall a working version by hand.";
+
+    // Still off PATH: the line that names the last working version stays; the status line goes.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(statusText()).toBe(""));
+    expect(server.gets()).toBe(3);
+    expect(within(row("Codex")).getByText(broken)).toBeTruthy();
+    expect(screen.queryByText(/^Not found on Stoa's PATH/)).toBeNull();
+
+    // Reinstalled by hand: the row is an ordinary row again.
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(
-      await screen.findByText("Not found on Stoa's PATH: Codex.")
+      await within(row("Codex")).findByRole("button", { name: "Update Codex" })
     ).toBeTruthy();
-    expect(row("Codex")).toBeUndefined();
-    expect(statusText()).toBe("");
+    expect(server.gets()).toBe(4);
+    expect(within(row("Codex")).getByText("0.144.0")).toBeTruthy();
+    expect(screen.queryByText(broken)).toBeNull();
+  });
+
+  it("a Refresh whose read fails changes nothing", async () => {
+    const reads = [
+      answer(200, payload([CODEX])),
+      answer(200, payload([{ ...CODEX, version: "0.145.0" }])),
+      answer(500, { error: "boom" }),
+    ];
+    let read = 0;
+    const server = fakeServer(() => reads[Math.min(read++, reads.length - 1)]);
+    renderDialog();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Update Codex" })
+    );
+    await act(async () =>
+      server.posts[0].reply(
+        answer(
+          200,
+          result({
+            agent: "codex",
+            status: "updated",
+            before: "0.144.0",
+            after: "0.145.0",
+          })
+        )
+      )
+    );
+    await waitFor(() => expect(server.gets()).toBe(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(
+      await screen.findByText(
+        "Could not list the agent CLIs. The request failed: boom."
+      )
+    ).toBeTruthy();
     expect(server.gets()).toBe(3);
+    expect(
+      within(row("Codex")).getByText("Updated from 0.144.0 to 0.145.0.")
+    ).toBeTruthy();
+    expect(statusText()).toBe("Codex: Updated from 0.144.0 to 0.145.0.");
+  });
+
+  it("an update started while a Refresh reads keeps its result", async () => {
+    // The Refresh's read (the third) is answered only when the test says so.
+    let release!: (res: Response) => void;
+    const held = new Promise<Response>((resolve) => (release = resolve));
+    let read = 0;
+    const server = fakeServer(() =>
+      ++read === 3 ? held : answer(200, payload([CLAUDE, CODEX]))
+    );
+    renderDialog();
+    await showList();
+    fireEvent.click(screen.getByRole("button", { name: "Update all" }));
+    for (const [i, agentId, before] of [
+      [0, "claude", "2.1.337"],
+      [1, "codex", "0.144.0"],
+    ] as const) {
+      await waitFor(() => expect(server.posts).toHaveLength(i + 1));
+      await act(async () =>
+        server.posts[i].reply(
+          answer(
+            200,
+            result({
+              agent: agentId,
+              status: "unchanged",
+              before,
+              after: before,
+            })
+          )
+        )
+      );
+    }
+    await waitFor(() => expect(server.gets()).toBe(2));
+    expect(
+      within(row("Codex")).getByText("No new version: still 0.144.0.")
+    ).toBeTruthy();
+
+    // Refresh, and while its read is out, update Codex again.
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(server.gets()).toBe(3));
+    fireEvent.click(screen.getByRole("button", { name: "Update Codex" }));
+    await act(async () =>
+      server.posts[2].reply(
+        answer(
+          200,
+          result({
+            agent: "codex",
+            status: "updated",
+            before: "0.144.0",
+            after: "0.145.0",
+          })
+        )
+      )
+    );
+    await waitFor(() => expect(server.gets()).toBe(4));
+    await act(async () => release(answer(200, payload([CLAUDE, CODEX]))));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // What was on screen when Refresh was pressed goes; what Codex's update put in since stays.
+    expect(
+      within(row("Codex")).getByText("Updated from 0.144.0 to 0.145.0.")
+    ).toBeTruthy();
+    expect(statusText()).toBe("Codex: Updated from 0.144.0 to 0.145.0.");
+    expect(screen.queryByText("No new version: still 2.1.337.")).toBeNull();
   });
 
   it("a running update locks every button without taking focus away", async () => {
@@ -780,8 +896,12 @@ describe("AgentsDialog", () => {
       )
     ).toContain("text-status-error");
     expect(
+      within(row("Kimi Code")).getByText("Skipped: in use by api-fix.")
+    ).toBeTruthy();
+    // One instruction per row: what to do next is the in-use line's alone.
+    expect(
       within(row("Kimi Code")).getByText(
-        "Skipped: in use by api-fix. Stop that session, then update."
+        "In use by api-fix. Stop that session, press Refresh, then Update."
       )
     ).toBeTruthy();
     await waitFor(() => expect(server.gets()).toBe(2));

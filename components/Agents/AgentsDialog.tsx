@@ -58,12 +58,13 @@ export function describeOutcome(outcome: UpdateOutcome): {
         danger: false,
       };
     case "skipped": {
+      // What to do next is the row's in-use line, while the agent is still in use.
       const names = liveSessions ?? [];
-      if (names.length === 0)
-        return { text: "Skipped: the agent is in use.", danger: false };
-      const them = names.length === 1 ? "that session" : "those sessions";
       return {
-        text: `Skipped: in use by ${sessionNames(names)}. Stop ${them}, then update.`,
+        text:
+          names.length === 0
+            ? "Skipped: the agent is in use."
+            : `Skipped: in use by ${sessionNames(names)}.`,
         danger: false,
       };
     }
@@ -107,6 +108,35 @@ export function summarizeRun(
   }).join(" ");
 }
 
+// Partial: AgentId is a union of provider ids, and a full Record would need every key.
+type Outcomes = Partial<Record<AgentId, UpdateOutcome>>;
+
+/**
+ * What a Refresh leaves of the results shown when it was pressed, once its list has come in. They
+ * go, since a CLI may have been fixed by hand since, except "does not start" while the new list
+ * still shows that agent not starting: that line is the only place that names the last working
+ * version. A result put in meanwhile, by an update started during the read, stays.
+ */
+function afterRefresh(
+  now: Outcomes,
+  shown: Outcomes,
+  fresh: readonly AgentInfo[]
+): Outcomes {
+  const next = { ...now };
+  for (const [id, outcome] of Object.entries(shown) as [
+    AgentId,
+    UpdateOutcome,
+  ][]) {
+    if (next[id] !== outcome) continue;
+    const stillBroken =
+      outcome.ok &&
+      outcome.result.status === "broken" &&
+      fresh.some((agent) => agent.id === id && agent.starts !== true);
+    if (!stillBroken) delete next[id];
+  }
+  return next;
+}
+
 /**
  * Settings & tools > Agents: each installed agent CLI with its version, an Update button
  * per row and Update all (one agent at a time). The server runs the CLI's own updater and
@@ -130,10 +160,7 @@ export function AgentsDialog({
   // The agent this panel is updating now. The run is a plain loop in this component: closing the
   // dialog does not stop it, and the server's single-flight lock (409) refuses a second run.
   const [busy, setBusy] = useState<AgentId | null>(null);
-  // Partial: AgentId is a union of provider ids, and a full Record would need every key.
-  const [outcomes, setOutcomes] = useState<
-    Partial<Record<AgentId, UpdateOutcome>>
-  >({});
+  const [outcomes, setOutcomes] = useState<Outcomes>({});
   const [message, setMessage] = useState("");
 
   const agents = data?.agents ?? [];
@@ -235,13 +262,21 @@ export function AgentsDialog({
                 aria-disabled={isFetching || undefined}
                 onClick={() => {
                   if (isFetching) return;
-                  // A fresh read replaces what earlier runs said, which may be stale by now (a
-                  // CLI reinstalled by hand, a lost connection). During a run the rows keep theirs.
-                  if (busy === null) {
-                    setOutcomes({});
-                    setMessage("");
+                  // During a run the rows keep their results.
+                  if (busy !== null) {
+                    void refetch();
+                    return;
                   }
-                  void refetch();
+                  // Otherwise the new list replaces what earlier runs said once it has come in;
+                  // a failed read changes nothing.
+                  const shown = { outcomes, message };
+                  void refetch().then(({ isError, data: fresh }) => {
+                    if (isError || !fresh) return;
+                    setMessage((now) => (now === shown.message ? "" : now));
+                    setOutcomes((now) =>
+                      afterRefresh(now, shown.outcomes, fresh.agents)
+                    );
+                  });
                 }}
               >
                 {isFetching ? "Checking…" : "Refresh"}
@@ -334,7 +369,7 @@ export function AgentsDialog({
                         <p
                           id={whyId}
                           className="text-muted-foreground text-xs break-words"
-                        >{`In use by ${sessionNames(agent.liveSessions)}. Stop ${agent.liveSessions.length === 1 ? "that session" : "those sessions"}, then press Refresh to update it.`}</p>
+                        >{`In use by ${sessionNames(agent.liveSessions)}. Stop ${agent.liveSessions.length === 1 ? "that session" : "those sessions"}, press Refresh, then Update.`}</p>
                       ) : null}
                       {!agent.canUpdate ? (
                         <p className="text-muted-foreground text-xs">
