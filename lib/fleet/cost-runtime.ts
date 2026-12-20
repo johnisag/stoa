@@ -338,10 +338,12 @@ function sampleProvesTerminalCompletion(
 ): boolean {
   const sampleMillis = timestampMillis(sampleAt);
   const completedMillis = timestampMillis(completedAt);
+  // Samples are stamped in whole seconds and completion in milliseconds, so a
+  // sample from the completion second may precede it: only a later second counts.
   return (
     sampleMillis != null &&
     completedMillis != null &&
-    sampleMillis >= completedMillis
+    sampleMillis > completedMillis
   );
 }
 

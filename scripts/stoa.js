@@ -8,7 +8,7 @@
  * `scripts/stoa`, but works natively on Windows, macOS and Linux.
  *
  * Subcommands: install, start, stop, restart, status, run, logs, update,
- * doctor, help
+ * doctor, share, uninstall, help
  */
 
 "use strict";
@@ -19,6 +19,7 @@ const http = require("http");
 const net = require("net");
 const os = require("os");
 const path = require("path");
+const readline = require("readline");
 // NodeURL is the WHATWG URL constructor — aliased because this module shadows the
 // global `URL` with a string constant (the local server URL) further down.
 const { pathToFileURL, URL: NodeURL } = require("url");
@@ -1845,6 +1846,183 @@ async function cmdShare() {
   }, 15000);
 }
 
+// ---------------------------------------------------------------------------
+// uninstall
+// ---------------------------------------------------------------------------
+
+/** A path as one comparable string; case-insensitive on Windows. */
+function normPath(p) {
+  const resolved = path.resolve(p);
+  return IS_WINDOWS ? resolved.toLowerCase() : resolved;
+}
+
+/** Compare two paths as the same location. */
+function samePath(a, b) {
+  return normPath(a) === normPath(b);
+}
+
+/** True when `child` lies somewhere below `parent`. */
+function isInside(parent, child) {
+  return normPath(child).slice(normPath(parent).length).startsWith(path.sep);
+}
+
+/**
+ * Pure: decide whether `stoa uninstall` may remove `home`. Fail-closed: every
+ * doubt is a refusal that names the reason, and only `ok: true` lets the
+ * command touch anything.
+ *   - `home` must be an absolute path that is not the OS home directory, not a
+ *     filesystem root, and not a Stoa checkout other than `<home>/repo` (the
+ *     checkout this command runs from is never removed);
+ *   - it must look like a Stoa home: a Stoa checkout under `repo` (the
+ *     installer's layout, `repo/scripts/stoa.js`) or a `stoa.db` file. A bare
+ *     `repo` folder is not enough: with STOA_HOME pointing at a development
+ *     directory, that could be an unrelated project (`exists` is passed in so
+ *     the rule stays pure);
+ *   - without `yes`, a TTY is needed to ask for confirmation.
+ */
+function decideUninstall({
+  home,
+  yes,
+  isTty,
+  exists,
+  repoDir = REPO_DIR,
+  userHome = os.homedir(),
+}) {
+  const refuse = (reason) => ({ ok: false, reason });
+  if (typeof home !== "string" || !path.isAbsolute(home)) {
+    return refuse(`Refusing to remove a path that is not absolute: ${home}`);
+  }
+  const target = path.resolve(home);
+  if (samePath(target, userHome)) {
+    return refuse(`Refusing to remove your home directory: ${target}`);
+  }
+  if (samePath(target, path.parse(target).root)) {
+    return refuse(`Refusing to remove a filesystem root: ${target}`);
+  }
+  if (
+    samePath(target, repoDir) ||
+    (isInside(target, repoDir) && !samePath(path.join(target, "repo"), repoDir))
+  ) {
+    return refuse(
+      `Refusing to remove ${target}: it holds the Stoa checkout this command runs from`
+    );
+  }
+  if (
+    !exists(path.join(target, "repo", "scripts", "stoa.js")) &&
+    !exists(path.join(target, "stoa.db"))
+  ) {
+    return refuse(
+      `Refusing to remove ${target}: it is not a Stoa home (no Stoa checkout under repo, and no stoa.db)`
+    );
+  }
+  if (!yes && !isTty) {
+    return refuse(
+      `Refusing to remove ${target} without confirmation. Re-run with: stoa uninstall --yes`
+    );
+  }
+  return { ok: true };
+}
+
+/**
+ * Undo the Windows installer's best-effort `npm link`, but only while that
+ * link still points at this checkout. Nothing else on PATH is touched.
+ */
+function removeGlobalLink() {
+  const spec = commandSpec("npm", ["prefix", "-g"]);
+  const r = spawnSync(spec.file, spec.args, {
+    cwd: REPO_DIR,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  const prefix = r.status === 0 ? (r.stdout || "").trim() : "";
+  if (!prefix) return;
+  let linked = false;
+  try {
+    linked = samePath(
+      fs.realpathSync(path.join(prefix, "node_modules", "@johnisag", "stoa")),
+      fs.realpathSync(REPO_DIR)
+    );
+  } catch {
+    linked = false;
+  }
+  if (!linked) return;
+  if (runSync("npm", ["unlink", "-g", "@johnisag/stoa"], { allowFail: true })) {
+    warn(
+      "Could not remove the `stoa` command. Run: npm unlink -g @johnisag/stoa"
+    );
+  }
+}
+
+/** Ask a yes/no question on the terminal; only y/yes counts as yes. */
+function askYesNo(question) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+    rl.question(question, (answer) => {
+      rl.close();
+      resolve(answer);
+    });
+    // Without this, Ctrl+C only pauses the prompt and waits for Enter.
+    rl.on("SIGINT", () => process.exit(130));
+  });
+}
+
+/**
+ * uninstall: stop the server, undo the installer's `npm link`, remove
+ * STOA_HOME with all of its data. Asks first unless `--yes` is given.
+ */
+async function cmdUninstall(argv = []) {
+  const bad = argv.find((arg) => arg !== "--yes");
+  if (bad !== undefined) {
+    error(`Unknown option: ${bad}`);
+    console.log("Usage: stoa uninstall [--yes]");
+    process.exit(1);
+  }
+  const yes = argv.includes("--yes");
+
+  const decision = decideUninstall({
+    home: STOA_HOME,
+    yes,
+    isTty: process.stdin.isTTY === true,
+    exists: fs.existsSync,
+  });
+  if (!decision.ok) {
+    error(decision.reason);
+    process.exit(1);
+  }
+
+  if (!yes) {
+    warn("This will remove Stoa and all its data.");
+    const answer = await askYesNo("Are you sure? [y/N] ");
+    if (!/^(y|yes)$/i.test(answer.trim())) {
+      info("Cancelled");
+      return;
+    }
+  }
+
+  // cmdStop exits with an error when the server survives, so nothing below
+  // runs while Stoa may still be using the directory.
+  if (getRunningPid()) cmdStop();
+
+  removeGlobalLink();
+  try {
+    fs.rmSync(STOA_HOME, { recursive: true, force: true });
+  } catch (err) {
+    // On Windows a child that is still tearing down can hold stoa.db after
+    // repo is already gone. A second run finishes the job: stoa.db remains
+    // as the marker that lets it start.
+    error(`Could not remove ${STOA_HOME}: ${err && err.code ? err.code : err}`);
+    console.log(
+      "Stoa may still be shutting down. Wait a moment, then run: stoa uninstall --yes"
+    );
+    process.exit(1);
+  }
+  info(`Removed ${STOA_HOME}`);
+  console.log("Stoa uninstalled");
+}
+
 /** help: usage text. */
 function cmdHelp() {
   console.log("");
@@ -1869,6 +2047,9 @@ function cmdHelp() {
   );
   console.log(
     "  share       Share securely over a tunnel (Tailscale/cloudflared) with a QR"
+  );
+  console.log(
+    "  uninstall   Remove Stoa and all its data (asks first; --yes to skip)"
   );
   console.log("");
   console.log("Update options:");
@@ -1946,6 +2127,12 @@ function main() {
         process.exit(1);
       });
       break;
+    case "uninstall":
+      cmdUninstall(process.argv.slice(3)).catch((err) => {
+        error(`uninstall failed: ${err && err.message ? err.message : err}`);
+        process.exit(1);
+      });
+      break;
     case "help":
     case "--help":
     case "-h":
@@ -2013,6 +2200,8 @@ module.exports = {
   addOriginToList,
   removeOriginFromList,
   decideShare,
+  // uninstall — pure helper, unit-tested
+  decideUninstall,
 };
 
 // PORT is read from the current env on every access so tests that reload the

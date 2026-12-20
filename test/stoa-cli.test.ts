@@ -8,9 +8,18 @@ import {
   vi,
 } from "vitest";
 import { createRequire } from "module";
-import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { spawnSync } from "child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join, parse, sep } from "path";
 import net from "net";
 
 // The CLI is a CommonJS script (runs under plain `node`); load it via
@@ -54,6 +63,7 @@ const {
   addOriginToList,
   removeOriginFromList,
   decideShare,
+  decideUninstall,
 } = require(CLI_PATH) as {
   isGitInstall: (dir?: string) => boolean;
   parseEnvFile: (content: string) => Record<string, string>;
@@ -142,6 +152,14 @@ const {
   }) =>
     | { ok: true; provider: string }
     | { ok: false; code: string; message: string };
+  decideUninstall: (state: {
+    home: string;
+    yes?: boolean;
+    isTty?: boolean;
+    exists: (p: string) => boolean;
+    repoDir?: string;
+    userHome?: string;
+  }) => { ok: true } | { ok: false; reason: string };
 };
 
 function loadCliWith(env: Record<string, string | undefined>) {
@@ -862,6 +880,166 @@ describe("stoa share helpers", () => {
           }) as { code: string }
         ).code
       ).toBe("auth-off");
+    });
+  });
+});
+
+describe("stoa uninstall", () => {
+  // Synthetic paths; `exists` is injected, so nothing on disk is touched.
+  const userHome = join(tmpdir(), "stoa-cli-uninstall-user");
+  const repoDir = join(tmpdir(), "stoa-cli-uninstall-src", "stoa");
+  const home = join(tmpdir(), "stoa-cli-uninstall-stoa");
+  type UninstallState = Parameters<typeof decideUninstall>[0];
+  type UninstallInput = Omit<UninstallState, "exists" | "yes" | "isTty"> &
+    Partial<Pick<UninstallState, "exists" | "yes" | "isTty">>;
+  const allowed = { exists: () => true, yes: true, isTty: false };
+  const decide = (state: UninstallInput) =>
+    decideUninstall({ ...allowed, userHome, repoDir, ...state });
+  const reasonOf = (state: UninstallInput) =>
+    (decide(state) as { ok: false; reason: string }).reason;
+
+  it("allows a Stoa home, also in the standard layout where the checkout is <home>/repo", () => {
+    expect(decide({ home })).toEqual({ ok: true });
+    expect(decide({ home, repoDir: join(home, "repo") })).toEqual({ ok: true });
+  });
+
+  it("refuses a path that is not absolute", () => {
+    for (const bad of ["stoa-data", "", undefined as unknown as string]) {
+      expect(reasonOf({ home: bad })).toMatch(/not absolute/);
+    }
+  });
+
+  it("refuses the OS home directory and a filesystem root", () => {
+    expect(reasonOf({ home: userHome })).toMatch(/home directory/);
+    expect(reasonOf({ home: parse(home).root })).toMatch(/filesystem root/);
+  });
+
+  it("never removes the checkout it runs from, or a folder that merely holds it", () => {
+    expect(reasonOf({ home: repoDir })).toMatch(/holds the Stoa checkout/);
+    expect(reasonOf({ home: join(repoDir, "..") })).toMatch(
+      /holds the Stoa checkout/
+    );
+  });
+
+  it("refuses a folder that is not a Stoa home", () => {
+    expect(reasonOf({ home, exists: () => false })).toMatch(/not a Stoa home/);
+    // Either marker is enough: the database, or a Stoa checkout under repo.
+    expect(decide({ home, exists: (p) => p.endsWith("stoa.db") })).toEqual({
+      ok: true,
+    });
+    expect(
+      decide({
+        home,
+        exists: (p) => p.endsWith(join("repo", "scripts", "stoa.js")),
+      })
+    ).toEqual({ ok: true });
+    // A directory that is merely named `repo` can be an unrelated project.
+    expect(reasonOf({ home, exists: (p) => p.endsWith(`${sep}repo`) })).toMatch(
+      /not a Stoa home/
+    );
+  });
+
+  it("refuses without --yes when there is no terminal to ask on", () => {
+    expect(reasonOf({ home, yes: false, isTty: false })).toMatch(
+      /without confirmation/
+    );
+    // With a terminal the command asks instead.
+    expect(decide({ home, yes: false, isTty: true })).toEqual({ ok: true });
+  });
+
+  describe("the real command, in a temp Stoa home", () => {
+    function makeHome(): string {
+      const dir = join(freshDir(), "stoa-home");
+      mkdirSync(join(dir, "repo"), { recursive: true });
+      writeFileSync(join(dir, "stoa.db"), "");
+      writeFileSync(join(dir, "token"), "secret");
+      return dir;
+    }
+
+    // A private npm prefix keeps the installer-link lookup away from this
+    // machine's real global npm.
+    function isolatedEnv(home: string) {
+      const npmPrefix = join(freshDir(), "npm-prefix");
+      mkdirSync(npmPrefix, { recursive: true });
+      // npm's launcher exports its config as NPM_CONFIG_*, and on Windows the
+      // first spelling of a variable wins: drop the prefix ones under any name.
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      for (const key of Object.keys(env)) {
+        if (/^npm_config_(local_|global_)?prefix$/i.test(key)) delete env[key];
+      }
+      Object.assign(env, {
+        STOA_HOME: home,
+        STOA_SKIP_ENV_FILE: "1",
+        npm_config_prefix: npmPrefix,
+      });
+      return { npmPrefix, env };
+    }
+
+    function runUninstall(home: string, args: string[]) {
+      const { env } = isolatedEnv(home);
+      return spawnSync(
+        process.execPath,
+        [require.resolve(CLI_PATH), "uninstall", ...args],
+        { encoding: "utf8", env }
+      );
+    }
+
+    it("removes the home with --yes", () => {
+      const home = makeHome();
+      const { npmPrefix, env } = isolatedEnv(home);
+
+      // Prove the npm prefix is private before anything destructive runs.
+      const probeSpec = commandSpec("npm", ["prefix", "-g"]);
+      const probe = spawnSync(probeSpec.file, probeSpec.args, {
+        encoding: "utf8",
+        env,
+        windowsHide: true,
+      });
+      expect(realpathSync(probe.stdout.trim())).toBe(realpathSync(npmPrefix));
+
+      const r = runUninstall(home, ["--yes"]);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("Stoa uninstalled");
+      expect(existsSync(home)).toBe(false);
+    }, 30_000);
+
+    it("refuses without --yes when there is no terminal to ask on", () => {
+      const home = makeHome();
+      const r = runUninstall(home, []);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("without confirmation");
+      expect(existsSync(home)).toBe(true);
+    });
+
+    it("refuses an unknown option and removes nothing", () => {
+      const home = makeHome();
+      const r = runUninstall(home, ["--force"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("Unknown option");
+      expect(existsSync(home)).toBe(true);
+    });
+
+    it("refuses a folder that is not a Stoa home", () => {
+      const notAHome = freshDir();
+      const r = runUninstall(notAHome, ["--yes"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("not a Stoa home");
+      expect(existsSync(notAHome)).toBe(true);
+    });
+
+    it("refuses a folder that only holds a directory named repo", () => {
+      const someoneElsesProject = freshDir();
+      mkdirSync(join(someoneElsesProject, "repo", "src"), { recursive: true });
+      writeFileSync(
+        join(someoneElsesProject, "repo", "src", "main.c"),
+        "int main(void) { return 0; }\n"
+      );
+      const r = runUninstall(someoneElsesProject, ["--yes"]);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain("not a Stoa home");
+      expect(
+        existsSync(join(someoneElsesProject, "repo", "src", "main.c"))
+      ).toBe(true);
     });
   });
 });

@@ -4,12 +4,17 @@
 detect_ai_clis() {
     local installed=()
 
+    # The `cli` of every provider in lib/providers/registry.ts. Keep the two
+    # lists alike: a missing one makes the installer offer another agent to
+    # someone who already has Stoa's requirement.
     command -v claude &> /dev/null && installed+=("claude")
     command -v codex &> /dev/null && installed+=("codex")
+    command -v hermes &> /dev/null && installed+=("hermes")
+    command -v kilo &> /dev/null && installed+=("kilo")
+    command -v kimi &> /dev/null && installed+=("kimi")
+    command -v prime-agent &> /dev/null && installed+=("prime-agent")
     command -v opencode &> /dev/null && installed+=("opencode")
-    command -v gemini &> /dev/null && installed+=("gemini")
-    command -v aider &> /dev/null && installed+=("aider")
-    command -v cursor &> /dev/null && installed+=("cursor")
+    command -v freehand &> /dev/null && installed+=("freehand")
 
     echo "${installed[*]}"
 }
@@ -51,39 +56,6 @@ install_codex() {
     echo "Get your key at: https://platform.openai.com/api-keys"
 }
 
-install_aider() {
-    if command -v aider &> /dev/null; then
-        log_success "Aider already installed"
-        return 0
-    fi
-
-    log_info "Installing Aider..."
-
-    if command -v pipx &> /dev/null; then
-        pipx install aider-chat
-    elif command -v pip3 &> /dev/null; then
-        pip3 install aider-chat
-    else
-        log_error "Please install Python/pip first, then run: pip install aider-chat"
-        return 1
-    fi
-}
-
-install_gemini_cli() {
-    if command -v gemini &> /dev/null; then
-        log_success "Gemini CLI already installed"
-        return 0
-    fi
-
-    log_info "Installing Gemini CLI..."
-    npm install -g @google/gemini-cli 2>/dev/null || npm install -g gemini-cli
-
-    log_info "Authenticating Gemini CLI..."
-    echo ""
-    echo "Please complete the authentication."
-    gemini auth login 2>/dev/null || true
-}
-
 prompt_ai_cli_install() {
     local installed
     installed=$(detect_ai_clis)
@@ -100,9 +72,7 @@ prompt_ai_cli_install() {
     echo ""
     echo "  1) Claude Code (Anthropic) - Recommended"
     echo "  2) Codex (OpenAI)"
-    echo "  3) Aider (Multi-LLM)"
-    echo "  4) Gemini CLI (Google)"
-    echo "  5) Skip - I'll install one myself"
+    echo "  3) Skip - I'll install one myself"
     echo ""
 
     if ! is_interactive; then
@@ -111,22 +81,18 @@ prompt_ai_cli_install() {
         return
     fi
 
-    read -p "Which would you like to install? [1-5, default: 1] " -r choice
+    read -p "Which would you like to install? [1-3, default: 1] " -r choice
     echo ""
 
     case "${choice:-1}" in
         1) install_claude_code ;;
         2) install_codex ;;
-        3) install_aider ;;
-        4) install_gemini_cli ;;
-        5)
+        3)
             log_info "Skipping AI CLI installation"
             echo ""
             echo "Install one of these before using Stoa:"
             echo "  Claude Code: npm install -g @anthropic-ai/claude-code"
             echo "  Codex:       npm install -g @openai/codex"
-            echo "  Aider:       pip install aider-chat"
-            echo "  Gemini:      npm install -g gemini-cli"
             echo ""
             ;;
         *) log_warn "Invalid choice, skipping" ;;

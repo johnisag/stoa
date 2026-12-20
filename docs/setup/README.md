@@ -83,13 +83,7 @@ After installation, use the `stoa` command to manage the server:
 | `stoa update`    | Pull latest version and rebuild                                                                                                                              |
 | `stoa doctor`    | Run preflight checks (Node, git, dependencies, build, agent CLIs, port) with fix hints                                                                       |
 | `stoa share`     | Share the running server through a token-gated tunnel (Tailscale Funnel or cloudflared) and print the link, with a QR code if `qrcode-terminal` is installed |
-| `stoa uninstall` | Remove Stoa completely (macOS and Linux installer)                                                                                                           |
-
-`stoa doctor` and `stoa share` belong to `scripts/stoa.js`. The Windows installer
-links that file, so both work there. The macOS and Linux installer links the bash
-script `scripts/stoa`, which has neither; run them as
-`node ~/.stoa/repo/scripts/stoa.js doctor` or `node ~/.stoa/repo/scripts/stoa.js share`.
-`stoa uninstall` is the other way round: only the bash script has it.
+| `stoa uninstall` | Remove Stoa completely                                                                                                                                       |
 
 ## Prerequisites
 
@@ -119,7 +113,7 @@ For the agents marked `—`, follow the agent's own install instructions. FreeHa
 no native Windows build; it runs on macOS, Linux, and WSL2.
 
 On macOS and Linux, when the installer finds no AI CLI it offers to install Claude
-Code, Codex, Aider or Gemini CLI. Stoa launches only the agents listed above.
+Code or Codex.
 
 ## Configuration
 
@@ -258,17 +252,10 @@ stoa install
 stoa uninstall
 ```
 
-This removes:
+It asks before removing anything; `stoa uninstall --yes` skips the question. This
+removes:
 
-- The `~/.stoa` directory
-- Any launchd/systemd configuration created by older installs
-
-The `stoa` CLI script itself is not removed. Delete it manually:
-
-```bash
-rm $(which stoa)
-```
-
-`stoa uninstall` belongs to the bash script of the macOS and Linux installer. On
-Windows there is no `stoa uninstall`: stop the server, then delete
-`%USERPROFILE%\.stoa` and the `stoa` link yourself.
+- The Stoa home directory (`~/.stoa`, or `%USERPROFILE%\.stoa` on Windows), with
+  its database and every session
+- The `stoa` command the installer created
+- Any launchd/systemd configuration created by older installs (macOS and Linux)
