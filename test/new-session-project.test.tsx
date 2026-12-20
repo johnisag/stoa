@@ -407,4 +407,17 @@ describe("New Session form: the model", () => {
     rerender({ open: true });
     expect(result.current.model).toBe(resolveModelForAgent("codex", ""));
   });
+
+  it("returns to the default when the seed brings its own agent", () => {
+    // Until the project list arrives the agent is still the initial one.
+    const { result, rerender } = renderHook(
+      ({ projects }: { projects: ProjectWithDevServers[] }) =>
+        useNewSessionForm({ ...base, open: true, projects }),
+      { initialProps: { projects: [] as ProjectWithDevServers[] } }
+    );
+    act(() => result.current.setModel(PICK));
+    rerender({ projects: [UNCATEGORIZED, ALPHA] });
+    expect(result.current.agentType).toBe("codex");
+    expect(result.current.model).toBe(resolveModelForAgent("codex", ""));
+  });
 });

@@ -70,7 +70,7 @@ Sessions survive browser disconnects everywhere. The underlying process also sur
 - Node.js 24+
 - tmux (macOS/Linux only; Windows uses native pty)
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (for code search; auto-installed by the installer, or run `stoa update`)
-- At least one agent CLI: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), Hermes, [Kilo Code](https://github.com/Kilo-Org/kilocode), or [Kimi Code](https://github.com/MoonshotAI/kimi-code)
+- At least one agent CLI: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), Hermes, [Kilo Code](https://github.com/Kilo-Org/kilocode), [Kimi Code](https://github.com/MoonshotAI/kimi-code), Prime Agent, OpenCode, or FreeHand
 
 ## Supported Agents
 
@@ -81,6 +81,9 @@ Sessions survive browser disconnects everywhere. The underlying process also sur
 | Hermes      | ✅     | ✅ scrollback | `--yolo`                                     |
 | Kilo Code   | ❌     | ✅ scrollback | —                                            |
 | Kimi Code   | ✅     | ✅ scrollback | `--yolo`                                     |
+| Prime Agent | ❌     | ✅ scrollback | —                                            |
+| OpenCode    | ❌     | ✅ scrollback | `--auto`                                     |
+| FreeHand    | ❌     | ✅ scrollback | —                                            |
 
 **Resume**/**Fork** reflect what Stoa manages per session. **Fork** branches a conversation: Claude does it natively (`--fork-session`, full history); other agents use a scrollback fallback — a fresh session seeded with the parent's recent transcript. **Auto-approve** is the flag Stoa passes when you enable "skip permissions". Codex native fork is planned; see [docs/enhancements.md](docs/enhancements.md).
 
@@ -94,9 +97,12 @@ stoa status    # Show URLs
 stoa logs      # Tail logs
 stoa update    # Update to latest
 stoa doctor    # Preflight checks (Node, port, build, agents) with fix hints
+stoa share     # Share over a token-gated tunnel
 ```
 
 `stoa doctor` verifies your Node version, port 3011, build, dependencies, and at least one installed agent CLI, exiting non-zero for hard failures.
+
+`stoa doctor` and `stoa share` are part of the Node CLI. The macOS and Linux installer links a bash `stoa` script that has neither; there, run `node ~/.stoa/repo/scripts/stoa.js doctor`.
 
 ## Updating
 

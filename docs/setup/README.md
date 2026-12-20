@@ -19,6 +19,36 @@ The installer will:
 5. Build for production and verify the required `.next` artifacts exist
 6. Link `stoa` into `~/.local/bin`
 
+### Windows (native)
+
+Stoa runs natively on Windows: no WSL and no tmux. It needs Node.js 24+ and Git:
+
+```powershell
+winget install OpenJS.NodeJS.LTS
+winget install Git.Git
+```
+
+Then run the PowerShell installer:
+
+```powershell
+irm https://raw.githubusercontent.com/johnisag/stoa/main/scripts/install.ps1 | iex
+```
+
+It clones or updates Stoa in `%USERPROFILE%\.stoa\repo`, installs the dependencies,
+builds for production and links `stoa` on a best-effort basis. If Node.js or Git is
+missing it stops and prints the `winget` command to run; if linking fails it prints
+the `node ...\scripts\stoa.js start` command to use instead. It installs neither
+tmux nor an AI CLI.
+
+Then start it:
+
+```powershell
+stoa start
+
+# If PowerShell refuses to run `stoa` (script execution is disabled):
+stoa.cmd start
+```
+
 ## Manual Install
 
 If you prefer to install manually:
@@ -42,15 +72,24 @@ npm start
 
 After installation, use the `stoa` command to manage the server:
 
-| Command          | Description                     |
-| ---------------- | ------------------------------- |
-| `stoa start`     | Start the server in background  |
-| `stoa stop`      | Stop the server                 |
-| `stoa restart`   | Restart the server              |
-| `stoa status`    | Show status, PID, and URLs      |
-| `stoa logs`      | Tail server logs                |
-| `stoa update`    | Pull latest version and rebuild |
-| `stoa uninstall` | Remove Stoa completely          |
+| Command          | Description                                                                                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `stoa run`       | Start the server and open it in the browser (the Node CLI keeps it in the foreground)                                                                        |
+| `stoa start`     | Start the server in background                                                                                                                               |
+| `stoa stop`      | Stop the server                                                                                                                                              |
+| `stoa restart`   | Restart the server                                                                                                                                           |
+| `stoa status`    | Show status, PID, and URLs                                                                                                                                   |
+| `stoa logs`      | Tail server logs                                                                                                                                             |
+| `stoa update`    | Pull latest version and rebuild                                                                                                                              |
+| `stoa doctor`    | Run preflight checks (Node, git, dependencies, build, agent CLIs, port) with fix hints                                                                       |
+| `stoa share`     | Share the running server through a token-gated tunnel (Tailscale Funnel or cloudflared) and print the link, with a QR code if `qrcode-terminal` is installed |
+| `stoa uninstall` | Remove Stoa completely (macOS and Linux installer)                                                                                                           |
+
+`stoa doctor` and `stoa share` belong to `scripts/stoa.js`. The Windows installer
+links that file, so both work there. The macOS and Linux installer links the bash
+script `scripts/stoa`, which has neither; run them as
+`node ~/.stoa/repo/scripts/stoa.js doctor` or `node ~/.stoa/repo/scripts/stoa.js share`.
+`stoa uninstall` is the other way round: only the bash script has it.
 
 ## Prerequisites
 
@@ -63,26 +102,38 @@ The installer can automatically install these on macOS and Linux:
 
 ### AI Coding CLIs
 
-You need at least one AI coding CLI installed. The installer will prompt you to choose:
+You need at least one AI coding CLI installed. Stoa can launch any of these:
 
-| CLI         | Provider  | Install Command                            |
-| ----------- | --------- | ------------------------------------------ |
-| Claude Code | Anthropic | `npm install -g @anthropic-ai/claude-code` |
-| Codex       | OpenAI    | `npm install -g @openai/codex`             |
-| Aider       | Multi-LLM | `pip install aider-chat`                   |
-| Gemini CLI  | Google    | `npm install -g gemini-cli`                |
+| CLI         | Provider       | Binary        | Install Command                            |
+| ----------- | -------------- | ------------- | ------------------------------------------ |
+| Claude Code | Anthropic      | `claude`      | `npm install -g @anthropic-ai/claude-code` |
+| Codex       | OpenAI         | `codex`       | `npm install -g @openai/codex`             |
+| Hermes      | Nous Research  | `hermes`      | —                                          |
+| Kilo Code   | Kilo           | `kilo`        | —                                          |
+| Kimi Code   | Moonshot AI    | `kimi`        | —                                          |
+| Prime Agent | PrimeIntellect | `prime-agent` | —                                          |
+| OpenCode    | Anomaly        | `opencode`    | —                                          |
+| FreeHand    | Microsoft      | `freehand`    | —                                          |
+
+For the agents marked `—`, follow the agent's own install instructions. FreeHand has
+no native Windows build; it runs on macOS, Linux, and WSL2.
+
+On macOS and Linux, when the installer finds no AI CLI it offers to install Claude
+Code, Codex, Aider or Gemini CLI. Stoa launches only the agents listed above.
 
 ## Configuration
 
 ### Environment Variables
 
-| Variable                | Default           | Description                                                                                                                                                                                           |
-| ----------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STOA_HOME`             | `~/.stoa`         | Installation directory                                                                                                                                                                                |
-| `STOA_PORT`             | `3011`            | Server port                                                                                                                                                                                           |
-| `DB_PATH`               | `~/.stoa/stoa.db` | SQLite database path (defaults to `$STOA_HOME/stoa.db`, outside the repo clone)                                                                                                                       |
-| `STOA_ENV_SNAPSHOTS`    | `1` (on)          | Warm-cache a worktree's `node_modules` (in `$STOA_HOME/env-snapshots`) so sibling worktrees skip `npm install`. Set `0` to disable.\*                                                                 |
-| `STOA_TRANSCRIPT_CACHE` | `1` (on)          | Cache parsed transcript usage (mtime+size-gated) so the cost/budget/monitor ticks don't re-parse the same JSONL each tick. Set `0` to disable (e.g. an NFS/Tailscale home where mtime is unreliable). |
+| Variable                | Default                   | Description                                                                                                                                                                                           |
+| ----------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STOA_HOME`             | `~/.stoa`                 | Installation directory                                                                                                                                                                                |
+| `STOA_PORT`             | `3011`                    | Server port                                                                                                                                                                                           |
+| `DB_PATH`               | `~/.stoa/stoa.db`         | SQLite database path (defaults to `$STOA_HOME/stoa.db`, outside the repo clone)                                                                                                                       |
+| `STOA_ENV_SNAPSHOTS`    | `1` (on)                  | Warm-cache a worktree's `node_modules` (in `$STOA_HOME/env-snapshots`) so sibling worktrees skip `npm install`. Set `0` to disable.\*                                                                 |
+| `STOA_TRANSCRIPT_CACHE` | `1` (on)                  | Cache parsed transcript usage (mtime+size-gated) so the cost/budget/monitor ticks don't re-parse the same JSONL each tick. Set `0` to disable (e.g. an NFS/Tailscale home where mtime is unreliable). |
+| `STOA_REQUIRE_AUTH`     | unset (localhost trusted) | Set `1` to require the token even from localhost. Required before `stoa share`: a tunnel reaches the server from localhost, so `stoa share` refuses to start without it.                              |
+| `STOA_TOKEN`            | auto-generated            | The shared access token. When unset, Stoa generates one and stores it in `$STOA_HOME/token`; set it to pin your own.                                                                                  |
 
 \* Only `node_modules` is snapshotted. Disable (`STOA_ENV_SNAPSHOTS=0`) if a
 project's `postinstall` writes files _outside_ `node_modules` that a copy wouldn't
@@ -217,3 +268,7 @@ The `stoa` CLI script itself is not removed. Delete it manually:
 ```bash
 rm $(which stoa)
 ```
+
+`stoa uninstall` belongs to the bash script of the macOS and Linux installer. On
+Windows there is no `stoa uninstall`: stop the server, then delete
+`%USERPROFILE%\.stoa` and the `stoa` link yourself.
