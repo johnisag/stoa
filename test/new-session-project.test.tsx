@@ -75,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -327,5 +328,83 @@ describe("New Session form: submitting", () => {
       projectId: null,
       workingDirectory: "/work/alpha",
     });
+  });
+});
+
+describe("New Session form: the model", () => {
+  // Two models from the codex catalog; neither is the agent's default.
+  const PICK = "gpt-5.4-nano";
+  const PROJECT_DEFAULT = "gpt-5.3-codex";
+  const withDefault = (
+    baseProject: ProjectWithDevServers,
+    default_model: string
+  ): ProjectWithDevServers => ({ ...baseProject, default_model });
+
+  it("follows a project's default until a model is picked, then keeps the pick", () => {
+    const projects = [UNCATEGORIZED, ALPHA, withDefault(BETA, PROJECT_DEFAULT)];
+    const { result } = renderHook(() =>
+      useNewSessionForm({ ...base, open: true, projects })
+    );
+    act(() => result.current.setWorkingDirectory("/work/beta/lib"));
+    expect(result.current.model).toBe(PROJECT_DEFAULT);
+
+    act(() => result.current.setModel(PICK));
+    act(() => result.current.setWorkingDirectory("/elsewhere/repo"));
+    expect(result.current.projectId).toBeNull();
+    expect(result.current.model).toBe(PICK);
+  });
+
+  it("returns to the default when a project is chosen from the menu", () => {
+    // Alpha and beta resolve to the same default, so only forgetting the pick
+    // can reset the model there; gamma brings its own default.
+    const fallback = resolveModelForAgent("codex", "");
+    const projects = [
+      UNCATEGORIZED,
+      ALPHA,
+      withDefault(BETA, fallback),
+      withDefault(GAMMA, PROJECT_DEFAULT),
+    ];
+    const { result } = renderHook(() =>
+      useNewSessionForm({ ...base, open: true, projects })
+    );
+
+    act(() => result.current.setModel(PICK));
+    act(() => result.current.handleProjectChange("beta"));
+    expect(result.current.model).toBe(fallback);
+
+    act(() => result.current.setModel(PICK));
+    act(() => result.current.handleProjectChange("gamma"));
+    expect(result.current.model).toBe(PROJECT_DEFAULT);
+  });
+
+  it("returns to the default when the agent changes", () => {
+    const { result } = renderHook(() =>
+      useNewSessionForm({
+        ...base,
+        open: true,
+        projects: [UNCATEGORIZED, ALPHA],
+      })
+    );
+    act(() => result.current.setModel(PICK));
+    act(() => result.current.handleAgentTypeChange("claude"));
+    expect(result.current.agentType).toBe("claude");
+    expect(result.current.model).toBe(resolveModelForAgent("claude", ""));
+  });
+
+  it("returns to the default when the dialog closes", () => {
+    const { result, rerender } = renderHook(
+      ({ open }: { open: boolean }) =>
+        useNewSessionForm({
+          ...base,
+          open,
+          projects: [UNCATEGORIZED, ALPHA],
+        }),
+      { initialProps: { open: true } }
+    );
+    act(() => result.current.setModel(PICK));
+    act(() => result.current.handleClose());
+    rerender({ open: false });
+    rerender({ open: true });
+    expect(result.current.model).toBe(resolveModelForAgent("codex", ""));
   });
 });

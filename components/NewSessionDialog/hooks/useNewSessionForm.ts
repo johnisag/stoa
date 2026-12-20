@@ -64,9 +64,11 @@ export function useNewSessionForm({
   // Per-session model. Defaults from the selected project / agent; the picker
   // overrides it. Blank selects Stoa's provider default when one exists (Hermes
   // is explicitly `kimi-k3`), otherwise the provider's configured default.
-  const [model, setModel] = useState<string>(() =>
+  const [model, setModelState] = useState<string>(() =>
     getDefaultModelForAgent("claude")
   );
+  // The model the user picked, or null while `model` follows the default.
+  const [pickedModel, setPickedModel] = useState<string | null>(null);
   const [skipPermissions, setSkipPermissions] = useState(false);
   // Conductor: writes the orchestration MCP into the session so it can
   // spawn_worker. Plain toggle (no persistence, unlike skipPermissions).
@@ -123,14 +125,18 @@ export function useNewSessionForm({
     projects.find((p) => p.id === projectId)?.default_model
   );
 
-  // Keep the model defaulted to the agent/project: reset whenever the agent or
-  // the resolved default changes. A user pick (via the ModelSelector) changes
-  // `model` only, so it persists until then. Keyed on the resolved default
-  // rather than the project: typing a folder can leave and re-enter a project
-  // mid-word, which must not drop a hand-picked model.
+  // The model follows the agent/project default until the user picks one. A
+  // pick survives edits to the working folder, which can change the project;
+  // choosing an agent, choosing a project from the menu, or closing the dialog
+  // returns to the default.
   useEffect(() => {
-    setModel(defaultModel);
-  }, [agentType, defaultModel]);
+    setModelState(pickedModel ?? defaultModel);
+  }, [agentType, defaultModel, pickedModel]);
+
+  const setModel = useCallback((value: string) => {
+    setPickedModel(value);
+    setModelState(value);
+  }, []);
 
   // Check if working directory is a git repo
   const checkGitRepo = useCallback(async (path: string) => {
@@ -268,6 +274,8 @@ export function useNewSessionForm({
   // Handlers
   const handleProjectChange = useCallback(
     (newProjectId: string | null) => {
+      // A project chosen here brings its own default model along.
+      setPickedModel(null);
       setProjectId(newProjectId);
       if (newProjectId) {
         const project = projects.find((p) => p.id === newProjectId);
@@ -301,6 +309,8 @@ export function useNewSessionForm({
   };
 
   const handleAgentTypeChange = (value: AgentType) => {
+    // A model picked for another agent does not carry over.
+    setPickedModel(null);
     setAgentType(value);
     localStorage.setItem(AGENT_TYPE_KEY, value);
   };
@@ -455,6 +465,7 @@ export function useNewSessionForm({
     setName("");
     setWorkingDirectoryRaw("~");
     setProjectId(null);
+    setPickedModel(null);
     setUseWorktree(false);
     setWorktreeMode("new");
     setFeatureName("");
