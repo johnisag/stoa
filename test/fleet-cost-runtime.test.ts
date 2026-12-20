@@ -380,6 +380,94 @@ describe("Fleet cost runtime", () => {
     });
   });
 
+  // session_costs.updated_at is written by SQLite as datetime('now'), in whole
+  // seconds, while completion carries milliseconds. A sample stamped with the
+  // completion second may have been written before completion, so it cannot
+  // prove the telemetry is final.
+  it("charges the reservation when completion falls exactly on the sample's second", () => {
+    const db = fixture();
+    db.prepare(
+      `UPDATE fleet_workers SET ended_at = '2026-08-01T12:00:00.000Z'
+       WHERE id = 'worker-1'`
+    ).run();
+    insertSample(db, "2026-08-01", 90_000, 0.9, "2026-08-01 12:00:00");
+    const worker = db
+      .prepare(`SELECT * FROM fleet_workers WHERE id = 'worker-1'`)
+      .get() as FleetWorkerRow;
+    settleFleetWorkerCost(db, worker, new Date("2026-08-01T12:00:02.000Z"));
+    expect(
+      db
+        .prepare(
+          `SELECT spent_budget_usd, spent_budget_tokens, reserved_budget_usd,
+                  reserved_budget_tokens, cost_confidence
+           FROM fleet_runs WHERE id = 'run-1'`
+        )
+        .get()
+    ).toEqual({
+      spent_budget_usd: 1,
+      spent_budget_tokens: 100000,
+      reserved_budget_usd: 0,
+      reserved_budget_tokens: 0,
+      cost_confidence: "medium",
+    });
+  });
+
+  it("charges the reservation when completion falls later in the sample's second", () => {
+    const db = fixture();
+    db.prepare(
+      `UPDATE fleet_workers SET ended_at = '2026-08-01T12:00:00.500Z'
+       WHERE id = 'worker-1'`
+    ).run();
+    insertSample(db, "2026-08-01", 90_000, 0.9, "2026-08-01 12:00:00");
+    const worker = db
+      .prepare(`SELECT * FROM fleet_workers WHERE id = 'worker-1'`)
+      .get() as FleetWorkerRow;
+    settleFleetWorkerCost(db, worker, new Date("2026-08-01T12:00:02.000Z"));
+    expect(
+      db
+        .prepare(
+          `SELECT spent_budget_usd, spent_budget_tokens, reserved_budget_usd,
+                  reserved_budget_tokens, cost_confidence
+           FROM fleet_runs WHERE id = 'run-1'`
+        )
+        .get()
+    ).toEqual({
+      spent_budget_usd: 1,
+      spent_budget_tokens: 100000,
+      reserved_budget_usd: 0,
+      reserved_budget_tokens: 0,
+      cost_confidence: "medium",
+    });
+  });
+
+  it("still trusts a whole-second sample from a later second", () => {
+    const db = fixture();
+    db.prepare(
+      `UPDATE fleet_workers SET ended_at = '2026-08-01T12:00:00.500Z'
+       WHERE id = 'worker-1'`
+    ).run();
+    insertSample(db, "2026-08-01", 90_000, 0.9, "2026-08-01 12:00:01");
+    const worker = db
+      .prepare(`SELECT * FROM fleet_workers WHERE id = 'worker-1'`)
+      .get() as FleetWorkerRow;
+    settleFleetWorkerCost(db, worker, new Date("2026-08-01T12:00:02.000Z"));
+    expect(
+      db
+        .prepare(
+          `SELECT spent_budget_usd, spent_budget_tokens, reserved_budget_usd,
+                  reserved_budget_tokens, cost_confidence
+           FROM fleet_runs WHERE id = 'run-1'`
+        )
+        .get()
+    ).toEqual({
+      spent_budget_usd: 0.9,
+      spent_budget_tokens: 90000,
+      reserved_budget_usd: 0,
+      reserved_budget_tokens: 0,
+      cost_confidence: "high",
+    });
+  });
+
   it("attributes bound telemetry by session id, never a reused backend key", () => {
     const db = fixture();
     insertSample(
