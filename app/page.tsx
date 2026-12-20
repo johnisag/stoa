@@ -238,6 +238,8 @@ function HomeContent() {
     // the same render, so clearing on close is always acting on fresh state.
     if (!showNewSessionDialog) {
       setNewSessionPromptSeed(null);
+      // The project a "New session" menu item asked for is for that open only.
+      setNewSessionProjectId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showNewSessionDialog]);
@@ -829,8 +831,8 @@ function HomeContent() {
   // Session created handler (shared between desktop/mobile)
   const handleSessionCreated = useCallback(
     async (sessionId: string) => {
+      // Closing also forgets the requested project (the effect above).
       setShowNewSessionDialog(false);
-      setNewSessionProjectId(null);
       await fetchSessions();
 
       const res = await fetch(`/api/sessions/${sessionId}`);

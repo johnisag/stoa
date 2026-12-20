@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   dialogAutoApprove,
   getProvider,
@@ -11,8 +11,10 @@ import {
   nextModelOnAgentChange,
 } from "@/lib/model-catalog";
 import type { ProjectWithDevServers } from "@/lib/projects";
+import { findProjectForDirectory } from "@/lib/project-folder";
 import { setPendingPrompt } from "@/stores/initialPrompt";
 import { useCreateSession } from "@/data/sessions";
+import { useHomePath } from "@/hooks/useHomePath";
 import {
   type GitInfo,
   SKIP_PERMISSIONS_KEY,
@@ -49,18 +51,24 @@ export function useNewSessionForm({
 }: UseNewSessionFormOptions) {
   // React Query mutation
   const createSession = useCreateSession();
+  const { homePath } = useHomePath();
 
   // Form state
   const [name, setName] = useState("");
-  const [workingDirectory, setWorkingDirectory] = useState("~");
+  const [workingDirectory, setWorkingDirectoryRaw] = useState("~");
+  // A pasted path often carries surrounding spaces, which the server would
+  // treat as part of the folder name.
+  const trimmedDirectory = workingDirectory.trim() || "~";
   const [projectId, setProjectId] = useState<string | null>(null);
   const [agentType, setAgentType] = useState<AgentType>("claude");
   // Per-session model. Defaults from the selected project / agent; the picker
   // overrides it. Blank selects Stoa's provider default when one exists (Hermes
   // is explicitly `kimi-k3`), otherwise the provider's configured default.
-  const [model, setModel] = useState<string>(() =>
+  const [model, setModelState] = useState<string>(() =>
     getDefaultModelForAgent("claude")
   );
+  // The model the user picked, or null while `model` follows the default.
+  const [pickedModel, setPickedModel] = useState<string | null>(null);
   const [skipPermissions, setSkipPermissions] = useState(false);
   // Conductor: writes the orchestration MCP into the session so it can
   // spawn_worker. Plain toggle (no persistence, unlike skipPermissions).
@@ -112,16 +120,23 @@ export function useNewSessionForm({
   const [recentDirs, setRecentDirs] = useState<string[]>([]);
 
   // The selected project's default model — the per-session model's starting point.
-  const projectDefaultModel = projects.find(
-    (p) => p.id === projectId
-  )?.default_model;
+  const defaultModel = resolveModelForAgent(
+    agentType,
+    projects.find((p) => p.id === projectId)?.default_model
+  );
 
-  // Keep the model defaulted to the agent/project: reset to the resolved default
-  // whenever the agent or project changes. A user pick (via the ModelSelector)
-  // changes `model` only, so it persists until the agent/project changes again.
+  // The model follows the agent/project default until the user picks one. A
+  // pick survives edits to the working folder, which can change the project;
+  // choosing an agent, choosing a project from the menu, or closing the dialog
+  // returns to the default.
   useEffect(() => {
-    setModel(resolveModelForAgent(agentType, projectDefaultModel));
-  }, [agentType, projectId, projectDefaultModel]);
+    setModelState(pickedModel ?? defaultModel);
+  }, [agentType, defaultModel, pickedModel]);
+
+  const setModel = useCallback((value: string) => {
+    setPickedModel(value);
+    setModelState(value);
+  }, []);
 
   // Check if working directory is a git repo
   const checkGitRepo = useCallback(async (path: string) => {
@@ -176,10 +191,10 @@ export function useNewSessionForm({
   // Debounce git check
   useEffect(() => {
     const timer = setTimeout(() => {
-      checkGitRepo(workingDirectory);
+      checkGitRepo(trimmedDirectory);
     }, 500);
     return () => clearTimeout(timer);
-  }, [workingDirectory, checkGitRepo]);
+  }, [workingDirectory, trimmedDirectory, checkGitRepo]);
 
   // Load preferences from localStorage
   useEffect(() => {
@@ -208,28 +223,27 @@ export function useNewSessionForm({
     }
   }, []);
 
-  // Initialize from selectedProjectId or first available project when dialog opens
+  // Seed the form once per open: the project the caller asked for, else the
+  // first one. Later list refreshes must not overwrite what the user picks.
+  const seededRef = useRef(false);
   useEffect(() => {
-    if (open) {
-      // Use selectedProjectId if provided
-      if (selectedProjectId) {
-        setProjectId(selectedProjectId);
-        const project = projects.find((p) => p.id === selectedProjectId);
-        if (project && !project.is_uncategorized) {
-          setWorkingDirectory(project.working_directory);
-          // A project may name an agent Stoa no longer has (Cline): fall back
-          // to Claude, since every provider lookup below throws on it.
-          setAgentType(getProvider(project.agent_type).id);
-        }
-      } else {
-        // Otherwise, select first non-uncategorized project
-        const firstProject = projects.find((p) => !p.is_uncategorized);
-        if (firstProject) {
-          setProjectId(firstProject.id);
-          setWorkingDirectory(firstProject.working_directory);
-          setAgentType(getProvider(firstProject.agent_type).id);
-        }
-      }
+    if (!open) {
+      seededRef.current = false;
+      return;
+    }
+    // An empty list is still loading: the seeded Uncategorized row always exists.
+    if (seededRef.current || projects.length === 0) return;
+    const requested = selectedProjectId
+      ? projects.find((p) => p.id === selectedProjectId)
+      : projects.find((p) => !p.is_uncategorized);
+    seededRef.current = true;
+    // A requested id that is gone, or the Uncategorized placeholder, is no project.
+    if (requested && !requested.is_uncategorized) {
+      setProjectId(requested.id);
+      setWorkingDirectoryRaw(requested.working_directory);
+      // A project may name an agent Stoa no longer has (Cline): fall back
+      // to Claude, since every provider lookup below throws on it.
+      setAgentType(getProvider(requested.agent_type).id);
     }
   }, [open, selectedProjectId, projects]);
 
@@ -260,11 +274,13 @@ export function useNewSessionForm({
   // Handlers
   const handleProjectChange = useCallback(
     (newProjectId: string | null) => {
+      // A project chosen here brings its own default model along.
+      setPickedModel(null);
       setProjectId(newProjectId);
       if (newProjectId) {
         const project = projects.find((p) => p.id === newProjectId);
         if (project && !project.is_uncategorized) {
-          setWorkingDirectory(project.working_directory);
+          setWorkingDirectoryRaw(project.working_directory);
           // A project may name an agent Stoa no longer has (Cline): fall back
           // to Claude, since every provider lookup below throws on it.
           setAgentType(getProvider(project.agent_type).id);
@@ -274,12 +290,27 @@ export function useNewSessionForm({
     [projects]
   );
 
+  // The project is the registered folder the working directory sits in, so
+  // editing the directory re-derives it: the server rejects a project-bound
+  // session whose folder lies outside that project.
+  const setWorkingDirectory = useCallback(
+    (dir: string) => {
+      setWorkingDirectoryRaw(dir);
+      setProjectId(
+        findProjectForDirectory(dir, projects, homePath)?.id ?? null
+      );
+    },
+    [projects, homePath]
+  );
+
   const handleSkipPermissionsChange = (checked: boolean) => {
     setSkipPermissions(checked);
     localStorage.setItem(SKIP_PERMISSIONS_KEY, String(checked));
   };
 
   const handleAgentTypeChange = (value: AgentType) => {
+    // A model picked for another agent does not carry over.
+    setPickedModel(null);
     setAgentType(value);
     localStorage.setItem(AGENT_TYPE_KEY, value);
   };
@@ -352,8 +383,11 @@ export function useNewSessionForm({
     createSession.mutate(
       {
         name: name.trim() || undefined,
-        workingDirectory,
-        projectId,
+        workingDirectory: trimmedDirectory,
+        // Only a project the list still holds: the server rejects any other id.
+        projectId:
+          projects.find((p) => p.id === projectId && !p.is_uncategorized)?.id ??
+          null,
         model: resolvedModel,
         agentType,
         useWorktree: isWorkspace ? false : useWorktree,
@@ -392,7 +426,7 @@ export function useNewSessionForm({
           if (data.initialPrompt) {
             setPendingPrompt(data.session.id, data.initialPrompt);
           }
-          addRecentDirectory(workingDirectory);
+          addRecentDirectory(trimmedDirectory);
           // Small delay to show "done" state before closing
           setTimeout(() => {
             resetForm();
@@ -408,18 +442,13 @@ export function useNewSessionForm({
   };
 
   const handleCreateProject = async () => {
-    if (
-      !newProjectName.trim() ||
-      !onCreateProject ||
-      !workingDirectory ||
-      workingDirectory === "~"
-    )
+    if (!newProjectName.trim() || !onCreateProject || trimmedDirectory === "~")
       return;
     setCreatingProject(true);
     try {
       const newId = await onCreateProject(
         newProjectName.trim(),
-        workingDirectory,
+        trimmedDirectory,
         agentType
       );
       if (newId) {
@@ -434,8 +463,9 @@ export function useNewSessionForm({
 
   const resetForm = () => {
     setName("");
-    setWorkingDirectory("~");
+    setWorkingDirectoryRaw("~");
     setProjectId(null);
+    setPickedModel(null);
     setUseWorktree(false);
     setWorktreeMode("new");
     setFeatureName("");
@@ -462,6 +492,8 @@ export function useNewSessionForm({
     setName,
     workingDirectory,
     setWorkingDirectory,
+    // The folder as the server should see it (for the inline project create).
+    trimmedDirectory,
     projectId,
     agentType,
     model,

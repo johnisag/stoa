@@ -1,7 +1,6 @@
 # Claude Code --dangerously-skip-permissions Fails as Root
 
-**Status:** Fixed (March 22, 2026)
-**Commit:** `d2bb613`
+**Status:** Resolved (`d2bb613`, 2026-03-22). The fix lives in `lib/banner.ts` (`generateInitScript`) and `app/api/sessions/[id]/summarize/route.ts` (`buildForkSpawn`).
 
 ## Problem
 
@@ -11,7 +10,7 @@ When Stoa is running on a VM as root (common for self-hosted setups), sessions u
 
 - Tmux session shows `[exited]` immediately after attaching
 - The Stoa UI shows the session but the terminal is dead
-- Other providers (Codex, Aider, etc.) are unaffected
+- Other providers (Codex, etc.) are unaffected
 
 ## Root Cause
 
@@ -39,7 +38,7 @@ The init script (`/api/sessions/init-script`) generates a shell script that runs
 
 Set the `IS_SANDBOX=1` environment variable before launching Claude when running as root. This signals to Claude Code that the environment is a sandboxed/containerized setup where root is expected.
 
-**`app/api/sessions/init-script/route.ts`** — Added root detection in the generated shell script:
+**`lib/banner.ts`** — Root detection in the generated shell script (`generateInitScript`). `app/api/sessions/init-script/route.ts` only calls `writeInitScript` from that module:
 
 ```bash
 if [ "$(id -u)" = "0" ]; then
@@ -47,11 +46,11 @@ if [ "$(id -u)" = "0" ]; then
 fi
 ```
 
-**`app/api/sessions/[id]/summarize/route.ts`** — Added root detection for the summarize endpoint which also spawns Claude directly:
+**`app/api/sessions/[id]/summarize/route.ts`** — Root detection for the summarize endpoint, which also spawns Claude directly. It checks for root and passes the result to `buildForkSpawn`, which prefixes the shell command only when auto-approve is on:
 
 ```typescript
 const isRoot = process.getuid?.() === 0;
-const envPrefix = isRoot ? "IS_SANDBOX=1 " : "";
+const envPrefix = autoApprove && isRoot ? "IS_SANDBOX=1 " : "";
 ```
 
 ## Lesson

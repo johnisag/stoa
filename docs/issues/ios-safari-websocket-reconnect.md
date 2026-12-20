@@ -1,7 +1,6 @@
 # iOS Safari WebSocket Reconnection
 
-**Status:** Fixed (January 14, 2026)
-**Commit:** `12bae2e`
+**Status:** Resolved (`4a38458`, 2026-01-13). The fix lives in `components/Terminal/hooks/websocket-connection.ts`: the handlers are saved once they are defined (`savedHandlers`) and `forceReconnect` reuses that copy.
 
 ## Problem
 

@@ -174,7 +174,7 @@ export function NewSessionDialog({
                 projects={projects}
                 projectId={form.projectId}
                 onProjectChange={form.handleProjectChange}
-                workingDirectory={form.workingDirectory}
+                workingDirectory={form.trimmedDirectory}
                 agentType={form.agentType}
                 showNewProject={form.showNewProject}
                 onShowNewProjectChange={form.setShowNewProject}
