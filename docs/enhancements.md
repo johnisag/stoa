@@ -2,7 +2,7 @@
 
 > Living implementation plan for making Stoa the most complete self-hosted
 > cockpit for AI coding agents. Replaces all previous roadmaps and upgrade docs.
-> Updated: 2026-08-08.
+> Updated: 2026-12-20.
 
 ## Executive Summary
 
@@ -45,7 +45,8 @@ tracking, offline queue, cross-platform backend abstraction.
    wiki, cost dashboard, team sharing.
 3. **Add a small number of "wow" features** — voice control, desktop app,
    Docker sandbox, plugin marketplace, public REST API.
-4. **Keep every change cross-platform, tested, and gated by 3-agent review.**
+4. **Keep every change cross-platform, tested, and gated by the one-agent
+   review.**
 
 ## Top 30 Features (Ranked)
 
@@ -94,19 +95,20 @@ tracking, offline queue, cross-platform backend abstraction.
 
 ### Phase 5: Platform & Distribution
 
-| #   | Feature                         | User Value                                                   | Existing Seam                    | Effort | Status  |
-| --- | ------------------------------- | ------------------------------------------------------------ | -------------------------------- | ------ | ------- |
-| 24  | **Public REST API**             | External tools can query sessions, costs, and dispatch runs. | API routes + tokens              | M      | Planned |
-| 25  | **Plugin / Extension API**      | Third-party extensions add UI panels and backend jobs.       | Components + API hooks           | L      | Planned |
-| 26  | **Desktop App Wrapper**         | Native Electron/Tauri wrapper around the web UI.             | Next.js + server.ts              | L      | Planned |
-| 27  | **Voice Control**               | Push-to-talk voice prompt input and spoken status updates.   | Web Speech API + mobile          | M      | Planned |
-| 28  | **One-Click Cloud Deploy**      | Deploy Stoa to Render/Railway/Fly with a single button.      | Docker + install scripts         | M      | Planned |
-| 29  | **CI/CD Webhooks**              | GitHub Actions/GitLab triggers dispatch from CI events.      | Webhooks intake + dispatch       | S      | Planned |
-| 30  | **Interactive Onboarding Tour** | First-run guide that creates a sample session.               | StoaGuide + onboarding checklist | S      | Planned |
+| #   | Feature                         | User Value                                                   | Existing Seam                    | Effort | Status          |
+| --- | ------------------------------- | ------------------------------------------------------------ | -------------------------------- | ------ | --------------- |
+| 24  | **Public REST API**             | External tools can query sessions, costs, and dispatch runs. | API routes + tokens              | M      | **DONE (#419)** |
+| 25  | **Plugin / Extension API**      | Third-party extensions add UI panels and backend jobs.       | Components + API hooks           | L      | Planned         |
+| 26  | **Desktop App Wrapper**         | Native Electron/Tauri wrapper around the web UI.             | Next.js + server.ts              | L      | Planned         |
+| 27  | **Voice Control**               | Push-to-talk voice prompt input and spoken status updates.   | Web Speech API + mobile          | M      | Planned         |
+| 28  | **One-Click Cloud Deploy**      | Deploy Stoa to Render/Railway/Fly with a single button.      | Docker + install scripts         | M      | Planned         |
+| 29  | **CI/CD Webhooks**              | GitHub Actions/GitLab triggers dispatch from CI events.      | Webhooks intake + dispatch       | S      | **DONE (#293)** |
+| 30  | **Interactive Onboarding Tour** | First-run guide that creates a sample session.               | StoaGuide + onboarding checklist | S      | Planned         |
 
 ## Phase 1: Detailed Implementation Plan
 
-Phase 1 ships the five highest-impact, lowest-risk features. Each feature lists
+Phase 1 ships the five highest-impact, lowest-risk features. Four of them are
+shipped (see the table above); the plan for the one still open follows, listing
 files to touch, tests to add, and the gate criteria.
 
 ### 1.1 Session Replay & Timeline Scrubber
@@ -119,7 +121,7 @@ errors/guardrails/events.
 **Files to touch:**
 
 - `app/api/sessions/[id]/snapshots/route.ts` — add metadata (timestamp, event markers).
-- `components/SnapshotTimeline/` — scrubber UI, extend existing component.
+- `components/SnapshotTimeline.tsx` — scrubber UI, extend existing component.
 - `components/views/ReplayView/` — new read-only view with rendered terminal.
 - `lib/session-status.ts` — expose event markers (error, guardrail, exit, prompt).
 - `components/views/view-meta.tsx` — register the new view.
@@ -137,129 +139,22 @@ errors/guardrails/events.
 - Scrubbing updates the rendered terminal within 200ms.
 - Markers show errors, guardrail blocks, and user prompts.
 
-### 1.2 Human-in-the-Loop Approval Queue
+## Review Gate per Phase
 
-**What it does:** Aggregates all places an agent waits for a human into a single
-queue: Claude/Codex permission prompts, guardrail BLOCK violations, and Fleet
-dispatch approvals. The queue is accessible from the header and from the mobile
-view.
+Every change (any size — feature, fix, refactor, or docs) gets a local review
+of the PR diff by **one** independent, read-only agent. Its brief covers four
+lenses:
 
-**Files to touch:**
+1. **Correctness / Security**
+2. **Conventions / Cross-Platform**
+3. **Simplicity / UX**
+4. **Adversarial** — try to BREAK the change: edge cases, races,
+   malformed/hostile inputs, failure modes, unbounded growth, and any risk
+   path the tests don't exercise.
 
-- `lib/approvals.ts` — new aggregation module (guardrail blocks + pending prompts + fleet approvals).
-- `app/api/approvals/route.ts` — list/count/approve/reject.
-- `components/ApprovalQueue/` — queue panel and badge in header.
-- `lib/guardrails.ts` — emit BLOCK events into approval queue.
-- `lib/fleet/operator-actions.ts` — emit dispatch approvals.
-
-**Tests:**
-
-- BLOCK guardrail appears in queue with actionable context.
-- Approving a guardrail resumes the session.
-- Approving a fleet dispatch updates the run state.
-- Badge count reflects pending items across all sources.
-
-**Acceptance:**
-
-- A guardrail BLOCK adds one item to the queue.
-- Mobile user opens queue, reads context, taps approve/reject.
-- Rejecting ends the offending session safely.
-
-### 1.3 PWA Install & Offline-First Shell
-
-**What it does:** Make Stoa installable as a PWA and ensure the static shell
-loads offline. The existing offline queue handles prompt replay; this feature
-adds an offline home page, cached session list, and install prompt.
-
-**Files to touch:**
-
-- `public/manifest.json` — ensure icons, theme, display mode are correct.
-- `app/layout.tsx` or PWA metadata — add `beforeinstallprompt` handler.
-- `components/OfflineShell/` — offline placeholder when API unreachable.
-- `lib/offline-queue.ts` — extend to queue lightweight reads (session list).
-- serwist service worker config — precache shell and static routes.
-
-**Tests:**
-
-- Manifest passes Lighthouse PWA audit.
-- Service worker precaches the shell.
-- Offline queue replays prompts after reconnect.
-- Session list is cached and shown stale while offline.
-
-**Acceptance:**
-
-- Chrome/Edge/Safari offer "Install Stoa".
-- Phone installed app opens and shows cached session list without network.
-- Prompt sent offline is replayed and acknowledged when online.
-
-### 1.4 Session Templates / Quick Starts
-
-**What it does:** Turns playbooks into user-editable session templates that
-appear in the New Session dialog. Example templates: "Fix a bug", "Write tests",
-"Refactor file", "Review PR". Each template pre-fills prompt, agent, model,
-and worktree settings.
-
-**Files to touch:**
-
-- `lib/playbooks.ts` — add schema/versioning, allow user templates.
-- `app/api/playbooks/route.ts` — CRUD for templates.
-- `components/NewSessionDialog/PlaybookSelector.tsx` — show templates grouped by category.
-- `components/PlaybookManager/` — create/edit/delete templates.
-- `data/` — default templates shipped with the app.
-
-**Tests:**
-
-- Default templates load on first run.
-- Selecting a template pre-fills the form.
-- Custom templates persist in SQLite.
-- Invalid templates are rejected by schema.
-
-**Acceptance:**
-
-- New Session dialog shows "Quick Start" templates.
-- Selecting "Fix a bug" fills a prompt like "Find and fix the bug described in the tests...".
-- User can create, edit, and delete their own templates.
-
-### 1.5 Real-Time Cost Dashboard
-
-**What it does:** A dedicated view showing live and historical spend across
-sessions, projects, providers, and models. Includes budget alerts and per-agent
-breakdown. Extends the existing `CostIndicator` and Fleet analytics.
-
-**Files to touch:**
-
-- `lib/session-cost.ts` — aggregate APIs (by project, by day, by model).
-- `app/api/sessions/cost/` — add aggregation routes.
-- `components/views/CostDashboardView/` — new view with charts/tables.
-- `components/views/view-meta.tsx` — register view.
-- `lib/budget.ts` — threshold alerts (new module, small).
-
-**Tests:**
-
-- Aggregations sum correctly across sessions and days.
-- Budget alert fires when threshold is exceeded.
-- Dashboard handles zero-cost state gracefully.
-- Mobile table collapses to cards.
-
-**Acceptance:**
-
-- Cost view shows total today, this week, this month.
-- Per-project and per-model breakdowns are available.
-- Approaching a budget cap shows a warning badge.
-
-## 3-Agent Review Gate per Phase
-
-For every phase:
-
-1. **Correctness / Security** — review for bugs, injection risks, secret leaks,
-   cross-platform regressions.
-2. **Conventions / UX** — follow Stoa patterns, mobile-first, consistent UI,
-   keep docs in sync.
-3. **Adversarial / Red Team** — attempt to break the feature: malformed inputs,
-   race conditions, unbounded growth, permission bypasses, offline edge cases.
-
-Only merge when all three lenses are clean. CI matrix (ubuntu + macos + windows)
-plus prettier must be green.
+Fix the blocker/major findings; this gate carries equal weight to green CI.
+Re-run the review until a round is clean. The CI matrix (ubuntu + macos +
+windows) plus prettier must be green as well.
 
 ## Success Metrics
 
