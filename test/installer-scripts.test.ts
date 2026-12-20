@@ -116,6 +116,21 @@ describe("bash stoa wrapper", () => {
       expect(nodeHelp).toContain(`" ${command} ${description}"`);
     }
   });
+
+  it("lets uninstall --yes skip the question in both installers", () => {
+    const arm = dispatcherArms.find((candidate) =>
+      candidate.names.includes("uninstall")
+    );
+    expect(arm?.body, "stoa uninstall passes its options on").toBe(
+      `shift; cmd_uninstall "$@"`
+    );
+    expect(functionLines(commands, "cmd_uninstall").join(LF)).toContain(
+      "--yes"
+    );
+    expect(read("scripts", "stoa.js")).toContain(
+      "Usage: stoa uninstall [--yes]"
+    );
+  });
 });
 
 describe("macOS and Linux installer", () => {

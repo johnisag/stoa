@@ -366,10 +366,23 @@ cmd_update() {
 }
 
 cmd_uninstall() {
+    # --yes skips the question, as it does for the Node CLI's uninstall.
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --yes) local assume_yes=true ;;
+            *)
+                log_error "Unknown option: $arg"
+                echo "Usage: stoa uninstall [--yes]"
+                exit 1
+                ;;
+        esac
+    done
+
     echo ""
     log_warn "This will remove Stoa and all its data."
 
-    if ! prompt_yn "Are you sure?" "n"; then
+    if [[ "${assume_yes:-}" != "true" ]] && ! prompt_yn "Are you sure?" "n"; then
         log_info "Cancelled"
         exit 0
     fi

@@ -118,7 +118,7 @@ case "${1:-}" in
     status)           cmd_status ;;
     logs)             cmd_logs ;;
     update)           cmd_update ;;
-    uninstall)        cmd_uninstall ;;
+    uninstall)        shift; cmd_uninstall "$@" ;;
     doctor)           shift; cmd_node_cli doctor "$@" ;;
     share)            shift; cmd_node_cli share "$@" ;;
     statusline)       shift; cmd_node_cli statusline "$@" ;;
