@@ -74,7 +74,7 @@ After installation, use the `stoa` command to manage the server:
 
 | Command          | Description                                                                                                                                                  |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `stoa run`       | Start the server in the foreground and open it in the browser                                                                                                |
+| `stoa run`       | Start the server and open it in the browser (the Node CLI keeps it in the foreground)                                                                        |
 | `stoa start`     | Start the server in background                                                                                                                               |
 | `stoa stop`      | Stop the server                                                                                                                                              |
 | `stoa restart`   | Restart the server                                                                                                                                           |
