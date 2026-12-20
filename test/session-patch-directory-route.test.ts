@@ -181,6 +181,19 @@ describe("PATCH /api/sessions/[id] project", () => {
     expect(response.status).toBe(400);
     expect(await errorOf(response)).toBe("Project not found");
   });
+
+  it("answers not found for a projectId that is not a string", async () => {
+    addSession("bound", projectRoot, "proj1");
+    for (const projectId of [123, {}, [], true]) {
+      const response = await patch("bound", { projectId });
+      expect(response.status).toBe(400);
+      expect(await errorOf(response)).toBe("Project not found");
+    }
+    const row = holder.db
+      .prepare(`SELECT project_id FROM sessions WHERE id = 'bound'`)
+      .get() as { project_id: string };
+    expect(row.project_id).toBe("proj1");
+  });
 });
 
 describe("PATCH /api/sessions/[id] move with a new folder", () => {

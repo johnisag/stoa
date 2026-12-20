@@ -305,9 +305,10 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
     // The folder this request installs, once it has passed its check.
     let resolvedWorkingDirectory: string | undefined;
-    // The project a move goes to, looked up once; null when none was asked for.
+    // The project a move goes to, looked up once; null when none was asked
+    // for, or the id is not a string (the move then answers "not found").
     const targetProject =
-      body.projectId !== undefined
+      typeof body.projectId === "string"
         ? (getProject(body.projectId) ?? null)
         : null;
     if (body.workingDirectory !== undefined) {
