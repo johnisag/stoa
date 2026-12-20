@@ -102,8 +102,6 @@ stoa share     # Share over a token-gated tunnel
 
 `stoa doctor` verifies your Node version, port 3011, build, dependencies, and at least one installed agent CLI, exiting non-zero for hard failures.
 
-`stoa doctor` and `stoa share` are part of the Node CLI. The macOS and Linux installer links a bash `stoa` script that has neither; there, run `node ~/.stoa/repo/scripts/stoa.js doctor`.
-
 ## Updating
 
 ```bash

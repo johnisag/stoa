@@ -29,8 +29,8 @@
     "scripts/guard-surfaces.mjs": "e0a6d022e74e065e7c6a6a81c0da2e39f7bca67a9e52f156fbc6ba9818d174b4",
     "scripts/install.ps1": "23b36b86349d106fe3c0f8794cd2ae1d5ac3f51ad5f5805bd288c60971895d0c",
     "scripts/install.sh": "32caad34f76aac6dbc9b14fa4e6383f85f587fd599540c2d3f6d5a2af4b48118",
-    "scripts/lib/ai-clis.sh": "209457010f89b2e7893e5ed6f039cdafaa1110c36070efcc2226a4c07c345d96",
-    "scripts/lib/commands.sh": "46bc5ae0cb41db3af2ef99874e9cf0953b8bba6adadc1b1d6ce964e40e44fc2c",
+    "scripts/lib/ai-clis.sh": "5c2ca1c0014362494bf4f11f859b4f312e65790a6dac85fce4e391cfeb609cd6",
+    "scripts/lib/commands.sh": "3bac130ca8331700b230dc7f8a89a23e05ffc9a600566130c8c573275f500791",
     "scripts/lib/common.sh": "f2fd49e24bbc99347f61e7ebc1636e0fe5495dc8e77021e0bac9ee211af6be08",
     "scripts/lib/prerequisites.sh": "8661ec571d16aac636d1fcc270298e977fca7aa75544c096ab6828c241bee11d",
     "scripts/postinstall.js": "53bb659676007f2c842b753f25436c33471e52581e279057d499b9165cfb8764",
@@ -38,7 +38,7 @@
     "scripts/pty-host.ts": "fbefb477e3cbc695116715d4d00959352476756736cd17851d6165d675f7e5df",
     "scripts/setup.js": "0c36a6039d175ec1ce87b8819171d58907d8e5b8c95b5db66e2b8463dc18a33d",
     "scripts/setup.sh": "bcf4d5278276b6bf8f90dbacaadc1e30b8954d13b84d06948d08e6880c05495b",
-    "scripts/stoa": "4d3a59d282d745607517e128c148a9c8f0ac19fe248fccd81ed8235da71b76db",
-    "scripts/stoa.js": "ed4e4a141d235a5fde2ecf80a53b84ef8046ffab213590203a6200b734ed0594"
+    "scripts/stoa": "b73e3a5367183331c1c23bff0c82831d009fdc49be3f4a25b1f0be51e423d6aa",
+    "scripts/stoa.js": "1ed38ad1a03c6f10af850099295ae2bd49d460e1e0dfbf679378dcc2a6efaf9a"
   }
 }
