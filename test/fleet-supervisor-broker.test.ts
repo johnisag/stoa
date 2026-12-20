@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -25,6 +25,27 @@ const require = createRequire(import.meta.url);
 const tsxCli = require.resolve("tsx/cli");
 const brokerPath = resolve("lib/fleet/supervisor-broker.ts");
 const fakeProvider = resolve("test/fixtures/fleet-supervisor-provider.cjs");
+
+// Signal 0 only probes: ESRCH means the process is gone. Anything else, EPERM
+// included, means it still runs.
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+// The pid the fake provider reported, or 0 while its file is missing or unreadable.
+function reportedPid(file: string): number {
+  try {
+    const pid = Number.parseInt(readFileSync(file, "utf8"), 10);
+    return Number.isInteger(pid) && pid > 0 ? pid : 0;
+  } catch {
+    return 0;
+  }
+}
 
 describe("managed Fleet supervisor broker", () => {
   it("locks Claude to print mode with tools, MCP, settings, slash commands, and persistence disabled", () => {
@@ -209,6 +230,8 @@ describe("managed Fleet supervisor broker", () => {
   it("reaps the provider process tree when bounded output is exceeded", async () => {
     const dir = mkdtempSync(join(tmpdir(), "stoa-supervisor-reap-"));
     const marker = join(dir, "orphan.txt");
+    const orphanPidFile = `${marker}.pid`;
+    let orphanPid = 0;
     const config = encodeManagedSupervisorBrokerConfig({
       schemaVersion: MANAGED_SUPERVISOR_BROKER_VERSION,
       binary: process.execPath,
@@ -246,10 +269,28 @@ describe("managed Fleet supervisor broker", () => {
           timeout: 10_000,
         })
         .toMatchObject({ state: "invalid" });
-      await new Promise<void>((resolveWait) => setTimeout(resolveWait, 1_800));
+      // The frame follows the broker's tree kill, but on a busy machine that
+      // kill can land after a descendant's own timer would have fired, so a
+      // marker written early says nothing about the reaping. Wait for the event
+      // itself: the descendant the provider spawned is gone.
+      await expect
+        .poll(() => reportedPid(orphanPidFile), { timeout: 10_000 })
+        .toBeGreaterThan(0);
+      orphanPid = reportedPid(orphanPidFile);
+      await expect
+        .poll(() => processIsAlive(orphanPid), {
+          timeout: 10_000,
+          interval: 100,
+          message: "the provider's descendant survived the tree kill",
+        })
+        .toBe(false);
+      // Only a descendant that outlived the kill could have written this.
       expect(existsSync(marker)).toBe(false);
     } finally {
       child.kill();
+      // A descendant that outlived the kill writes its marker and exits by
+      // itself five seconds after it started. It is not killed here: by then
+      // its pid may belong to an unrelated process.
       rmSync(dir, { recursive: true, force: true });
     }
   }, 35_000);
