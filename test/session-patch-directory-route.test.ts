@@ -3,7 +3,8 @@
  * was broken. A session bound to a real project may only move inside that
  * project's folder. A session without a real project — none, or the
  * Uncategorized placeholder — may only move under the home folder, which is
- * narrower than what session creation admits.
+ * narrower than what session creation admits. A request that also moves the
+ * session to another project has its new folder judged by that project.
  */
 import {
   afterAll,
@@ -43,6 +44,8 @@ import { PATCH } from "@/app/api/sessions/[id]/route";
 
 const HOME_FOLDERS_ONLY =
   "workingDirectory is outside the home folder. A session without a project can only work there";
+const OUTSIDE_PROJECT = "workingDirectory is outside the project workspace";
+const OUTSIDE_TARGET = "Session paths are outside the target project workspace";
 
 function patch(id: string, body: unknown): Promise<Response> {
   return PATCH(
@@ -57,6 +60,9 @@ function patch(id: string, body: unknown): Promise<Response> {
 
 const errorOf = async (response: Response) =>
   ((await response.json()) as { error: string }).error;
+
+const sessionRow = async (response: Response) =>
+  ((await response.json()) as { session: Session }).session;
 
 function addSession(
   id: string,
@@ -83,6 +89,8 @@ function addSession(
 let fixtureRoot = "";
 let projectRoot = "";
 let insideProject = "";
+let targetRoot = "";
+let insideTarget = "";
 let foreignRoot = "";
 // Exists on every OS and sits outside any home folder.
 const filesystemRoot = path.parse(tmpDir()).root;
@@ -101,13 +109,23 @@ beforeEach(() => {
   fixtureRoot = mkdtempSync(path.join(tmpDir(), "stoa-session-patch-"));
   projectRoot = path.join(fixtureRoot, "project");
   insideProject = path.join(projectRoot, "inside");
+  targetRoot = path.join(fixtureRoot, "target");
+  insideTarget = path.join(targetRoot, "inside");
   foreignRoot = path.join(fixtureRoot, "foreign");
-  for (const dir of [insideProject, foreignRoot]) {
+  for (const dir of [insideProject, insideTarget, foreignRoot]) {
     mkdirSync(dir, { recursive: true });
   }
-  queries
-    .createProject(holder.db)
-    .run("proj1", "Project", projectRoot, "claude", "sonnet", null, 1);
+  const createProject = queries.createProject(holder.db);
+  createProject.run(
+    "proj1",
+    "Project",
+    projectRoot,
+    "claude",
+    "sonnet",
+    null,
+    1
+  );
+  createProject.run("proj2", "Target", targetRoot, "claude", "sonnet", null, 2);
   holder.db
     .prepare(
       `INSERT INTO projects
@@ -126,9 +144,7 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     addSession("bound", projectRoot, "proj1");
     const response = await patch("bound", { workingDirectory: foreignRoot });
     expect(response.status).toBe(403);
-    expect(await errorOf(response)).toBe(
-      "workingDirectory is outside the project workspace"
-    );
+    expect(await errorOf(response)).toBe(OUTSIDE_PROJECT);
   });
 
   it("still accepts a folder inside the project", async () => {
@@ -137,8 +153,9 @@ describe("PATCH /api/sessions/[id] working directory", () => {
       workingDirectory: insideProject,
     });
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { session: Session };
-    expect(body.session.working_directory).toBe(path.resolve(insideProject));
+    expect((await sessionRow(response)).working_directory).toBe(
+      path.resolve(insideProject)
+    );
   });
 
   it.each([
@@ -161,6 +178,75 @@ describe("PATCH /api/sessions/[id] project", () => {
   it("still rejects a move to an unknown project", async () => {
     addSession("bound", projectRoot, "proj1");
     const response = await patch("bound", { projectId: "deleted" });
+    expect(response.status).toBe(400);
+    expect(await errorOf(response)).toBe("Project not found");
+  });
+});
+
+describe("PATCH /api/sessions/[id] move with a new folder", () => {
+  it("judges the new folder by the project the session moves to", async () => {
+    addSession("bound", projectRoot, "proj1");
+    const response = await patch("bound", {
+      projectId: "proj2",
+      workingDirectory: insideTarget,
+    });
+    expect(response.status).toBe(200);
+    const session = await sessionRow(response);
+    expect(session.project_id).toBe("proj2");
+    expect(session.working_directory).toBe(path.resolve(insideTarget));
+  });
+
+  it("takes a project-less session into a project with a folder inside it", async () => {
+    addSession("loose", fixtureRoot, null);
+    const response = await patch("loose", {
+      projectId: "proj1",
+      workingDirectory: insideProject,
+    });
+    expect(response.status).toBe(200);
+    const session = await sessionRow(response);
+    expect(session.project_id).toBe("proj1");
+    expect(session.working_directory).toBe(path.resolve(insideProject));
+  });
+
+  it("names the target project's workspace when the folder lies outside it", async () => {
+    addSession("loose", fixtureRoot, null);
+    const response = await patch("loose", {
+      projectId: "proj1",
+      workingDirectory: foreignRoot,
+    });
+    expect(response.status).toBe(403);
+    expect(await errorOf(response)).toBe(OUTSIDE_PROJECT);
+  });
+
+  it("tells a move to Uncategorized that the folder must be under the home folder", async () => {
+    addSession("bound", projectRoot, "proj1");
+    const response = await patch("bound", {
+      projectId: "uncategorized",
+      workingDirectory: filesystemRoot,
+    });
+    expect(response.status).toBe(403);
+    expect(await errorOf(response)).toBe(HOME_FOLDERS_ONLY);
+  });
+
+  it("still checks an existing worktree against the target project", async () => {
+    addSession("bound", projectRoot, "proj1");
+    holder.db
+      .prepare("UPDATE sessions SET worktree_path = ? WHERE id = ?")
+      .run(foreignRoot, "bound");
+    const response = await patch("bound", {
+      projectId: "proj2",
+      workingDirectory: insideTarget,
+    });
+    expect(response.status).toBe(403);
+    expect(await errorOf(response)).toBe(OUTSIDE_TARGET);
+  });
+
+  it("still rejects a move to an unknown project that comes with a new folder", async () => {
+    addSession("bound", projectRoot, "proj1");
+    const response = await patch("bound", {
+      projectId: "deleted",
+      workingDirectory: insideTarget,
+    });
     expect(response.status).toBe(400);
     expect(await errorOf(response)).toBe("Project not found");
   });

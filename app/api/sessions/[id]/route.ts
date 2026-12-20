@@ -303,15 +303,36 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       updates.push("status = ?");
       values.push(body.status);
     }
+    // The folder this request installs, once it has passed its check.
+    let resolvedWorkingDirectory: string | undefined;
+    // The project a move goes to, looked up once; null when none was asked for.
+    const targetProject =
+      body.projectId !== undefined
+        ? (getProject(body.projectId) ?? null)
+        : null;
     if (body.workingDirectory !== undefined) {
+      // A session that moves to another project in the same request has its
+      // new folder judged by the project it moves to, not the one it leaves.
+      if (body.projectId !== undefined && !targetProject) {
+        return NextResponse.json(
+          { error: "Project not found" },
+          { status: 400 }
+        );
+      }
+      const judgedBy = targetProject
+        ? {
+            root: expandHome(targetProject.working_directory),
+            bound: !targetProject.is_uncategorized,
+          }
+        : { root: projectRoot, bound: projectBound };
       const { allowed, resolved } = await resolveRealSandboxedPath(
         body.workingDirectory,
-        [projectRoot]
+        [judgedBy.root]
       );
       if (!allowed) {
         return NextResponse.json(
           {
-            error: projectBound
+            error: judgedBy.bound
               ? "workingDirectory is outside the project workspace"
               : "workingDirectory is outside the home folder. A session without a project can only work there",
           },
@@ -320,6 +341,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       }
       updates.push("working_directory = ?");
       values.push(resolved);
+      resolvedWorkingDirectory = resolved;
     }
     if (body.systemPrompt !== undefined) {
       if (
@@ -351,20 +373,22 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       // a dead or blank id is a clear 400, not a foreign-key failure: the
       // sidebar must not be left with a session no bucket renders.
       // "uncategorized" is a real row.
-      if (!body.projectId || !getProject(body.projectId)) {
+      if (!body.projectId || !targetProject) {
         return NextResponse.json(
           { error: "Project not found" },
           { status: 400 }
         );
       }
-      // Re-validate the session's existing paths against the target project's
-      // root so a caller can't satisfy the guard for project A and then relocate
-      // the session to project B, breaking the project-to-path invariant.
-      const targetProject = getProject(body.projectId)!;
+      // Re-validate the session's paths against the target project's root so a
+      // caller can't satisfy the guard for project A and then relocate the
+      // session to project B, breaking the project-to-path invariant. A folder
+      // supplied above is what gets stored, so it is what gets checked.
       const targetRoot = expandHome(targetProject.working_directory);
       const roots = [targetRoot];
-      const wdCheck = existing.working_directory
-        ? await resolveRealSandboxedPath(existing.working_directory, roots)
+      const workingDirectory =
+        resolvedWorkingDirectory ?? existing.working_directory;
+      const wdCheck = workingDirectory
+        ? await resolveRealSandboxedPath(workingDirectory, roots)
         : { allowed: true };
       const wtCheck = existing.worktree_path
         ? await resolveRealSandboxedPath(existing.worktree_path, roots)
