@@ -93,7 +93,12 @@ export function ProjectSelector({
         <div className="flex gap-2">
           <Select
             value={projectId || "none"}
-            onValueChange={(v) => onProjectChange(v === "none" ? null : v)}
+            // Inside a form Radix also reports "" when the value names an
+            // option that is not rendered (a project just created inline).
+            // No item has that value, so it is never the user's choice.
+            onValueChange={(v) => {
+              if (v) onProjectChange(v === "none" ? null : v);
+            }}
           >
             <SelectTrigger className="flex-1">
               <SelectValue placeholder="Select a project" />
@@ -139,7 +144,7 @@ export function ProjectSelector({
         selectedProject &&
         !selectedProject.is_uncategorized && (
           <p className="text-muted-foreground text-xs wrap-anywhere">
-            Settings inherited: {selectedProject.working_directory},{" "}
+            Project folder: {selectedProject.working_directory} · default agent{" "}
             {getProvider(selectedProject.agent_type).id}
           </p>
         )}

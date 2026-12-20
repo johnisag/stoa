@@ -298,7 +298,7 @@ export async function POST(request: NextRequest) {
       claudeSessionId = null,
       agentType: rawAgentType = "claude",
       autoApprove = false,
-      projectId = "uncategorized",
+      projectId: rawProjectId = "uncategorized",
       // Worktree options
       useWorktree = false,
       featureName = null,
@@ -322,6 +322,8 @@ export async function POST(request: NextRequest) {
       // #21: a lifetime USD budget cap (80/100% alerts + opt-in park at cap).
       budgetUsd = null,
     } = body;
+    // A blank id is no project: storing "" would fail the project foreign key.
+    const projectId = rawProjectId || null;
 
     // Validate agent type
     const agentType: AgentType = isValidAgentType(rawAgentType)
@@ -372,8 +374,14 @@ export async function POST(request: NextRequest) {
     }
     const cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
     if (!cwdCheck.allowed) {
+      // A project-less session may sit under the home folder or in a folder
+      // Stoa already knows; anywhere else has to be registered first.
       return NextResponse.json(
-        { error: "workingDirectory is outside the project workspace" },
+        {
+          error: scopedProject
+            ? "workingDirectory is outside the project workspace"
+            : "workingDirectory is outside your home folder and projects. Add it as a project to start a session there",
+        },
         { status: 403 }
       );
     }
