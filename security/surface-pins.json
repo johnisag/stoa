@@ -30,7 +30,7 @@
     "scripts/install.ps1": "23b36b86349d106fe3c0f8794cd2ae1d5ac3f51ad5f5805bd288c60971895d0c",
     "scripts/install.sh": "32caad34f76aac6dbc9b14fa4e6383f85f587fd599540c2d3f6d5a2af4b48118",
     "scripts/lib/ai-clis.sh": "5c2ca1c0014362494bf4f11f859b4f312e65790a6dac85fce4e391cfeb609cd6",
-    "scripts/lib/commands.sh": "6d80ad18e1906d1ac75781814f76d480c746cb69dbd5267ba46afe2858c3dbf6",
+    "scripts/lib/commands.sh": "8f20d278aa5d3bbc3013a94efd057a6dd22d3d87939c521ff5b8cb55c219897a",
     "scripts/lib/common.sh": "f2fd49e24bbc99347f61e7ebc1636e0fe5495dc8e77021e0bac9ee211af6be08",
     "scripts/lib/prerequisites.sh": "8661ec571d16aac636d1fcc270298e977fca7aa75544c096ab6828c241bee11d",
     "scripts/postinstall.js": "53bb659676007f2c842b753f25436c33471e52581e279057d499b9165cfb8764",

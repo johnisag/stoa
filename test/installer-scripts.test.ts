@@ -106,9 +106,9 @@ describe("bash stoa wrapper", () => {
     expect(delegate.slice(0, run).join(LF)).toContain("Stoa is not installed");
   });
 
-  it("describes doctor and share exactly as the Node CLI does", () => {
+  it("describes doctor, share and uninstall exactly as the Node CLI does", () => {
     const nodeHelp = read("scripts", "stoa.js").replace(/ {2,}/g, " ");
-    for (const command of ["doctor", "share"]) {
+    for (const command of ["doctor", "share", "uninstall"]) {
       const description = helpCommands.find(
         (entry) => entry.name === command
       )?.description;
@@ -124,8 +124,10 @@ describe("bash stoa wrapper", () => {
     expect(arm?.body, "stoa uninstall passes its options on").toBe(
       `shift; cmd_uninstall "$@"`
     );
-    expect(functionLines(commands, "cmd_uninstall").join(LF)).toContain(
-      "--yes"
+    const uninstall = functionLines(commands, "cmd_uninstall").join(LF);
+    expect(uninstall).toMatch(/--yes\) local assume_yes=true ;;/);
+    expect(uninstall).toContain(
+      'if [[ "${assume_yes:-}" != "true" ]] && ! prompt_yn'
     );
     expect(read("scripts", "stoa.js")).toContain(
       "Usage: stoa uninstall [--yes]"

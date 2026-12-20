@@ -479,7 +479,7 @@ cmd_help() {
     echo "  status      Show server status and URLs"
     echo "  logs        Tail server logs"
     echo "  update      Update to latest version"
-    echo "  uninstall   Remove Stoa completely"
+    echo "  uninstall   Remove Stoa and all its data (asks first; --yes to skip)"
     echo "  doctor      Run preflight environment checks"
     echo "  share       Share securely over a tunnel (Tailscale/cloudflared) with a QR"
     echo ""
