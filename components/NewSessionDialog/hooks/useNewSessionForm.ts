@@ -243,6 +243,7 @@ export function useNewSessionForm({
       setWorkingDirectoryRaw(requested.working_directory);
       // A project may name an agent Stoa no longer has (Cline): fall back
       // to Claude, since every provider lookup below throws on it.
+      setPickedModel(null);
       setAgentType(getProvider(requested.agent_type).id);
     }
   }, [open, selectedProjectId, projects]);

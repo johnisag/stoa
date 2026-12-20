@@ -182,6 +182,10 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const projectRoot = project
       ? expandHome(project.working_directory)
       : expandHome("~");
+    // Only a real project confines the session to its folder. With none, or
+    // with the Uncategorized placeholder (whose folder is "~"), this route
+    // admits the home folder alone — narrower than session creation.
+    const projectBound = Boolean(project && !project.is_uncategorized);
 
     // Build update query dynamically based on provided fields
     const updates: string[] = [];
@@ -306,7 +310,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       );
       if (!allowed) {
         return NextResponse.json(
-          { error: "workingDirectory is outside the project workspace" },
+          {
+            error: projectBound
+              ? "workingDirectory is outside the project workspace"
+              : "workingDirectory is outside the home folder. A session without a project can only work there",
+          },
           { status: 403 }
         );
       }
@@ -339,10 +347,10 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
     if (body.projectId !== undefined) {
       // Move the session to another project (the sidebar groups flat by
-      // project_id, so this alone relocates it). Validate the target exists —
-      // the FK isn't enforced (foreign_keys pragma is off), and a non-existent
-      // id (e.g. a stale client moving to a since-deleted project) would orphan
-      // the session into an un-rendered bucket. "uncategorized" is a real row.
+      // project_id, so this alone relocates it). Validate the target exists so
+      // a dead or blank id is a clear 400, not a foreign-key failure: the
+      // sidebar must not be left with a session no bucket renders.
+      // "uncategorized" is a real row.
       if (!body.projectId || !getProject(body.projectId)) {
         return NextResponse.json(
           { error: "Project not found" },
