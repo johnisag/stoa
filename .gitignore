@@ -60,12 +60,12 @@ agent-os.db-shm
 # Vercel
 .vercel
 
-# Local docs/plans (but allow docs/setup and docs/issues for public docs)
+# Local docs/plans (allow intentional public setup, API docs, and V3 specs)
 docs/*
 !docs/setup/
-!docs/issues/
-!docs/enhancements.md
-!docs/fleet-management.md
+!docs/api.md
+!docs/v3/
+!docs/v3/**
 .mcp.json
 .git-evening
 

@@ -119,20 +119,34 @@ Code or Codex.
 
 ### Environment Variables
 
-| Variable                | Default                   | Description                                                                                                                                                                                           |
-| ----------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `STOA_HOME`             | `~/.stoa`                 | Installation directory                                                                                                                                                                                |
-| `STOA_PORT`             | `3011`                    | Server port                                                                                                                                                                                           |
-| `DB_PATH`               | `~/.stoa/stoa.db`         | SQLite database path (defaults to `$STOA_HOME/stoa.db`, outside the repo clone)                                                                                                                       |
-| `STOA_ENV_SNAPSHOTS`    | `1` (on)                  | Warm-cache a worktree's `node_modules` (in `$STOA_HOME/env-snapshots`) so sibling worktrees skip `npm install`. Set `0` to disable.\*                                                                 |
-| `STOA_TRANSCRIPT_CACHE` | `1` (on)                  | Cache parsed transcript usage (mtime+size-gated) so the cost/budget/monitor ticks don't re-parse the same JSONL each tick. Set `0` to disable (e.g. an NFS/Tailscale home where mtime is unreliable). |
-| `STOA_REQUIRE_AUTH`     | unset (localhost trusted) | Set `1` to require the token even from localhost. Required before `stoa share`: a tunnel reaches the server from localhost, so `stoa share` refuses to start without it.                              |
-| `STOA_TOKEN`            | auto-generated            | The shared access token. When unset, Stoa generates one and stores it in `$STOA_HOME/token`; set it to pin your own.                                                                                  |
+| Variable                | Default                               | Description                                                                                                                                                                                           |
+| ----------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `STOA_HOME`             | `~/.stoa`                             | Installation directory                                                                                                                                                                                |
+| `STOA_BACKEND`          | `tmux` (macOS/Linux), `pty` (Windows) | Override session backend selection with `tmux` or `pty`.                                                                                                                                              |
+| `STOA_PORT`             | `3011`                                | Server port                                                                                                                                                                                           |
+| `DB_PATH`               | `~/.stoa/stoa.db`                     | SQLite database path (defaults to `$STOA_HOME/stoa.db`, outside the repo clone)                                                                                                                       |
+| `STOA_ENV_SNAPSHOTS`    | `1` (on)                              | Warm-cache a worktree's `node_modules` (in `$STOA_HOME/env-snapshots`) so sibling worktrees skip `npm install`. Set `0` to disable.\*                                                                 |
+| `STOA_TRANSCRIPT_CACHE` | `1` (on)                              | Cache parsed transcript usage (mtime+size-gated) so the cost/budget/monitor ticks don't re-parse the same JSONL each tick. Set `0` to disable (e.g. an NFS/Tailscale home where mtime is unreliable). |
+| `STOA_REQUIRE_AUTH`     | unset (localhost trusted)             | Set `1` to require the token even from localhost. Required before `stoa share`: a tunnel reaches the server from localhost, so `stoa share` refuses to start without it.                              |
+| `STOA_TOKEN`            | auto-generated                        | The shared access token. When unset, Stoa generates one and stores it in `$STOA_HOME/token`; set it to pin your own.                                                                                  |
 
 \* Only `node_modules` is snapshotted. Disable (`STOA_ENV_SNAPSHOTS=0`) if a
 project's `postinstall` writes files _outside_ `node_modules` that a copy wouldn't
 reproduce. Restores are fail-open — any miss or copy error silently falls back to a
 normal install, so this can only speed a launch up, never break one.
+
+### Claude Code settings files
+
+Current Stoa releases with per-session settings support show **Settings file** for
+Claude Code in New Session. If the field is absent, run `stoa update` and restart the
+server; a development checkout does not update the separate `~/.stoa/repo` install.
+
+Discovery reads `$CLAUDE_CONFIG_DIR` (when set) or `~/.claude`. In the current release,
+a selectable bare filename must contain `settings` and end in `.json`, such as
+`settings-kimi.json`; `configs-kimi.json` is not recognized. A custom file also decides
+the model, and preview masks API keys with `XXX`. The proposed V3 filename expansion
+is documented separately in [the V3 specification](../v3/product-experience.md) and is
+not current behavior.
 
 ### Custom Port
 
