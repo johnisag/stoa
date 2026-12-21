@@ -31,13 +31,14 @@ import {
 } from "@/lib/claude-settings";
 import { GET } from "@/app/api/claude-settings/route";
 
-// Fake credentials shaped like the real ones (never a real key).
+// Fake credentials shaped like the real ones (never a real key). The lines a
+// realistic one sits on carry the secret scanner's own marker.
 const KIMI_LIKE_KEY =
   "sk-FAKEfake0123456789fakeFAKE0123456789fakeFAKE0123456789abcdef";
-const GLM_LIKE_KEY = "2e7c48a1b9d0f3e5a7c1b3d5f7e9a1c3.AbCdEf0123456789";
+const GLM_LIKE_KEY = "2e7c48a1b9d0f3e5a7c1b3d5f7e9a1c3.AbCdEf0123456789"; // gitleaks:allow
 // The public example token from RFC 7515 (not a secret of anyone's).
 const EXAMPLE_JWT =
-  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+  "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"; // gitleaks:allow
 
 const KIMI_LIKE = {
   env: {
@@ -275,7 +276,7 @@ describe("maskSettingsSecrets — what must be hidden", () => {
               hooks: [
                 {
                   command:
-                    "curl -H 'x-api-key: sk-abcdefghijklmnop1234' https://example.test",
+                    "curl -H 'x-api-key: sk-abcdefghijklmnop1234' https://example.test", // gitleaks:allow
                 },
               ],
             },
@@ -300,7 +301,7 @@ describe("maskSettingsSecrets — what must be hidden", () => {
           git: "https://ghp_shorttok123@github.com/org/repo.git",
         },
         glm: "Authorization: GLM " + GLM_LIKE_KEY,
-        custom: "X-Api-Key: 9f8e7d6c5b4a39281706",
+        custom: "X-Api-Key: 9f8e7d6c5b4a39281706", // gitleaks:allow
         basic: "Authorization: Basic dXNlcjpwYXNz",
         prefix: "Bearer QWxhZGRpbjpvcGVuIHNlc2FtZQ",
         env: "ANTHROPIC_API_KEY=" + KIMI_LIKE_KEY + " claude -p hi",
