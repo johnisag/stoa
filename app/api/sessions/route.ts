@@ -7,6 +7,11 @@ import { providerHostError } from "@/lib/providers/host-support";
 import { sessionKey, getProviderDefinition } from "@/lib/providers/registry";
 import { resolveModelForAgent, isSafeModel } from "@/lib/model-catalog";
 import {
+  isDefaultSettingsFile,
+  isValidSettingsFileName,
+} from "@/lib/settings-file";
+import { resolveSettingsFile } from "@/lib/claude-settings";
+import {
   createWorktree,
   getMainRepoPath,
   isStoaWorktree,
@@ -106,6 +111,54 @@ async function resolveProjectPath(
     ]);
   }
   return resolveRealSandboxedPathOrHome(resolved, getAllowedPathRoots());
+}
+
+type SettingsFileResolution =
+  { ok: true; path: string | null } | { ok: false; error: string };
+
+/**
+ * Resolve the request's `settingsFile` — a file NAME in Claude Code's config
+ * dir — to the absolute path stored on the session (null = the default, i.e.
+ * no `--settings` flag). Fail-closed: only the default or an existing file with
+ * a valid name is accepted, so a path a client merely suggests never reaches a
+ * launch.
+ */
+function resolveRequestedSettingsFile(
+  agentType: AgentType,
+  requested: unknown
+): SettingsFileResolution {
+  if (requested === undefined || requested === null) {
+    return { ok: true, path: null };
+  }
+  if (typeof requested !== "string") {
+    return { ok: false, error: "settingsFile must be a string" };
+  }
+  const name = requested.trim();
+  // The default needs no flag: Claude Code reads settings.json by itself.
+  if (name === "" || isDefaultSettingsFile(name)) {
+    return { ok: true, path: null };
+  }
+  if (agentType !== "claude") {
+    return {
+      ok: false,
+      error: "settingsFile is only supported for Claude Code",
+    };
+  }
+  if (!isValidSettingsFileName(name)) {
+    return {
+      ok: false,
+      error:
+        "settingsFile must be a settings file name in ~/.claude (for example settings-kimi.json)",
+    };
+  }
+  const filePath = resolveSettingsFile(name);
+  if (!filePath) {
+    return {
+      ok: false,
+      error: `Settings file not found in ~/.claude: ${name}`,
+    };
+  }
+  return { ok: true, path: filePath };
 }
 
 type ExistingWorktreeResolution =
@@ -281,6 +334,7 @@ export async function POST(request: NextRequest) {
     enableOrchestration?: boolean;
     playbookId?: string;
     budgetUsd?: number | null;
+    settingsFile?: unknown;
   }>(request);
   if (!parsed.ok) return parsed.response;
 
@@ -321,6 +375,9 @@ export async function POST(request: NextRequest) {
       playbookId = null,
       // #21: a lifetime USD budget cap (80/100% alerts + opt-in park at cap).
       budgetUsd = null,
+      // A settings file name in ~/.claude to launch Claude Code with
+      // (`--settings`); the default or absent value passes no flag.
+      settingsFile: requestedSettingsFile = null,
     } = body;
     // A blank id is no project: storing "" would fail the project foreign key.
     const projectId = rawProjectId || null;
@@ -337,15 +394,14 @@ export async function POST(request: NextRequest) {
     if (projectId && !project) {
       return NextResponse.json({ error: "Project not found" }, { status: 400 });
     }
-    if (parentSessionId) {
-      const parent = queries.getSession(db).get(parentSessionId) as
-        Session | undefined;
-      if (parent && !isGenericSessionLaunchAllowed(parent)) {
-        return NextResponse.json(
-          { error: "Internal sessions cannot be forked or resumed" },
-          { status: 409 }
-        );
-      }
+    const parent = parentSessionId
+      ? (queries.getSession(db).get(parentSessionId) as Session | undefined)
+      : undefined;
+    if (parent && !isGenericSessionLaunchAllowed(parent)) {
+      return NextResponse.json(
+        { error: "Internal sessions cannot be forked or resumed" },
+        { status: 409 }
+      );
     }
 
     const hasExistingWorktreePath =
@@ -407,6 +463,22 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const settingsFile = resolveRequestedSettingsFile(
+      agentType,
+      requestedSettingsFile
+    );
+    if (!settingsFile.ok) {
+      return NextResponse.json({ error: settingsFile.error }, { status: 400 });
+    }
+    // A fork requested through this route resumes the parent's conversation
+    // natively, so it keeps the parent's file unless the request sends a value
+    // of its own — "settings.json" included, which opts back out.
+    const settingsFilePath =
+      settingsFile.path ??
+      (requestedSettingsFile === null && agentType === "claude"
+        ? (parent?.settings_file ?? null)
+        : null);
 
     // Sanitize name / groupPath and bound system prompt length.
     const name =
@@ -573,6 +645,10 @@ export async function POST(request: NextRequest) {
         autoApprove ? 1 : 0, // SQLite stores booleans as integers
         projectId
       );
+
+      if (settingsFilePath) {
+        queries.setSessionSettingsFile(db).run(settingsFilePath, id);
+      }
 
       if (worktreePath) {
         queries

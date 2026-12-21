@@ -65,6 +65,11 @@ export interface Session {
   /** #21 (migration 49): a lifetime USD budget cap for this session (80/100%
    * alerts + opt-in fail-closed park at the cap). NULL = no budget. */
   budget_usd?: number | null;
+  /** (migration 87) Absolute path passed via the provider's settings flag
+   *  (`claude --settings <file>`) at every launch — fresh, resume, fork.
+   *  NULL = the provider's default settings (no flag). Optional so existing
+   *  Session fixtures/builders don't all need it. */
+  settings_file?: string | null;
 }
 
 export interface Group {

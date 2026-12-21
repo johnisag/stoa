@@ -18,6 +18,7 @@ import { useViewport } from "@/hooks/useViewport";
 
 import { useNewSessionForm } from "./hooks/useNewSessionForm";
 import { AgentSelector } from "./AgentSelector";
+import { SettingsFileSelector } from "./SettingsFileSelector";
 import { ModelSelector } from "./ModelSelector";
 import { WorkingDirectoryInput } from "./WorkingDirectoryInput";
 import { WorktreeSection } from "./WorktreeSection";
@@ -111,10 +112,20 @@ export function NewSessionDialog({
                 onChange={form.handleAgentTypeChange}
               />
 
+              {/* Claude Code only: the --settings file. The typed name stays in
+                  form state while another agent is selected but is not sent. */}
+              {form.agentType === "claude" && (
+                <SettingsFileSelector
+                  value={form.settingsFile}
+                  onChange={form.setSettingsFile}
+                />
+              )}
+
               <ModelSelector
                 agentType={form.agentType}
                 value={form.model}
                 onChange={form.setModel}
+                decidedBySettingsFile={form.customSettingsFile}
               />
 
               <div className="space-y-2">

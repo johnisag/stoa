@@ -27,6 +27,10 @@ import {
 } from "../NewSessionDialog.types";
 import { isNewSessionWorktreeSelectionValid } from "../worktree-validation";
 import { launchPromptForAgent } from "@/lib/provider-availability";
+import {
+  DEFAULT_SETTINGS_FILE,
+  isDefaultSettingsFile,
+} from "@/lib/settings-file";
 
 interface UseNewSessionFormOptions {
   open: boolean;
@@ -69,6 +73,15 @@ export function useNewSessionForm({
   );
   // The model the user picked, or null while `model` follows the default.
   const [pickedModel, setPickedModel] = useState<string | null>(null);
+  // Claude Code's `--settings <file>` (a name in ~/.claude). Deliberately NOT
+  // persisted: a new session must never start on another provider unasked.
+  const [settingsFile, setSettingsFile] = useState(DEFAULT_SETTINGS_FILE);
+  // A settings file other than the default decides the model too, so the model
+  // picker steps aside for it.
+  const customSettingsFile =
+    agentType === "claude" &&
+    settingsFile.trim() !== "" &&
+    !isDefaultSettingsFile(settingsFile);
   const [skipPermissions, setSkipPermissions] = useState(false);
   // Conductor: writes the orchestration MCP into the session so it can
   // spawn_worker. Plain toggle (no persistence, unlike skipPermissions).
@@ -391,6 +404,7 @@ export function useNewSessionForm({
           null,
         model: resolvedModel,
         agentType,
+        settingsFile: agentType === "claude" ? settingsFile.trim() : null,
         useWorktree: isWorkspace ? false : useWorktree,
         featureName:
           isWorkspace || (useWorktree && worktreeMode === "new")
@@ -467,6 +481,7 @@ export function useNewSessionForm({
     setWorkingDirectoryRaw("~");
     setProjectId(null);
     setPickedModel(null);
+    setSettingsFile(DEFAULT_SETTINGS_FILE);
     setUseWorktree(false);
     setWorktreeMode("new");
     setFeatureName("");
@@ -499,6 +514,9 @@ export function useNewSessionForm({
     agentType,
     model,
     setModel,
+    settingsFile,
+    setSettingsFile,
+    customSettingsFile,
     skipPermissions,
     enableOrchestration,
     setEnableOrchestration,

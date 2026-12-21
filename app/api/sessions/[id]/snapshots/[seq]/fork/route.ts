@@ -112,6 +112,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
           parent.auto_approve ? 1 : 0,
           parent.project_id || "uncategorized"
         );
+      // A fork continues the parent's conversation, so it keeps the parent's
+      // provider backend (claude --settings <file>).
+      if (parent.settings_file) {
+        queries.setSessionSettingsFile(db).run(parent.settings_file, newId);
+      }
 
       // Conversation fork seam — identical to the plain fork route (native
       // branches the transcript at tip on first attach; scrollback seeds a fresh

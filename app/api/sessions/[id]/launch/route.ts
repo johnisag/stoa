@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { settingsFileIsPresent } from "@/lib/claude-settings";
 import { getDb, queries, type Session } from "@/lib/db";
 import { getBackendType, getSessionBackend } from "@/lib/session-backend";
 import {
@@ -125,6 +126,16 @@ export async function POST(
         created: false,
         sessionName,
       });
+    }
+
+    // Claude Code exits at once on a missing --settings file; say so here
+    // instead of leaving a dead pane.
+    const settingsFile = session!.settings_file;
+    if (settingsFile && !settingsFileIsPresent(settingsFile)) {
+      return NextResponse.json(
+        { error: `Settings file not found: ${settingsFile}` },
+        { status: 409 }
+      );
     }
 
     const prompt =

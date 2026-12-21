@@ -58,6 +58,8 @@ export interface ProviderDefinition {
   // (notably an older row that stored the previously-inert default).
   restoresModelOnResume?: boolean;
 
+  settingsFlag?: string; // Launch flag for a provider settings file (only Claude Code has one)
+
   // Native custom slash-commands (#8 "skills"): the directory, relative to the
   // user's home, where this provider reads markdown command files — one
   // `<name>.md` per `/<name>`. Stoa writes/lists/deletes files there so a command
@@ -114,6 +116,9 @@ export const PROVIDERS: ProviderDefinition[] = [
     // then (see restoresModelOnResume) rather than override it.
     modelFlag: "--model",
     restoresModelOnResume: true,
+    // Claude Code takes `--settings <file-or-json>` to load ADDITIONAL settings
+    // on top of its own (verified via `claude --help`). Stoa only passes a file.
+    settingsFlag: "--settings",
     initialPromptFlag: "", // Positional argument
     supportsOrchestration: true, // reads project .mcp.json on launch
     // Claude Code reads ~/.claude/commands/<name>.md as native `/<name>` slash

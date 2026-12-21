@@ -180,6 +180,94 @@ describe("Claude provider wiring", () => {
   });
 });
 
+// The settings file must work on BOTH backends, like the model picker above:
+// the tmux path (buildFlags) emits the flag into a string the backend execs in
+// a shell, so its value HAS to go through shellQuoteArg; the pty path
+// (buildAgentArgs) passes the same path as a raw argv token.
+describe("Claude settings file (--settings) — registry + tmux path", () => {
+  const PATH = "/home/johnis/.claude/settings-kimi.json";
+  // A literal backslash, built without an escape sequence.
+  const BS = String.fromCharCode(92);
+  const EVIL_PATH = '/home/Jane Doe/.claude/x"; touch /tmp/pwned | $(id).json';
+
+  it("is wired in the registry for Claude only", () => {
+    for (const def of getAllProviderDefinitions()) {
+      expect(def.settingsFlag).toBe(
+        def.id === "claude" ? "--settings" : undefined
+      );
+    }
+  });
+
+  it("buildFlags (tmux path) emits --settings <path>, a plain path left unquoted", () => {
+    expect(getProvider("claude").buildFlags({ settingsFile: PATH })).toEqual([
+      `--settings ${PATH}`,
+    ]);
+  });
+
+  it("sits after the bypass flag and before the model, on resume and fork too", () => {
+    const p = getProvider("claude");
+    expect(
+      p.buildFlags({ settingsFile: PATH, autoApprove: true, model: "opus" })
+    ).toEqual([
+      "--dangerously-skip-permissions",
+      `--settings ${PATH}`,
+      "--model opus",
+    ]);
+    expect(
+      p.buildFlags({
+        settingsFile: PATH,
+        autoApprove: true,
+        sessionId: "abc-123",
+      })
+    ).toEqual([
+      "--dangerously-skip-permissions",
+      `--settings ${PATH}`,
+      "--resume abc-123",
+    ]);
+    expect(p.buildFlags({ settingsFile: PATH, parentSessionId: "p1" })).toEqual(
+      [`--settings ${PATH}`, "--resume p1", "--fork-session"]
+    );
+  });
+
+  it("emits no flag when settingsFile is undefined, null or empty", () => {
+    const p = getProvider("claude");
+    expect(p.buildFlags({})).toEqual([]);
+    expect(p.buildFlags({ settingsFile: null })).toEqual([]);
+    expect(p.buildFlags({ settingsFile: "" })).toEqual([]);
+  });
+
+  it("shell-quotes a metacharacter-bearing path (a corrupted DB value can't break out)", () => {
+    const flags = getProvider("claude").buildFlags({ settingsFile: EVIL_PATH });
+    expect(flags).toEqual([`--settings ${shellQuoteArg(EVIL_PATH)}`]);
+    // Exact form: double-quoted, with the embedded quote and every `$` escaped.
+    expect(flags).toEqual([
+      `--settings "/home/Jane Doe/.claude/x${BS}"; touch /tmp/pwned | ${BS}$(id).json"`,
+    ]);
+  });
+
+  it("no other provider emits --settings on the tmux path either", () => {
+    for (const def of getAllProviderDefinitions()) {
+      if (def.id === "claude") continue;
+      expect(
+        getProvider(def.id).buildFlags({ settingsFile: PATH }).join(" ")
+      ).not.toContain("--settings");
+    }
+  });
+
+  it("pty and tmux paths emit the same tokens for the same options", () => {
+    for (const opts of [
+      { settingsFile: PATH },
+      { settingsFile: PATH, autoApprove: true, model: "opus" },
+      { settingsFile: PATH, autoApprove: true, sessionId: "abc-123" },
+      { settingsFile: PATH, parentSessionId: "p1" },
+    ]) {
+      expect(getProvider("claude").buildFlags(opts).join(" ")).toBe(
+        buildAgentArgs("claude", opts).args.join(" ")
+      );
+    }
+  });
+});
+
 describe("Kilo provider wiring", () => {
   it("has the expected registry definition (free-text model, no auto-approve on the TUI)", () => {
     const def = getProviderDefinition("kilo");

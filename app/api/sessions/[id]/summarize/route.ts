@@ -25,7 +25,11 @@ import {
   homeDir,
 } from "@/lib/platform";
 import { runClaudeOneshot } from "@/lib/claude-oneshot";
-import { isGenericSessionLaunchAllowed } from "@/lib/session-launch";
+import {
+  isGenericSessionLaunchAllowed,
+  settingsFileDecidesModel,
+} from "@/lib/session-launch";
+import { settingsFileIsPresent } from "@/lib/claude-settings";
 
 const backend = getSessionBackend();
 
@@ -78,22 +82,33 @@ export function buildForkSpawn(opts: {
   model: string | null;
   autoApprove: boolean;
   isRoot: boolean;
+  // The original's settings file (`claude --settings <file>`): the fork starts
+  // on the SAME provider backend it will later respawn on. Unset = default.
+  settingsFile?: string | null;
 }): { command: string; spawn: AgentSpawn } {
-  const { agentType, autoApprove, isRoot } = opts;
+  const { agentType, autoApprove, isRoot, settingsFile } = opts;
   const provider = getProvider(agentType);
-  // Clamp the stored model to the provider's static catalog before it reaches
-  // any spawn token (see clampForkModel).
-  const model = clampForkModel(agentType, opts.model);
+  // A custom settings file decides the model (settingsFileDecidesModel): a
+  // `--model` here would outrank the file. Otherwise clamp the stored model to
+  // the provider's static catalog before it reaches any spawn token (see
+  // clampForkModel).
+  const model = settingsFileDecidesModel(agentType, settingsFile)
+    ? undefined
+    : clampForkModel(agentType, opts.model);
 
   // Auto-approve as root needs IS_SANDBOX=1 for Claude's
   // --dangerously-skip-permissions; harmless (and only prepended to the shell
   // command string) for the other providers.
   const envPrefix = autoApprove && isRoot ? "IS_SANDBOX=1 " : "";
-  const flags = provider.buildFlags({ autoApprove, model });
+  const flags = provider.buildFlags({ autoApprove, model, settingsFile });
   const command = `${envPrefix}${provider.command} ${flags.join(" ")}`.trim();
   // Structured argv for the pty backend (no IS_SANDBOX/env prefix — that's a
   // POSIX-root sandbox concern handled by the tmux command path).
-  const agentSpawn = buildAgentArgs(agentType, { autoApprove, model });
+  const agentSpawn = buildAgentArgs(agentType, {
+    autoApprove,
+    model,
+    settingsFile,
+  });
   return { command, spawn: agentSpawn };
 }
 
@@ -293,6 +308,18 @@ export async function POST(
         { status: 409 }
       );
     }
+    // The fork starts with the session's --settings file, and Claude Code exits
+    // at once when it is gone: refuse before the summary is even generated.
+    if (
+      createFork &&
+      session.settings_file &&
+      !settingsFileIsPresent(session.settings_file)
+    ) {
+      return NextResponse.json(
+        { error: `Settings file not found: ${session.settings_file}` },
+        { status: 409 }
+      );
+    }
 
     // Use the session's live backend key (its tmux_name) so a renamed session
     // still resolves to the running pty/tmux. A bare {provider}-{id} key would
@@ -361,6 +388,11 @@ export async function POST(
         autoApprove ? 1 : 0,
         session.project_id || "uncategorized"
       );
+      // The fresh session continues the original's work, so it keeps the
+      // original's provider backend (claude --settings <file>).
+      if (session.settings_file) {
+        queries.setSessionSettingsFile(db).run(session.settings_file, newId);
+      }
 
       newSession = queries.getSession(db).get(newId) as Session;
       const newTmuxSession = tmuxName;
@@ -377,6 +409,7 @@ export async function POST(
         model: session.model,
         autoApprove,
         isRoot,
+        settingsFile: session.settings_file,
       });
 
       console.log(

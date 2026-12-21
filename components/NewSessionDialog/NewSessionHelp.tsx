@@ -5,6 +5,7 @@ import {
   ShieldAlert,
   Users,
   Folder,
+  FileJson,
   HelpCircle,
   BookMarked,
 } from "lucide-react";
@@ -13,8 +14,8 @@ import { Button } from "@/components/ui/button";
 /**
  * Plain-language "New Session" guide. Shown inside the NewSessionDialog
  * (toggled by the header "?"), mirroring DispatchHelp / WorkflowsHelp.
- * Focuses on the three concepts most likely to confuse: auto-approve,
- * orchestration mode, and worktrees.
+ * Focuses on the concepts most likely to confuse: the Claude Code settings
+ * file, worktrees, auto-approve, and orchestration mode.
  */
 export function NewSessionHelp({ onClose }: { onClose: () => void }) {
   return (
@@ -23,6 +24,57 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
       aria-label="New Session help"
       className="space-y-5 text-sm"
     >
+      <section className="space-y-1.5">
+        <h3 className="flex items-center gap-2 text-base font-semibold">
+          <FileJson className="h-4 w-4" aria-hidden="true" /> Settings file
+          (Claude Code)
+        </h3>
+        <p className="text-muted-foreground">
+          Claude Code reads{" "}
+          <code className="text-foreground">settings.json</code> in{" "}
+          <code className="text-foreground">~/.claude</code> on its own. To run
+          it against another provider — Kimi, GLM, Alibaba — keep that
+          provider&apos;s connection details in their own file there (the name
+          must contain “settings” and end in “.json”, for example{" "}
+          <code className="text-foreground">settings-kimi.json</code>) and name
+          it here. The session then starts with{" "}
+          <code className="text-foreground">
+            claude --settings &lt;file&gt;
+          </code>
+          , which loads that file on top of the defaults, and keeps it when the
+          session is resumed or forked (the file has to still be there each time
+          the session starts). A file other than the default also decides the
+          model, so the Model picker steps aside — switch with{" "}
+          <code className="text-foreground">/model</code> inside the session.
+        </p>
+        <p className="text-muted-foreground">
+          Leave it at <code className="text-foreground">settings.json</code> if
+          you use the default settings and an Anthropic subscription. Click a
+          listed file to see its contents with{" "}
+          <code className="text-foreground">XXX</code> in place of each API key
+          — an example to copy for a new provider.
+        </p>
+        <p className="text-muted-foreground">
+          Whatever else the file says applies too: one that sets{" "}
+          <code className="text-foreground">bypassPermissions</code> skips the
+          permission prompts even with Auto-approve off. It covers this
+          session&apos;s own Claude Code only: workers it spawns in
+          orchestration mode, Dispatch sessions and the one-off summary that
+          Summarize writes run on the default settings (the fresh session
+          Summarize creates keeps it), and a session that runs in a container
+          can&apos;t see the file.
+        </p>
+        <pre className="bg-muted/50 rounded-md px-3 py-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+          {`{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://api.kimi.ai/coding/",
+    "ANTHROPIC_API_KEY": "XXX",
+    "ANTHROPIC_MODEL": "k3.1-pro[1m]"
+  }
+}`}
+        </pre>
+      </section>
+
       <section className="space-y-1.5">
         <h3 className="flex items-center gap-2 text-base font-semibold">
           <Folder className="h-4 w-4" aria-hidden="true" /> Working directory

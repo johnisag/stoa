@@ -6,7 +6,10 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { ModelSelector } from "@/components/NewSessionDialog/ModelSelector";
+import {
+  ModelSelector,
+  SETTINGS_FILE_MODEL_NOTE,
+} from "@/components/NewSessionDialog/ModelSelector";
 import { IN_SESSION_MODEL_NOTE } from "@/lib/model-catalog";
 
 afterEach(cleanup);
@@ -18,6 +21,29 @@ describe("ModelSelector for an agent that picks its model in-session", () => {
     expect(IN_SESSION_MODEL_NOTE).toContain("/models");
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("steps aside for a custom Claude Code settings file, which decides the model", () => {
+    // `--model` outranks the model a settings file configures.
+    render(
+      <ModelSelector
+        agentType="claude"
+        value="sonnet"
+        onChange={() => {}}
+        decidedBySettingsFile
+      />
+    );
+    expect(screen.getByText(SETTINGS_FILE_MODEL_NOTE)).toBeTruthy();
+    expect(SETTINGS_FILE_MODEL_NOTE).toContain("/model");
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("keeps the dropdown for Claude Code on the default settings", () => {
+    render(
+      <ModelSelector agentType="claude" value="sonnet" onChange={() => {}} />
+    );
+    expect(screen.getByRole("combobox")).toBeTruthy();
+    expect(screen.queryByText(SETTINGS_FILE_MODEL_NOTE)).toBeNull();
   });
 
   it("keeps the free-text model field for Hermes", () => {

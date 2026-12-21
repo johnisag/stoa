@@ -1,5 +1,11 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import path, { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 interface BackendCreateCall {
@@ -62,6 +68,9 @@ vi.mock("@/lib/banner", async (importOriginal) => {
 });
 
 import { POST } from "@/app/api/sessions/[id]/launch/route";
+import { shellEscape, tokenizeCommand } from "@/lib/api-security";
+import { generateInitScript } from "@/lib/banner";
+import { tmpDir } from "@/lib/platform";
 
 const ID = "12345678-1234-4234-8234-123456789abc";
 
@@ -180,6 +189,59 @@ describe("server-owned interactive tmux launch", () => {
         "--fork-session",
       ])
     );
+  });
+
+  it("launches with the session's settings file, quoted safely when the path has spaces", async () => {
+    const dir = mkdtempSync(path.join(tmpDir(), "stoa launch settings "));
+    const file = path.join(dir, "settings-kimi.json");
+    writeFileSync(file, "{}");
+    state.session = session({ settings_file: file });
+    state.sessions = [state.session];
+
+    try {
+      const response = await POST(request() as never, context);
+
+      expect(response.status).toBe(200);
+      const command = state.wrapWithBanner.mock.calls[0][0];
+      // The banner script tokenizes this string and shell-escapes each token.
+      const tokens = tokenizeCommand(command);
+      expect(tokens.indexOf("--settings")).toBeGreaterThan(0);
+      expect(tokens[tokens.indexOf("--settings") + 1]).toBe(file);
+      // The file decides the model: no --model outranks it.
+      expect(tokens).not.toContain("--model");
+      const script = generateInitScript(command);
+      expect(script).toContain(`--settings ${shellEscape(file)}`);
+      expect(state.create.mock.calls[0][0].args).toEqual(
+        expect.arrayContaining(["--settings", file])
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to launch a session whose settings file is gone or replaced by a folder", async () => {
+    const dir = mkdtempSync(path.join(tmpDir(), "stoa-launch-gone-"));
+    const folder = path.join(dir, "settings-kimi.json");
+    mkdirSync(folder);
+    try {
+      for (const file of [
+        path.join(dir, "nope", "settings-kimi.json"),
+        folder,
+      ]) {
+        state.session = session({ settings_file: file });
+        state.sessions = [state.session];
+
+        const response = await POST(request() as never, context);
+
+        expect(response.status).toBe(409);
+        expect(await response.json()).toEqual({
+          error: `Settings file not found: ${file}`,
+        });
+      }
+      expect(state.create).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("creates shell sessions without an agent command or environment overlay", async () => {

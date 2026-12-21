@@ -18,7 +18,12 @@ interface ModelSelectorProps {
   agentType: AgentType;
   value: string;
   onChange: (value: string) => void;
+  /** A custom Claude Code settings file brings its own model (`--model` would outrank it). */
+  decidedBySettingsFile?: boolean;
 }
+
+export const SETTINGS_FILE_MODEL_NOTE =
+  "The settings file decides the model. Switch with /model inside the session.";
 
 /**
  * Per-session model picker. A dropdown of the agent's known models
@@ -29,6 +34,7 @@ export function ModelSelector({
   agentType,
   value,
   onChange,
+  decidedBySettingsFile = false,
 }: ModelSelectorProps) {
   const options = getModelOptions(agentType);
   const selectedLabel =
@@ -37,7 +43,11 @@ export function ModelSelector({
   return (
     <div className="space-y-2">
       <label className="text-sm font-medium">Model</label>
-      {picksModelInSession(agentType) ? (
+      {decidedBySettingsFile ? (
+        <p className="text-muted-foreground text-xs">
+          {SETTINGS_FILE_MODEL_NOTE}
+        </p>
+      ) : picksModelInSession(agentType) ? (
         <p className="text-muted-foreground text-xs">{IN_SESSION_MODEL_NOTE}</p>
       ) : isFreeTextModelAgent(agentType) ? (
         // Dynamic-model agents (e.g. Hermes): free-text. Blank selects the

@@ -13,11 +13,16 @@
  *   (b) for a normal case the produced argv is byte-identical to calling
  *       buildAgentArgs directly with the (clamped) options — this is a refactor.
  */
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import Database from "better-sqlite3";
+import { createSchema } from "@/lib/db/schema";
+import { runMigrations } from "@/lib/db/migrations";
+import { sessionsQueries } from "@/lib/db/queries/sessions";
 import {
   resolveSessionLaunchOptions,
   buildAgentArgsForSession,
   sessionLaunchEnv,
+  settingsFileDecidesModel,
 } from "@/lib/session-launch";
 import { buildSpawnForSession } from "@/lib/client/backend";
 import { buildAgentArgs } from "@/lib/providers";
@@ -149,6 +154,79 @@ describe("resolveSessionLaunchOptions — the single resolver", () => {
   });
 });
 
+describe("settings file — replayed on every launch (fresh, resume, fork)", () => {
+  const PATH = "/home/johnis/.claude/settings-kimi.json";
+
+  it("resolveSessionLaunchOptions passes session.settings_file through", () => {
+    expect(
+      resolveSessionLaunchOptions(session({ settings_file: PATH }))!.options
+        .settingsFile
+    ).toBe(PATH);
+  });
+
+  // `--model` outranks a settings file's ANTHROPIC_MODEL in Claude Code, so a
+  // custom file launches exactly like `claude --settings <file>`: no model flag.
+  it("the file decides the model: no --model rides alongside it", () => {
+    expect(
+      resolveSessionLaunchOptions(
+        session({ settings_file: PATH, model: "opus" })
+      )!.options.model
+    ).toBeUndefined();
+    expect(
+      buildAgentArgsForSession(session({ settings_file: PATH, model: "opus" }))
+        .args
+    ).toEqual(["--settings", PATH]);
+  });
+
+  it("buildAgentArgsForSession replays it on a fresh launch, a resume, and a fork", () => {
+    expect(
+      buildAgentArgsForSession(session({ settings_file: PATH, model: "opus" }))
+        .args
+    ).toEqual(["--settings", PATH]);
+    expect(
+      buildAgentArgsForSession(
+        session({
+          settings_file: PATH,
+          model: "opus",
+          claude_session_id: "cid-1",
+        })
+      ).args
+    ).toEqual(["--settings", PATH, "--resume", "cid-1"]);
+    expect(
+      buildAgentArgsForSession(
+        session({ settings_file: PATH, parent_session_id: "p" }),
+        { parentSessionId: "cid-parent" }
+      ).args
+    ).toEqual(["--settings", PATH, "--resume", "cid-parent", "--fork-session"]);
+  });
+
+  it("the browser's pty re-attach path (buildSpawnForSession) replays it too", () => {
+    expect(buildSpawnForSession(session({ settings_file: PATH })).args).toEqual(
+      ["--settings", PATH]
+    );
+  });
+
+  it("a stray settings_file on another agent's row never drops that agent's model", () => {
+    expect(settingsFileDecidesModel("codex", PATH)).toBe(false);
+    expect(settingsFileDecidesModel("claude", null)).toBe(false);
+    expect(settingsFileDecidesModel("claude", PATH)).toBe(true);
+    expect(
+      buildAgentArgsForSession(
+        session({ agent_type: "codex", model: "gpt-5.5", settings_file: PATH })
+      ).args
+    ).toEqual(["--model", "gpt-5.5"]);
+  });
+
+  it("a row with no settings_file (absent or NULL) launches exactly as before — no flag", () => {
+    const absent = buildAgentArgsForSession(session());
+    const explicitNull = buildAgentArgsForSession(
+      session({ settings_file: null })
+    );
+    expect(explicitNull).toEqual(absent);
+    expect(absent.args).not.toContain("--settings");
+  });
+});
+
 describe("buildAgentArgsForSession — clamp is NON-BYPASSABLE on the argv path", () => {
   it("a bogus claude model is clamped to the safe default before reaching --model", () => {
     const { binary, args } = buildAgentArgsForSession(
@@ -244,6 +322,16 @@ describe("byte-identical argv for the normal case (refactor preserves behavior)"
         auto_approve: true,
       }),
     },
+    {
+      name: "claude resume with a settings file",
+      s: session({
+        agent_type: "claude",
+        model: "opus",
+        auto_approve: true,
+        claude_session_id: "cid-1",
+        settings_file: "/home/johnis/.claude/settings-kimi.json",
+      }),
+    },
   ];
 
   for (const { name, s, opts } of cases) {
@@ -253,7 +341,13 @@ describe("byte-identical argv for the normal case (refactor preserves behavior)"
         sessionId: s.claude_session_id,
         parentSessionId: null,
         autoApprove: s.auto_approve,
-        model: resolveModelForAgent(s.agent_type || "claude", s.model),
+        model: settingsFileDecidesModel(
+          s.agent_type || "claude",
+          s.settings_file
+        )
+          ? undefined
+          : resolveModelForAgent(s.agent_type || "claude", s.model),
+        settingsFile: s.settings_file,
         extraArgs: s.mcp_launch_args
           ? (JSON.parse(s.mcp_launch_args) as string[])
           : [],
@@ -283,5 +377,103 @@ describe("buildSpawnForSession delegates to the chokepoint (clamp inherited)", (
     const i = args.indexOf("--model");
     expect(args[i + 1]).toBe("gpt-5.5");
     expect(args).not.toContain("opus");
+  });
+});
+
+// The column the resolver above replays: it must exist on a fresh DB AND on an
+// upgraded one, and round-trip through the query the create/fork routes use.
+describe("sessions.settings_file persistence (migration 87)", () => {
+  const PATH = "/home/johnis/.claude/settings-kimi.json";
+  type Db = InstanceType<typeof Database>;
+  const columnDefs = (d: Db) =>
+    d.prepare("PRAGMA table_info(sessions)").all() as {
+      name: string;
+      type: string;
+    }[];
+  const migrationName = (d: Db, id: number) =>
+    (
+      d.prepare("SELECT name FROM _migrations WHERE id = ?").get(id) as
+        { name: string } | undefined
+    )?.name;
+
+  it("a fresh DB carries settings_file as TEXT (schema.ts and the migration agree)", () => {
+    const d = new Database(":memory:");
+    createSchema(d);
+    expect(columnDefs(d).find((c) => c.name === "settings_file")?.type).toBe(
+      "TEXT"
+    );
+    // Mirrors the real init: 87 finds the column already there.
+    runMigrations(d);
+    expect(migrationName(d, 87)).toBe("add_settings_file_to_sessions");
+  });
+
+  it("adds the column on upgrade, and a re-run is a no-op", () => {
+    const d = new Database(":memory:");
+    createSchema(d);
+    runMigrations(d);
+    // Rewind to a pre-87 database: no column, migration not recorded.
+    d.exec("ALTER TABLE sessions DROP COLUMN settings_file");
+    d.prepare("DELETE FROM _migrations WHERE id = ?").run(87);
+    expect(columnDefs(d).some((c) => c.name === "settings_file")).toBe(false);
+
+    runMigrations(d);
+    expect(columnDefs(d).some((c) => c.name === "settings_file")).toBe(true);
+    expect(migrationName(d, 87)).toBe("add_settings_file_to_sessions");
+
+    // Already applied → skipped entirely.
+    runMigrations(d);
+    expect(
+      columnDefs(d).filter((c) => c.name === "settings_file")
+    ).toHaveLength(1);
+
+    // An UNRECORDED re-run reaches the migration body: its hasColumn guard must
+    // keep the ALTER from firing. (The runner would otherwise mask a "duplicate
+    // column" error as "schema already present", so watch what it logged.)
+    d.prepare("DELETE FROM _migrations WHERE id = ?").run(87);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    let lines: string[] = [];
+    try {
+      runMigrations(d);
+      lines = log.mock.calls.map((call) => String(call[0]));
+    } finally {
+      log.mockRestore();
+    }
+    expect(lines).toContain(
+      "Migration 87: add_settings_file_to_sessions applied"
+    );
+    expect(lines.join("\n")).not.toContain("schema already present");
+    expect(
+      columnDefs(d).filter((c) => c.name === "settings_file")
+    ).toHaveLength(1);
+  });
+
+  it("setSessionSettingsFile round-trips the path and the launch replays it", () => {
+    const d = new Database(":memory:");
+    createSchema(d);
+    runMigrations(d);
+    const insert = sessionsQueries.createSession(d);
+    for (const id of ["s-plain", "s-kimi"]) {
+      insert.run(
+        id,
+        "S",
+        `claude-${id}`,
+        "/repo",
+        null,
+        "sonnet",
+        null,
+        "sessions",
+        "claude",
+        0,
+        null
+      );
+    }
+    sessionsQueries.setSessionSettingsFile(d).run(PATH, "s-kimi");
+
+    const get = sessionsQueries.getSession(d);
+    const stored = get.get("s-kimi") as Session;
+    expect(stored.settings_file).toBe(PATH);
+    expect((get.get("s-plain") as Session).settings_file).toBeNull();
+    // The file decides the model, so no --model rides along.
+    expect(buildAgentArgsForSession(stored).args).toEqual(["--settings", PATH]);
   });
 });
