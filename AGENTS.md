@@ -16,6 +16,12 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
   plus a `prettier-check` job (`npx prettier --check .`) — the pre-commit hook only
   formats STAGED files, so a prettier version bump must land together with its
   repo-wide `--write` pass. A change isn't done until that matrix is green.
+  Documentation-only changes (`docs/**`, `README.md`, `AGENTS.md`, `CLAUDE.md`) keep
+  the required OS check names but skip their dependency install, typecheck, tests, and
+  build; prettier, secret-scan, and surface-guard still run. Any other changed path,
+  including the workflow itself, selects the full matrix. For code changes, unit,
+  integration, and PTY tests run on every OS, while typecheck and the production build
+  run once on Linux. Superseded pull-request runs cancel automatically.
 - **Review before merge — one agent.** Every change (any size — feature, fix,
   refactor, or docs) gets a local review of the PR diff by ONE independent,
   read-only agent. Its brief covers four lenses:
