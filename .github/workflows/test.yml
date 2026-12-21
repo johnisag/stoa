@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# Do not spend a full matrix on a PR revision that has already been superseded.
+# Main-branch runs still finish so every merged commit gets a complete result.
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Least privilege: the default GITHUB_TOKEN is read-only for every job here. Raise
 # per-job only if a step ever needs to write (none does today).
 permissions:
@@ -16,8 +22,12 @@ jobs:
   guard:
     name: surface-guard
     runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0 # the classifier needs the PR/push merge base
       # Pinned to the last-known-good patch: node 24.21.0 crashes forked
       # vitest workers (libuv "Assertion failed: (env) != nullptr") on all
       # three OSes — proven on a plain-main baseline run (2026-10-12). Float
@@ -40,6 +50,39 @@ jobs:
           else
             node scripts/guard-surfaces.mjs
           fi
+
+      # Reuse this cheap job's checkout instead of running a separate classifier.
+      # Only documentation paths may skip the heavy checks; every fallback tests.
+      - id: classify
+        name: Classify documentation-only changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            base="${{ github.event.pull_request.base.sha }}"
+          else
+            base="${{ github.event.before }}"
+          fi
+          # An initial branch/root push has no meaningful before commit: test it.
+          if [[ "$base" =~ ^0+$ ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          docs_only=true
+          count=0
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            count=$((count + 1))
+            case "$file" in
+              docs/*|README.md|AGENTS.md|CLAUDE.md) ;;
+              *) docs_only=false; break ;;
+            esac
+          done < <(git diff --name-only "$base...HEAD")
+          # An empty/racy diff is not proof that code is unaffected: test it.
+          if [[ "$count" -eq 0 ]]; then
+            docs_only=false
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
   # Formatting drift tripwire: the pre-commit hook only formats STAGED files,
   # so a prettier version bump silently leaves already-committed files failing
@@ -84,17 +127,28 @@ jobs:
           # to post PR review comments — disable them; the job still fails on a leak.
           GITLEAKS_ENABLE_COMMENTS: "false"
 
+  # Keep the required OS checks for docs-only PRs without installing dependencies
+  # or running tests. For code, behavioral tests run on every OS; the platform-
+  # independent typecheck and production build run once on Linux.
   test:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    needs: guard
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
+      - name: Documentation-only change (tests not applicable)
+        if: needs.guard.outputs.docs_only == 'true'
+        shell: bash
+        run: echo "Docs-only change; typecheck, tests, and production build skipped."
+
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: needs.guard.outputs.docs_only != 'true'
 
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        if: needs.guard.outputs.docs_only != 'true'
         id: setup-node
         with:
           node-version: 24.18.0
@@ -109,6 +163,7 @@ jobs:
       # native binaries are ABI-bound to it (a future node-version bump must not
       # restore a stale, mismatched node_modules).
       - name: Cache node_modules
+        if: needs.guard.outputs.docs_only != 'true'
         id: node-modules-cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -121,7 +176,7 @@ jobs:
         # in a retry: better-sqlite3's prebuilt-binary download flakes on the Windows
         # runner, forcing a source build whose node-gyp can't find VS
         # (ERR_CHILD_PROCESS_STDIO_MAXBUFFER). Retry a few times before failing.
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        if: needs.guard.outputs.docs_only != 'true' && steps.node-modules-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           for attempt in 1 2 3 4; do
@@ -135,11 +190,13 @@ jobs:
           exit 1
 
       - name: Type check
+        if: needs.guard.outputs.docs_only != 'true' && runner.os == 'Linux'
         run: npm run typecheck
 
       # The fast, reliable suite (everything except the real-pty integration
       # tests) runs once — a genuine failure here fails the job immediately.
       - name: Unit + integration tests
+        if: needs.guard.outputs.docs_only != 'true'
         run: npx vitest run --project unit
 
       # The real-pty integration tests are serialized into their own project (see
@@ -149,6 +206,7 @@ jobs:
       # flaky infra, not a real test failure, so retry the project (the tests must
       # still PASS within the attempts — a genuinely broken pty test fails all 3).
       - name: PTY integration tests
+        if: needs.guard.outputs.docs_only != 'true'
         shell: bash
         run: |
           for attempt in 1 2 3; do
@@ -161,4 +219,5 @@ jobs:
           exit 1
 
       - name: Production build
+        if: needs.guard.outputs.docs_only != 'true' && runner.os == 'Linux'
         run: npm run build
