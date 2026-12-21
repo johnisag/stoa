@@ -64,6 +64,14 @@ export const sessionsQueries = {
       `UPDATE sessions SET worktree_paths = ?, updated_at = datetime('now') WHERE id = ?`
     ),
 
+  // (migration 87): the per-session provider settings file (`claude --settings
+  // <file>`) replayed at every launch. NULL = the provider's default settings.
+  setSessionSettingsFile: (db: Database.Database) =>
+    getStmt(
+      db,
+      `UPDATE sessions SET settings_file = ?, updated_at = datetime('now') WHERE id = ?`
+    ),
+
   updateSessionMcpArgs: (db: Database.Database) =>
     getStmt(
       db,

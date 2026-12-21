@@ -70,6 +70,11 @@ export interface BuildFlagsOptions {
   // Codex keeps its own sandbox) rather than becoming an unconfined bypass.
   sandboxActive?: boolean;
   model?: string;
+  // ABSOLUTE path of a provider settings file (`claude --settings <file>`),
+  // passed at EVERY launch — fresh, resume, fork — so a session that started on
+  // one backend resumes on that same one. Unset/null/"" = the provider's own
+  // default settings: no flag, so argv is byte-identical to a session without one.
+  settingsFile?: string | null;
   initialPrompt?: string; // Initial prompt to send to agent
   // Extra launch tokens appended before the positional prompt — used to wire a
   // conductor's MCP server (e.g. Codex's `-c mcp_servers.stoa.*`). Clean argv
@@ -153,6 +158,12 @@ export const claudeProvider: AgentProvider = {
     // Auto-approve flag from registry
     if (shouldBypassPrompts(options) && def.autoApproveFlag) {
       flags.push(def.autoApproveFlag);
+    }
+
+    // Settings file — shell-quoted like the model below (a home dir can contain
+    // spaces, and the value comes from the DB). Mirrors buildAgentArgs.
+    if (options.settingsFile && def.settingsFlag) {
+      flags.push(`${def.settingsFlag} ${shellQuoteArg(options.settingsFile)}`);
     }
 
     // Model — the picker drives a fresh launch; omitted on resume (Claude keeps
@@ -741,6 +752,9 @@ export function buildAgentArgs(
 
   if (shouldBypassPrompts(options) && def.autoApproveFlag) {
     args.push(def.autoApproveFlag);
+  }
+  if (options.settingsFile && def.settingsFlag) {
+    args.push(def.settingsFlag, options.settingsFile);
   }
   if (shouldPassModel(def, options)) {
     args.push(def.modelFlag!, options.model!);

@@ -36,6 +36,7 @@ import {
   type AgentType,
 } from "./providers";
 import { resolveModelForAgent } from "./model-catalog";
+import { getProviderDefinition } from "./providers/registry";
 import { resolveNativeForkParentId } from "./fork";
 import { coerceApprovalMode } from "./sandbox/types";
 import type { Session } from "./db";
@@ -88,6 +89,22 @@ export interface SessionLaunchOptions {
 }
 
 /**
+ * True when the launch carries a custom settings file — one the provider's
+ * launch flag really delivers. Such a file decides the model too, exactly like
+ * `claude --settings <file>`: its ANTHROPIC_MODEL and alias mappings, since a
+ * `--model` passed alongside would outrank the file.
+ */
+export function settingsFileDecidesModel(
+  agentType: AgentType,
+  settingsFile: string | null | undefined
+): boolean {
+  return (
+    Boolean(settingsFile) &&
+    Boolean(getProviderDefinition(agentType).settingsFlag)
+  );
+}
+
+/**
  * The single Session→options resolver. Applies, in ONE place and always:
  *   - the shell short-circuit (returns `null` — a plain shell has no agent argv),
  *   - the injection-defense model clamp (`resolveModelForAgent`),
@@ -131,7 +148,13 @@ export function resolveSessionLaunchOptions(
     // VERBATIM — kept safe not by this clamp but by the write-boundary
     // isSafeModel gate (model immutable after create) + shell-less argv / tmux
     // quoting (see the module header).
-    model: resolveModelForAgent(agentType, session.model),
+    model: settingsFileDecidesModel(agentType, session.settings_file)
+      ? undefined
+      : resolveModelForAgent(agentType, session.model),
+    // The session's settings file rides along on EVERY launch (fresh, resume,
+    // fork): one that started on another backend via `--settings` must resume
+    // on that same backend, not the provider's default.
+    settingsFile: session.settings_file,
     // Replay the conductor's persisted MCP wiring (e.g. Codex's
     // `-c mcp_servers.stoa.*`). Parsed via the shared helper so no launch path
     // drifts — the bug that lost a conductor's MCP wiring on re-attach was exactly

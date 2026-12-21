@@ -778,6 +778,9 @@ export function createSchema(db: Database.Database): void {
       -- #21 (migration 49): a lifetime USD budget cap for this session (80/100%
       -- alerts + opt-in fail-closed park at the cap). NULL = no budget.
       budget_usd REAL,
+      -- (migration 87): absolute path passed via the provider's settings flag
+      -- (claude --settings <file>) at every launch. NULL = the provider's default.
+      settings_file TEXT,
       FOREIGN KEY (parent_session_id) REFERENCES sessions(id)
     );
 

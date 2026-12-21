@@ -87,6 +87,10 @@ Sessions survive browser disconnects everywhere. The underlying process also sur
 
 **Resume**/**Fork** reflect what Stoa manages per session. **Fork** branches a conversation: Claude does it natively (`--fork-session`, full history); other agents use a scrollback fallback — a fresh session seeded with the parent's recent transcript. **Auto-approve** is the flag Stoa passes when you enable "skip permissions". Codex native fork is planned; see [docs/enhancements.md](docs/enhancements.md).
 
+**Settings file (Claude Code).** New Session's _Settings file_ field starts a Claude Code session with `claude --settings <file>`. It defaults to `settings.json`, which adds no flag — leave it there if you use the default settings and an Anthropic subscription. To run Claude Code against another provider (Kimi, GLM, Alibaba, …), keep that provider's settings in a file under `~/.claude` whose name contains "settings" and ends in ".json" (for example `settings-kimi.json`), then pick or type it in the field. The listed files are clickable and open a preview with every API key replaced by `XXX`. A file other than the default also decides the model, exactly as when you run `claude --settings <file>` yourself, so the Model picker steps aside for it — switch with `/model` inside the session.
+
+A session keeps its file when it is resumed or forked, and the file has to still exist on the machine Stoa runs on each time the session starts. Whatever else the file says applies too: one that sets `bypassPermissions` skips the permission prompts even with Auto-approve off. The file covers that session's own Claude Code only: Fleet workers, Dispatch sessions and the one-off summary that Summarize writes run on the default settings (the fresh session Summarize creates keeps the file), and a session that runs in a container cannot see the file.
+
 ## CLI Commands
 
 ```bash

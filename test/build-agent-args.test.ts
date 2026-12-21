@@ -4,6 +4,7 @@ import {
   shellQuoteArg,
   escapeForDoubleQuotes,
   buildTmuxFlags,
+  getAllProviderDefinitions,
 } from "@/lib/providers";
 
 describe("buildAgentArgs", () => {
@@ -147,6 +148,82 @@ describe("buildAgentArgs", () => {
       initialPrompt: "do the thing",
     });
     expect(args).toEqual(["-c", "x=1", "do the thing"]);
+  });
+});
+
+describe("buildAgentArgs — per-session settings file (claude --settings, pty path)", () => {
+  const PATH = "/home/johnis/.claude/settings-kimi.json";
+  // A literal backslash, built without an escape sequence.
+  const BS = String.fromCharCode(92);
+
+  it("claude: passes the settings file as two clean argv tokens", () => {
+    const { binary, args } = buildAgentArgs("claude", { settingsFile: PATH });
+    expect(binary).toBe("claude");
+    expect(args).toEqual(["--settings", PATH]);
+  });
+
+  it("sits after the bypass flag and before --model on a fresh launch", () => {
+    expect(
+      buildAgentArgs("claude", {
+        settingsFile: PATH,
+        autoApprove: true,
+        model: "opus",
+      }).args
+    ).toEqual([
+      "--dangerously-skip-permissions",
+      "--settings",
+      PATH,
+      "--model",
+      "opus",
+    ]);
+  });
+
+  it("is re-passed on resume and fork (the session's backend lives in the file)", () => {
+    expect(
+      buildAgentArgs("claude", {
+        settingsFile: PATH,
+        autoApprove: true,
+        model: "opus",
+        sessionId: "sid-1",
+      }).args
+    ).toEqual([
+      "--dangerously-skip-permissions",
+      "--settings",
+      PATH,
+      "--resume",
+      "sid-1",
+    ]);
+    expect(
+      buildAgentArgs("claude", { settingsFile: PATH, parentSessionId: "p1" })
+        .args
+    ).toEqual(["--settings", PATH, "--resume", "p1", "--fork-session"]);
+  });
+
+  it("emits no flag when settingsFile is undefined, null or empty", () => {
+    expect(buildAgentArgs("claude", {}).args).toEqual([]);
+    expect(buildAgentArgs("claude", { settingsFile: null }).args).toEqual([]);
+    expect(buildAgentArgs("claude", { settingsFile: "" }).args).toEqual([]);
+  });
+
+  it("passes the path as ONE raw token (no quoting — it spawns argv directly)", () => {
+    for (const p of [
+      "/home/Jane Doe/.claude/settings-glm.json",
+      ["C:", "Users", "Jane Doe", ".claude", "settings-glm.json"].join(BS),
+    ]) {
+      expect(buildAgentArgs("claude", { settingsFile: p }).args).toEqual([
+        "--settings",
+        p,
+      ]);
+    }
+  });
+
+  it("no other provider emits --settings, even when a settings file is set", () => {
+    for (const def of getAllProviderDefinitions()) {
+      if (def.id === "claude") continue;
+      expect(buildAgentArgs(def.id, { settingsFile: PATH }).args).not.toContain(
+        "--settings"
+      );
+    }
   });
 });
 

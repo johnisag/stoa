@@ -79,6 +79,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         parent.project_id || "uncategorized"
       );
 
+    // A fork continues the parent's conversation, so it keeps the parent's
+    // provider backend (claude --settings <file>).
+    if (parent.settings_file) {
+      queries.setSessionSettingsFile(db).run(parent.settings_file, newId);
+    }
+
     // NOTE: We do NOT copy claude_session_id here.
     // NATIVE fork (Claude): when the forked session is first attached, buildAgentArgs
     // uses --resume <parent claude_session_id> --fork-session to branch the

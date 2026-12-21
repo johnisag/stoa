@@ -3498,6 +3498,22 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    id: 87,
+    name: "add_settings_file_to_sessions",
+    up: (db) => {
+      // Per-session provider settings file (`claude --settings <file>`): the
+      // absolute path replayed at every launch (fresh, resume, fork). NULL = the
+      // provider's own default settings (no flag). hasTable guard mirrors
+      // migrations 47/49/53 (an upgrade fixture may lack the sessions table).
+      if (
+        hasTable(db, "sessions") &&
+        !hasColumn(db, "sessions", "settings_file")
+      ) {
+        db.exec(`ALTER TABLE sessions ADD COLUMN settings_file TEXT`);
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {
