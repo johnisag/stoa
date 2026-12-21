@@ -1,0 +1,7 @@
+# The secret scan checks every commit of a pull request. These four are the fake
+# credential fixtures of test/claude-settings.test.ts in the commit that first
+# added them; the file now marks those lines with `gitleaks:allow`.
+a39acf71184d84def387c0a5165b58979325e750:test/claude-settings.test.ts:curl-auth-header:278
+a39acf71184d84def387c0a5165b58979325e750:test/claude-settings.test.ts:generic-api-key:303
+a39acf71184d84def387c0a5165b58979325e750:test/claude-settings.test.ts:generic-api-key:37
+a39acf71184d84def387c0a5165b58979325e750:test/claude-settings.test.ts:jwt:40
