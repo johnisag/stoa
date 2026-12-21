@@ -33,6 +33,18 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
 - Conventional commits; end the message with the project's `Co-Authored-By` trailer.
 - Don't push or open PRs unless asked.
 
+## Documentation gate
+
+- Keep living docs limited to current behavior and clearly labelled proposals.
+  Completed campaign plans and resolved issue write-ups do not stay in `docs/` as
+  if they were current guidance.
+- Update behavior-affected docs and in-app help in the same PR as the change.
+- Before declaring a feature campaign (including V3) complete, a final
+  documentation-reconciliation PR MUST review and update `README.md` and every
+  surviving file under `docs/` against the final code, fix links, and remove stale
+  material. The campaign is not done while any surviving doc describes unshipped
+  behavior as shipped or shipped behavior as a plan.
+
 ## Cross-platform (the #1 source of regressions)
 
 - **Never assume POSIX.** Use the helpers in `lib/platform.ts`: `isWindows`,

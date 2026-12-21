@@ -128,7 +128,7 @@ export function revokeToken(
 // Phase 2c follow-up — it requires injecting the allowed-projects list into
 // every project-scoped GET route, the same way SCOPE_HEADER is injected. The
 // CRUD API and resolution function are shipped here; wiring enforcement into
-// the auth gate is tracked as a follow-up in docs/enhancements.md.
+// the auth gate remains a follow-up. Token scoping is not authorization enforcement.
 
 /** The project ids a token is scoped to (empty = full fleet access). */
 export function getTokenProjects(

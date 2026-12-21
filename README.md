@@ -85,7 +85,7 @@ Sessions survive browser disconnects everywhere. The underlying process also sur
 | OpenCode    | ❌     | ✅ scrollback | `--auto`                                     |
 | FreeHand    | ❌     | ✅ scrollback | —                                            |
 
-**Resume**/**Fork** reflect what Stoa manages per session. **Fork** branches a conversation: Claude does it natively (`--fork-session`, full history); other agents use a scrollback fallback — a fresh session seeded with the parent's recent transcript. **Auto-approve** is the flag Stoa passes when you enable "skip permissions". Codex native fork is planned; see [docs/enhancements.md](docs/enhancements.md).
+**Resume**/**Fork** reflect what Stoa manages per session. **Fork** branches a conversation: Claude does it natively (`--fork-session`, full history); other agents use a scrollback fallback — a fresh session seeded with the parent's recent transcript. **Auto-approve** is the flag Stoa passes when you enable "skip permissions". Codex native resume/fork is not currently supported.
 
 **Settings file (Claude Code).** New Session's _Settings file_ field starts a Claude Code session with `claude --settings <file>`. It defaults to `settings.json`, which adds no flag — leave it there if you use the default settings and an Anthropic subscription. To run Claude Code against another provider (Kimi, GLM, Alibaba, …), keep that provider's settings in a file under `~/.claude` whose name contains "settings" and ends in ".json" (for example `settings-kimi.json`), then pick or type it in the field. The listed files are clickable and open a preview with every API key replaced by `XXX`. A file other than the default also decides the model, exactly as when you run `claude --settings <file>` yourself, so the Model picker steps aside for it — switch with `/model` inside the session.
 
@@ -97,11 +97,13 @@ A session keeps its file when it is resumed or forked, and the file has to still
 stoa run       # Start and open browser
 stoa start     # Start in background
 stoa stop      # Stop server
+stoa restart   # Restart server
 stoa status    # Show URLs
 stoa logs      # Tail logs
 stoa update    # Update to latest
 stoa doctor    # Preflight checks (Node, port, build, agents) with fix hints
 stoa share     # Share over a token-gated tunnel
+stoa uninstall # Remove Stoa after confirmation
 ```
 
 `stoa doctor` verifies your Node version, port 3011, build, dependencies, and at least one installed agent CLI, exiting non-zero for hard failures.
@@ -132,9 +134,10 @@ Use [Tailscale](https://tailscale.com):
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — architecture and contributor principles
+- [AGENTS.md](AGENTS.md) — architecture, contributor principles, and the documentation gate
 - [docs/setup/README.md](docs/setup/README.md) — detailed setup notes
-- [docs/enhancements.md](docs/enhancements.md) — what's coming next
+- [docs/api.md](docs/api.md) — session coordination HTTP API
+- [docs/v3/README.md](docs/v3/README.md) — **proposed** Stoa V3 product, architecture, and implementation specifications
 
 ## License
 
