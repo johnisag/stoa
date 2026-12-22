@@ -51,10 +51,10 @@ describe("parseDeepLink", () => {
 
   it("falls back to parseAppAction when no ?session= is present", () => {
     expect(parseDeepLink("?action=board")).toEqual({ action: "board" });
-    expect(parseDeepLink("?action=ask")).toEqual({ action: "ask" });
+    // The retired My Stoa ask action no longer parses.
+    expect(parseDeepLink("?action=ask")).toBeNull();
     expect(parseDeepLink("?action=new-session&prompt=hi")).toEqual({
       action: "new-session",
-      prompt: "hi",
     });
   });
 

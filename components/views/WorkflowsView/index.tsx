@@ -19,11 +19,7 @@ import {
   saveWorkflowsViewState,
   type WorkflowsTab as Tab,
 } from "@/lib/workflows-view-state";
-import {
-  subscribePendingDesignerRequest,
-  takePendingDesignerRequest,
-  type PendingDesignerRequest,
-} from "@/lib/workflow-designer-intake";
+import type { PendingDesignerRequest } from "@/lib/workflow-designer-intake";
 
 /**
  * Workflows control plane — a pane tab with exactly two tabs: Build (default)
@@ -79,10 +75,10 @@ export function WorkflowsView({
   // The designer vs the Build home — transient (a reload lands on the home;
   // the canvas doc itself isn't persisted).
   const [designerOpen, setDesignerOpen] = useState(false);
-  // The generate form is opened by Build home, the designer's top bar, or a
-  // My Stoa "prefill the specification-source form" handoff.
+  // The generate form is opened by Build home or the designer's top bar.
   const [generateOpen, setGenerateOpen] = useState(false);
-  // A My Stoa handoff routed to the designer (consumed once by the builder).
+  // A designer request routed by the Build tab (a blank canvas or a saved
+  // workflow's doc), consumed once by the builder.
   const [intake, setIntake] = useState<PendingDesignerRequest | null>(null);
   // Transient — intentionally not persisted (see workflows-view-state.ts).
   const [showHelp, setShowHelp] = useState(false);
@@ -91,21 +87,6 @@ export function WorkflowsView({
   useEffect(() => {
     saveWorkflowsViewState(tabId, { tab, openRunId });
   }, [tabId, tab, openRunId]);
-
-  // WF-060/061: consume a pending designer handoff when the Build tab mounts,
-  // or while it is already open (subscription). One-shot read per arrival.
-  useEffect(() => {
-    const consume = () => {
-      const request = takePendingDesignerRequest();
-      if (!request) return;
-      setTab("build");
-      setShowHelp(false);
-      setDesignerOpen(true);
-      setIntake(request);
-    };
-    consume();
-    return subscribePendingDesignerRequest(consume);
-  }, []);
 
   // Drives the "Runs" tab's active-count badge (deduped with RunsList's query;
   // pages flattened — the badge counts every loaded run, not just the first page).

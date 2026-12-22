@@ -83,8 +83,6 @@ interface MobileTabBarProps {
   onAgentMonitorClick?: () => void;
   /** Opens Activity (the raw audit-event timeline). */
   onActivityClick?: () => void;
-  /** Opens My Stoa. */
-  onAskStoaClick?: () => void;
   /** Opens the Quick switcher (sessions / code / output search) from the top
    * of the session menu — the touch route to Cmd/Ctrl+K. */
   onQuickSwitchClick?: () => void;
@@ -113,7 +111,6 @@ export function MobileTabBar({
   onAgentMonitorClick,
   onInsightClick,
   onActivityClick,
-  onAskStoaClick,
   onQuickSwitchClick,
   onComposeClick,
   onViewModeChange,
@@ -148,7 +145,6 @@ export function MobileTabBar({
     "live-wall": onLiveWallClick,
     "agent-monitor": onAgentMonitorClick,
     activity: onActivityClick,
-    "ask-stoa": onAskStoaClick,
   };
   const fleetItems = FLEET_NAV.filter((entry) => fleetHandlers[entry.id]);
 

@@ -3,10 +3,8 @@
 import {
   GitBranch,
   ShieldAlert,
-  Users,
   Folder,
   FileJson,
-  HelpCircle,
   KeyRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,7 +13,7 @@ import { Button } from "@/components/ui/button";
  * Plain-language "New Session" guide. Shown inside the NewSessionDialog
  * (toggled by the header "?"), mirroring DispatchHelp / WorkflowsHelp.
  * Focuses on the concepts most likely to confuse: the Claude Code settings
- * file, worktrees, auto-approve, and orchestration mode.
+ * file, FreeHand connections, worktrees, and auto-approve.
  */
 export function NewSessionHelp({ onClose }: { onClose: () => void }) {
   return (
@@ -143,33 +141,6 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
           removes that pause — the agent edits files and runs shell commands
           without asking. Use it only for code and machines you trust; it is
           irreversible mid-session.
-        </p>
-      </section>
-
-      <section className="space-y-1.5">
-        <h3 className="flex items-center gap-2 text-base font-semibold">
-          <Users className="h-4 w-4" aria-hidden="true" /> Orchestration mode
-          (conductor)
-        </h3>
-        <p className="text-muted-foreground">
-          Turns this session into a{" "}
-          <span className="text-foreground font-medium">conductor</span> that
-          can delegate subtasks to parallel worker sessions via the{" "}
-          <code className="text-foreground">spawn_worker</code> MCP tool. The
-          conductor coordinates the fleet; each worker inherits auto-approve.
-          Leave this off for a normal single-agent session. Only Claude supports
-          it today.
-        </p>
-      </section>
-
-      <section className="space-y-1.5">
-        <h3 className="flex items-center gap-2 text-base font-semibold">
-          <HelpCircle className="h-4 w-4" aria-hidden="true" /> Initial prompt
-        </h3>
-        <p className="text-muted-foreground">
-          Optional text sent to the agent the moment the session opens — handy
-          for scripted tasks or Dispatch workflows. Leave blank to start with an
-          empty terminal and type your first message yourself.
         </p>
       </section>
 

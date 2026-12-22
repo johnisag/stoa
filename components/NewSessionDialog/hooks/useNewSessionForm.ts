@@ -26,7 +26,6 @@ import {
   generateFeatureName,
 } from "../NewSessionDialog.types";
 import { isNewSessionWorktreeSelectionValid } from "../worktree-validation";
-import { launchPromptForAgent } from "@/lib/provider-availability";
 import {
   DEFAULT_SETTINGS_FILE,
   isDefaultSettingsFile,
@@ -83,11 +82,7 @@ export function useNewSessionForm({
     settingsFile.trim() !== "" &&
     !isDefaultSettingsFile(settingsFile);
   const [skipPermissions, setSkipPermissions] = useState(false);
-  // Conductor: writes the orchestration MCP into the session so it can
-  // spawn_worker. Plain toggle (no persistence, unlike skipPermissions).
-  const [enableOrchestration, setEnableOrchestration] = useState(false);
   const [useTmux, setUseTmux] = useState(true);
-  const [initialPrompt, setInitialPrompt] = useState("");
 
   // Worktree state
   const [useWorktree, setUseWorktree] = useState(false);
@@ -421,9 +416,7 @@ export function useNewSessionForm({
         // Same rule the Advanced Settings box shows: only an agent with a bypass
         // flag can launch with auto-approve on.
         autoApprove: dialogAutoApprove(agentType, skipPermissions),
-        enableOrchestration,
         useTmux,
-        initialPrompt: launchPromptForAgent(agentType, initialPrompt),
       },
       {
         onSuccess: (data) => {
@@ -479,8 +472,6 @@ export function useNewSessionForm({
     setSelectedSubRepos([]);
     setExistingWorktreePath("");
     setExistingWorktreeBranch("");
-    setInitialPrompt("");
-    setEnableOrchestration(false);
     setShowNewProject(false);
     setNewProjectName("");
     setCreationStep("creating");
@@ -508,11 +499,7 @@ export function useNewSessionForm({
     setSettingsFile,
     customSettingsFile,
     skipPermissions,
-    enableOrchestration,
-    setEnableOrchestration,
     useTmux,
-    initialPrompt,
-    setInitialPrompt,
     // Worktree
     useWorktree,
     setUseWorktree,

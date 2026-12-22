@@ -33,8 +33,6 @@ export interface SessionListProps {
   onNewSession?: () => void;
   /** Open the Ctrl/Cmd+K palette. */
   onQuickSwitch?: () => void;
-  /** Open My Stoa. */
-  onOpenAsk?: () => void;
   /** Open Workflows. */
   onOpenWorkflows?: () => void;
 }

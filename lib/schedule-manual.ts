@@ -23,6 +23,7 @@ import {
 } from "./schedule-definition";
 import {
   handlerForScheduleRow,
+  RETIRED_ASSISTANT_TURN_SUMMARY,
   targetService,
   type ScheduleDispatchDeps,
 } from "./schedule-targets";
@@ -33,7 +34,6 @@ import {
 } from "./schedule-errors";
 import { getSchedule } from "./scheduler";
 import { listQueue, removeAt, enqueuePrompt } from "./prompt-queue";
-import { AssistantError } from "@/lib/assistant/errors";
 import { broadcastServerEvent } from "./server-events";
 
 /** The process-real dispatch deps for route callers: the same in-memory queue
@@ -311,10 +311,12 @@ function snapshotAction(run: ScheduleRunRow): Record<string, unknown> | null {
 /**
  * Cancel ONE occurrence according to its target (SCH-014): a still-queued
  * prompt is removed from the queue; a workflow run is cancelled through the
- * existing cancel service; an active assistant turn through the assistant
- * cancel boundary. A create_session occurrence that already created its
- * session cannot be undone and is refused with 409. Pausing/archiving never
- * kills active work — cancel is the explicit operator action for that.
+ * existing cancel service. A create_session occurrence that already created
+ * its session cannot be undone and is refused with 409; a legacy
+ * assistant_turn occurrence is retired — the assistant backend is gone, so
+ * there is nothing to cancel and the request is refused with 409 (the
+ * occurrence settles canceled through progression/recovery). Pausing/archiving
+ * never kills active work — cancel is the explicit operator action for that.
  */
 export async function cancelScheduleOccurrence(
   scheduleId: string,
@@ -373,38 +375,10 @@ export async function cancelScheduleOccurrence(
   }
 
   if (action.kind === "assistant_turn") {
-    if (run.status !== "running") {
-      // waiting_approval needs an explicit human decision, terminal states are
-      // done: neither is cancelable through this route.
-      refuseCancel(`a ${run.status} occurrence cannot be canceled`);
-    }
-    const turnId = run.turn_id;
-    if (!turnId) refuseCancel("no linked turn to cancel");
-    const snapshot = snapshotAction(run) as {
-      conversationId?: string;
-    } | null;
-    const conversationId = snapshot?.conversationId;
-    if (!conversationId) refuseCancel("no linked conversation to cancel");
-    try {
-      targetService(opts.deps, "cancelAssistantTurn")(conversationId, turnId);
-    } catch (err) {
-      if (err instanceof AssistantError) {
-        if (err.status === 404) {
-          fieldError(err.message, 404, "TARGET_UNAVAILABLE");
-        }
-        refuseCancel(err.message);
-      }
-      throw err;
-    }
-    // The turn itself settles canceled through the abort; the occurrence is
-    // the operator's cancel and is marked now.
-    await settleCanceled(
-      row,
-      run.id,
-      "assistant turn canceled by the operator",
-      nowMs
-    );
-    return wireScheduleRun(getRun(run.id)!);
+    // Retired with the assistant backend: no turn exists to cancel. The
+    // occurrence settles canceled through the progression/recovery pass; the
+    // operator's cancel request is answered, never silently swallowed.
+    refuseCancel(RETIRED_ASSISTANT_TURN_SUMMARY);
   }
 
   // start_workflow

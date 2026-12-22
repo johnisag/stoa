@@ -126,7 +126,7 @@ export function WorkflowBuilder({
   /** Back to the Build home; the builder confirms first when dirty. */
   onBack: () => void;
   onShowHelp: () => void;
-  /** A My Stoa handoff request routed by the Build tab; consumed once (WF-060/061). */
+  /** A designer request routed by the Build tab; consumed once. */
   intake?: PendingDesignerRequest | null;
   onIntakeConsumed?: () => void;
   /** Controlled "Generate from specs" dialog (opened from the bar or the home). */
@@ -186,7 +186,7 @@ export function WorkflowBuilder({
   const [pasteText, setPasteText] = useState("");
   // Viewport zoom (1 = 100%).
   const [zoom, setZoom] = useState(1);
-  // The My Stoa handoff prefill for the generate form (null = blank form).
+  // The specification-source form prefill (null = blank form).
   const [generateSeed, setGenerateSeed] = useState<{
     projectId?: string;
     source?: SpecSourceChoice;
@@ -337,8 +337,8 @@ export function WorkflowBuilder({
     handleSelectNode(next.nodes[0].step.id);
   }
 
-  // WF-060/061: consume the routed My Stoa handoff — blank, prefilled specs
-  // form, or a proposed document (confirmed when the canvas is dirty).
+  // Consume the routed designer request — blank, prefilled specs form, or a
+  // proposed document (confirmed when the canvas is dirty).
   useEffect(() => {
     if (!intake) return;
     const request = intake;

@@ -140,6 +140,11 @@ export const PROVIDERS: ProviderDefinition[] = [
     autoApproveFlag: "--dangerously-bypass-approvals-and-sandbox",
     supportsResume: false,
     supportsFork: false,
+    // modelFlag is "--model" (verified): Codex 0.144.0 accepts ARBITRARY
+    // free-text slugs incl. custom providers, and its catalog is dynamic
+    // (`codex debug models`), so Stoa offers a FREE-TEXT model field with
+    // dynamic suggestions (blank = Codex's own configured default; no flag
+    // passed). See lib/model-catalog.ts + lib/codex-models.ts.
     modelFlag: "--model",
     initialPromptFlag: "", // Positional argument
     // Wired via per-launch `-c mcp_servers.stoa.*` flags (buildCodexOrchestrationArgs),

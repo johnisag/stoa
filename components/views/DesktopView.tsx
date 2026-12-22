@@ -56,7 +56,6 @@ export function DesktopView({
   showNewSessionDialog,
   setShowNewSessionDialog,
   newSessionProjectId,
-  newSessionPromptSeed,
   showNotificationSettings,
   setShowNotificationSettings,
   showQuickSwitcher,
@@ -70,7 +69,6 @@ export function DesktopView({
   onOpenLiveWall,
   onOpenAgentMonitor,
   onOpenActivity,
-  onOpenAsk,
   onOpenTasks,
   onOpenProjects,
   onShowShortcuts,
@@ -214,7 +212,6 @@ export function DesktopView({
     onOpenLiveWall,
     onOpenAgentMonitor,
     onOpenActivity,
-    onOpenAsk,
     onOpenTasks,
     onOpenProjects,
     onShowNotes,
@@ -398,8 +395,6 @@ export function DesktopView({
                 onCollapse={() => setSidebarOpenKeepFocus(false)}
                 onNewSession={() => setShowNewSessionDialog(true)}
                 onQuickSwitch={nav.onQuickSwitch}
-                onOpenAsk={nav.onShowChat}
-                onNewConversation={nav.onShowChat}
                 onOpenTasks={nav.onShowTasks}
                 onOpenWorkflows={nav.onShowWorkflows}
                 onOpenRuns={nav.onShowFleetBoard}
@@ -491,7 +486,6 @@ export function DesktopView({
         open={showNewSessionDialog}
         projects={projects}
         selectedProjectId={newSessionProjectId ?? undefined}
-        promptSeed={newSessionPromptSeed}
         onClose={() => setShowNewSessionDialog(false)}
         onCreated={handleSessionCreated}
         onCreateProject={handleCreateProject}
@@ -509,7 +503,6 @@ export function DesktopView({
         onOpenFleetBoard={onOpenFleetBoard}
         onOpenFleetManagement={onOpenFleetManagement}
         onOpenInsight={onOpenAnalytics}
-        onOpenAskStoa={onOpenAsk}
         onOpenNotes={onShowNotes}
         onOpenCommands={onShowCommands}
         onOpenLiveWall={onOpenLiveWall}

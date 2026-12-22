@@ -21,10 +21,10 @@ export function ActivityHelp({ onClose }: { onClose: () => void }) {
         <p className="text-muted-foreground">
           The raw, time-ordered audit trail of what your fleet did — every
           session created or stopped, every keystroke/paste sent through Stoa,
-          and every command or workflow My Stoa proposed. It&apos;s built from
-          the same on-box ledger that powers Insight, so nothing leaves your
-          machine. Insight <em>summarizes</em>; Activity shows the individual
-          events.
+          and every command or workflow the assistant proposed. It&apos;s built
+          from the same on-box ledger that powers Insight, so nothing leaves
+          your machine. Insight <em>summarizes</em>; Activity shows the
+          individual events.
         </p>
       </section>
 

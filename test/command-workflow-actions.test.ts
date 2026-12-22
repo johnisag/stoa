@@ -82,7 +82,7 @@ import {
   type InspectParams,
 } from "@/lib/command/actions";
 import { proposalDigest } from "@/lib/command/proposal-digest";
-import { planDigest } from "@/lib/command/approval";
+import { planDigest } from "@/lib/command/plan";
 import { executeSaveWorkflowDraft } from "@/lib/command/save-workflow-draft";
 import { executeGenerateWorkflow } from "@/lib/command/generate-workflow-action";
 import { executeStartWorkflow } from "@/lib/command/start-workflow";

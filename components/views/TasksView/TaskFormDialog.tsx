@@ -25,7 +25,6 @@ import type { AgentType } from "@/lib/providers";
 import { getModelOptions } from "@/lib/model-catalog";
 import type { Session } from "@/lib/db/types";
 import type { ProjectWithRepositories } from "@/lib/projects";
-import type { AssistantConversation } from "@/lib/assistant/contract";
 import type { SavedWorkflowWithSource } from "@/data/saved-workflows/queries";
 import {
   ScheduleApiError,
@@ -61,7 +60,6 @@ export interface TaskFormDialogProps {
   schedule: ScheduleDefinition | null;
   sessions: Session[];
   projects: ProjectWithRepositories[];
-  conversations: AssistantConversation[];
   workflows: SavedWorkflowWithSource[];
   onClose: () => void;
   onSaved: (schedule: ScheduleDefinition) => void;
@@ -96,7 +94,6 @@ export function TaskFormDialog({
   schedule,
   sessions,
   projects,
-  conversations,
   workflows,
   onClose,
   onSaved,
@@ -241,7 +238,7 @@ export function TaskFormDialog({
           <DialogDescription>
             {mode === "edit"
               ? "Saving an edit creates a new version — past runs keep the version they ran with."
-              : "A task fires a prompt, an assistant turn, a new session or a workflow on a schedule."}
+              : "A task fires a prompt, a new agent session or a workflow on a schedule."}
           </DialogDescription>
         </DialogHeader>
 
@@ -324,45 +321,6 @@ export function TaskFormDialog({
                 </SelectContent>
               </Select>
               <FieldError errors={errors} field="sessionId" show={showErrors} />
-            </div>
-          ) : null}
-
-          {form.kind === "assistant_turn" ? (
-            <div>
-              <label
-                htmlFor="task-conversation"
-                className="mb-1 block font-medium"
-              >
-                Conversation
-              </label>
-              <Select
-                value={form.conversationId}
-                onValueChange={(v) => patch({ conversationId: v })}
-                aria-label="Conversation"
-              >
-                <SelectTrigger
-                  id="task-conversation"
-                  className="h-11 w-full md:h-9"
-                >
-                  <SelectValue placeholder="Pick a conversation" />
-                </SelectTrigger>
-                <SelectContent>
-                  {conversations.map((c) => (
-                    <SelectItem
-                      key={c.id}
-                      className="min-h-11 md:min-h-7"
-                      value={c.id}
-                    >
-                      {c.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <FieldError
-                errors={errors}
-                field="conversationId"
-                show={showErrors}
-              />
             </div>
           ) : null}
 

@@ -1,7 +1,9 @@
 # Session Coordination API
 
 **Status:** Current.
-**Last verified:** 2026-12-22 against the implemented V3 API surface.
+**Last verified:** 2026-12-22, after the removal of the My Stoa assistant surface
+(assistant conversation routes) and the Command propose/preview/execute routes;
+`assistant_turn` tasks are retired (paused, read-only history).
 
 These HTTP primitives let external scripts, CI systems, and agents inspect or steer a
 running Stoa session. They use the same access control as the other session routes.
@@ -257,7 +259,7 @@ instants are UTC ISO strings; the server owns the single dispatch loop.
 bounded (default 50, max 100); `?limit=&offset=` page it. Archived tasks never
 appear (archive is the default removal). Each entry carries the legacy row
 fields (`id`, `session_id`, `prompt`, `recurrence`, `next_run_at`, `enabled`)
-plus the v2 fields: `version`, `action` (one of the four kinds below),
+plus the v2 fields: `version`, `action` (one of the kinds below),
 `schedule` (the rule object, or null on a legacy row), `actionHash`,
 `timezone`, `missedPolicy`, `nextRunAt` (null while paused), `archived_at`
 (non-null once archived), `lastOccurrenceId`, `lastError`, `actor`, `createdAt`,
@@ -274,16 +276,17 @@ missedPolicy?, actor?: "mcp" }` where `action` is one of
 
 - `{ kind: "send_prompt", sessionId, prompt }` — enqueue a prompt into an
   existing interactive session;
-- `{ kind: "assistant_turn", conversationId, prompt }` — send a one-shot turn
-  into a My Stoa conversation (the occurrence id is the send's idempotency
-  key; the conversation's one-active-turn rule applies);
 - `{ kind: "create_session", projectId, agentType?, model?, name?, prompt }` —
-  create a session exactly as the Command boundary does (auto-approve stays
-  off; `agentType` from the session catalog; a model outside the static
-  catalog is dropped to the provider default; the seed prompt is delivered
-  through the session's queue);
+  create a session exactly as the internal session-creation boundary does
+  (auto-approve stays off; `agentType` from the session catalog; a model outside
+  the static catalog is dropped to the provider default; the seed prompt is
+  delivered through the session's queue);
 - `{ kind: "start_workflow", workflowId, revision }` — start a saved workflow;
   `revision` is a pinned integer (default) or the literal `"follow_latest"`.
+
+The retired `assistant_turn` kind is no longer accepted and never dispatches:
+an update paused every existing assistant-turn task, and its conversations,
+tasks, and occurrences remain as read-only history.
 
 and `schedule` is one of
 
@@ -300,13 +303,15 @@ keeps the legacy fixed-interval math. `missedPolicy` is `"skip"` (default) or
 minutes). Responses: `201 { schedule }`; `422 { error, code:
 "INVALID_SCHEDULE" }` for field/schedule validation; `404 { error, code:
 "TARGET_UNAVAILABLE" }` for an unknown, inaccessible, archived-incompatible,
-non-interactive, or server-owned target (missing conversation/project/workflow,
-or a pinned workflow revision that is no longer current). Ordinary v2 tasks carry
-`actor: "operator"`. The orchestration MCP server's advanced `action` shape sends
-`actor: "mcp", enabled: false`; the service forces that task paused until a human
-enables it in Tasks. A request cannot assert `assistant_proposal`: those tasks are
-created through the assistant's internal service call and also start paused. Legacy
-MCP prompt bodies keep their existing enabled behavior and body shape.
+non-interactive, or server-owned target (missing project/workflow, or a pinned
+workflow revision that is no longer current). Ordinary v2 tasks carry
+`actor: "operator"`. The orchestration MCP server's advanced `action` shape
+sends `actor: "mcp", enabled: false`; the service forces that task paused
+until a human enables it in Tasks. A request cannot assert
+`assistant_proposal`: that actor belonged to the retired assistant surface,
+no new task can carry it, and historical `assistant_proposal` rows stay
+paused. Legacy MCP prompt bodies keep their existing enabled behavior and
+body shape.
 
 ### `GET /api/schedules/[id]`
 
@@ -359,10 +364,9 @@ occurrence is the camelCase `ScheduleOccurrence` (`id`, `scheduleId`,
 
 Cancel ONE occurrence according to its target: a still-queued prompt is
 removed from the queue; a workflow run is cancelled through the existing
-cancel service; an active assistant turn through the assistant cancel
-boundary. A create_session occurrence that already created its session cannot
-be undone and is refused with `409 { error, code: "CANCEL_CONFLICT" }` — the
-same code returned for any other non-cancelable state (already drained,
+cancel service. A create_session occurrence that already created its session
+cannot be undone and is refused with `409 { error, code: "CANCEL_CONFLICT" }`
+— the same code returned for any other non-cancelable state (already drained,
 `waiting_approval`, dispatching). Responses: `200 { occurrence }`; `404`.
 
 ### Occurrences
@@ -373,12 +377,13 @@ and a status: `scheduled`, `dispatching`, `waiting_approval`, `running`,
 `delivered`, `completed`, `succeeded`, `failed`, `interrupted`, `missed`,
 `skipped_overlap`, `canceled`. The terminal meanings never collapse:
 `delivered` means the prompt/session creation was durably accepted — NOT task
-success; `completed` means a one-shot assistant response was persisted;
-`succeeded` comes only from a workflow run's own accepted `succeeded` status.
-Long-running targets (assistant turns, workflow runs) stay `running` and the
-scheduler tick reconciles them against the canonical turn/run state. After
-downtime, `skip` records one `missed` occurrence and jumps to the next future
-instant (no backlog replay); there is no automatic retry of failed occurrences.
+success; `completed` (historical rows of the retired assistant-turn kind only)
+means a one-shot assistant response was persisted; `succeeded` comes only from
+a workflow run's own accepted `succeeded` status.
+Long-running targets (workflow runs) stay `running` and the scheduler tick
+reconciles them against the canonical run state. After downtime, `skip`
+records one `missed` occurrence and jumps to the next future instant (no
+backlog replay); there is no automatic retry of failed occurrences.
 
 Notifications are attention-only: `waiting_approval`, `failed`, `interrupted`
 and `missed` push (payload `kind: "schedule"`, deep link to the exact
@@ -386,200 +391,24 @@ occurrence, no approval action); delivery and completion are quiet. Every task
 or occurrence change broadcasts `{ type: "schedule_changed", scheduleId,
 occurrenceId? }` on `/ws/events` (ids only — never a prompt body).
 
-## Command actions (preview + execute)
+## Codex model catalog
 
-The assistant acts only through a confirmed proposal: a server preview builds
-the card and hands back the confirmation digest; execute re-validates and
-requires that exact digest. The allowlist and param shapes live in
-`lib/command/actions.ts`; the preview shape is `ProposalPreview` in
-`lib/assistant/contract.ts`.
+Codex's model field is free text with a blank default — when blank, Codex's own
+configuration decides and Stoa passes no `--model` flag. Stoa keeps no static
+Codex catalog (the frozen table survives only so a legacy stored Codex slug is
+recognized as foreign on other agents). To suggest current values, the UI can
+ask the installed CLI.
 
-### `POST /api/command/preview` (admin)
+### `GET /api/codex-models` (admin)
 
-Body: `{ action, params }` — one allowlisted action — or `{ kind: "plan", name,
-steps }`. Validated exactly like execute; every target is resolved server-side
-(project, dispatch repo, saved workflow and its current revision, scheduled
-task and its current version, inspection subject). Nothing is executed: the
-generation conductor, the pipeline start,
-and every executor stay behind execute's digest gate. Responses: `200` with
-`{ action, params, digest, preview }` (a plan: `{ kind: "plan", name, steps,
-digest }`); `400` invalid shape or unresolvable target; `404` unknown
-workflow/run/session/scheduled task; `409 { error, code: "REVISION_CONFLICT",
-current: { revision | version, updatedAt } }` when a workflow revision or task
-version moved, or `{ code: "ARCHIVED" }` for an archived task.
-
-`preview` is a `ProposalPreview`: `{ action, summary, target, workingDirectory,
-provider, model, revision (a `{ kind: "workflow" | "schedule", id, value }` pin
-or null), unattended: string[] }`. The UI calls it again after every material
-edit — the digest changes and the old confirmation is void.
-
-### `POST /api/command/propose` (admin)
-
-A stateless entry to the propose service the My Stoa turns use. Body:
-`{ message, history?: [{ role: "user" | "assistant", content }], provider?,
-model? }` — `provider` is one of the Ask providers (default `claude`) and
-`model` is honored only when it is in that provider's catalog. Runs the
-one-shot planner over the grounded Stoa context and returns `{ kind: "answer",
-text }`, `{ kind: "proposal", action, params, summary, digest, preview,
-project: { id, name } }`, or `{ kind: "plan", name, steps, projectNames,
-digest }`; the `digest` is the one `/api/command/execute` requires. Nothing is
-executed, and a proposal the allowlist rejects or whose target cannot be
-resolved comes back as an `answer` that says why. Responses: `400` an empty
-message or unknown provider; `502` the harness could not be reached; `500`
-(an unexpected failure is audited).
-
-### `POST /api/command/execute` (admin)
-
-Body: `{ action, params, digest, actionId? }` or `{ kind: "plan", name, steps,
-digest }`. `digest` is the SHA-256 the preview returned over the canonical
-validated `{ action, params }` (a plan: over `{ name, steps }`); the route
-recomputes it and refuses a mismatch. With `actionId` (a persisted My Stoa
-proposal) the stored digest must equal the request digest, the approval is
-single-use (a second execute is refused), and an archived conversation cannot
-confirm.
-
-Responses: `200` with the action's result:
-`create_session` → `{ ok, sessionId, name, initialPrompt?, project: { id, name }
-}`; `dispatch_issue` → `{ ok, dispatchId, title, repoSlug }`; `open_view` →
-`{ ok, clientAction: "open_view", view }`; `list_sessions` →
-`{ ok, sessions, total }`; `best_of_n` →
-`{ ok, clientAction: "open_best_of_n", runId, n, project }`;
-`save_workflow_draft` → `{ ok, workflowId, revision, name, nodeCount,
-changeSummary }`; `generate_workflow` → `{ ok, draft, executionDefaults,
-manifestDigest, generationId, warnings }` (generation only — never a run id);
-`start_workflow` → `{ ok, runId, revision, created }` (idempotent by key:
-`created: false` on a replay); `inspect` →
-`{ ok, target, id, session? | run? | workflow? }` — a bounded summary (a
-session row with its stored status, never a transcript; a run view with step
-statuses; a workflow's name, revision, node count).
-
-Scheduled-task actions (MY-024). `create_schedule` carries the v2 task
-definition `{ name, action, schedule | recurrence, timezone?, missedPolicy? }`
-— an `enabled` key is refused, and the task is ALWAYS stored paused with actor
-`assistant_proposal`: creating it is not approval to dispatch; enabling it is
-the separate `resume_schedule` confirmation → `{ ok, scheduleId, name,
-version, enabled: false }`. `edit_schedule` → `{ scheduleId, expectedVersion,
-patch }` (the patch may set name/action/schedule/recurrence/timezone/
-missedPolicy — never `enabled` or `version`; an edit never changes the
-enabled state) → `{ ok, scheduleId, version, name, enabled }`. `pause_schedule`
-/ `resume_schedule` / `run_schedule_now` take `{ scheduleId, expectedVersion }`
-(`run_schedule_now` adds an optional `idempotencyKey`, 1–128 chars). Every
-id-bound action is bound to the definition version it confirmed: a task whose
-`version` has moved is refused. `pause_schedule` → `{ ok, scheduleId, version,
-enabled: false }`; `resume_schedule` → `{ ok, scheduleId, version,
-enabled: true, nextRunAt }`; `run_schedule_now` → `{ ok, occurrenceId, status,
-created }` (one manual occurrence; the cadence is untouched, and a retry with
-the same key returns the same occurrence).
-
-Errors: `400` invalid shape/target or a missing digest (`code:
-"CONFIRMATION_REQUIRED"`); `403` observer; `404` unknown `actionId`, workflow,
-scheduled task, or inspection id; `409 { code: "CONFIRMATION_MISMATCH" |
-"DIGEST_MISMATCH" | "CONFIRMATION_CONSUMED" | "CONVERSATION_ARCHIVED" |
-"REVISION_CONFLICT" | "IDEMPOTENCY_CONFLICT" | "ARCHIVED" |
-"OVERLAP_CONFLICT" | "GENERATION_IN_FLIGHT" | "GENERATION_CANCELED", ... }`
-(a schedule conflict names the current `{ version, updatedAt }`; an overlap
-names the blocking occurrence; `DIGEST_MISMATCH` means the stored proposal no
-longer matches the confirmation — ask for a new proposal); `422` an invalid
-workflow design/graph, a rejected generation source, an invalid generated
-design (`INVALID_GENERATION_OUTPUT`), or an invalid task definition (`code:
-"INVALID_SCHEDULE"`);
-`502` executor failure. A confirmed `actionId`
-records an `action_result` message (ok or error plus the canonical ids), flips
-the conversation from `needs_approval` back to `active`, and broadcasts the
-`assistant` invalidation with that conversation id. Every attempt (executed,
-rejected, failed) is audited.
-
-## My Stoa assistant
-
-Durable conversations over the one-shot ask/propose spine (V3-07). A send
-persists the user message and turn claim in one transaction, returns `202` with
-the accepted turn, and runs the provider call in the background; the parsed
-answer/proposal/plan is persisted before the active-turn claim is released and
-an `assistant` invalidation (ids only) is broadcast on `/ws/events`. Nothing is
-ever executed from a proposal — confirmation stays with
-`POST /api/command/execute`. Types live in `lib/assistant/contract.ts`.
-
-### `GET /api/assistant/conversations`
-
-Bounded page (default 50, max 100), newest activity first:
-`{ conversations, nextOffset }`. `?q=term` searches titles and normalized
-message text; `limit`/`offset` page through.
-
-### `POST /api/assistant/conversations` (admin)
-
-Body: `{ title?, projectId?, defaultProvider?, defaultModel?, attachments? }`.
-Providers come from the Ask list (`claude`, `codex`, `hermes`, `prime`); a model
-is kept only when the provider's Ask catalog lists it, else null. A project-free
-conversation needs no repository, worktree, or terminal. Responses:
-`201 { conversation }`; `422 { error, code: "VALIDATION" }`.
-
-### `GET /api/assistant/conversations/[id]`
-
-`{ conversation }`; `404` unknown.
-
-### `PATCH /api/assistant/conversations/[id]` (admin)
-
-Optimistic-revision edit of `{ revision, title?, projectId?, defaultProvider?,
-defaultModel?, attachments? }`. A provider switch drops a model the new provider
-does not list. Responses: `200 { conversation }`; `409 { error, code:
-"REVISION_CONFLICT", current: { revision } }`; `422`; `404`.
-
-### `DELETE /api/assistant/conversations/[id]` (admin) — archive
-
-The normal removal: the conversation is hidden (status `archived`) and every
-linked session/run stays untouched. Refused with `409 TURN_ACTIVE` while a turn
-is still generating. Idempotent.
-
-### `DELETE /api/assistant/conversations/[id]/purge` (admin)
-
-The separate confirmed physical delete: removes the conversation and its
-messages for good. Linked sessions/runs are never touched. `404` unknown.
-
-### `GET /api/assistant/conversations/[id]/messages`
-
-`{ messages, hasMore, nextBefore }` — ascending within the page, newest page
-first. `limit` defaults to 50 (max 100); `before=<sequence>` pages older
-messages.
-
-### `POST /api/assistant/conversations/[id]/messages` (admin)
-
-Send one turn. Body:
-`{ text, revision, idempotencyKey?, attachments?, provider?, model?,
-retryOfTurnId? }` (text ≤ 64 KiB). Checks run in this order: a malformed body
-is `422`; an `idempotencyKey` this conversation already accepted is replayed
-FIRST — the existing turn comes back as `202` whatever revision the duplicate
-carries, and before any attachment is read again; then the attachments are
-validated; then, in one transaction, an archived conversation is `409`,
-`409 { code: "TURN_ACTIVE", activeTurnId }` is refused while another turn is
-generating, `409 { code: "REVISION_CONFLICT", currentRevision }` when the
-revision moved, a `retryOfTurnId` that is not a turn of this conversation is
-`422`, and only then is the user message persisted (with the context
-disclosure `{ attachments, historyMessages, historyBytes,
-olderMessagesOmitted }` in its body) and the turn claimed. Responses: `202
-{ conversation, turn }`; `409`; `422` (naming an unknown attachment, a bad
-`retryOfTurnId`, or an oversized text); `404`. The provider call reuses the
-`/api/command/propose` parser and
-allowlist; its parsed reply (or a bounded `error` body carrying `code` and
-`retryOfTurnId`) is written to the conversation, flipping its status to
-`needs_approval` (proposal/plan), `active` (answer/canceled), or `error`.
-
-### `POST /api/assistant/conversations/[id]/cancel` (admin)
-
-Aborts the active one-shot call through the Ask cancellation boundary
-(`AbortSignal`); the turn settles `canceled` with a bounded error body and the
-conversation returns to `active`. Linked sessions are never affected.
-Responses: `200 { ok, conversationId }`; `409` with nothing active; `404`
-unknown.
-
-### Attachments
-
-Explicit per-turn context (also stored on the conversation): `{ kind: "project"
-| "session" | "run" | "workflow", id }`, `{ kind: "workflow", id, revision? }`
-(a pinned revision must match), `{ kind: "specifications", projectId, source:
-{ kind: "file" | "folder", path } }` (imported through the sandboxed workflow
-spec importer), `{ kind: "note", id }`, and `{ kind: "memory", key }`. At most
-16 per turn; an unknown or inaccessible reference is `422` naming the
-attachment. No other filesystem, transcript, diff, or secret access exists.
+Returns `{ models: ModelOption[] }` — the installed Codex CLI's current model
+list (`codex debug models`, with the CLI's offline bundled fallback), bounded
+to 100 entries, cached about 60 seconds per server process. Gated like
+`/api/agents`: admin scope plus a same-origin `Sec-Fetch-Site` check. Any
+failure — missing binary, timeout, malformed output — returns an empty list,
+and the field degrades to plain free text. The call is a fixed local argv (no
+user-supplied tokens, no network fetch); only slug, display name, and
+visibility are read.
 
 ## Server-side library
 

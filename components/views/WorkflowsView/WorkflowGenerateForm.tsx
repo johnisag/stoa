@@ -78,7 +78,7 @@ export function WorkflowGenerateForm({
   /** The canvas has unsaved work — applying a draft asks first (WF-027/028). */
   dirty: boolean;
   confirm: Confirm;
-  /** Prefill (My Stoa's "prefill the specification-source form" handoff). */
+  /** Prefill for the specification-source form. */
   initial?: {
     projectId?: string | null;
     source?: SpecSourceChoice | null;

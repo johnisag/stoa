@@ -63,8 +63,6 @@ function makeSchedule(
 
 const LOOKUPS = {
   sessionName: (id: string) => (id === "sess-1" ? "api-fixes" : undefined),
-  conversationTitle: (id: string) =>
-    id === "conv-1" ? "Refactor plan" : undefined,
   projectName: (id: string) => (id === "proj-1" ? "Stoa" : undefined),
   workflowName: (id: string) => (id === "wf-1" ? "Nightly suite" : undefined),
   agentLabel: (id: string) => (id === "claude" ? "Claude Code" : undefined),
@@ -132,7 +130,7 @@ describe("empty form defaults", () => {
 });
 
 describe("describeTarget — the target in plain words", () => {
-  it("names each of the four kinds", () => {
+  it("names each of the live kinds and labels a legacy assistant row retired", () => {
     expect(
       describeTarget(
         { kind: "send_prompt", sessionId: "sess-1", prompt: "p" },
@@ -144,7 +142,7 @@ describe("describeTarget — the target in plain words", () => {
         { kind: "assistant_turn", conversationId: "conv-1", prompt: "p" },
         LOOKUPS
       )
-    ).toBe("Assistant turn → Refactor plan");
+    ).toBe("Retired assistant task (conv-1)");
     expect(
       describeTarget(
         {
@@ -182,9 +180,8 @@ describe("describeTarget — the target in plain words", () => {
     ).toBe("Prompt → gone");
   });
 
-  it("labels every action kind", () => {
+  it("labels every creatable action kind", () => {
     expect(Object.keys(ACTION_KIND_LABELS).sort()).toEqual([
-      "assistant_turn",
       "create_session",
       "send_prompt",
       "start_workflow",
@@ -313,8 +310,8 @@ describe("validateTaskForm — errors name the field", () => {
     };
     expect(validateTaskForm(base, NOW).sessionId).toMatch(/session/i);
     expect(
-      validateTaskForm({ ...base, kind: "assistant_turn" }, NOW).conversationId
-    ).toMatch(/conversation/i);
+      validateTaskForm({ ...base, kind: "assistant_turn" }, NOW).kind
+    ).toMatch(/retired/i);
     expect(
       validateTaskForm({ ...base, kind: "create_session" }, NOW).projectId
     ).toMatch(/project/i);
@@ -457,24 +454,19 @@ describe("buildWriteBody — the wire body", () => {
     expect(paused.body?.enabled).toBe(false);
   });
 
-  it("builds an assistant_turn body", () => {
+  it("refuses to build an assistant_turn body (retired kind)", () => {
     const { body, errors } = buildWriteBody(
       {
         ...emptyTaskForm(),
         name: "n",
         kind: "assistant_turn",
-        conversationId: "conv-1",
         prompt: "check",
         timezone: "UTC",
       },
       NOW
     );
-    expect(errors).toEqual({});
-    expect(body?.action).toEqual({
-      kind: "assistant_turn",
-      conversationId: "conv-1",
-      prompt: "check",
-    });
+    expect(body).toBeNull();
+    expect(errors.kind).toMatch(/retired/i);
   });
 
   it("builds a create_session body; an empty model stays null and the name trims", () => {

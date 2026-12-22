@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { HelpCircle } from "lucide-react";
 import {
   Dialog,
@@ -11,7 +11,6 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { FolderPicker } from "@/components/FolderPicker";
 import { useHomePath } from "@/hooks/useHomePath";
 import { useViewport } from "@/hooks/useViewport";
@@ -27,14 +26,12 @@ import { ProjectSelector } from "./ProjectSelector";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { CreatingOverlay } from "./CreatingOverlay";
 import { NewSessionHelp } from "./NewSessionHelp";
-import { getProviderDefinition } from "@/lib/providers/registry";
 import type { NewSessionDialogProps } from "./NewSessionDialog.types";
 
 export function NewSessionDialog({
   open,
   projects,
   selectedProjectId,
-  promptSeed,
   onClose,
   onCreated,
   onCreateProject,
@@ -50,15 +47,6 @@ export function NewSessionDialog({
     onClose,
     onCreateProject,
   });
-  const provider = getProviderDefinition(form.agentType);
-
-  // #17: seed the Initial Prompt from a Web Share Target redirect when the
-  // dialog opens. setInitialPrompt is a stable useState setter, so this fires
-  // only on an open/seed change — never clobbering the user's later edits.
-  const { setInitialPrompt } = form;
-  useEffect(() => {
-    if (open && promptSeed) setInitialPrompt(promptSeed);
-  }, [open, promptSeed, setInitialPrompt]);
 
   return (
     <>
@@ -195,41 +183,6 @@ export function NewSessionDialog({
                 canCreateProject={!!onCreateProject}
               />
 
-              {/* Initial Prompt (providers without an interactive prompt flag
-                  get an explicit note; the typed text stays in form state so
-                  switching back to a prompt-capable agent restores it) */}
-              {provider.supportsInitialPrompt !== false ? (
-                <div className="space-y-2">
-                  <label
-                    htmlFor="initialPrompt"
-                    className="text-sm font-medium"
-                  >
-                    Initial Prompt{" "}
-                    <span className="text-muted-foreground font-normal">
-                      (optional)
-                    </span>
-                  </label>
-                  <Textarea
-                    id="initialPrompt"
-                    value={form.initialPrompt}
-                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-                      form.setInitialPrompt(e.target.value)
-                    }
-                    placeholder="Enter a prompt to send when the session starts..."
-                    className="min-h-[80px] resize-none text-sm"
-                    rows={3}
-                  />
-                </div>
-              ) : (
-                <p className="text-muted-foreground rounded-md border border-dashed px-3 py-2 text-xs">
-                  {provider.name} doesn&apos;t accept a launch prompt yet — type
-                  your first message in its terminal once it starts.
-                  {form.initialPrompt.trim()
-                    ? " Your written prompt is kept if you switch back to another agent."
-                    : ""}
-                </p>
-              )}
-
               <AdvancedSettings
                 open={form.advancedOpen}
                 onOpenChange={form.setAdvancedOpen}
@@ -238,8 +191,6 @@ export function NewSessionDialog({
                 onUseTmuxChange={form.handleUseTmuxChange}
                 skipPermissions={form.skipPermissions}
                 onSkipPermissionsChange={form.handleSkipPermissionsChange}
-                enableOrchestration={form.enableOrchestration}
-                onEnableOrchestrationChange={form.setEnableOrchestration}
               />
 
               {form.error && (

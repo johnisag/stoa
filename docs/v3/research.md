@@ -1,7 +1,11 @@
 # V3 research and decisions
 
 **Status:** Dated historical research for the implemented V3 specification; not a
-current behavior or competitor-parity reference.
+current behavior or competitor-parity reference. Note: the assistant direction
+recorded here was later reversed — My Stoa shipped in V3 (#449) and was removed on
+2026-12-22 (assistant UI, conversation APIs, Command propose/preview/execute APIs;
+`assistant_turn` tasks retired as paused read-only history). Claims about the
+assistant below are kept as the dated record of that shipped-then-removed decision.
 **Research date:** 2026-12-21.
 **Code baseline:** `ae514ad` on `main`.
 
@@ -23,8 +27,9 @@ unverified feature.
 
 - The pure pipeline validator, visual `BuilderDoc`, output references, and lightweight
   parallel executor are a distinct, useful workflow substrate.
-- `runAsk` plus `/api/command/propose` and `/api/command/execute` already provides a
-  provider-clamped, audited, fail-closed assistant/action spine.
+- `runAsk` plus `/api/command/propose` and `/api/command/execute` (the
+  assistant/action spine — removed 2026-12-22) provided a provider-clamped,
+  audited, fail-closed one-shot seam.
 - `lib/scheduler.ts` already persists prompt schedules and delivers through the
   existing idle-session queue. It has no human Tasks UI or occurrence ledger.
 - Fleet already owns durable campaign scheduling, leases, exact ownership, consent,
@@ -106,6 +111,10 @@ prompt.
 
 ### 4.2 Does Ask Stoa add value?
 
+**Superseded 2026-12-22:** this judgment shipped as My Stoa in V3 (#449) and the
+assistant surface was subsequently removed. The analysis is kept as the dated
+record of the decision and its reversal.
+
 **Yes only as My Stoa, not as another transient chat box.** It must provide:
 
 1. live Stoa grounding across projects, sessions, runs, and attention;
@@ -149,22 +158,22 @@ also intentionally omitted as irrelevant to the local architecture.
 
 ## 6. Decisions and alternatives
 
-| Decision          | Chosen                                                                                         | Alternative rejected and why                                                                                  |
-| ----------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Assistant runtime | Persist conversations around existing one-shot `runAsk` + Command actions                      | A new assistant session kind would add terminal/session/transcript lifecycle without improving the core value |
-| Workflow runtime  | Existing pipeline executor plus durable `workflow_runs`                                        | Fleet would import campaign/review/merge complexity; a new engine would duplicate scheduling                  |
-| Conductor         | One-shot planner on Generate; server-owned workers on Start                                    | The current interactive conductor picker is an ownership dead-end, not useful AI coordination                 |
-| Agent count       | One control for generation size and maximum concurrency                                        | Separate fleet-size and concurrency fields add unexplained complexity                                         |
-| Visual-only       | Blank canvas or specs compiled into the canvas                                                 | Custom JSON/templates/examples/snippets compete with the simple product decision                              |
-| Schedule grammar  | Once, fixed interval, wall-clock daily, wall-clock weekly                                      | A custom five-field cron parser adds DOM/DOW/DST and search-bound complexity for unrequested flexibility      |
-| Legacy schedules  | Preserve fixed UTC intervals and `skip` missed policy                                          | Reinterpreting them as wall-clock/catch-up would change existing behavior                                     |
-| Scheduler targets | Existing prompt, assistant turn, create session, start workflow                                | Arbitrary Command/MCP actions would be an unsafe general execution surface                                    |
-| Assistant history | Full DB history; latest 20 messages/64 KiB in prompt with disclosure                           | Hidden summarization/compaction or unbounded replay is less predictable                                       |
-| Linear UI         | Existing lean shell/tokens/view registry                                                       | Another design system or Next.js route rewrite is unnecessary                                                 |
-| Session budget    | Remove UI fields, global per-session enforcement, park behavior, and cap cards; keep telemetry | Removing only the form leaves active hidden budget behavior                                                   |
-| Removed storage   | Dormant budget/playbook storage for one release                                                | Immediate destructive migration is unnecessary and harms rollback/data preservation                           |
-| Settings names    | Add `config` to the existing `settings` substring rule                                         | Prefix-only matching breaks currently valid names; arbitrary JSON broadens secret exposure                    |
-| Documentation     | Small current behavior specs plus this dated research record                                   | Campaign ledgers and resolved issue reports become stale on `main`                                            |
+| Decision          | Chosen                                                                                                                | Alternative rejected and why                                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Assistant runtime | Persist conversations around existing one-shot `runAsk` + Command actions (superseded 2026-12-22 — assistant removed) | A new assistant session kind would add terminal/session/transcript lifecycle without improving the core value |
+| Workflow runtime  | Existing pipeline executor plus durable `workflow_runs`                                                               | Fleet would import campaign/review/merge complexity; a new engine would duplicate scheduling                  |
+| Conductor         | One-shot planner on Generate; server-owned workers on Start                                                           | The current interactive conductor picker is an ownership dead-end, not useful AI coordination                 |
+| Agent count       | One control for generation size and maximum concurrency                                                               | Separate fleet-size and concurrency fields add unexplained complexity                                         |
+| Visual-only       | Blank canvas or specs compiled into the canvas                                                                        | Custom JSON/templates/examples/snippets compete with the simple product decision                              |
+| Schedule grammar  | Once, fixed interval, wall-clock daily, wall-clock weekly                                                             | A custom five-field cron parser adds DOM/DOW/DST and search-bound complexity for unrequested flexibility      |
+| Legacy schedules  | Preserve fixed UTC intervals and `skip` missed policy                                                                 | Reinterpreting them as wall-clock/catch-up would change existing behavior                                     |
+| Scheduler targets | Existing prompt, create session, start workflow (`assistant_turn` retired 2026-12-22)                                 | Arbitrary Command/MCP actions would be an unsafe general execution surface                                    |
+| Assistant history | Full DB history; latest 20 messages/64 KiB in prompt with disclosure                                                  | Hidden summarization/compaction or unbounded replay is less predictable                                       |
+| Linear UI         | Existing lean shell/tokens/view registry                                                                              | Another design system or Next.js route rewrite is unnecessary                                                 |
+| Session budget    | Remove UI fields, global per-session enforcement, park behavior, and cap cards; keep telemetry                        | Removing only the form leaves active hidden budget behavior                                                   |
+| Removed storage   | Dormant budget/playbook storage for one release                                                                       | Immediate destructive migration is unnecessary and harms rollback/data preservation                           |
+| Settings names    | Add `config` to the existing `settings` substring rule                                                                | Prefix-only matching breaks currently valid names; arbitrary JSON broadens secret exposure                    |
+| Documentation     | Small current behavior specs plus this dated research record                                                          | Campaign ledgers and resolved issue reports become stale on `main`                                            |
 
 ## 7. Documentation cleanup evidence
 

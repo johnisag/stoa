@@ -5,7 +5,7 @@ import {
   type NavSource,
 } from "@/components/views/nav-handlers";
 
-// The 19 nav keys and the view prop each one opens (contract 3.4), typed out
+// The 18 nav keys and the view prop each one opens (contract 3.4), typed out
 // by hand so a renamed key or a re-pointed handler fails here.
 const NAV_SOURCE = {
   onShowAnalytics: "onOpenAnalytics",
@@ -17,7 +17,6 @@ const NAV_SOURCE = {
   onShowLiveWall: "onOpenLiveWall",
   onShowAgentMonitor: "onOpenAgentMonitor",
   onShowActivity: "onOpenActivity",
-  onShowChat: "onOpenAsk",
   onShowTasks: "onOpenTasks",
   onShowProjects: "onOpenProjects",
   onShowNotes: "onShowNotes",
@@ -47,7 +46,6 @@ function source(): { [K in keyof NavSource]: Mock } {
     onOpenLiveWall: vi.fn(),
     onOpenAgentMonitor: vi.fn(),
     onOpenActivity: vi.fn(),
-    onOpenAsk: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenProjects: vi.fn(),
     onShowNotes: vi.fn(),
@@ -61,12 +59,12 @@ function source(): { [K in keyof NavSource]: Mock } {
 }
 
 describe("buildNavHandlers", () => {
-  it("builds exactly the 19 nav keys", () => {
+  it("builds exactly the 18 nav keys", () => {
     const exact: Same<keyof NavHandlers, keyof typeof NAV_SOURCE> = true;
     expect(exact).toBe(true);
     const keys = Object.keys(buildNavHandlers(source())).sort();
     expect(keys).toEqual(Object.keys(NAV_SOURCE).sort());
-    expect(keys).toHaveLength(19);
+    expect(keys).toHaveLength(18);
   });
 
   it("each handler runs only its own source member", () => {

@@ -32,7 +32,11 @@ import {
 } from "@/app/api/sessions/[id]/summarize/route";
 
 describe("F-A — buildForkSpawn (fork spawns the original provider, not claude)", () => {
-  it("spawns the CODEX CLI (binary + flags) for a codex fork, never claude", () => {
+  it("spawns the CODEX CLI for a codex fork, never claude (model dropped to blank)", () => {
+    // Codex is FREE-TEXT: its catalog is dynamic, so the summarize clamp's
+    // static getModelOptions list is empty and ANY stored model — even a legacy
+    // catalog value like "gpt-5.4" — is dropped to the blank default. The fork
+    // launches bare `codex` on its own configured default.
     const { command, spawn } = buildForkSpawn({
       agentType: "codex",
       model: "gpt-5.4",
@@ -40,11 +44,12 @@ describe("F-A — buildForkSpawn (fork spawns the original provider, not claude)
       isRoot: false,
     });
     expect(spawn.binary).toBe("codex");
-    expect(spawn.args).toEqual(["--model", "gpt-5.4"]);
-    expect(command).toBe("codex --model gpt-5.4");
+    expect(spawn.args).toEqual([]);
+    expect(command).toBe("codex");
     // The old bug: any of these would have been claude.
     expect(spawn.binary).not.toBe("claude");
     expect(command).not.toContain("claude");
+    expect(command).not.toContain("gpt-5.4");
   });
 
   it("keeps claude byte-identical (binary, args, command) for a claude fork", () => {
@@ -132,19 +137,39 @@ describe("F-A — buildForkSpawn (fork spawns the original provider, not claude)
       isRoot: false,
       settingsFile: "/home/someone/.claude/settings-kimi.json",
     });
-    expect(spawn.args).toEqual(["--model", "gpt-5.4"]);
-    expect(command).toBe("codex --model gpt-5.4");
+    expect(spawn.args).toEqual([]); // free-text codex model dropped to blank
+    expect(command).toBe("codex");
   });
 
-  it("clamps a foreign/non-catalog stored model to the provider default (codex)", () => {
-    // "opus" is Claude's catalog, not Codex's — it must not leak into `--model`.
+  it("clamps a foreign stored model to the blank codex default (never reaches --model)", () => {
+    // "opus" is Claude's catalog — it must not leak into `--model`. Codex is
+    // free-text with no Stoa-owned default, so the clamp drops it to blank and
+    // the fork launches on Codex's own configured default.
     const { spawn } = buildForkSpawn({
       agentType: "codex",
       model: "opus",
       autoApprove: false,
       isRoot: false,
     });
-    expect(spawn.args).toEqual(["--model", "gpt-5.5"]); // codex default, not "opus"
+    expect(spawn.args).toEqual([]);
+  });
+
+  it("drops an injection-shaped codex model (free-text catalog is empty)", () => {
+    // SECURITY: the summarize clamp admits ONLY static-catalog tokens
+    // (getModelOptions), never a free-text value — an injected model string
+    // can never reach the `-m <model>` spawn token, for codex now too.
+    const evil = "x; rm -rf ~";
+    const { command, spawn } = buildForkSpawn({
+      agentType: "codex",
+      model: evil,
+      autoApprove: false,
+      isRoot: false,
+    });
+    expect(spawn.binary).toBe("codex");
+    expect(spawn.args).toEqual([]);
+    expect(command).toBe("codex");
+    expect(command).not.toContain(evil);
+    expect(command).not.toContain("rm -rf");
   });
 
   it("drops a free-text/injection model for a hermes fork (getModelOptions is [])", () => {

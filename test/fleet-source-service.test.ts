@@ -167,7 +167,7 @@ describe("createFleetRunFromSource", () => {
     });
   });
 
-  it("rejects unsafe and unsupported imported models atomically", () => {
+  it("rejects unsafe imported models atomically", () => {
     const unsafe = createFleetRunFromSource({
       source: {
         kind: "text",
@@ -181,7 +181,7 @@ describe("createFleetRunFromSource", () => {
     expect(unsafe).toMatchObject({ status: 400 });
     expect("error" in unsafe && unsafe.error).toContain("model");
 
-    const unsupported = createFleetRunFromSource({
+    const unsafeCodex = createFleetRunFromSource({
       source: {
         kind: "text",
         text: "- Implement import [files: lib/import.ts]",
@@ -190,10 +190,10 @@ describe("createFleetRunFromSource", () => {
         provider: "codex",
         verifyCommand: "npm test",
       },
-      options: { provider: "codex", model: "gpt-4-unsupported" },
+      options: { provider: "codex", model: "openrouter/x;whoami" },
     });
-    expect(unsupported).toEqual({
-      error: "codex allocation model is not supported by codex",
+    expect(unsafeCodex).toEqual({
+      error: "codex allocation model is not a safe codex model id",
       status: 400,
     });
     expect(db().prepare("SELECT COUNT(*) AS n FROM fleet_runs").get()).toEqual({
@@ -382,7 +382,7 @@ describe("createFleetRunFromSource", () => {
 
       expect(result.run.run).toMatchObject({
         provider: "codex",
-        model: "gpt-5.5",
+        model: null,
         approvalState: "needs_approval",
       });
       expect(result.run.tasks).not.toHaveLength(0);
@@ -394,7 +394,7 @@ describe("createFleetRunFromSource", () => {
       ).toEqual(
         result.run.tasks.map(() => ({
           provider: "codex",
-          model: "gpt-5.5",
+          model: null,
         }))
       );
     }

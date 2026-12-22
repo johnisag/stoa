@@ -31,12 +31,17 @@ export function TasksHelp({ onClose }: { onClose: () => void }) {
 
       <p className="text-muted-foreground text-xs leading-relaxed">
         A task runs work for you on a schedule: it fires a{" "}
-        <span className="text-foreground">prompt into a session</span>, an{" "}
-        <span className="text-foreground">assistant turn</span> in a My Stoa
-        conversation, a{" "}
+        <span className="text-foreground">prompt into a session</span>, a{" "}
         <span className="text-foreground">new agent session</span> in a project,
         or a saved <span className="text-foreground">workflow</span>.{" "}
         {SERVER_REQUIRED_NOTE}
+      </p>
+
+      <p className="text-muted-foreground text-xs leading-relaxed">
+        <span className="text-foreground font-medium">Retired tasks</span> —
+        assistant tasks from the old My Stoa assistant no longer run: they show
+        a Retired label, never dispatch, and cannot be edited. Their history
+        stays readable; archive or delete them like any other task.
       </p>
 
       <p className="text-muted-foreground text-xs leading-relaxed">
@@ -63,8 +68,6 @@ export function TasksHelp({ onClose }: { onClose: () => void }) {
         </span>{" "}
         — <span className="text-foreground">Delivered</span> means the prompt
         was accepted by its target, not that the agent finished;{" "}
-        <span className="text-foreground">Completed</span> means a one-shot
-        assistant response was saved;{" "}
         <span className="text-foreground">Succeeded</span> means the workflow
         run reached its own succeeded state — it never means tests passed.
       </p>

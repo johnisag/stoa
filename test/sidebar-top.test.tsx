@@ -41,9 +41,7 @@ const PROJECT_ITEMS: [string, Handler][] = [
 
 // The destination rows, in the V3 §3.2 order, with their props.
 const ROWS: [string, Handler][] = [
-  ["New conversation", "onNewConversation"],
   ["Search", "onQuickSwitch"],
-  ["My Stoa", "onOpenAsk"],
   ["Tasks", "onOpenTasks"],
   ["Workflows", "onOpenWorkflows"],
   ["Runs", "onOpenRuns"],
@@ -52,9 +50,7 @@ const ROWS: [string, Handler][] = [
 
 const HANDLERS: Handler[] = [
   "onCollapse",
-  "onNewConversation",
   "onQuickSwitch",
-  "onOpenAsk",
   "onOpenTasks",
   "onOpenWorkflows",
   "onOpenRuns",
@@ -69,9 +65,7 @@ const HANDLERS: Handler[] = [
 function renderTop(overrides: Partial<SidebarTopProps> = {}) {
   const props: SidebarTopProps = {
     onCollapse: vi.fn(),
-    onNewConversation: vi.fn(),
     onQuickSwitch: vi.fn(),
-    onOpenAsk: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenWorkflows: vi.fn(),
     onOpenRuns: vi.fn(),
@@ -136,7 +130,7 @@ describe("SidebarTop", () => {
     ).toBeNull();
   });
 
-  it("seven destination rows in the V3 order, one fixed height", () => {
+  it("five destination rows in the V3 order, one fixed height", () => {
     renderTop();
     const rows = ROWS.map(([name]) => screen.getByRole("button", { name }));
     for (let i = 1; i < rows.length; i++) {
@@ -167,8 +161,6 @@ describe("SidebarTop", () => {
   it("a row without a handler is not rendered", () => {
     renderTop({
       onCollapse: undefined,
-      onNewConversation: undefined,
-      onOpenAsk: undefined,
       onOpenTasks: undefined,
       onOpenWorkflows: undefined,
       onOpenRuns: undefined,

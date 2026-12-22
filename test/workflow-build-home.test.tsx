@@ -5,7 +5,6 @@
  *    two choices (Blank canvas / From specifications);
  *  - loading, empty, error-with-retry and offline states — a failed load never
  *    reads as "no saved workflows";
- *  - a My Stoa "blank designer" handoff is consumed on mount (WF-060);
  *  - the designer's top bar carries the exact control set and the overflow
  *    menu holds save/import/export/history — no template gallery anywhere;
  *  - Back asks before discarding a dirty canvas;
@@ -26,10 +25,6 @@ import { toast } from "sonner";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { WorkflowsView } from "@/components/views/WorkflowsView";
 import { WorkflowsHelp } from "@/components/views/WorkflowsView/WorkflowsHelp";
-import {
-  setPendingDesignerRequest,
-  clearPendingDesignerRequest,
-} from "@/lib/workflow-designer-intake";
 import { savedRow, step, docWith } from "./workflow-fixtures";
 
 vi.mock("sonner", () => ({
@@ -93,12 +88,10 @@ function renderView() {
 
 beforeEach(() => {
   vi.stubGlobal("fetch", baseFetch());
-  clearPendingDesignerRequest();
 });
 
 afterEach(() => {
   cleanup();
-  clearPendingDesignerRequest();
   vi.clearAllMocks();
 });
 
@@ -275,19 +268,6 @@ describe("Build home", () => {
     expect(
       screen.queryByRole("region", { name: "Workflow builder" })
     ).toBeNull();
-  });
-
-  it("consumes a pending blank-designer handoff on mount (WF-060)", async () => {
-    setPendingDesignerRequest({ kind: "blank" });
-    renderView();
-    expect(
-      await screen.findByRole("region", { name: "Workflow builder" })
-    ).toBeTruthy();
-    // One-shot: a remount starts from the home again.
-    cleanup();
-    clearPendingDesignerRequest();
-    renderView();
-    expect(await screen.findByText("Ship the fleet")).toBeTruthy();
   });
 });
 

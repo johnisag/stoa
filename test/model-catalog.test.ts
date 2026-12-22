@@ -14,9 +14,9 @@ import {
 
 describe("resolveExactModelForAgent", () => {
   it("rejects unsafe and unsupported explicit static models without clamping", () => {
-    expect(resolveExactModelForAgent("codex", "gpt-5.2-codex")).toEqual({
+    expect(resolveExactModelForAgent("claude", "gpt-5.5")).toEqual({
       ok: false,
-      error: "model is not supported by codex",
+      error: "model is not supported by claude",
     });
     expect(resolveExactModelForAgent("claude", "sonnet;whoami")).toEqual({
       ok: false,
@@ -35,6 +35,28 @@ describe("resolveExactModelForAgent", () => {
     expect(resolveExactModelForAgent("kimi", null)).toEqual({
       ok: true,
       model: null,
+    });
+  });
+
+  it("accepts ANY safe free-text codex slug (incl. legacy/unknown ones)", () => {
+    // Codex is free-text: its --model takes arbitrary slugs, so even a slug
+    // from the frozen legacy catalog (gpt-5.2-codex) or an unseen custom id
+    // resolves verbatim; only unsafe or Claude-owned tokens are refused.
+    expect(resolveExactModelForAgent("codex", "gpt-5.2-codex")).toEqual({
+      ok: true,
+      model: "gpt-5.2-codex",
+    });
+    expect(resolveExactModelForAgent("codex", "my-provider/custom")).toEqual({
+      ok: true,
+      model: "my-provider/custom",
+    });
+    expect(resolveExactModelForAgent("codex", null)).toEqual({
+      ok: true,
+      model: null,
+    }); // blank → Codex's own configured default
+    expect(resolveExactModelForAgent("codex", "opus")).toEqual({
+      ok: false,
+      error: "model belongs to a different provider catalog, not codex",
     });
   });
 
@@ -96,7 +118,7 @@ describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection d
   });
 });
 
-describe("model catalog — static agents (claude/codex)", () => {
+describe("model catalog — static agent (claude)", () => {
   it("claude: dropdown list + sonnet default + validates against the list", () => {
     expect(getModelOptions("claude").length).toBeGreaterThan(0);
     expect(getDefaultModelForAgent("claude")).toBe("sonnet");
@@ -105,24 +127,61 @@ describe("model catalog — static agents (claude/codex)", () => {
     expect(resolveModelForAgent("claude", "opus")).toBe("opus");
     expect(resolveModelForAgent("claude", "bogus")).toBe("sonnet"); // invalid → default
   });
+});
 
-  it("codex: dropdown list + gpt-5.5 default + validates against the list", () => {
-    expect(getModelOptions("codex").length).toBeGreaterThan(0);
-    expect(getDefaultModelForAgent("codex")).toBe("gpt-5.5");
+describe("model catalog — free-text agent (codex)", () => {
+  it("is flagged free-text and offers no static list", () => {
+    expect(isFreeTextModelAgent("codex")).toBe(true);
+    expect(getModelOptions("codex")).toEqual([]); // free-text early return
+    expect(picksModelInSession("codex")).toBe(false); // --model drives the launch
+  });
+
+  it("defaults BLANK so a missing model delegates to Codex's own config", () => {
+    expect(getDefaultModelForAgent("codex")).toBe("");
+    expect(resolveModelForAgent("codex", "")).toBe("");
+    expect(resolveModelForAgent("codex", null)).toBe("");
+    expect(resolveModelForAgent("codex", undefined)).toBe("");
+  });
+
+  it("accepts any non-empty safe model verbatim (incl. legacy catalog slugs)", () => {
     expect(isSupportedModelForAgent("codex", "gpt-5.5")).toBe(true);
-    expect(isSupportedModelForAgent("codex", "gpt-5.2-codex")).toBe(false);
-    expect(resolveModelForAgent("codex", "gpt-5.3-codex")).toBe(
+    expect(isSupportedModelForAgent("codex", "my-provider/custom")).toBe(true);
+    expect(isSupportedModelForAgent("codex", "")).toBe(false);
+    expect(resolveModelForAgent("codex", "  gpt-5.3-codex  ")).toBe(
       "gpt-5.3-codex"
     );
-    expect(resolveModelForAgent("codex", "bogus")).toBe("gpt-5.5"); // invalid → default
+    // A legacy stored codex slug still launches verbatim: the frozen legacy
+    // catalog is FOREIGN-detection only, never a constraint on codex itself.
+    expect(resolveModelForAgent("codex", "gpt-5.5")).toBe("gpt-5.5");
+    expect(resolveModelForAgent("codex", "bogus-but-safe")).toBe(
+      "bogus-but-safe"
+    );
+  });
+
+  it("drops a FOREIGN static model (Claude's) to the blank default", () => {
+    // A project's Claude-centric default_model ('sonnet'/'opus') must not leak
+    // into codex — blank means Codex launches on its own configured default.
+    expect(resolveModelForAgent("codex", "opus")).toBe("");
+    expect(resolveModelForAgent("codex", "sonnet")).toBe("");
+    expect(resolveModelForAgent("codex", "haiku")).toBe("");
+  });
+
+  it("legacy codex slugs stay FOREIGN for OTHER agents (detector role)", () => {
+    // The frozen CODEX_MODEL_OPTIONS table exists so a legacy stored codex
+    // model is still recognized as another provider's catalog entry…
+    expect(resolveModelForAgent("hermes", "gpt-5.4")).toBe("kimi-k3");
+    expect(resolveModelForAgent("kilo", "gpt-5.5")).toBe("");
+    expect(resolveModelForAgent("freehand", "gpt-5.3-codex")).toBe("");
+    // …while for codex itself the same slug is its own (not foreign).
+    expect(resolveModelForAgent("codex", "gpt-5.4")).toBe("gpt-5.4");
   });
 });
 
 describe("model catalog — free-text agents (hermes, kilo, kimi)", () => {
   it("is flagged free-text (vs. static agents)", () => {
     expect(isFreeTextModelAgent("hermes")).toBe(true);
+    expect(isFreeTextModelAgent("codex")).toBe(true);
     expect(isFreeTextModelAgent("claude")).toBe(false);
-    expect(isFreeTextModelAgent("codex")).toBe(false);
   });
 
   it("offers no static list but has an explicit default model", () => {
@@ -286,6 +345,10 @@ describe("nextModelOnAgentChange (model carry-over on agent switch)", () => {
     // No static model name leaks into Hermes; it resets to Hermes's own default.
     expect(nextModelOnAgentChange("hermes", "sonnet")).toBe("kimi-k3");
     expect(nextModelOnAgentChange("hermes", "gpt-5.4")).toBe("kimi-k3");
+    // Codex has NO Stoa-owned default: switching to it resets to blank so a
+    // static name can't leak in as a bogus `--model`.
+    expect(nextModelOnAgentChange("codex", "sonnet")).toBe("");
+    expect(nextModelOnAgentChange("codex", "gpt-5.4")).toBe("");
   });
 
   it("free-text -> static: drops the free-text value for the static default", () => {
@@ -296,7 +359,6 @@ describe("nextModelOnAgentChange (model carry-over on agent switch)", () => {
 
   it("static -> static: keeps a valid model, else the new agent's default", () => {
     expect(nextModelOnAgentChange("claude", "opus")).toBe("opus");
-    expect(nextModelOnAgentChange("codex", "sonnet")).toBe("gpt-5.5");
   });
 });
 

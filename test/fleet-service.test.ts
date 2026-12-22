@@ -2061,7 +2061,7 @@ describe("createDraftFleetRun", () => {
     ).toEqual(before);
   });
 
-  it("rejects unsafe or unsupported epic models before writing and persists dynamic defaults", () => {
+  it("rejects unsafe epic models before writing and persists dynamic defaults", () => {
     expect(
       createDraftFleetRun({
         name: "Unsafe epic",
@@ -2072,12 +2072,12 @@ describe("createDraftFleetRun", () => {
     ).toEqual({ error: "model is not a safe hermes model id" });
     expect(
       createDraftFleetRun({
-        name: "Unsupported epic",
-        goal: "Do not clamp",
+        name: "Unsafe Codex epic",
+        goal: "Do not launch",
         provider: "codex",
-        model: "gpt-4-unsupported",
+        model: "openrouter/x;whoami",
       })
-    ).toEqual({ error: "model is not supported by codex" });
+    ).toEqual({ error: "model is not a safe codex model id" });
     expect(db().prepare("SELECT COUNT(*) AS n FROM fleet_runs").get()).toEqual({
       n: 0,
     });
@@ -2290,9 +2290,7 @@ describe("Phase 2 plan ingestion and approval", () => {
         provider: task.agentType,
         model: task.model,
       }))
-    ).toEqual(
-      res.run.tasks.map(() => ({ provider: "codex", model: "gpt-5.5" }))
-    );
+    ).toEqual(res.run.tasks.map(() => ({ provider: "codex", model: null })));
     expect(res.run.events[0]).toMatchObject({
       eventType: "plan_ingested",
       actor: "operator",
@@ -2406,7 +2404,7 @@ describe("Phase 2 plan ingestion and approval", () => {
     });
   });
 
-  it("rejects unsafe or unsupported task models at plan write and approval", () => {
+  it("rejects unsafe task models at plan write and approval", () => {
     const writeRunId = createRun();
     expect(
       ingestGeneratedFleetRunPlan(writeRunId, {
@@ -2439,7 +2437,7 @@ describe("Phase 2 plan ingestion and approval", () => {
     if ("error" in planned) throw new Error(planned.error);
     db()
       .prepare(`UPDATE fleet_tasks SET model = ? WHERE fleet_run_id = ?`)
-      .run("gpt-4-unsupported", approvalRunId);
+      .run("openrouter/x;whoami", approvalRunId);
     expect(
       approveFleetRunPlan(approvalRunId, {
         expectedPlanHash: planned.run.run.planHash,
@@ -2448,7 +2446,7 @@ describe("Phase 2 plan ingestion and approval", () => {
       error:
         "task " +
         planned.run.tasks[0].id +
-        " model contract is invalid: model is not supported by codex",
+        " model contract is invalid: model is not a safe codex model id",
       status: 409,
     });
   });

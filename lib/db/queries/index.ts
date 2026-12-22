@@ -15,9 +15,7 @@ import { tokensQueries } from "./tokens";
 import { tokenProjectsQueries } from "./token-projects";
 import { checkpointsQueries } from "./checkpoints";
 import { fleetQueries } from "./fleet";
-import { assistantQueries } from "./assistant";
 import { scheduleQueries } from "./schedules";
-import { commandQueries } from "./command";
 
 /**
  * The prepared-statement builders, composed from per-domain modules (#54). Each
@@ -42,9 +40,7 @@ export const queries = {
   ...tokenProjectsQueries,
   ...checkpointsQueries,
   ...fleetQueries,
-  ...assistantQueries,
   ...scheduleQueries,
-  ...commandQueries,
 };
 
 // Audit read surface (#10). Dynamic filters (types/time/pagination) mean the SQL

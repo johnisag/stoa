@@ -8,7 +8,6 @@ import {
   Bell,
   Compass,
   Command,
-  Sparkles,
   NotebookPen,
   LayoutGrid,
   Gauge,
@@ -39,7 +38,6 @@ describe("FLEET_NAV", () => {
       "activity",
       "tasks",
       "projects",
-      "ask-stoa",
       "notes",
       "commands",
       "sharing",
@@ -62,7 +60,6 @@ describe("FLEET_NAV", () => {
     expect(icons.activity).toBe(History);
     expect(icons.tasks).toBe(CalendarClock);
     expect(icons.projects).toBe(FolderKanban);
-    expect(icons["ask-stoa"]).toBe(Sparkles);
     expect(icons.notes).toBe(NotebookPen);
     expect(icons.commands).toBe(TerminalSquare);
     expect(icons.notifications).toBe(Bell);
@@ -95,7 +92,6 @@ describe("FLEET_NAV", () => {
     );
     expect(aria.tasks).toBe("Tasks (scheduled tasks and attention)");
     expect(aria.projects).toBe("Projects (repository context and defaults)");
-    expect(aria["ask-stoa"]).toBe("My Stoa (the persistent assistant)");
     expect(aria.notes).toBe("Notes (shared knowledge base)");
     expect(aria.commands).toBe("Commands (author native slash commands)");
     expect(aria.notifications).toBe(
@@ -118,7 +114,6 @@ describe("FLEET_NAV", () => {
     expect(labels.activity).toBe("Activity");
     expect(labels.tasks).toBe("Tasks");
     expect(labels.projects).toBe("Projects");
-    expect(labels["ask-stoa"]).toBe("My Stoa");
     expect(labels.notes).toBe("Notes");
     expect(labels.commands).toBe("Commands");
     expect(labels.notifications).toBe("Notifications");
@@ -128,9 +123,8 @@ describe("FLEET_NAV", () => {
 
   it("entries with keyboard-shortcut tooltip hints have the expected chords", () => {
     expect(fleetNavEntry("quick-switch").tooltipHint).toBe("⌘K");
-    expect(fleetNavEntry("ask-stoa").tooltipHint).toBe("⌘⇧C");
     for (const entry of FLEET_NAV) {
-      if (entry.id !== "quick-switch" && entry.id !== "ask-stoa") {
+      if (entry.id !== "quick-switch") {
         expect(entry.tooltipHint).toBeUndefined();
       }
     }

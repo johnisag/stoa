@@ -40,8 +40,6 @@ export interface ViewProps {
   showNewSessionDialog: boolean;
   setShowNewSessionDialog: (show: boolean) => void;
   newSessionProjectId: string | null;
-  /** #17: shared-text prompt seeded into the New Session dialog (share target). */
-  newSessionPromptSeed: string | null;
   showNotificationSettings: boolean;
   setShowNotificationSettings: (show: boolean) => void;
   showQuickSwitcher: boolean;
@@ -63,8 +61,6 @@ export interface ViewProps {
   onOpenAgentMonitor: () => void;
   /** Open Activity (the raw audit-event timeline) as a pane tab. */
   onOpenActivity: () => void;
-  /** Open My Stoa as a pane tab (it's a window now, not a dialog). */
-  onOpenAsk: () => void;
   /** Open the Tasks view (scheduled tasks — the later V3 packet fills it in). */
   onOpenTasks: () => void;
   /** Open the Projects view (repository context and defaults) as a pane tab. */

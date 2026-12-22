@@ -8,10 +8,10 @@
  *
  * SECURITY: the model clamp here is ONE layer of a LAYERED defense — it is not
  * the sole guarantee, so don't rely on it alone.
- *   - STATIC agents (claude/codex): `resolveModelForAgent` drops a legacy /
+ *   - STATIC agents (Claude): `resolveModelForAgent` drops a legacy /
  *     foreign / injection-shaped model to the STATIC-catalog value (or the
  *     agent's default) HERE, so it can never reach `--model`.
- *   - FREE-TEXT agents (Hermes/Kilo/Kimi): a legitimate model is forwarded
+ *   - FREE-TEXT agents (Codex/Hermes/Kilo/Kimi and others): a legitimate model is forwarded
  *     VERBATIM (the whole point of a free-text agent), so this clamp does NOT
  *     neutralize it. What keeps THAT safe lives at the BOUNDARIES: the session
  *     create route rejects a non-`isSafeModel` model and the model is immutable
@@ -144,7 +144,7 @@ export function resolveSessionLaunchOptions(
       session.approval_mode ?? (session.auto_approve ? "full-bypass" : "prompt")
     ),
     // Static-agent clamp: a legacy/foreign model is dropped to the safe catalog
-    // value here. A free-text agent (hermes/kilo/kimi) forwards its model
+    // value here. A free-text agent (codex/hermes/kilo/kimi) forwards its model
     // VERBATIM — kept safe not by this clamp but by the write-boundary
     // isSafeModel gate (model immutable after create) + shell-less argv / tmux
     // quoting (see the module header).

@@ -1,13 +1,26 @@
 # Stoa V3 specification
 
 **Status:** Implemented — this specification describes current V3 behavior.
+**Simplification (2026-12-22):** the full-page **My Stoa** assistant, its
+conversation APIs (`/api/assistant/*`), and the Command propose/preview/execute
+APIs (`/api/command/propose|preview|execute`) were removed. `assistant_turn`
+scheduled tasks are retired: an additive migration paused every enabled one and
+they cannot dispatch; historical conversations, tasks, and occurrences remain
+dormant and read-only (nothing was deleted). Sections below that covered the
+assistant are marked **Superseded**; the `MY-###` requirements are retired.
+What remains current: durable scheduled Tasks (`send_prompt` /
+`create_session` / `start_workflow`), the two-input Workflows product
+(Build/Runs and specification generation), session/settings-file behavior, and
+the Linear-inspired shell.
 **Last verified:** 2026-12-22.
 **Research baseline:** `ae514ad` (`main`, 2026-12-21).
 
 Stoa V3 turns the existing cross-platform terminal cockpit into a personal agent
-control center. It adds a full-page **My Stoa** assistant, durable scheduled tasks,
-and a Linear-inspired interface while simplifying Workflows to two inputs: a visual
-canvas or repository specifications compiled into that canvas.
+control center: durable scheduled tasks and a Linear-inspired interface, with
+Workflows simplified to two inputs — a visual canvas or repository
+specifications compiled into that canvas. V3 originally also shipped a
+full-page My Stoa assistant as the home surface; that surface was removed in
+the 2026-12-22 simplification (see the status note above).
 
 This is an evolution, not a cloud rewrite. Stoa remains self-hosted,
 provider-neutral, mobile-first, and native on Windows, macOS, and Linux. Real
@@ -15,26 +28,39 @@ terminals and the `SessionBackend` / `PtyTransport` boundaries remain canonical.
 
 ## Read in this order
 
-1. [Product and experience](product-experience.md) — navigation, My Stoa, the
-   Linear-inspired UI, session cleanup, and Claude settings-file selection.
-2. [Simplified Workflows](workflows.md) — visual authoring, specification imports,
-   automatic conductor planning, execution, and migration.
-3. [Assistant and scheduled tasks](assistant-and-scheduled-tasks.md) — durable
-   conversations, tools and approvals, scheduling, recovery, and notifications.
+1. [Product and experience](product-experience.md) — navigation, the
+   Linear-inspired UI, session cleanup, Tasks, and Claude settings-file
+   selection. Its assistant sections (product promise, core journeys 2.1–2.2,
+   the My Stoa page, and section 4) are **Superseded** — kept as the record of
+   the shipped-then-removed surface, not current behavior.
+2. [Simplified Workflows](workflows.md) — visual authoring, specification
+   imports, automatic conductor planning, execution, and migration. Its
+   "My Stoa integration" section is **Superseded**.
+3. [Assistant and scheduled tasks](assistant-and-scheduled-tasks.md) — sections
+   1–5 (the assistant) are **Superseded/removed**; sections 6–10 (the scheduled
+   Tasks model, semantics, and APIs) remain current, minus `assistant_turn`.
 4. [Architecture](architecture.md) — current-system reuse, data contracts, APIs,
-   security, and cross-platform invariants.
-5. [Research and decisions](research.md) — dated baseline evidence, external sources,
-   product-value judgments, and resolved design choices.
+   security, and cross-platform invariants; assistant subsections are marked
+   dormant/removed.
+5. [Research and decisions](research.md) — dated baseline evidence, external
+   sources, product-value judgments, and resolved design choices, including the
+   later reversal of the assistant direction.
 
-Normative **MUST**, **SHOULD**, and **MAY** statements describe current V3 behavior.
-Requirement identifiers (`MY-###`, `WF-###`, `SCH-###`, `UI-###`, `SES-###`,
+Normative **MUST**, **SHOULD**, and **MAY** statements describe current V3
+behavior. Requirement identifiers (`WF-###`, `SCH-###`, `UI-###`, `SES-###`,
 `CFG-###`, and `DOC-###`) remain stable references for implementation and test
-traceability. The research page is explicitly historical; any future behavior must
-be labelled as a proposal.
+traceability; retired `MY-###` identifiers are kept only inside the superseded
+sections they were defined in. The research page is explicitly historical; any
+future behavior must be labelled as a proposal.
 
 ## Product decisions
 
 ### My Stoa becomes the home surface
+
+**Superseded 2026-12-22 — removed, not current behavior.** My Stoa shipped as
+the V3 home surface and was subsequently removed along with its conversation
+APIs and the Command propose/preview/execute path. The text below is retained
+only as the record of the shipped-then-removed decision.
 
 My Stoa is a persistent, full-page assistant rather than a transient prompt drawer.
 It supports project-free general questions and project-aware coding work, shows tool
@@ -45,9 +71,9 @@ does not add a third natural-language control surface.
 ### Workflows stay only where they add leverage
 
 Workflows are for explicit dependencies, reusable fan-out/fan-in, and repeatable
-multi-agent execution. A single prompt belongs in My Stoa. Prebuilt templates,
-examples, and a second text-DSL authoring workflow are removed. User-created saved
-workflows are not “templates” and remain supported.
+multi-agent execution. A single prompt belongs in an ordinary session. Prebuilt
+templates, examples, and a second text-DSL authoring workflow are removed.
+User-created saved workflows are not “templates” and remain supported.
 
 A user can start on a blank canvas or select `specs.md` / a specification folder and
 an agent count. An explicit **Generate** action automatically launches the conductor
@@ -67,6 +93,14 @@ The per-session USD budget, its 80% / 100% alerts, `STOA_BUDGET_PARK` behavior, 
 Playbooks are removed from the session product. Spend telemetry remains available as
 observability. Independent run-level safety limits, such as Fleet admission budgets,
 are not silently removed by this session cleanup.
+
+### Session creation loses two more fields
+
+The **Enable orchestration** (conductor) toggle and the ad hoc **Initial Prompt**
+field are removed from New Session. Project defaults and the worktree/workspace
+first-launch instructions still apply, and scheduled `create_session` tasks deliver
+their seed prompt through the session's queue. The Web Share Target prompt intake
+that seeded Initial Prompt is retired with it; ordinary deep links keep working.
 
 ### The UI becomes calmer, not heavier
 

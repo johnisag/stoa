@@ -1,8 +1,7 @@
 /**
  * FreeHand availability (native Windows is now supported — FreeHand ships a
- * Windows Preview installed via install.ps1) and prompt-gating boundary
- * tests. Runs in the node environment (no jsdom / real agent binaries):
- *  - pure prompt decisions (lib/provider-availability.ts)
+ * Windows Preview installed via install.ps1). Runs in the node environment
+ * (no jsdom / real agent binaries):
  *  - the Dispatch delivery gate (lib/providers/host-support.ts)
  *  - API route + executor enforcement (sessions, orchestrate/spawn, dispatch
  *    repos, projects PATCH, Command Stoa create_session).
@@ -23,7 +22,6 @@ import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
 import { tmpDir } from "@/lib/platform";
-import { launchPromptForAgent } from "@/lib/provider-availability";
 import { dispatchProviderError } from "@/lib/providers/host-support";
 
 const holder = vi.hoisted(() => ({
@@ -103,18 +101,6 @@ beforeEach(() => {
 
 afterEach(() => {
   if (fixtureRoot) rmSync(fixtureRoot, { recursive: true, force: true });
-});
-
-describe("provider-availability — pure prompt decisions", () => {
-  it("never submits a hidden launch prompt for FreeHand, and trims for others", () => {
-    expect(launchPromptForAgent("freehand", "fix the bug")).toBeNull();
-    expect(launchPromptForAgent("freehand", "   ")).toBeNull();
-    expect(launchPromptForAgent("opencode", "  fix the bug  ")).toBe(
-      "fix the bug"
-    );
-    expect(launchPromptForAgent("claude", "fix the bug")).toBe("fix the bug");
-    expect(launchPromptForAgent("opencode", "   ")).toBeNull();
-  });
 });
 
 describe("host-support — dispatch delivery gate", () => {

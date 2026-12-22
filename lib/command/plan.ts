@@ -20,6 +20,18 @@ import {
 } from "./workflow-roles";
 import { STOA_DEFAULT_OUTPUT_FILE } from "@/lib/pipeline/engine";
 import type { SpecManifest } from "@/lib/pipeline/spec-manifest";
+import { proposalDigest } from "./proposal-digest";
+
+/** The canonical action name a plan's digest is computed over (executePlan is
+ * not on COMMAND_ACTION_IDS — plans travel the parallel kind:"plan" path). */
+export const PLAN_DIGEST_ACTION = "execute_plan";
+
+/** The digest of a validated plan — the same value a plan proposal carries in
+ * its confirmation. Lives here (the plan module) so the confirmation-bound
+ * digest survives without the assistant approval ledger. */
+export function planDigest(name: string, steps: unknown): string {
+  return proposalDigest(PLAN_DIGEST_ACTION, { name, steps });
+}
 
 /** A project the planner may target (the agent picks an id from this list; the
  * executor derives the directory from it server-side — the agent never supplies a
@@ -113,7 +125,7 @@ const COMMAND_PREAMBLE = [
   "     nothing runs until the user reviews it in Tasks and enables it (Resume).",
   '     {"kind":"proposal","action":"create_schedule","params":{',
   '       "name":"<short task title>",',
-  '       "action":<one of the four task actions below>,',
+  '       "action":<one of the three task actions below>,',
   '       "schedule":<one rule from the four shapes below>,',
   '       "missedPolicy":"skip" | "catchup_once"}}',
   "     The schedule rule (UTC instants; exactly one of schedule or recurrence):",
@@ -123,11 +135,11 @@ const COMMAND_PREAMBLE = [
   '       {"kind":"weekly","weekdays":[<1..7, 1=Monday>],"hour":<0..23>,"minute":<0..59>,"timezone":"<IANA zone>"}.',
   '     daily/weekly REQUIRE timezone. Legacy "recurrence":"hourly" | "daily" |',
   '       "weekly" may replace "schedule".',
-  "     The four task actions:",
+  "     The three task actions:",
   '       {"kind":"send_prompt","sessionId":"<a session id>","prompt":"<what to send>"}',
-  '       {"kind":"assistant_turn","conversationId":"<a conversation id>","prompt":"<what to send>"}',
   '       {"kind":"create_session","projectId":"<an id from PROJECTS>","agentType":"claude","model":null,"name":"<session name>","prompt":"<seed prompt>"}',
   '       {"kind":"start_workflow","workflowId":"<a saved workflow id>","revision":<n> | "follow_latest"}',
+  "     (The legacy assistant_turn action is retired — never propose it.)",
   "",
   "   - edit_schedule: edit a task definition. An edit never enables or pauses",
   "     the task, and it cannot set enabled or version.",

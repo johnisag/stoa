@@ -19,9 +19,9 @@ interface StatusResponse {
  * still runs as a backstop, so a dropped socket or missed frame self-heals, and
  * a closed socket reconnects after a short delay.
  *
- * The same socket carries the id-only invalidations for My Stoa conversations
- * and scheduled tasks: those frames mark their queries stale and the polling
- * hooks refetch them at once.
+ * The same socket carries the id-only invalidations for scheduled tasks:
+ * those frames mark their queries stale and the polling hooks refetch them
+ * at once.
  */
 export function useStatusEventStream() {
   const queryClient = useQueryClient();
@@ -40,7 +40,7 @@ export function useStatusEventStream() {
 
       ws.onopen = () => {
         // A reconnect (never the first connect) missed whatever was broadcast
-        // while the socket was down: refetch both id-invalidated surfaces.
+        // while the socket was down: refetch the id-invalidated surface.
         if (attempt > 0) {
           for (const key of reconnectKeys()) {
             void queryClient.invalidateQueries({ queryKey: key });

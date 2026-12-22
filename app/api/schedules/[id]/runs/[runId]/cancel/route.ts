@@ -11,10 +11,10 @@ import {
 
 // POST /api/schedules/[id]/runs/[runId]/cancel — cancel ONE occurrence
 // according to its target (SCH-014): a still-queued prompt is removed from the
-// queue; a workflow run is cancelled through the existing cancel service; an
-// active assistant turn through the assistant cancel boundary. A
+// queue; a workflow run is cancelled through the existing cancel service. A
 // create_session occurrence that already created its session cannot be undone
-// and is refused with 409.
+// and is refused with 409; a legacy assistant_turn occurrence is retired (the
+// assistant backend is gone) and refused with 409.
 //
 // Responses: 200 { occurrence }; 409 { error, code: "CANCEL_CONFLICT" };
 // 404 unknown task/occurrence.

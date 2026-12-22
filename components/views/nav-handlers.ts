@@ -12,7 +12,6 @@ export type NavSource = Pick<
   | "onOpenLiveWall"
   | "onOpenAgentMonitor"
   | "onOpenActivity"
-  | "onOpenAsk"
   | "onOpenTasks"
   | "onOpenProjects"
   | "onShowNotes"
@@ -25,7 +24,7 @@ export type NavSource = Pick<
 >;
 
 /** The one nav object both views spread into SidebarFooter, SidebarRail and QuickSwitcher.
- *  `after` (phones: close the drawer) runs after every handler. Exactly the 19 keys of 3.1. */
+ *  `after` (phones: close the drawer) runs after every handler. Exactly the 18 keys of 3.1. */
 export function buildNavHandlers(
   source: NavSource,
   after?: () => void
@@ -39,7 +38,6 @@ export function buildNavHandlers(
   onShowLiveWall: () => void;
   onShowAgentMonitor: () => void;
   onShowActivity: () => void;
-  onShowChat: () => void;
   onShowTasks: () => void;
   onShowProjects: () => void;
   onShowNotes: () => void;
@@ -66,7 +64,6 @@ export function buildNavHandlers(
     onShowLiveWall: run(source.onOpenLiveWall),
     onShowAgentMonitor: run(source.onOpenAgentMonitor),
     onShowActivity: run(source.onOpenActivity),
-    onShowChat: run(source.onOpenAsk),
     onShowTasks: run(source.onOpenTasks),
     onShowProjects: run(source.onOpenProjects),
     onShowNotes: run(source.onShowNotes),

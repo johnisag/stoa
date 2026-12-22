@@ -211,13 +211,6 @@ const NAV_KEYBINDINGS: Keybinding[] = [
     action: "open-live-wall",
     description: "Open the Live Wall",
   },
-  {
-    // mod+shift+c — mnemonic "Chat". mod+shift+a is taken (next-attention).
-    // Vetted: not browser-reserved and not claimed by any other binding above.
-    chord: "mod+shift+c",
-    action: "open-ask-stoa",
-    description: "Open My Stoa",
-  },
 ];
 
 function HomeContent() {
@@ -227,18 +220,11 @@ function HomeContent() {
   const [newSessionProjectId, setNewSessionProjectId] = useState<string | null>(
     null
   );
-  // #17: a shared-text prompt (from the /share redirect) seeded into the New
-  // Session dialog the next time it opens; cleared when the dialog closes so a
-  // later manual "New Session" starts blank.
-  const [newSessionPromptSeed, setNewSessionPromptSeed] = useState<
-    string | null
-  >(null);
   useEffect(() => {
-    // Fires on open/close transitions only; the closure's seed value is from
-    // the same render, so clearing on close is always acting on fresh state.
+    // Fires on open/close transitions only; the closure's value is from the
+    // same render, so clearing on close is always acting on fresh state: the
+    // project a "New session" menu item asked for is for that open only.
     if (!showNewSessionDialog) {
-      setNewSessionPromptSeed(null);
-      // The project a "New session" menu item asked for is for that open only.
       setNewSessionProjectId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -750,7 +736,6 @@ function HomeContent() {
     else if (action === "open-insight") addViewTab(focusedPaneId, "analytics");
     else if (action === "open-live-wall")
       addViewTab(focusedPaneId, "live-wall");
-    else if (action === "open-ask-stoa") addViewTab(focusedPaneId, "ask");
   });
 
   // #17: app-shortcut / share-target / session deep links. Read `?action=…` or
@@ -765,12 +750,9 @@ function HomeContent() {
     const parsed = parseDeepLink(window.location.search);
     if (!parsed) return;
     if (parsed.action === "new-session") {
-      if (parsed.prompt) setNewSessionPromptSeed(parsed.prompt);
       setShowNewSessionDialog(true);
     } else if (parsed.action === "board") {
       addViewTab(focusedPaneId, "fleet-board");
-    } else if (parsed.action === "ask") {
-      addViewTab(focusedPaneId, "ask");
     } else if (parsed.action === "tasks") {
       // The ids ride to the Tasks view through the one-shot intake (the view,
       // from its own packet, takes and clears them).
@@ -891,7 +873,6 @@ function HomeContent() {
         onWorkflowsClick={() => addWorkflowsTab(paneId)}
         onVerdictInboxClick={() => addViewTab(paneId, "verdict-inbox")}
         onFleetBoardClick={() => addViewTab(paneId, "fleet-board")}
-        onAskStoaClick={() => addViewTab(paneId, "ask")}
         onTasksClick={() => addViewTab(paneId, "tasks")}
         onProjectsClick={() => addViewTab(paneId, "projects")}
         onFleetManagementClick={() => addViewTab(paneId, "fleet-management")}
@@ -944,7 +925,6 @@ function HomeContent() {
     showNewSessionDialog,
     setShowNewSessionDialog,
     newSessionProjectId,
-    newSessionPromptSeed,
     showNotificationSettings,
     setShowNotificationSettings,
     showQuickSwitcher,
@@ -958,7 +938,6 @@ function HomeContent() {
     onOpenLiveWall: () => addViewTab(focusedPaneId, "live-wall"),
     onOpenAgentMonitor: () => addViewTab(focusedPaneId, "agent-monitor"),
     onOpenActivity: () => addViewTab(focusedPaneId, "activity"),
-    onOpenAsk: () => addViewTab(focusedPaneId, "ask"),
     onOpenTasks: () => addViewTab(focusedPaneId, "tasks"),
     onOpenProjects: () => addViewTab(focusedPaneId, "projects"),
     onShowShortcuts: () => setShowHelp(true),
@@ -1021,9 +1000,9 @@ function HomeContent() {
       {/* Dispatch + Verdict Inbox are now first-class pane TABs (see addViewTab),
           not dialogs — opened from the nav / cross-links via onOpenDispatch /
           onOpenVerdictInbox. */}
-      {/* Fleet Board + Insight + My Stoa are now first-class pane TABs (see
-          addViewTab), not dialogs — opened from the nav / cross-links. Every fleet
-          view is a window now; no fleet dialogs remain. */}
+      {/* Fleet Board + Insight are now first-class pane TABs (see addViewTab),
+          not dialogs — opened from the nav / cross-links. Every fleet view is
+          a window now; no fleet dialogs remain. */}
       {/* "See changes" jump-to-diff: opened by the transient toast action when a
           session's turn completes (useNotifications -> onSeeChanges). */}
       {seeChangesSessionId && (

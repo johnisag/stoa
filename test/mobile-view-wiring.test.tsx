@@ -63,7 +63,6 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     showNewSessionDialog: false,
     setShowNewSessionDialog: vi.fn(),
     newSessionProjectId: null,
-    newSessionPromptSeed: null,
     showNotificationSettings: false,
     setShowNotificationSettings: vi.fn(),
     showQuickSwitcher: false,
@@ -77,7 +76,6 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     onOpenLiveWall: vi.fn(),
     onOpenAgentMonitor: vi.fn(),
     onOpenActivity: vi.fn(),
-    onOpenAsk: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenProjects: vi.fn(),
     onShowShortcuts: vi.fn(),
@@ -104,7 +102,7 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
   };
 }
 
-// The 19 nav keys and the view prop each one opens (contract 3.4).
+// The 18 nav keys and the view prop each one opens (contract 3.4).
 const NAV_SOURCE = {
   onShowAnalytics: "onOpenAnalytics",
   onShowDispatch: "onOpenDispatch",
@@ -115,7 +113,6 @@ const NAV_SOURCE = {
   onShowLiveWall: "onOpenLiveWall",
   onShowAgentMonitor: "onOpenAgentMonitor",
   onShowActivity: "onOpenActivity",
-  onShowChat: "onOpenAsk",
   onShowTasks: "onOpenTasks",
   onShowProjects: "onOpenProjects",
   onShowNotes: "onShowNotes",
@@ -196,12 +193,10 @@ describe("MobileView wiring", () => {
 
     const actions: [string, keyof ViewProps][] = [
       ["onQuickSwitch", "setShowQuickSwitcher"],
-      ["onOpenAsk", "onOpenAsk"],
       ["onOpenTasks", "onOpenTasks"],
       ["onOpenWorkflows", "onOpenWorkflows"],
       ["onOpenRuns", "onOpenFleetBoard"],
       ["onOpenProjects", "onOpenProjects"],
-      ["onNewConversation", "onOpenAsk"],
     ];
     for (const [prop, member] of actions) {
       vi.clearAllMocks();

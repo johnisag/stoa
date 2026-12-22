@@ -3,15 +3,19 @@
  * own validator, pre-dispatch availability check, executor and startup
  * recovery resolver. V3-09 registered send_prompt (the legacy DB-before-queue
  * ordering, the injected enqueue, the queued-prompt coalescing as the final
- * guard and the missing-session disable); V3-10 adds assistant_turn /
- * create_session / start_workflow, each through its canonical service — no
- * loopback HTTP, no arbitrary Command action. Occurrence semantics per kind:
- * send_prompt ends `delivered` (queue-accepted ≠ success), assistant_turn ends
- * `completed`/`waiting_approval`, create_session ends `delivered` (the session
- * exists — the work has not run), start_workflow ends `succeeded` only from
- * the run's own accepted `succeeded` status.
+ * guard and the missing-session disable); V3-10 added create_session /
+ * start_workflow through their canonical services — no loopback HTTP, no
+ * arbitrary Command action. The fourth V3-10 kind, assistant_turn, is RETIRED
+ * with the My Stoa assistant backend: its handler stays registered so a legacy
+ * row is never reinterpreted as another action, but it can never validate or
+ * dispatch — a due legacy row is paused with the bounded retired diagnostic
+ * and an in-flight legacy occurrence settles canceled. Occurrence semantics
+ * per kind: send_prompt ends `delivered` (queue-accepted ≠ success),
+ * create_session ends `delivered` (the session exists — the work has not run),
+ * start_workflow ends `succeeded` only from the run's own accepted `succeeded`
+ * status.
  */
-import { db, queries, type AssistantConversationRow } from "./db";
+import { db, queries } from "./db";
 import type { ScheduleRow, ScheduleRunRow, Session } from "./db/types";
 import {
   type ScheduleAction,
@@ -22,14 +26,6 @@ import {
 } from "./schedule-contract";
 import { ScheduleValidationError } from "./schedule-errors";
 import { isInteractiveSessionRole } from "./session-role";
-import {
-  cancelActiveTurn,
-  findTurnByIdempotencyKey,
-  getAssistantTurn,
-  sendAssistantMessage,
-} from "@/lib/assistant/service";
-import { AssistantError } from "@/lib/assistant/errors";
-import type { AssistantTurn } from "@/lib/assistant/contract";
 import {
   executeCreateSession,
   type CreatedSession,
@@ -63,16 +59,12 @@ export interface ScheduleDispatchDeps {
   isQueued: (sessionId: string, prompt: string) => boolean;
   /** Clock; defaults to Date.now. */
   now?: () => number;
-  /** Canonical target services (assistant / workflow / session). */
+  /** Canonical target services (workflow / session). */
   services?: Partial<ScheduleTargetServices>;
 }
 
 /** The canonical services the V3-10 targets dispatch through. */
 export interface ScheduleTargetServices {
-  sendAssistantTurn: typeof sendAssistantMessage;
-  cancelAssistantTurn: typeof cancelActiveTurn;
-  getAssistantTurn: typeof getAssistantTurn;
-  findAssistantTurn: typeof findTurnByIdempotencyKey;
   createSession: typeof executeCreateSession;
   getSavedWorkflow: typeof getSavedWorkflow;
   startWorkflowRun: typeof startPipeline;
@@ -82,10 +74,6 @@ export interface ScheduleTargetServices {
 }
 
 const DEFAULT_SERVICES: ScheduleTargetServices = {
-  sendAssistantTurn: sendAssistantMessage,
-  cancelAssistantTurn: cancelActiveTurn,
-  getAssistantTurn: getAssistantTurn,
-  findAssistantTurn: findTurnByIdempotencyKey,
   createSession: executeCreateSession,
   getSavedWorkflow: getSavedWorkflow,
   startWorkflowRun: startPipeline,
@@ -237,150 +225,56 @@ const sendPromptHandler: ScheduleTargetHandler = {
   },
 };
 
-// ── assistant_turn ────────────────────────────────────────────────────────────
+// ── assistant_turn (RETIRED) ─────────────────────────────────────────────────
 
-/** Map a turn's durable status to its occurrence outcome (§6.4). `generating`
- * after a restart means the provider call is gone — interrupted, not a silent
- * completion and never a blind re-send (MY-017 / SCH-033). */
-export function assistantTurnOutcome(
-  turn: AssistantTurn
-): ScheduleExecuteResult {
-  switch (turn.status) {
-    case "completed":
-      return { status: "completed", turnId: turn.id };
-    case "needs_approval":
-      return { status: "waiting_approval", turnId: turn.id };
-    case "failed":
-      return {
-        status: "failed",
-        failureCode: "EXECUTOR_FAILED",
-        turnId: turn.id,
-        errorSummary: "assistant turn failed",
-      };
-    case "canceled":
-      return {
-        status: "canceled",
-        turnId: turn.id,
-        errorSummary: "assistant turn was canceled",
-      };
-    case "generating":
-      return {
-        status: "interrupted",
-        failureCode: "INTERRUPTED",
-        turnId: turn.id,
-        errorSummary: "server restarted while the assistant turn was running",
-      };
-  }
-}
+/** The bounded, human-readable diagnostic every retired-assistant path shares:
+ * one line, never a prompt body. Legacy assistant_turn rows stay in the ledger
+ * (definitions, snapshots and occurrences are history) but can never run. */
+export const RETIRED_ASSISTANT_TURN_SUMMARY =
+  "assistant_turn is retired — the My Stoa assistant no longer runs; edit the task to another action or archive it";
 
-function conversationRow(
-  conversationId: string
-): AssistantConversationRow | null {
-  return (
-    (queries.getConversation(db).get(conversationId) as
-      AssistantConversationRow | undefined) ?? null
-  );
-}
-
-const assistantTurnHandler: ScheduleTargetHandler = {
+const retiredAssistantTurnHandler: ScheduleTargetHandler = {
   kind: "assistant_turn",
-  validate(raw) {
-    const obj = asObject(raw);
-    if (obj.kind !== "assistant_turn") {
-      fieldError('action.kind must be "assistant_turn"');
-    }
+  validate() {
+    // Fail closed at the write boundary: no new assistant_turn task is
+    // creatable or editable-into, whatever the caller (API, MCP, Command).
+    throw new ScheduleValidationError(
+      RETIRED_ASSISTANT_TURN_SUMMARY,
+      422,
+      "INVALID_SCHEDULE"
+    );
+  },
+
+  preflight() {
+    // Permanently unavailable: a due legacy row is paused with the bounded
+    // retired diagnostic (the tick's / recovery's target-gone path) instead of
+    // ever firing — and never reinterpreted as another action.
+    return false;
+  },
+
+  unavailableSummary() {
+    return RETIRED_ASSISTANT_TURN_SUMMARY;
+  },
+
+  async execute() {
+    // Unreachable in practice — preflight gates every dispatch — but a direct
+    // call still fails closed rather than firing anything.
     return {
-      kind: "assistant_turn",
-      conversationId: requireId(obj.conversationId, "conversationId"),
-      prompt: validateV2Prompt(obj.prompt),
+      status: "failed",
+      failureCode: "EXECUTOR_FAILED",
+      errorSummary: RETIRED_ASSISTANT_TURN_SUMMARY,
+      disableTaskWithError: RETIRED_ASSISTANT_TURN_SUMMARY,
     };
   },
 
-  preflight(action) {
-    const row = conversationRow(
-      (action as { conversationId: string }).conversationId
-    );
-    return row !== null && !row.archived_at;
-  },
-
-  unavailableSummary(action) {
-    return `target conversation ${(action as { conversationId: string }).conversationId} missing or archived`;
-  },
-
-  async execute(action, ctx) {
-    const target = action as { conversationId: string; prompt: string };
-    // Preflight passed moments ago; a concurrent archive/delete races here.
-    const row = conversationRow(target.conversationId);
-    if (!row || row.archived_at) {
-      return {
-        status: "failed",
-        failureCode: "TARGET_UNAVAILABLE",
-        errorSummary: `target conversation ${target.conversationId} missing or archived`,
-      };
-    }
-    try {
-      // The occurrence id is the send's idempotency key (MY-014): a retry of
-      // this dispatch reattaches to the same turn instead of a second send.
-      const { turn, completion } = await targetService(
-        ctx.deps,
-        "sendAssistantTurn"
-      )({
-        conversationId: target.conversationId,
-        text: target.prompt,
-        revision: row.revision,
-        idempotencyKey: ctx.occurrenceId,
-      });
-      // Background turn: the occurrence stays `running` and the progression
-      // pass settles it from the turn's durable state.
-      completion.catch(() => {});
-      return { status: "running", turnId: turn.id };
-    } catch (err) {
-      if (err instanceof AssistantError) {
-        // The conversation's one-active-turn rule (MY-011 / SCH-020): skip.
-        if (err.code === "TURN_ACTIVE") {
-          return {
-            status: "skipped_overlap",
-            turnId: err.activeTurnId,
-            errorSummary: "conversation already has an active turn",
-          };
-        }
-        if (
-          err.code === "NOT_FOUND" ||
-          (err.status === 409 && /archived/i.test(err.message))
-        ) {
-          return {
-            status: "failed",
-            failureCode: "TARGET_UNAVAILABLE",
-            errorSummary: err.message,
-          };
-        }
-        return {
-          status: "failed",
-          failureCode: "EXECUTOR_FAILED",
-          errorSummary: err.message,
-        };
-      }
-      throw err; // dispatch marks it interrupted — recovery rules, not a re-fire
-    }
-  },
-
-  recover(occurrence, action, _leaseOwned, deps) {
-    const conversationId = (action as { conversationId: string })
-      .conversationId;
-    // Exact identity: the send persisted the user message under the
-    // occurrence id BEFORE any provider call, so a miss proves no send.
-    const turn = targetService(deps, "findAssistantTurn")(
-      conversationId,
-      occurrence.id
-    );
-    if (!turn) {
-      return {
-        status: "interrupted",
-        failureCode: "INTERRUPTED",
-        errorSummary: "server restarted before the assistant turn started",
-      };
-    }
-    return assistantTurnOutcome(turn);
+  recover() {
+    // An in-flight legacy occurrence can never complete (the assistant backend
+    // is gone): settle canceled — never interrupted-and-retried, never a
+    // re-fire, never a scheduler crash on a missing turn.
+    return {
+      status: "canceled",
+      errorSummary: RETIRED_ASSISTANT_TURN_SUMMARY,
+    };
   },
 };
 
@@ -637,7 +531,9 @@ const startWorkflowHandler: ScheduleTargetHandler = {
 
 const HANDLERS: Partial<Record<ScheduleActionKind, ScheduleTargetHandler>> = {
   send_prompt: sendPromptHandler,
-  assistant_turn: assistantTurnHandler,
+  // Registered so a legacy row is never reinterpreted as send_prompt — the
+  // handler itself is permanently non-dispatchable.
+  assistant_turn: retiredAssistantTurnHandler,
   create_session: createSessionHandler,
   start_workflow: startWorkflowHandler,
 };
@@ -659,7 +555,9 @@ export function handlerForScheduleRow(row: ScheduleRow): ScheduleTargetHandler {
 }
 
 /** True while a target of this kind keeps its occurrence open past the launch
- * (the tick reconciles these against their canonical state). */
+ * (the tick reconciles these against their canonical state). assistant_turn
+ * stays listed so a legacy in-flight occurrence is settled canceled by the
+ * progression pass instead of blocking forever. */
 export function isLongRunningKind(kind: string): boolean {
   return kind === "assistant_turn" || kind === "start_workflow";
 }

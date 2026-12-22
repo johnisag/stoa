@@ -20,7 +20,7 @@ const AUTHORIZED_AUTOMATION_POLICY = fleetAutomationPolicyJson({
 const SESSION_OWNERSHIP_KEY = "1".repeat(64);
 
 describe("fleet spawn wrapper", () => {
-  it("rejects a persisted unsupported model instead of clamping at spawn", async () => {
+  it("rejects a persisted unsafe model instead of clamping at spawn", async () => {
     spawnWorker.mockClear();
     await expect(
       spawnFleetWorker({
@@ -35,7 +35,7 @@ describe("fleet spawn wrapper", () => {
           title: "Invalid model",
           task_type: "task",
           agent_type: "codex",
-          model: "gpt-4-unsupported",
+          model: "openrouter/x;whoami",
         } as FleetTaskRow,
         workingDirectory: "C:\\repo",
         claims: ["lib"],
@@ -44,7 +44,7 @@ describe("fleet spawn wrapper", () => {
         spawnRequestId: "run-invalid-model:task-invalid-model:1",
         sessionOwnershipKey: SESSION_OWNERSHIP_KEY,
       })
-    ).rejects.toThrow("model is not supported by codex");
+    ).rejects.toThrow("model is not a safe codex model id");
     expect(spawnWorker).not.toHaveBeenCalled();
   });
 

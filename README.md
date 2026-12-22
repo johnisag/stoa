@@ -13,28 +13,19 @@ The in-app **Guide** (in **Settings & tools**) gives a plain-English tour of eve
 - **Multi-repo workspace** — open many repos as one session with worktrees and a session-scoped Git panel.
 - **Fork & search** — branch any conversation; find sessions by what the agent actually said (Claude transcripts today).
 - **Fleet coordination** — shared memory, notes, and direct inter-agent messages across sessions.
-- **My Stoa** — a persistent assistant with saved conversations that answers questions and proposes actions (sessions, workflow drafts, scheduled tasks) for your confirmation.
-- **Tasks** — durable scheduled work — prompts, assistant turns, session creation, workflow starts — with an occurrence history and a missed-run policy.
+- **Tasks** — durable scheduled work — prompts, session creation, workflow starts — with an occurrence history and a missed-run policy.
 - **Workflows** — visual DAG builder with generation from a specification file or folder, plus durable server-owned runs.
 - **Automation** — GitHub dispatch, custom slash commands, and Best-of-N runs.
 - **Unattended ops** — self-healing watchdog, rate-limit auto-resume, spend tracking, and an offline prompt queue.
 - **Cross-platform** — native pty backend on Windows, tmux on macOS/Linux; `STOA_BACKEND=tmux|pty` overrides.
 
-## My Stoa, Tasks, and Workflows
+## Tasks and Workflows
 
-The sidebar leads with **My Stoa**, **Tasks**, and **Workflows**, then **Runs** (live fleet work and workflow runs) and **Projects**; your sessions stay grouped by project below them. Everything else — Insight, Dispatch, Verdict Inbox, Fleet Management, Live Wall, Agent Monitor, Activity, Notes, Commands, Sharing, and app settings — lives in the single **Settings & tools** menu. Sessions have no per-session spend cap: cost and pricing stay as plain observability, and session-create requests that still send the removed `budgetUsd` or `playbookId` fields are refused with `400 REMOVED_FIELD`.
-
-### My Stoa
-
-My Stoa is the built-in assistant: one conversation surface for asking questions and handing over work. Conversations and messages are stored in the SQLite database and survive restarts; a conversation does not need a project. Each turn is a single one-shot call to an installed agent CLI — Claude Code, Codex, Hermes, or Prime Agent — so those are the only harnesses that can answer.
-
-My Stoa can propose actions: create a session, create a dispatch task, open a view, list sessions, run a Best-of-N comparison, save or generate a workflow draft (a draft always opens in the designer — nothing runs), start a saved workflow revision, run a read-only inspect, and create, edit, pause, resume, or run scheduled tasks. A proposal renders as a confirmation card with a server-built preview — the target, working directory, harness and model, the pinned revision it is bound to, and what happens if it runs unattended. You edit the card's fields and confirm; execution goes only through the single-use, digest-bound command path, so nothing runs from a chat reply alone. A task My Stoa creates always starts paused — enabling it is its own confirmation.
-
-Attach context to a turn explicitly: a project, a session, a workflow run, a saved workflow, a specification file or folder, a note, or a memory. A request typed into the Search palette (Ctrl/Cmd-K) opens My Stoa with the composer prefilled — nothing is sent from the palette.
+The sidebar leads with **Tasks** and **Workflows**, then **Runs** (live fleet work and workflow runs) and **Projects**; your sessions stay grouped by project below them. Everything else — Insight, Dispatch, Verdict Inbox, Fleet Management, Live Wall, Agent Monitor, Activity, Notes, Commands, Sharing, and app settings — lives in the single **Settings & tools** menu. Sessions have no per-session spend cap: cost and pricing stay as plain observability, and session-create requests that still send the removed `budgetUsd` or `playbookId` fields are refused with `400 REMOVED_FIELD`.
 
 ### Tasks
 
-Tasks schedule work against your fleet. A task pairs a target — send a prompt to a session, run a turn in a My Stoa conversation, create a session, or start a workflow at a pinned revision (or always its latest) — with a rule: once, every N minutes, daily, or weekly in an IANA timezone. The older hourly/daily/weekly recurrences still work. Every fire is an immutable occurrence with a status: **delivered** means a prompt reached the session's queue (not that the agent finished), **completed** means an assistant turn finished, **succeeded** means the workflow run itself succeeded. While a previous occurrence is still in flight, the next one is skipped and recorded.
+Tasks schedule work against your fleet. A task pairs a target — send a prompt to a session, create a session, or start a workflow at a pinned revision (or always its latest) — with a rule: once, every N minutes, daily, or weekly in an IANA timezone. The older hourly/daily/weekly recurrences still work. Every fire is an immutable occurrence with a status: **delivered** means a prompt reached the session's queue (not that the agent finished), **succeeded** means the workflow run itself succeeded. Occurrences of the retired assistant-turn kind survive only as read-only history. While a previous occurrence is still in flight, the next one is skipped and recorded.
 
 Tasks fire only while the Stoa server process is running on the machine (a 30-second tick). If the server was down across a due time, startup applies the task's missed-run policy: **skip** records the occurrence as missed and jumps to the next future time; **catch-up once** re-runs the latest missed time if it is less than 15 minutes old and coalesces anything older into one missed record. Work in flight when the server stopped is marked interrupted, never silently re-run.
 

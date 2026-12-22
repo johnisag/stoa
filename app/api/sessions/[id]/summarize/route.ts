@@ -38,8 +38,9 @@ const backend = getSessionBackend();
  * (getModelOptions), NOT isSupportedModelForAgent. A free-text agent (Hermes)
  * accepts ANY string verbatim, and the value rides into the spawn `-m <model>`
  * (and the shell-quoted tmux launch), so a non-catalog model is dropped to the
- * provider's own default rather than forwarded. claude/codex clamp to their
- * fixed, shell-inert catalogs; an unknown/foreign model → the agent's default.
+ * provider's own default rather than forwarded. Claude clamps to its fixed,
+ * shell-inert catalog; Codex and other free-text agents fall back to blank or
+ * their configured default when no static catalog token matches.
  * (See the model-token-injection convention.)
  */
 function clampForkModel(agentType: AgentType, model: string | null): string {

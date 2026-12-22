@@ -65,8 +65,8 @@ function getRow(id: string): ScheduleRow | null {
 
 export interface CreateTaskOptions {
   /** Who created the task. The plain API route keeps "operator" except for the
-   * fail-closed MCP marker; only an internal service caller (the assistant's
-   * schedule action) passes "assistant_proposal". */
+   * fail-closed MCP marker; "assistant_proposal" is a HISTORICAL actor — kept
+   * in the contract for legacy rows, no longer passed by any live caller. */
   actor?: ScheduleActor;
 }
 

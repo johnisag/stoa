@@ -5,9 +5,9 @@
  * lib/client/backend.ts's buildSpawnForSession re-attach, components/Pane) routes
  * through resolveSessionLaunchOptions / buildAgentArgsForSession. These tests lock:
  *   (a) the STATIC-agent model clamp fires on EVERY path — a foreign / bogus /
- *       injection-shaped model for claude/codex is dropped to the safe catalog
- *       default before it can reach the CLI. (A FREE-TEXT agent like hermes
- *       forwards its model VERBATIM by design — see the model-is-passed-through
+ *       injection-shaped model for Claude is dropped to the safe catalog
+ *       default before it can reach the CLI. (A FREE-TEXT agent like codex or
+ *       hermes forwards its model VERBATIM by design — see the model-is-passed-through
  *       case below; its injection safety is the write-boundary isSafeModel gate
  *       + shell-less argv, NOT this clamp, per the module header.)
  *   (b) for a normal case the produced argv is byte-identical to calling
@@ -93,11 +93,11 @@ describe("resolveSessionLaunchOptions — the single resolver", () => {
     expect(resolved!.options.model).not.toBe(INJECTION);
   });
 
-  it("clamps a codex model that is not in its catalog to the codex default", () => {
+  it("keeps a custom free-text codex model verbatim", () => {
     const resolved = resolveSessionLaunchOptions(
-      session({ agent_type: "codex", model: "gpt-9-evil; rm -rf /" })
+      session({ agent_type: "codex", model: "custom/gpt-next" })
     );
-    expect(resolved!.options.model).toBe("gpt-5.5");
+    expect(resolved!.options.model).toBe("custom/gpt-next");
   });
 
   it("drops a FOREIGN static model on a free-text agent to its safe default", () => {
@@ -258,16 +258,13 @@ describe("buildAgentArgsForSession — clamp is NON-BYPASSABLE on the argv path"
     expect(args.join(" ")).not.toContain("touch");
   });
 
-  it("a foreign static model on codex is clamped before it can reach --model", () => {
-    // 'opus' is Claude's, foreign to codex → clamped to the codex default gpt-5.5,
-    // which (unlike Claude) codex DOES emit. The point: the emitted value is the
-    // SAFE default, never the untrusted input.
+  it("drops a foreign static model on codex to its configured default", () => {
+    // 'opus' is Claude's, foreign to codex → omit --model so Codex uses its own
+    // configured default rather than receiving a bogus provider-specific name.
     const { args } = buildAgentArgsForSession(
       session({ agent_type: "codex", model: "opus" })
     );
-    const i = args.indexOf("--model");
-    expect(i).toBeGreaterThanOrEqual(0);
-    expect(args[i + 1]).toBe("gpt-5.5");
+    expect(args).not.toContain("--model");
     expect(args).not.toContain("opus");
   });
 
@@ -386,12 +383,11 @@ describe("buildSpawnForSession delegates to the chokepoint (clamp inherited)", (
     expect(args.join(" ")).not.toContain(INJECTION);
   });
 
-  it("clamps a foreign static model to the codex default on re-attach", () => {
+  it("drops a foreign static model to Codex's configured default on re-attach", () => {
     const { args } = buildSpawnForSession(
       session({ agent_type: "codex", model: "opus" })
     );
-    const i = args.indexOf("--model");
-    expect(args[i + 1]).toBe("gpt-5.5");
+    expect(args).not.toContain("--model");
     expect(args).not.toContain("opus");
   });
 });

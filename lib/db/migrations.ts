@@ -3710,6 +3710,31 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    id: 91,
+    name: "pause_retired_assistant_turn_schedules",
+    up: (db) => {
+      // The My Stoa assistant backend is removed: assistant_turn tasks can
+      // never dispatch again. PAUSE every enabled one at upgrade — definitions
+      // (with their target_json snapshots) and every occurrence stay untouched
+      // as history — and stamp the bounded retired diagnostic so the pause is
+      // self-explanatory in Tasks. The retired schedule-targets handler keeps
+      // any straggler (re-enabled by hand, row missed here) permanently
+      // non-dispatchable; in-flight legacy occurrences settle canceled through
+      // the scheduler's own startup recovery.
+      if (
+        hasTable(db, "schedules") &&
+        hasColumn(db, "schedules", "action_kind")
+      ) {
+        db.exec(
+          `UPDATE schedules
+           SET enabled = 0,
+               last_error = 'assistant_turn is retired — the My Stoa assistant no longer runs; edit the task to another action or archive it'
+           WHERE action_kind = 'assistant_turn' AND enabled = 1 AND archived_at IS NULL`
+        );
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

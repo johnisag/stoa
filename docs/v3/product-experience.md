@@ -1,9 +1,16 @@
 # V3 product and experience specification
 
-**Status:** Implemented. Last verified: 2026-12-22. See
+**Status:** Implemented, with the 2026-12-22 simplification: the My Stoa
+assistant surface and the Command propose/preview/execute path were removed,
+and `assistant_turn` tasks were retired (paused, read-only history). Sections
+1–4 and the My Stoa rows of section 3 describe that removed surface and are
+kept only as the record of the shipped-then-removed decision; everything else
+is current behavior. Last verified: 2026-12-22. See
 [the specification index](README.md) for requirement conventions.
 
 ## 1. Product promise
+
+**Superseded 2026-12-22 (assistant removed).** Retained as history.
 
 Stoa V3 lets one operator move between three intentions without learning three
 products:
@@ -18,7 +25,12 @@ work MUST be traceable to those records.
 
 ## 2. Core journeys
 
+Journeys 2.1 and 2.2 belonged to the removed My Stoa surface; they are kept as
+history, not current behavior.
+
 ### 2.1 Ask and understand
+
+**Superseded 2026-12-22 (assistant removed).** Retained as history.
 
 1. Open **My Stoa** (the default view for a new workspace).
 2. Start a conversation without selecting a project.
@@ -32,6 +44,8 @@ Project context is additive and visible, never inferred from an unrelated previo
 conversation.
 
 ### 2.2 Act with approval
+
+**Superseded 2026-12-22 (assistant removed).** Retained as history.
 
 1. My Stoa proposes a session, workflow, schedule, or another supported action.
 2. The proposal displays target, working directory, harness/model, and side effects.
@@ -59,29 +73,30 @@ conductor-session setup step.
 
 ### 2.4 Schedule work
 
-1. Open **Tasks → New task** or accept a reviewed schedule proposal from My Stoa.
+1. Open **Tasks → New task**.
 2. Enter a name and prompt; optionally select a project or saved workflow.
 3. Select harness/model, schedule, timezone, and missed-run policy. Long-running
    overlap is skipped by default; the form explains this rather than adding a second
    concurrency control.
 4. Save as enabled or paused.
-5. Inspect the next occurrence, recent runs, failures, and any pending approval.
+5. Inspect the next occurrence and recent runs and failures.
 
-The UI states that the Stoa server must be running. A paused task never launches,
-and enabling a task does not bypass action approval.
+The UI states that the Stoa server must be running. A paused task never launches.
+Enabling a task confirms that exact definition version for dispatch; it approves
+nothing else (no provider permission prompts, no auto-merge). Historical
+occurrences of the retired assistant-turn kind remain readable.
 
 ## 3. Information architecture
 
 ### 3.1 Primary navigation
 
-| Destination   | Purpose                                        | Default content                                          |
-| ------------- | ---------------------------------------------- | -------------------------------------------------------- |
-| **My Stoa**   | Persistent assistant and action entry point    | Active conversation; conversation history in the sidebar |
-| **Tasks**     | Scheduled tasks and attention requiring action | Next runs, missed/failed occurrences, approvals          |
-| **Workflows** | User-authored visual definitions               | Saved workflow list and New workflow                     |
-| **Sessions**  | Interactive and historical agent sessions      | Existing project-grouped session list                    |
-| **Runs**      | Workflow/Fleet/Dispatch execution evidence     | Attention-first run list and detail                      |
-| **Projects**  | Repository context and defaults                | Existing project management                              |
+| Destination   | Purpose                                        | Default content                       |
+| ------------- | ---------------------------------------------- | ------------------------------------- |
+| **Tasks**     | Scheduled tasks and attention requiring action | Next runs, missed/failed occurrences  |
+| **Workflows** | User-authored visual definitions               | Saved workflow list and New workflow  |
+| **Sessions**  | Interactive and historical agent sessions      | Existing project-grouped session list |
+| **Runs**      | Workflow/Fleet/Dispatch execution evidence     | Attention-first run list and detail   |
+| **Projects**  | Repository context and defaults                | Existing project management           |
 
 **Insights**, **Agents**, audit, sharing, and application settings remain in the
 single **Settings & tools** menu. V3 MUST NOT create a second destination registry
@@ -92,48 +107,30 @@ require a repository-wide route rename in the same phase. The current single-rou
 application and pane/tab system remain: V3 destinations are registered views, not a
 reason to rewrite Next.js routing. `VIEW_META`, the Settings menu, and palette command
 data stay synchronized by the existing registry tests; no fourth registry is added.
-My Stoa is the default view for a new/empty workspace, while a returning operator's
-saved pane layout is restored rather than yanked away from live terminals.
+A new/empty workspace starts on a blank terminal tab. A returning operator's saved
+pane layout is restored rather than yanked away from live terminals; any legacy My
+Stoa tab sanitizes to a blank terminal tab.
 
 ### 3.2 Sidebar
 
 - Preserve the shipped 240px expanded width and collapsed mode.
 - Header contains only the wordmark and collapse control.
-- **New conversation** is the primary action; global Search / Command remains
+- **New session** is the primary action; global Search / Command remains
   `Ctrl/Cmd+K`.
-- Conversation rows follow the current one-line session-row pattern: title, one
-  quiet status/detail, and actions on hover/focus.
-- Sessions remain grouped by project. My Stoa conversations are grouped by recency,
-  not mixed into repository session groups.
+- Session rows stay one-line: title, one quiet status/detail, and actions on
+  hover/focus.
+- Sessions remain grouped by project.
 - The footer retains exactly one **Settings & tools** menu.
 
 ### 3.3 My Stoa page
 
-Desktop composition:
-
-```text
-┌───────────────┬───────────────────────────────────┬─────────────────────┐
-│ Conversations │ Conversation title / context      │ Context & activity  │
-│               │                                   │ (on demand)         │
-│               │ Messages and action proposals     │                     │
-│               │                                   │                     │
-│               │ Composer                          │                     │
-└───────────────┴───────────────────────────────────┴─────────────────────┘
-```
-
-- The center column is the primary surface and has a readable message measure
-  (approximately 720–800px); it does not stretch long prose across the viewport.
-- The right panel is hidden by default. It opens for attached context, tool/activity
-  detail, approvals, and linked runs.
-- The composer supports multiline input. Enter sends and Shift+Enter inserts a
-  newline on desktop; the mobile send behavior MUST NOT trap keyboard dismissal.
-- Harness/model selection uses the existing Ask-provider and model capabilities. It
-  is compact, visible before each turn, and recorded on that turn. Changing it does
-  not claim to migrate a provider-native interactive transcript.
-- A conversation header exposes **Open terminal** whenever a selected/linked
-  interactive session exists.
-  Rich chat never becomes the only way to inspect raw output.
-- Action proposals render structured forms, not arbitrary model-generated controls.
+**Removed 2026-12-22.** The full-page assistant view, its conversation sidebar,
+composer, context/activity panel, and proposal cards went away with the assistant
+surface; its recorded requirements (MY-001 through MY-006 and the My Stoa
+composition rules) are retired with it. Sessions and runs keep their own terminal,
+evidence, and approval surfaces (3.4), and the global Search / Command palette
+remains deterministic navigation only — it no longer prefills an assistant
+composer.
 
 ### 3.4 Sessions and runs
 
@@ -150,6 +147,12 @@ V3 changes their entry points and hierarchy before changing terminal internals:
   attachment unless their owning run explicitly provides a safe output view.
 
 ## 4. Ask / Command Stoa consolidation
+
+**Retired 2026-12-22.** The Ask/Command natural-language surface was removed with
+My Stoa: `/api/ask` (already retired at V3), `/api/command/propose`,
+`/api/command/preview`, and `/api/command/execute` no longer exist, the command
+palette is deterministic navigation only, and no assistant opens from it. MY-001
+through MY-006 are retained below strictly as the record of the removed behavior.
 
 **MY-001** My Stoa MUST be the single persistent natural-language assistant surface.
 
@@ -241,9 +244,11 @@ examples. Migration and retention rules are defined in
 
 The remaining primary fields are working folder/project, branch/worktree choice,
 harness, and model when applicable. Claude’s settings file appears in the
-harness-specific position. Auto-approve and advanced environment, container, and
-orchestration controls remain progressive disclosures and MUST NOT refill the space
-with equally prominent options.
+harness-specific position. Auto-approve and advanced environment and container
+controls remain progressive disclosures and MUST NOT refill the space with equally
+prominent options. (The former orchestration and ad hoc Initial Prompt controls
+were removed in the 2026-12-22 simplification — see the index's product
+decisions.)
 
 ## 7. Claude Code settings-file selection
 
@@ -321,22 +326,26 @@ Terminal output and polling updates MUST NOT continuously interrupt screen reade
 
 ## 9. Product acceptance criteria
 
-A V3 release candidate satisfies all of the following without launching real
+These criteria gated the original V3 campaign; the assistant-specific bullets are
+retired with the removed surface (marked below). A V3 release candidate satisfies
+all of the following without launching real
 third-party agent sessions in unit tests:
 
-- A new operator can ask a project-free question, attach a project, approve a mocked
-  action, and open the action's linked terminal/run.
-- A prompt entered in the command palette arrives unchanged in My Stoa and executes
-  nothing before explicit submission/approval.
-- A user can generate a visual graph from one file and from a folder, edit it, save
-  it, reload it, and start it separately.
-- No template/example/playbook/session-budget control is rendered or accepted by
-  legacy API calls after its removal phase.
+- (Retired with the assistant.) A new operator can ask a project-free question,
+  attach a project, approve a mocked action, and open the action's linked
+  terminal/run.
+- (Retired with the assistant.) A prompt entered in the command palette arrives
+  unchanged in My Stoa and executes nothing before explicit
+  submission/approval.
+- A user can generate a visual graph from one file and from a folder, edit it,
+  save it, reload it, and start it separately.
+- No template/example/playbook/session-budget/orchestration/initial-prompt
+  control is rendered or accepted by legacy API calls after its removal phase.
 - A schedule survives a simulated process restart and cannot create duplicate
   occurrences when scheduler ticks overlap.
 - `configs-kimi.json` is discoverable through the same predicate on Windows, macOS,
   and Linux fixtures, while sibling secret stores and path traversal are rejected.
-- Keyboard-only and 320px-wide journeys cover conversation, approval, workflow
-  generation review, scheduling, and opening a terminal.
-- `README.md`, setup documentation, in-app help, and every surviving V3 document are
-  reconciled with the final behavior before the campaign is declared complete.
+- Keyboard-only and 320px-wide journeys cover scheduling, workflow generation
+  review, and opening a terminal.
+- `README.md`, setup documentation, in-app help, and every surviving V3 document
+  are reconciled with the final behavior before the campaign is declared complete.

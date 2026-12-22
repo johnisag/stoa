@@ -10,7 +10,11 @@ import type { ProjectWithDevServers } from "@/lib/projects";
 import { getModelOptions, resolveModelForAgent } from "@/lib/model-catalog";
 import type { CreateSessionInput } from "@/data/sessions";
 
-const mocks = vi.hoisted(() => ({ mutate: vi.fn(), reset: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  mutate: vi.fn(),
+  reset: vi.fn(),
+  setPendingPrompt: vi.fn(),
+}));
 
 vi.mock("@/data/sessions", () => ({
   useCreateSession: () => ({
@@ -19,6 +23,10 @@ vi.mock("@/data/sessions", () => ({
     isPending: false,
     error: null,
   }),
+}));
+
+vi.mock("@/stores/initialPrompt", () => ({
+  setPendingPrompt: mocks.setPendingPrompt,
 }));
 
 import { useNewSessionForm } from "@/components/NewSessionDialog/hooks/useNewSessionForm";
@@ -61,6 +69,7 @@ const submitted = (): CreateSessionInput =>
 beforeEach(() => {
   mocks.mutate.mockReset();
   mocks.reset.mockReset();
+  mocks.setPendingPrompt.mockReset();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -328,6 +337,47 @@ describe("New Session form: submitting", () => {
       projectId: null,
       workingDirectory: "/work/alpha",
     });
+  });
+
+  it("submits neither enableOrchestration nor initialPrompt (controls removed)", async () => {
+    const { result } = renderHook(() =>
+      useNewSessionForm({
+        ...base,
+        open: true,
+        projects: [UNCATEGORIZED, ALPHA],
+      })
+    );
+    await submit(result.current);
+    expect(submitted()).not.toHaveProperty("enableOrchestration");
+    expect(submitted()).not.toHaveProperty("initialPrompt");
+  });
+
+  it("still routes a response initialPrompt to setPendingPrompt (project defaults / worktree instructions)", async () => {
+    const { result } = renderHook(() =>
+      useNewSessionForm({
+        ...base,
+        open: true,
+        projects: [UNCATEGORIZED, ALPHA],
+      })
+    );
+    mocks.mutate.mockImplementationOnce(
+      (_input: unknown, callbacks: { onSuccess: (data: unknown) => void }) => {
+        callbacks.onSuccess({
+          session: { id: "s-1" },
+          initialPrompt: "from the project defaults",
+        });
+      }
+    );
+    await submit(result.current);
+    expect(mocks.setPendingPrompt).toHaveBeenCalledWith(
+      "s-1",
+      "from the project defaults"
+    );
+    // Flush the 300ms close delay so the onSuccess timer finishes inside act().
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 350));
+    });
+    expect(base.onCreated).toHaveBeenCalledWith("s-1");
   });
 });
 

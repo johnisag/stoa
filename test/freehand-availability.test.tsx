@@ -9,7 +9,8 @@ import type { useNewSessionForm } from "@/components/NewSessionDialog/hooks/useN
 
 // Lightweight stand-in for Radix Select: Radix relies on pointer-capture APIs
 // jsdom doesn't implement, while the behavior under test lives in
-// NewSessionDialog (the launch-prompt gating), not in Radix's popper.
+// NewSessionDialog (the removed launch-prompt / orchestration controls), not
+// in Radix's popper.
 vi.mock("@/components/ui/select", () => ({
   Select: ({
     value,
@@ -49,7 +50,7 @@ vi.mock("@/components/NewSessionDialog/hooks/useNewSessionForm", () => ({
   useNewSessionForm: () => formState.current,
 }));
 
-function makeForm(agentType: AgentType, initialPrompt = "") {
+function makeForm(agentType: AgentType) {
   return {
     name: "",
     setName: vi.fn(),
@@ -59,12 +60,11 @@ function makeForm(agentType: AgentType, initialPrompt = "") {
     agentType,
     model: "",
     setModel: vi.fn(),
+    settingsFile: "settings.json",
+    setSettingsFile: vi.fn(),
+    customSettingsFile: false,
     skipPermissions: false,
-    enableOrchestration: false,
-    setEnableOrchestration: vi.fn(),
     useTmux: true,
-    initialPrompt,
-    setInitialPrompt: vi.fn(),
     useWorktree: false,
     setUseWorktree: vi.fn(),
     worktreeMode: "new",
@@ -107,7 +107,7 @@ function makeForm(agentType: AgentType, initialPrompt = "") {
   } as unknown as ReturnType<typeof useNewSessionForm>;
 }
 
-describe("NewSessionDialog — FreeHand launch-prompt gating", () => {
+describe("NewSessionDialog — removed launch-prompt and orchestration controls", () => {
   beforeEach(() => {
     // SettingsFileSelector probes /api/claude-settings on mount; keep it offline.
     vi.stubGlobal(
@@ -138,23 +138,25 @@ describe("NewSessionDialog — FreeHand launch-prompt gating", () => {
     );
   }
 
-  it("replaces the prompt textarea with an explicit note for FreeHand", () => {
-    formState.current = makeForm("freehand", "keep me");
+  it("shows neither an Initial Prompt control nor its FreeHand note for FreeHand", () => {
+    formState.current = makeForm("freehand");
     renderDialog();
     expect(screen.queryByLabelText(/Initial Prompt/)).toBeNull();
-    expect(screen.getByText(/doesn't accept a launch prompt yet/)).toBeTruthy();
-    expect(
-      screen.getByText(/Your written prompt is kept if you switch back/)
-    ).toBeTruthy();
-    // The typed prompt stays in form state (not wiped on agent switch).
-    expect(formState.current.initialPrompt).toBe("keep me");
-    expect(formState.current.setInitialPrompt).not.toHaveBeenCalled();
+    expect(screen.queryByText(/doesn't accept a launch prompt yet/)).toBeNull();
+    expect(screen.queryByText(/Your written prompt is kept/)).toBeNull();
   });
 
-  it("shows the prompt textarea for prompt-capable OpenCode", () => {
+  it("shows no Initial Prompt control for prompt-capable OpenCode either", () => {
     formState.current = makeForm("opencode");
     renderDialog();
-    expect(screen.getByLabelText(/Initial Prompt/)).toBeTruthy();
-    expect(screen.queryByText(/doesn't accept a launch prompt yet/)).toBeNull();
+    expect(screen.queryByLabelText(/Initial Prompt/)).toBeNull();
+    expect(screen.queryByText(/Enter a prompt to send/)).toBeNull();
+  });
+
+  it("shows no Enable orchestration control", () => {
+    formState.current = makeForm("claude");
+    renderDialog();
+    expect(screen.queryByLabelText(/Enable orchestration/)).toBeNull();
+    expect(screen.queryByText(/spawn_worker/)).toBeNull();
   });
 });

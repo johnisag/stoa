@@ -27,7 +27,6 @@ describe("lib/panes", () => {
       "verdict-inbox",
       "fleet-board",
       "fleet-management",
-      "ask",
       "tasks",
       "projects",
     ];
@@ -42,7 +41,6 @@ describe("lib/panes", () => {
     expect(isViewTab("workflows")).toBe(true);
     expect(isViewTab("fleet-board")).toBe(true);
     expect(isViewTab("fleet-management")).toBe(true);
-    expect(isViewTab("ask")).toBe(true);
     expect(isViewTab("tasks")).toBe(true);
     expect(isViewTab("projects")).toBe(true);
   });
@@ -51,7 +49,7 @@ describe("lib/panes", () => {
     expect(keepViewMountedWhenHidden("live-wall")).toBe(false);
     expect(keepViewMountedWhenHidden("agent-monitor")).toBe(false);
     expect(keepViewMountedWhenHidden("workflows")).toBe(true);
-    expect(keepViewMountedWhenHidden("ask")).toBe(true);
+    expect(keepViewMountedWhenHidden("tasks")).toBe(true);
   });
 
   it("showBonRun focuses a run's open tab; a new run gets its own tab on desktop", () => {
@@ -104,12 +102,12 @@ describe("lib/panes", () => {
     expect(pane.activeTabId).toBe(pane.tabs[0]?.id);
   });
 
-  it("createInitialPaneState seeds My Stoa (the 'ask' view) as the active tab", () => {
-    // V3 §3.1: a NEW/EMPTY workspace (no saved layout) opens on My Stoa.
+  it("createInitialPaneState seeds a blank terminal tab as the active tab", () => {
+    // A NEW/EMPTY workspace (no saved layout) opens on a blank terminal.
     const state = createInitialPaneState();
     const [pane] = Object.values(state.panes);
     expect(pane.tabs).toHaveLength(1);
-    expect(pane.tabs[0]?.view).toBe("ask");
+    expect(pane.tabs[0]?.view).toBe("terminal");
     expect(pane.activeTabId).toBe(pane.tabs[0]?.id);
     expect(state.focusedPaneId).toBeTruthy();
   });

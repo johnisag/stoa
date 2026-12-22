@@ -8,12 +8,10 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
-  MessageSquarePlus,
   MoreHorizontal,
   PanelLeftClose,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   Workflow,
   type LucideIcon,
@@ -35,11 +33,7 @@ import { formatChord, isMacPlatform } from "@/lib/keybindings";
 export interface SidebarTopProps {
   onCollapse?: () => void;
   collapseLabel?: string;
-  /** Start a new My Stoa conversation (the primary action, V3 §3.2). */
-  onNewConversation?: () => void;
   onQuickSwitch?: () => void;
-  /** My Stoa (view id "ask"). */
-  onOpenAsk?: () => void;
   onOpenTasks?: () => void;
   onOpenWorkflows?: () => void;
   /** The Runs destination (the Fleet Board view). */
@@ -95,17 +89,14 @@ function ActionRow({
 
 /**
  * The top of the sidebar (V3 §3.2): the wordmark with the collapse button, the
- * primary destinations (New conversation, Search, My Stoa, Tasks, Workflows,
- * Runs, Projects), then the Sessions section, led by the New session row with
- * its "Projects and sessions" menu. A row whose handler is missing is not
- * rendered.
+ * primary destinations (Search, Tasks, Workflows, Runs, Projects), then the
+ * Sessions section, led by the New session row with its "Projects and
+ * sessions" menu. A row whose handler is missing is not rendered.
  */
 export function SidebarTop({
   onCollapse,
   collapseLabel = "Collapse sidebar",
-  onNewConversation,
   onQuickSwitch,
-  onOpenAsk,
   onOpenTasks,
   onOpenWorkflows,
   onOpenRuns,
@@ -158,13 +149,6 @@ export function SidebarTop({
 
       {/* Primary destinations (V3 §3.1/3.2). */}
       <div className="flex flex-col gap-px px-1.5 py-1.5">
-        {onNewConversation && (
-          <ActionRow
-            icon={MessageSquarePlus}
-            label="New conversation"
-            onClick={onNewConversation}
-          />
-        )}
         {onQuickSwitch && (
           <ActionRow
             icon={Search}
@@ -172,9 +156,6 @@ export function SidebarTop({
             hint={formatChord("mod+k", isMac)}
             onClick={onQuickSwitch}
           />
-        )}
-        {onOpenAsk && (
-          <ActionRow icon={Sparkles} label="My Stoa" onClick={onOpenAsk} />
         )}
         {onOpenTasks && (
           <ActionRow icon={CalendarClock} label="Tasks" onClick={onOpenTasks} />

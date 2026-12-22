@@ -330,7 +330,6 @@ describe("WorkflowGenerateForm", () => {
       .getAllByRole("option")
       .map((o) => o.textContent);
     expect(workerOptions.some((t) => t?.includes("OpenCode"))).toBe(true);
-    expect(screen.queryByText("Open My Stoa")).toBeNull();
   });
 
   it("a worker harness without a launch model flag shows the note, no model field", async () => {

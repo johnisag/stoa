@@ -78,7 +78,7 @@ export interface NavCommandSpec {
 }
 
 /**
- * Every destination command, in palette order: the thirteen the palette always
+ * Every destination command, in palette order: the twelve the palette always
  * had (same ids, labels and keywords), then the seven that were reachable only
  * by mouse. `as const satisfies` keeps each target a literal, so a target that
  * QuickSwitcher has no handler for is a compile error.
@@ -125,12 +125,6 @@ export const NAV_COMMANDS = [
     label: "Open Workflows",
     keywords: ["pipeline", "run"],
     target: "workflows",
-  },
-  {
-    id: "open-ask-stoa",
-    label: "Open My Stoa",
-    keywords: ["chat", "ask", "question", "help", "ai", "assistant"],
-    target: "ask-stoa",
   },
   {
     id: "open-notes",

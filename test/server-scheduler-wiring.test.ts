@@ -41,28 +41,24 @@ describe("server.ts scheduler wiring", () => {
 });
 
 describe("server.ts startup reconciliation", () => {
-  it("settles interrupted assistant turns before the server listens", () => {
-    const reconcileAt = source.indexOf(
-      "await reconcileAssistantTurnsAtStartup();"
-    );
-    const listenAt = source.indexOf("server.listen(");
-    expect(reconcileAt).toBeGreaterThan(0);
-    expect(listenAt).toBeGreaterThan(reconcileAt);
-    // The workflow-run reconciliation stays ahead of it (WF-055).
+  it("settles interrupted workflow runs before the server listens", () => {
     const runsAt = source.indexOf("await reconcileWorkflowRunsAtStartup();");
-    expect(reconcileAt).toBeGreaterThan(runsAt);
+    const listenAt = source.indexOf("server.listen(");
+    expect(runsAt).toBeGreaterThan(0);
+    expect(listenAt).toBeGreaterThan(runsAt);
   });
 
-  it("arms the scheduler only after both reconcilers, still before listening", () => {
-    // A catch-up dispatch must never run before interrupted runs and turns
-    // have been settled (SCH-030).
+  it("no longer reconciles assistant turns (the backend is removed)", () => {
+    expect(source).not.toContain("reconcileAssistantTurnsAtStartup");
+    expect(source).not.toMatch(/lib\/assistant/);
+  });
+
+  it("arms the scheduler only after the reconciler, still before listening", () => {
+    // A catch-up dispatch must never run before interrupted runs have been
+    // settled (SCH-030).
     const startAt = source.indexOf("const scheduler = startScheduler({");
-    const assistantAt = source.indexOf(
-      "await reconcileAssistantTurnsAtStartup();"
-    );
     const runsAt = source.indexOf("await reconcileWorkflowRunsAtStartup();");
-    expect(startAt).toBeGreaterThan(assistantAt);
-    expect(assistantAt).toBeGreaterThan(runsAt);
+    expect(startAt).toBeGreaterThan(runsAt);
     expect(source.indexOf("server.listen(")).toBeGreaterThan(startAt);
   });
 });

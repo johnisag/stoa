@@ -71,7 +71,6 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     showNewSessionDialog: false,
     setShowNewSessionDialog: vi.fn(),
     newSessionProjectId: null,
-    newSessionPromptSeed: null,
     showNotificationSettings: false,
     setShowNotificationSettings: vi.fn(),
     showQuickSwitcher: false,
@@ -85,7 +84,6 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     onOpenLiveWall: vi.fn(),
     onOpenAgentMonitor: vi.fn(),
     onOpenActivity: vi.fn(),
-    onOpenAsk: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenProjects: vi.fn(),
     onShowShortcuts: vi.fn(),
@@ -265,7 +263,7 @@ describe("DesktopView sessions sidebar resize", () => {
   });
 });
 
-// The 19 nav keys and the view prop each one opens (contract 3.4).
+// The 18 nav keys and the view prop each one opens (contract 3.4).
 const NAV_SOURCE = {
   onShowAnalytics: "onOpenAnalytics",
   onShowDispatch: "onOpenDispatch",
@@ -276,7 +274,6 @@ const NAV_SOURCE = {
   onShowLiveWall: "onOpenLiveWall",
   onShowAgentMonitor: "onOpenAgentMonitor",
   onShowActivity: "onOpenActivity",
-  onShowChat: "onOpenAsk",
   onShowTasks: "onOpenTasks",
   onShowProjects: "onOpenProjects",
   onShowNotes: "onShowNotes",
@@ -341,7 +338,7 @@ describe("DesktopView shell", () => {
     expect(screen.queryByRole("button", { name: /new session/i })).toBeNull();
   });
 
-  it("gives the footer exactly the 19 nav keys, each wired to its action", () => {
+  it("gives the footer exactly the 18 nav keys, each wired to its action", () => {
     const props = viewProps();
     render(createElement(DesktopView, props));
     expect(Object.keys(captured.SidebarFooter ?? {}).sort()).toEqual(
@@ -394,8 +391,6 @@ describe("DesktopView shell", () => {
     expect(props.setShowNewSessionDialog).toHaveBeenCalledWith(true);
     handler("SessionList", "onQuickSwitch")();
     expect(props.setShowQuickSwitcher).toHaveBeenCalledWith(true);
-    handler("SessionList", "onOpenAsk")();
-    expect(props.onOpenAsk).toHaveBeenCalledTimes(1);
     handler("SessionList", "onOpenWorkflows")();
     expect(props.onOpenWorkflows).toHaveBeenCalledTimes(1);
     // The V3 primary destinations ride the same nav object.
@@ -405,8 +400,6 @@ describe("DesktopView shell", () => {
     expect(props.onOpenFleetBoard).toHaveBeenCalledTimes(1);
     handler("SessionList", "onOpenProjects")();
     expect(props.onOpenProjects).toHaveBeenCalledTimes(1);
-    handler("SessionList", "onNewConversation")();
-    expect(props.onOpenAsk).toHaveBeenCalledTimes(2);
     expect(typeof list.onOpenInTab).toBe("function");
   });
 

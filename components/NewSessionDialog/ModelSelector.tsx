@@ -6,6 +6,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
+import { CodexModelInput } from "@/components/CodexModelInput";
 import type { AgentType } from "@/lib/providers";
 import {
   getModelOptions,
@@ -26,9 +27,10 @@ export const SETTINGS_FILE_MODEL_NOTE =
   "The settings file decides the model. Switch with /model inside the session.";
 
 /**
- * Per-session model picker. A dropdown of the agent's known models
- * (Claude/Codex), or a free-text field for dynamic-model agents (Hermes), where
- * blank selects Stoa's/provider's default. Mirrors the Project dialogs.
+ * Per-session model picker. A dropdown of the agent's known models (Claude), or
+ * a free-text field for dynamic-model agents (Codex/Hermes/…), where blank
+ * selects Stoa's/provider's default. Codex's free-text field adds dynamic
+ * suggestions from the installed CLI. Mirrors the Project dialogs.
  */
 export function ModelSelector({
   agentType,
@@ -50,18 +52,26 @@ export function ModelSelector({
       ) : picksModelInSession(agentType) ? (
         <p className="text-muted-foreground text-xs">{IN_SESSION_MODEL_NOTE}</p>
       ) : isFreeTextModelAgent(agentType) ? (
-        // Dynamic-model agents (e.g. Hermes): free-text. Blank selects the
-        // trusted Stoa/provider default; Hermes resolves to kimi-k3.
+        // Dynamic-model agents (e.g. Codex, Hermes): free-text. Blank selects
+        // the trusted Stoa/provider default; Codex resolves to its own config.
         <>
-          <Input
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder={
-              agentType === "freehand"
-                ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
-                : "e.g. kimi-k3 or provider/model — blank for the trusted default"
-            }
-          />
+          {agentType === "codex" ? (
+            <CodexModelInput
+              value={value}
+              onChange={onChange}
+              placeholder="Model ID or custom provider/model — blank for Codex's configured default"
+            />
+          ) : (
+            <Input
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              placeholder={
+                agentType === "freehand"
+                  ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                  : "e.g. kimi-k3 or provider/model — blank for the trusted default"
+              }
+            />
+          )}
           {agentType === "freehand" && (
             <p className="text-muted-foreground text-xs">
               Prefix with kimi: or glm: for those gateways; blank uses

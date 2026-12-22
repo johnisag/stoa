@@ -4,10 +4,8 @@ import {
   CalendarClock,
   Columns3,
   FolderKanban,
-  MessageSquarePlus,
   PanelLeft,
   Search,
-  Sparkles,
   Workflow,
 } from "lucide-react";
 import {
@@ -93,26 +91,13 @@ export function SidebarRail({
 }: SidebarRailProps) {
   const order = getSwitchableSessionOrder(sessions, projects);
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  // Shown only when wired, like every nav surface. Both New conversation and
-  // My Stoa open the assistant today; the row distinction is for the later
-  // conversation model.
+  // Shown only when wired, like every nav surface.
   const actions = [
-    {
-      label: "New conversation",
-      icon: MessageSquarePlus,
-      onClick: nav.onShowChat,
-    },
     {
       label: "Search",
       icon: Search,
       onClick: nav.onQuickSwitch,
       chord: "mod+k",
-    },
-    {
-      label: "My Stoa",
-      icon: Sparkles,
-      onClick: nav.onShowChat,
-      chord: "mod+shift+c",
     },
     {
       label: "Tasks",

@@ -8,7 +8,6 @@ import {
   Bell,
   Compass,
   Command,
-  Sparkles,
   NotebookPen,
   LayoutGrid,
   Gauge,
@@ -117,13 +116,6 @@ export const FLEET_NAV: readonly FleetNavEntry[] = [
     label: "Projects",
     icon: FolderKanban,
     ariaLabel: "Projects (repository context and defaults)",
-  },
-  {
-    id: "ask-stoa",
-    label: "My Stoa",
-    icon: Sparkles,
-    ariaLabel: "My Stoa (the persistent assistant)",
-    tooltipHint: "⌘⇧C",
   },
   {
     id: "notes",
