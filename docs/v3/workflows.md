@@ -1,7 +1,7 @@
 # Simplified Workflows specification
 
-**Status:** Proposed. This document defines one visual workflow product, not an
-additional orchestration engine.
+**Status:** Implemented. Last verified: 2026-12-22. This document defines one visual
+workflow product, not an additional orchestration engine.
 
 ## 1. Why Workflows remain in Stoa
 

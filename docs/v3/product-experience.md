@@ -1,7 +1,7 @@
 # V3 product and experience specification
 
-**Status:** Proposed. See [the specification index](README.md) for status and
-requirement conventions.
+**Status:** Implemented. Last verified: 2026-12-22. See
+[the specification index](README.md) for requirement conventions.
 
 ## 1. Product promise
 

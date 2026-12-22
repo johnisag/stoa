@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 
 /**
  * In-panel primer for the live preview. Toggled by the header "?" — mirrors the
- * repo's *Help convention (ChatHelp / DispatchHelp / WorkflowsHelp). Explains the
+ * repo's *Help convention (MyStoaHelp / DispatchHelp / WorkflowsHelp). Explains the
  * non-obvious bits: it embeds the session's own dev server, the device selector
  * is width-only, and the composer sends a STRUCTURED note (page URL + your text)
  * straight into the agent's terminal (Cmd/Ctrl+Enter to send, Esc to clear).

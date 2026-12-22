@@ -206,6 +206,22 @@ describe("settings file — replayed on every launch (fresh, resume, fork)", () 
     );
   });
 
+  // The launch path has no name logic of its own: a config-named file rides as
+  // one argv token and drops --model exactly like a settings-named one.
+  it("a config-named file launches the same way: one argv token, no --model", () => {
+    const configPath = "/home/johnis/.claude/configs-kimi.json";
+    expect(
+      buildAgentArgsForSession(
+        session({ settings_file: configPath, model: "opus" })
+      ).args
+    ).toEqual(["--settings", configPath]);
+    expect(
+      resolveSessionLaunchOptions(
+        session({ settings_file: configPath, model: "opus" })
+      )!.options.model
+    ).toBeUndefined();
+  });
+
   it("a stray settings_file on another agent's row never drops that agent's model", () => {
     expect(settingsFileDecidesModel("codex", PATH)).toBe(false);
     expect(settingsFileDecidesModel("claude", null)).toBe(false);

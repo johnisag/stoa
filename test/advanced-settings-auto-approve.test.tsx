@@ -22,8 +22,6 @@ function renderFor(agentType: AgentType, skipPermissions = false) {
       onSkipPermissionsChange={() => {}}
       enableOrchestration={false}
       onEnableOrchestrationChange={() => {}}
-      budgetUsd=""
-      onBudgetUsdChange={() => {}}
     />
   );
   return screen.getByLabelText(/Auto-approve tool calls/) as HTMLInputElement;
@@ -45,5 +43,13 @@ describe("AdvancedSettings auto-approve box", () => {
     expect(box.checked).toBe(true);
     expect(box.disabled).toBe(false);
     expect(screen.getByText(/without asking you first/)).toBeTruthy();
+  });
+
+  it("has no session budget field or cap explanation", () => {
+    renderFor("claude");
+    expect(screen.queryByLabelText(/budget/i)).toBeNull();
+    expect(screen.queryByText(/STOA_BUDGET_PARK/)).toBeNull();
+    expect(screen.queryByText(/no budget/i)).toBeNull();
+    expect(screen.queryByText(/80%/)).toBeNull();
   });
 });

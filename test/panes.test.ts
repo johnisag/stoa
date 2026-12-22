@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   createTab,
   createPaneData,
+  createInitialPaneState,
   isViewTab,
   keepViewMountedWhenHidden,
   showBonRun,
@@ -27,6 +28,8 @@ describe("lib/panes", () => {
       "fleet-board",
       "fleet-management",
       "ask",
+      "tasks",
+      "projects",
     ];
     for (const view of views) {
       expect(createTab(view).view).toBe(view);
@@ -40,6 +43,8 @@ describe("lib/panes", () => {
     expect(isViewTab("fleet-board")).toBe(true);
     expect(isViewTab("fleet-management")).toBe(true);
     expect(isViewTab("ask")).toBe(true);
+    expect(isViewTab("tasks")).toBe(true);
+    expect(isViewTab("projects")).toBe(true);
   });
 
   it("keepViewMountedWhenHidden: only Live Wall + Agent Monitor unmount when hidden", () => {
@@ -97,6 +102,16 @@ describe("lib/panes", () => {
     expect(pane.tabs).toHaveLength(1);
     expect(pane.tabs[0]?.view).toBe("terminal");
     expect(pane.activeTabId).toBe(pane.tabs[0]?.id);
+  });
+
+  it("createInitialPaneState seeds My Stoa (the 'ask' view) as the active tab", () => {
+    // V3 §3.1: a NEW/EMPTY workspace (no saved layout) opens on My Stoa.
+    const state = createInitialPaneState();
+    const [pane] = Object.values(state.panes);
+    expect(pane.tabs).toHaveLength(1);
+    expect(pane.tabs[0]?.view).toBe("ask");
+    expect(pane.activeTabId).toBe(pane.tabs[0]?.id);
+    expect(state.focusedPaneId).toBeTruthy();
   });
 
   it("treats a missing view as terminal for persisted state compatibility", () => {

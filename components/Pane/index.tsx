@@ -14,6 +14,7 @@ import type {
   TerminalScrollState,
 } from "@/components/Terminal";
 import type { Session, Project } from "@/lib/db";
+import type { SessionStatus } from "@/components/views/types";
 import { sessionKey } from "@/lib/providers/registry";
 import { shellQuoteArg } from "@/lib/providers";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
@@ -56,6 +57,7 @@ import { PromptQueueModal } from "@/components/PromptQueueModal";
 import { useSnapshot } from "valtio";
 import { fileOpenStore, fileOpenActions } from "@/stores/fileOpen";
 import { paneCommandStore, paneCommandActions } from "@/stores/paneCommands";
+import { setPendingMyStoaConversation } from "@/lib/my-stoa-intake";
 
 // Dynamic imports for client-only components with loading states
 const Terminal = dynamic(
@@ -117,8 +119,8 @@ const VerdictInboxView = dynamic(
     ),
   { ssr: false }
 );
-const ChatView = dynamic(
-  () => import("@/components/views/ChatView").then((mod) => mod.ChatView),
+const MyStoaView = dynamic(
+  () => import("@/components/views/MyStoaView").then((mod) => mod.MyStoaView),
   { ssr: false }
 );
 const BestOfNView = dynamic(
@@ -142,6 +144,15 @@ const ActivityView = dynamic(
     import("@/components/views/ActivityView").then((mod) => mod.ActivityView),
   { ssr: false }
 );
+const TasksView = dynamic(
+  () => import("@/components/views/TasksView").then((mod) => mod.TasksView),
+  { ssr: false }
+);
+const ProjectsView = dynamic(
+  () =>
+    import("@/components/views/ProjectsView").then((mod) => mod.ProjectsView),
+  { ssr: false }
+);
 
 interface PaneProps {
   paneId: string;
@@ -158,6 +169,8 @@ interface PaneProps {
   onVerdictInboxClick?: () => void;
   onFleetBoardClick?: () => void;
   onAskStoaClick?: () => void;
+  onTasksClick?: () => void;
+  onProjectsClick?: () => void;
   /** Mobile-only tab-bar destinations (desktop reaches them from Settings & tools and Ctrl/Cmd+K). */
   onFleetManagementClick?: () => void;
   onLiveWallClick?: () => void;
@@ -166,6 +179,13 @@ interface PaneProps {
   onActivityClick?: () => void;
   onQuickSwitchClick?: () => void;
   onSelectSession?: (sessionId: string) => void;
+  /** Display statuses, threaded to the Projects view's cards (optional; absent
+   * where the caller has none). */
+  sessionStatuses?: Record<string, SessionStatus>;
+  /** Per-project actions the Projects view's cards offer (page-owned). */
+  onNewSessionInProject?: (projectId: string) => void;
+  onOpenTerminal?: (projectId: string) => void;
+  onStartDevServer?: (projectId: string) => void;
   /** Open a session from one of this pane's views, beside the view: switch to
    * a tab already showing it, else a new tab (the page's viewOpenTarget). */
   onOpenSessionInNewTab?: (sessionId: string) => void;
@@ -184,6 +204,8 @@ export const Pane = memo(function Pane({
   onVerdictInboxClick,
   onFleetBoardClick,
   onAskStoaClick,
+  onTasksClick,
+  onProjectsClick,
   onFleetManagementClick,
   onLiveWallClick,
   onAgentMonitorClick,
@@ -191,6 +213,10 @@ export const Pane = memo(function Pane({
   onActivityClick,
   onQuickSwitchClick,
   onSelectSession,
+  sessionStatuses,
+  onNewSessionInProject,
+  onOpenTerminal,
+  onStartDevServer,
   onOpenSessionInNewTab,
 }: PaneProps) {
   const { isMobile } = useViewport();
@@ -615,7 +641,6 @@ export const Pane = memo(function Pane({
           <WorkflowsView
             tabId={tab.id}
             sessions={sessions}
-            activeSessionId={activeTab?.sessionId ?? undefined}
             onOpenSession={onSelectSession}
             onOpenSessionInNewTab={onOpenSessionInNewTab}
             onOpenDispatch={onDispatchClick}
@@ -632,6 +657,7 @@ export const Pane = memo(function Pane({
             onOpenWorkflows={onWorkflowsClick}
             onOpenVerdictInbox={onVerdictInboxClick}
             onOpenFleetRun={handleOpenFleetRun}
+            sessions={sessions}
             onClose={() => closeTab(paneId, tab.id)}
           />
         );
@@ -667,7 +693,10 @@ export const Pane = memo(function Pane({
         );
       case "ask":
         return (
-          <ChatView
+          <MyStoaView
+            tabId={tab.id}
+            sessions={sessions}
+            projects={projects}
             onClose={() => closeTab(paneId, tab.id)}
             onNavigate={(view) => {
               if (view === "dispatch") onDispatchClick?.();
@@ -676,8 +705,12 @@ export const Pane = memo(function Pane({
               else if (view === "fleet-board") onFleetBoardClick?.();
               else if (view === "fleet-management")
                 addViewTab(paneId, "fleet-management");
+              else if (view === "tasks") onTasksClick?.();
             }}
             onOpenBonRun={(runId) => addBonRunTab(paneId, runId, isMobile)}
+            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
+            onOpenWorkflows={() => onWorkflowsClick?.()}
+            onOpenRun={(runId) => handleOpenFleetRun(runId)}
           />
         );
       case "best-of-n":
@@ -707,6 +740,37 @@ export const Pane = memo(function Pane({
         );
       case "activity":
         return <ActivityView onClose={() => closeTab(paneId, tab.id)} />;
+      case "tasks":
+        return (
+          <TasksView
+            onClose={() => closeTab(paneId, tab.id)}
+            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
+            onOpenConversation={
+              onAskStoaClick
+                ? (conversationId) => {
+                    setPendingMyStoaConversation(conversationId);
+                    onAskStoaClick();
+                  }
+                : undefined
+            }
+          />
+        );
+      case "projects":
+        return (
+          <ProjectsView
+            sessions={sessions}
+            sessionStatuses={sessionStatuses}
+            activeSessionId={activeTab?.sessionId ?? undefined}
+            onSelectSession={(id) => {
+              onSelectSession?.(id);
+            }}
+            onOpenSessionInTab={onOpenSessionInNewTab}
+            onNewSessionInProject={onNewSessionInProject}
+            onOpenTerminal={onOpenTerminal}
+            onStartDevServer={onStartDevServer}
+            onClose={() => closeTab(paneId, tab.id)}
+          />
+        );
       default:
         return null;
     }
@@ -733,6 +797,8 @@ export const Pane = memo(function Pane({
           onWorkflowsClick={onWorkflowsClick}
           onVerdictInboxClick={onVerdictInboxClick}
           onFleetBoardClick={onFleetBoardClick}
+          onTasksClick={onTasksClick}
+          onProjectsClick={onProjectsClick}
           onFleetManagementClick={onFleetManagementClick}
           onLiveWallClick={onLiveWallClick}
           onAgentMonitorClick={onAgentMonitorClick}

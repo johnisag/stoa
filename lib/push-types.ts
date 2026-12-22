@@ -6,6 +6,15 @@
  * referencing this one type means a field rename can't silently break action
  * routing — tsc flags the mismatch.
  */
+/**
+ * Occurrence statuses (assistant-and-scheduled-tasks §6.4) worth a Web Push —
+ * §8: only these four notify; every other status (scheduled, dispatching,
+ * running, delivered, completed, succeeded, skipped_overlap, canceled) updates
+ * the task list without a push.
+ */
+export type ScheduleAttentionStatus =
+  "waiting_approval" | "failed" | "interrupted" | "missed";
+
 export interface PushPayload {
   title: string;
   body: string;
@@ -17,9 +26,12 @@ export interface PushPayload {
    * The transition this push reports (#52). Rides the wire so the service worker
    * can apply the per-device display policy (silent-vs-loud + renotify) without
    * re-deriving it: "waiting"/"error" are needs-you (loud), "done" is a routine
-   * completion (silent banner). Absent/unknown ⇒ the SW treats it as loud.
+   * completion (silent banner). "schedule" is a scheduled-task occurrence that
+   * needs you (lib/schedule-notifications) — loud like "waiting", but with no
+   * session binding and no buttons: a tap can only open the occurrence.
+   * Absent/unknown ⇒ the SW treats it as loud.
    */
-  kind?: "waiting" | "error" | "done";
+  kind?: "waiting" | "error" | "done" | "schedule";
   /** Lock-screen action buttons (approve/reject/stop); see lib/notification-actions. */
   actions?: Array<{ action: string; title: string }>;
   /**

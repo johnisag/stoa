@@ -98,10 +98,6 @@ vi.mock("@/lib/projects", () => ({
       : null,
 }));
 
-vi.mock("@/lib/playbooks-server", () => ({
-  resolvePlaybookParts: () => ({ pinnedKnowledge: "", playbook: "" }),
-}));
-
 vi.mock("@/lib/mcp-config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/mcp-config")>();
   return {

@@ -16,7 +16,7 @@ import {
 } from "vitest";
 import { randomUUID } from "crypto";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
@@ -51,14 +51,18 @@ vi.mock("@/lib/db", async (importOriginal) => {
   };
 });
 
-// The route resolves a name against the REAL Claude config dir. Point that one
-// resolver at a fixture dir, so nothing here reads ~/.claude.
+// The route resolves a name, and every fork re-checks the stored file, against
+// the REAL Claude config dir. Point both at a fixture dir, so nothing here
+// reads ~/.claude.
 vi.mock("@/lib/claude-settings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/claude-settings")>();
   return {
     ...actual,
+    claudeSettingsDir: () => holder.claudeDir,
     resolveSettingsFile: (name: string) =>
       actual.resolveSettingsFile(name, holder.claudeDir),
+    settingsFileIsPresent: (file: string) =>
+      actual.settingsFileIsPresent(file, holder.claudeDir),
   };
 });
 
@@ -93,9 +97,12 @@ import { POST as forkSnapshot } from "@/app/api/sessions/[id]/snapshots/[seq]/fo
 import { POST as summarizeSession } from "@/app/api/sessions/[id]/summarize/route";
 
 const KIMI_FILE = "settings-kimi.json";
+const CONFIG_FILE = "configs-kimi.json";
 const MISSING_FILE = "settings-glm.json";
 const INVALID_NAME_ERROR =
-  "settingsFile must be a settings file name in ~/.claude (for example settings-kimi.json)";
+  "settingsFile must be a settings or config file name in the Claude config directory (for example settings-kimi.json or configs-kimi.json)";
+// A directory link: a junction on Windows (no privilege needed), a symlink elsewhere.
+const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
 
 function request(body: unknown): NextRequest {
   return new Request("http://stoa.local/api/sessions", {
@@ -196,6 +203,8 @@ beforeEach(() => {
   // how a default Claude Code install looks too.
   kimiPath = path.join(holder.claudeDir, KIMI_FILE);
   writeFileSync(kimiPath, "{}");
+  writeFileSync(path.join(holder.claudeDir, CONFIG_FILE), "{}");
+  writeFileSync(path.join(holder.claudeDir, "providers.json"), "{}");
 
   queries
     .createProject(holder.db)
@@ -247,6 +256,20 @@ describe("POST /api/sessions settingsFile", () => {
     expect(storedSettingsFile(session.id)).toBe(kimiPath);
   });
 
+  it("accepts a config-named file the same way", async () => {
+    const response = await createSession(
+      request(createBody({ settingsFile: CONFIG_FILE }))
+    );
+    expect(response.status).toBe(201);
+    const { session } = await responseBody(response);
+    expect(session.settings_file).toBe(
+      path.join(holder.claudeDir, CONFIG_FILE)
+    );
+    expect(storedSettingsFile(session.id)).toBe(
+      path.join(holder.claudeDir, CONFIG_FILE)
+    );
+  });
+
   it("ignores spaces around the file name", async () => {
     const response = await createSession(
       request(createBody({ settingsFile: `  ${KIMI_FILE}  ` }))
@@ -260,11 +283,22 @@ describe("POST /api/sessions settingsFile", () => {
     ["a parent-folder escape", "../settings-kimi.json"],
     ["a subfolder", "sub/settings-kimi.json"],
     ["a hidden file", ".claude/settings-kimi.json"],
-    ["a name without 'settings'", "kimi.json"],
+    ["a hidden name", ".settings.json"],
+    ["a name without 'settings' or 'config'", "kimi.json"],
+    ["another JSON store that is not a settings file", "providers.json"],
     ["another extension", "settings-kimi.txt"],
     ["shell characters", "settings-kimi.json;echo pwned"],
     ["a very long name", `settings-${"a".repeat(70)}.json`],
+    ["a very long config name", `config-${"a".repeat(70)}.json`],
   ])("rejects %s as a settings file name", async (_label, settingsFile) => {
+    const response = await createSession(request(createBody({ settingsFile })));
+    expect(response.status).toBe(400);
+    expect((await responseBody(response)).error).toBe(INVALID_NAME_ERROR);
+    expect(sessionCount()).toBe(0);
+  });
+
+  it("rejects a backslash path to a config-named file", async () => {
+    const settingsFile = ["..", CONFIG_FILE].join(String.fromCharCode(92));
     const response = await createSession(request(createBody({ settingsFile })));
     expect(response.status).toBe(400);
     expect((await responseBody(response)).error).toBe(INVALID_NAME_ERROR);
@@ -286,7 +320,7 @@ describe("POST /api/sessions settingsFile", () => {
     );
     expect(response.status).toBe(400);
     expect((await responseBody(response)).error).toBe(
-      `Settings file not found in ~/.claude: ${MISSING_FILE}`
+      `Settings file not found in ${holder.claudeDir}: ${MISSING_FILE}`
     );
     expect(sessionCount()).toBe(0);
   });
@@ -298,7 +332,28 @@ describe("POST /api/sessions settingsFile", () => {
     );
     expect(response.status).toBe(400);
     expect((await responseBody(response)).error).toBe(
-      "Settings file not found in ~/.claude: settings-folder.json"
+      `Settings file not found in ${holder.claudeDir}: settings-folder.json`
+    );
+    expect(sessionCount()).toBe(0);
+  });
+
+  it("rejects a name that is a link, and never stores where it points", async () => {
+    const target = path.join(fixtureRoot, "linked");
+    mkdirSync(target);
+    writeFileSync(path.join(target, CONFIG_FILE), "{}");
+    symlinkSync(
+      target,
+      path.join(holder.claudeDir, "configs-linked.json"),
+      DIR_LINK
+    );
+
+    const response = await createSession(
+      request(createBody({ settingsFile: "configs-linked.json" }))
+    );
+
+    expect(response.status).toBe(400);
+    expect((await responseBody(response)).error).toBe(
+      `Settings file not found in ${holder.claudeDir}: configs-linked.json`
     );
     expect(sessionCount()).toBe(0);
   });
@@ -453,6 +508,55 @@ describe("forks keep the parent's settings file", () => {
     expect(mocks.runClaudeOneshot).not.toHaveBeenCalled();
     expect(mocks.backend.create).not.toHaveBeenCalled();
     expect(sessionCount()).toBe(1);
+  });
+
+  it("a summarize fork is refused while the file is a link or outside ~/.claude, before any work", async () => {
+    const linked = path.join(holder.claudeDir, "configs-linked.json");
+    symlinkSync(projectRoot, linked, DIR_LINK);
+    const outside = path.join(fixtureRoot, "configs-outside.json");
+    writeFileSync(outside, "{}");
+    mocks.backend.capture.mockResolvedValue("scrollback ".repeat(30));
+    mocks.runClaudeOneshot.mockResolvedValue("A summary of the work.");
+    fireTimersImmediately();
+
+    for (const file of [linked, outside]) {
+      const parentId = insertParent(file);
+      const response = await summarizeSession(
+        request({ createFork: true, sendContext: false }) as never,
+        { params: Promise.resolve({ id: parentId }) }
+      );
+
+      expect(response.status).toBe(409);
+      expect((await responseBody(response)).error).toBe(
+        `Settings file not found: ${file}`
+      );
+    }
+    expect(mocks.runClaudeOneshot).not.toHaveBeenCalled();
+    expect(mocks.backend.create).not.toHaveBeenCalled();
+    expect(sessionCount()).toBe(2);
+  });
+
+  it("a config-named file rides along a plain fork and a summarize fork", async () => {
+    const configPath = path.join(holder.claudeDir, CONFIG_FILE);
+    const plainParent = insertParent(configPath);
+    const plain = await forkSession(request({}) as never, {
+      params: Promise.resolve({ id: plainParent }),
+    });
+    expect(plain.status).toBe(201);
+    expect((await responseBody(plain)).session.settings_file).toBe(configPath);
+
+    const summaryParent = insertParent(configPath);
+    mocks.backend.capture.mockResolvedValue("scrollback ".repeat(30));
+    mocks.runClaudeOneshot.mockResolvedValue("A summary of the work.");
+    fireTimersImmediately();
+    const summary = await summarizeSession(
+      request({ createFork: true, sendContext: false }) as never,
+      { params: Promise.resolve({ id: summaryParent }) }
+    );
+    expect(summary.status).toBe(200);
+    const { newSession } = await responseBody(summary);
+    expect(newSession.settings_file).toBe(configPath);
+    expect(storedSettingsFile(newSession.id)).toBe(configPath);
   });
 
   it("keeps every fork on the default settings when the parent is", async () => {

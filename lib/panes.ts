@@ -29,7 +29,9 @@ export type ViewKind =
   | "best-of-n"
   | "live-wall"
   | "agent-monitor"
-  | "activity";
+  | "activity"
+  | "tasks"
+  | "projects";
 
 export interface TabData {
   id: string;
@@ -238,14 +240,20 @@ export function generatePaneId(): string {
   return `pane-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// Create initial state with single pane
+// Create initial state with a single pane. V3 §3.1: the seed is My Stoa — a
+// NEW/EMPTY workspace (nothing saved) opens there, while PaneContext hydration
+// still replaces this with a returning operator's saved layout unchanged.
 export function createInitialPaneState(): PaneState {
   const paneId = generatePaneId();
+  const tab = createTab("ask");
   return {
     layout: { type: "leaf", paneId },
     focusedPaneId: paneId,
     panes: {
-      [paneId]: createPaneData(),
+      [paneId]: {
+        tabs: [tab],
+        activeTabId: tab.id,
+      },
     },
   };
 }

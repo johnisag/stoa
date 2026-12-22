@@ -3,23 +3,24 @@
 import { Columns3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-/** Plain-language guide for the fleet board, shown in the dialog (toggled by ?). */
+/** Plain-language guide for the Runs view, shown in the panel (toggled by ?). */
 export function FleetBoardHelp({ onClose }: { onClose: () => void }) {
   return (
     <div
       role="region"
-      aria-label="How the Fleet Board works"
+      aria-label="How Runs work"
       className="mx-auto max-w-2xl space-y-5 text-sm"
     >
       <section className="space-y-1.5">
         <h3 className="flex items-center gap-2 text-base font-semibold">
-          <Columns3 className="h-4 w-4" aria-hidden="true" /> What is the Fleet
-          Board?
+          <Columns3 className="h-4 w-4" aria-hidden="true" /> What is Runs?
         </h3>
         <p className="text-muted-foreground">
-          One spatial view of everything the autonomous fleet is doing right now
-          — every dispatched task and auto-mode session — laid out by the stage
-          it&apos;s in. It answers &quot;what needs me?&quot; at a glance.
+          Execution evidence, attention first. The board is one spatial view of
+          everything the autonomous fleet is doing right now — every dispatched
+          task and auto-mode session — laid out by the stage it&apos;s in, so it
+          answers &quot;what needs me?&quot; at a glance. Below it, workflow
+          runs list their durable step states; open one to inspect or cancel it.
         </p>
       </section>
 

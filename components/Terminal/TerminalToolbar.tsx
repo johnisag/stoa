@@ -245,7 +245,7 @@ export function TerminalToolbar({
               toggleMic();
             }}
             className={cn(
-              "flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium",
+              "inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium",
               isListening
                 ? "animate-pulse bg-red-500 text-white"
                 : "bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground"
@@ -273,7 +273,7 @@ export function TerminalToolbar({
               void handlePaste();
             }
           }}
-          className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium"
+          className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium"
         >
           <Clipboard className="h-4 w-4" />
         </button>
@@ -290,7 +290,7 @@ export function TerminalToolbar({
               onSelectModeChange(!selectMode);
             }}
             className={cn(
-              "flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium",
+              "inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium",
               selectMode
                 ? "bg-primary text-primary-foreground"
                 : "bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground"
@@ -312,7 +312,7 @@ export function TerminalToolbar({
               handleCopy();
             }}
             className={cn(
-              "flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium",
+              "inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium",
               copyFeedback
                 ? "bg-green-500 text-white"
                 : "bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground"
@@ -336,7 +336,7 @@ export function TerminalToolbar({
               handleCopyMarkdown();
             }}
             className={cn(
-              "flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium",
+              "inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium",
               markdownFeedback
                 ? "bg-green-500 text-white"
                 : "bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground"
@@ -359,7 +359,7 @@ export function TerminalToolbar({
               e.stopPropagation();
               onAttachSelection();
             }}
-            className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium"
+            className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium"
           >
             <MessageSquarePlus className="h-4 w-4" />
           </button>
@@ -376,7 +376,7 @@ export function TerminalToolbar({
               e.stopPropagation();
               onFilePicker();
             }}
-            className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium"
+            className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium"
           >
             <Paperclip className="h-4 w-4" />
           </button>
@@ -392,7 +392,7 @@ export function TerminalToolbar({
             e.stopPropagation();
             setShowSnippetsModal(true);
           }}
-          className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium"
+          className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium"
         >
           <FileText className="h-4 w-4" />
         </button>
@@ -411,7 +411,7 @@ export function TerminalToolbar({
             setShiftActive(!shiftActive);
           }}
           className={cn(
-            "flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium",
+            "inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium",
             shiftActive
               ? "bg-primary text-primary-foreground"
               : "bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground"
@@ -432,7 +432,7 @@ export function TerminalToolbar({
             onKeyPress(shiftActive ? "\n" : "\r");
             setShiftActive(false);
           }}
-          className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium"
+          className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium"
         >
           ↵
         </button>
@@ -448,7 +448,7 @@ export function TerminalToolbar({
               onKeyPress(btn.key);
             }}
             className={cn(
-              "flex-shrink-0 rounded-md px-2.5 py-1.5 text-xs font-medium",
+              "inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium",
               "active:bg-primary active:text-primary-foreground",
               btn.highlight
                 ? "bg-red-500/20 text-red-500"

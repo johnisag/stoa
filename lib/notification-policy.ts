@@ -18,7 +18,7 @@
  */
 
 /** The push "kind" the server tags each notification with (rides in PushPayload). */
-export type NotificationKind = "waiting" | "error" | "done";
+export type NotificationKind = "waiting" | "error" | "done" | "schedule";
 
 /**
  * Quiet-hours window as minutes-since-midnight [0, 1440). `enabled` defaults OFF.
@@ -101,20 +101,31 @@ export function notificationTag(
 }
 
 /**
+ * Grouping tag for a SCHEDULED-task occurrence push ("schedule" kind): stable
+ * per OCCURRENCE, so the OS replaces that occurrence's older banner but never
+ * another task's — and its own namespace keeps it clear of session tags (a
+ * schedule push has no session). Pure → unit-tested.
+ */
+export function scheduleNotificationTag(occurrenceId: string): string {
+  return `stoa-schedule-${occurrenceId}`;
+}
+
+/**
  * `renotify` re-alerts (sound/vibration/banner) when a notification REPLACES an
  * existing one sharing its tag — otherwise the OS silently swaps it. Only the
- * attention-worthy states (needs-you: waiting, error) should re-alert; a routine
- * completion replacing an older banner must stay quiet. Pure → unit-tested.
- * (Note: the platform requires a non-empty tag for renotify to be honored — the
- * stable per-session tag above satisfies that.)
+ * attention-worthy states (needs-you: waiting, error, and a scheduled task that
+ * needs approval / failed / was interrupted / was missed) should re-alert; a
+ * routine completion replacing an older banner must stay quiet. Pure →
+ * unit-tested. (Note: the platform requires a non-empty tag for renotify to be
+ * honored — the stable tags above satisfy that.)
  */
 export function shouldRenotify(kind: NotificationKind): boolean {
-  return kind === "waiting" || kind === "error";
+  return kind === "waiting" || kind === "error" || kind === "schedule";
 }
 
 /**
  * Low-priority completions are SILENT: a "done" push shows on screen but makes no
- * sound/vibration, while needs-you states (waiting/error) stay loud. Pure →
+ * sound/vibration, while needs-you states (waiting/error/schedule) stay loud. Pure →
  * unit-tested. Mirrors the in-app default where "completed" pings are off by
  * default (lib/notifications.defaultSettings) — here they still SHOW (so the
  * grouped banner updates) but don't interrupt.

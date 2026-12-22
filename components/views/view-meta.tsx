@@ -10,6 +10,8 @@ import {
   History,
   Network,
   LayoutGrid,
+  CalendarClock,
+  FolderKanban,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { ViewKind } from "@/lib/panes";
@@ -29,16 +31,18 @@ export interface ViewMeta {
 // type error instead of a tab that silently renders as "New Tab" with no icon.
 export const VIEW_META: Record<Exclude<ViewKind, "terminal">, ViewMeta> = {
   workflows: { label: "Workflows", Icon: Workflow },
-  "fleet-board": { label: "Fleet Board", Icon: Columns3 },
+  "fleet-board": { label: "Runs", Icon: Columns3 },
   analytics: { label: "Insight", Icon: BarChart3 },
   dispatch: { label: "Dispatch", Icon: Rocket },
   "verdict-inbox": { label: "Verdict Inbox", Icon: Inbox },
   "fleet-management": { label: "Fleet Management", Icon: Network },
-  ask: { label: "Ask Stoa", Icon: Sparkles },
+  ask: { label: "My Stoa", Icon: Sparkles },
   "best-of-n": { label: "Best of N", Icon: Layers },
   "agent-monitor": { label: "Agent Monitor", Icon: Gauge },
   activity: { label: "Activity", Icon: History },
   "live-wall": { label: "Live Wall", Icon: LayoutGrid },
+  tasks: { label: "Tasks", Icon: CalendarClock },
+  projects: { label: "Projects", Icon: FolderKanban },
 };
 
 /** The display metadata for a tab's view, or undefined for a terminal/unknown one. */

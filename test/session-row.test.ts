@@ -23,8 +23,6 @@ describe("rowSignals", () => {
         verifyStatus: "fail",
         verifyOutput: "2 tests failed",
         verifyRanAt: "2026-12-11 11:59:00",
-        budgetStage: "cap",
-        budgetParked: true,
         rateLimited: true,
         rateLimitResetAt: NOW + 5 * MIN,
         conflictCount: 3,
@@ -37,7 +35,6 @@ describe("rowSignals", () => {
     );
     expect(signals.map((s) => s.id)).toEqual([
       "verify",
-      "budget",
       "rate-limit",
       "shared-checkout",
       "pr",
@@ -46,7 +43,6 @@ describe("rowSignals", () => {
     ]);
     expect(signals.map((s) => s.tone)).toEqual([
       "danger",
-      "danger",
       "warn",
       "warn",
       "info",
@@ -54,35 +50,41 @@ describe("rowSignals", () => {
       "info",
     ]);
     expect(signals[0].text).toBe("Verify failed");
-    expect(signals[1].text).toBe(
-      "Budget cap hit, parked (no new work is fed; you can still type)"
-    );
-    expect(signals[4].text).toBe("Pull request #12: open");
+    expect(signals[1].text).toBe("Rate limited, resets in about 5m");
+    expect(signals[3].text).toBe("Pull request #12: open");
     expect(worstTone(signals)).toBe("danger");
   });
 
   it("one line per family", () => {
-    const signals = rowSignals(
-      { verifyStatus: "pass", budgetStage: "warn80" },
-      NOW
-    );
-    expect(signals).toEqual([
-      { id: "budget", tone: "warn", text: "At 80% of this session's budget" },
-      { id: "verify", tone: "info", text: "Verify passed" },
+    const signals = rowSignals({ verifyStatus: "pass", conflictCount: 2 }, NOW);
+    expect(signals.map((s) => [s.id, s.tone])).toEqual([
+      ["shared-checkout", "warn"],
+      ["verify", "info"],
     ]);
     expect(worstTone(signals)).toBe("warn");
   });
 
-  it("names each verify and budget state", () => {
+  it("names each verify state", () => {
     const text = (input: Parameters<typeof rowSignals>[0]) =>
       rowSignals(input, NOW).map((s) => `${s.tone}:${s.text}`);
     expect(text({ verifyStatus: "error" })).toEqual([
       "warn:Verify could not run",
     ]);
     expect(text({ verifyStatus: "running" })).toEqual(["info:Verifying"]);
-    expect(text({ budgetStage: "cap" })).toEqual(["danger:Budget cap hit"]);
-    // "ok" (and anything unknown) is no line at all.
-    expect(text({ budgetStage: "ok", verifyStatus: "skipped" })).toEqual([]);
+    expect(text({ verifyStatus: "fail" })).toEqual(["danger:Verify failed"]);
+    // Anything unknown is no line at all.
+    expect(text({ verifyStatus: "skipped" })).toEqual([]);
+  });
+
+  it("a legacy budget stage is no line", () => {
+    // Session budgets were removed (V3): a stale client or status payload that
+    // still carries the old fields must not bring the badge back.
+    const legacy = {
+      budgetStage: "cap",
+      budgetParked: true,
+    } as Parameters<typeof rowSignals>[0];
+    expect(rowSignals(legacy, NOW)).toEqual([]);
+    expect(worstTone(rowSignals(legacy, NOW))).toBeNull();
   });
 
   it("rate limit text", () => {

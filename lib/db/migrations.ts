@@ -3514,6 +3514,202 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    id: 88,
+    name: "add_workflow_runs_and_saved_defaults",
+    up: (db) => {
+      // V3-05: durable workflow runs + saved-workflow revision/defaults.
+      // Existing saved rows keep builder_doc/history byte-identical and read
+      // back as revision 1 with default execution defaults (NULL columns).
+      if (hasTable(db, "saved_workflows")) {
+        addColumnIfMissing(db, "saved_workflows", {
+          name: "revision",
+          ddl: "revision INTEGER NOT NULL DEFAULT 1",
+        });
+        addColumnIfMissing(db, "saved_workflows", {
+          name: "execution_defaults_json",
+          ddl: "execution_defaults_json TEXT",
+        });
+        addColumnIfMissing(db, "saved_workflows", {
+          name: "source_manifest_json",
+          ddl: "source_manifest_json TEXT",
+        });
+      }
+      if (!hasTable(db, "workflow_runs")) {
+        db.exec(`
+          CREATE TABLE workflow_runs (
+            id TEXT PRIMARY KEY,
+            definition_id TEXT,
+            definition_revision INTEGER,
+            name TEXT NOT NULL,
+            spec_json TEXT NOT NULL,
+            state_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            idempotency_key TEXT UNIQUE,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            ended_at TEXT
+          )
+        `);
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON workflow_runs(status)`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_workflow_runs_created ON workflow_runs(created_at DESC, id DESC)`
+        );
+      }
+    },
+  },
+  {
+    id: 89,
+    name: "add_assistant_conversations",
+    up: (db) => {
+      // V3-07: durable My Stoa conversations. Messages are the assistant's own
+      // history; what actually executed stays evidenced by its canonical
+      // session/run/command record, linked through action_id.
+      if (!hasTable(db, "assistant_conversations")) {
+        db.exec(`
+          CREATE TABLE assistant_conversations (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+            default_provider TEXT NOT NULL,
+            default_model TEXT,
+            attachments_json TEXT NOT NULL DEFAULT '[]',
+            active_turn_id TEXT,
+            status TEXT NOT NULL DEFAULT 'active',
+            revision INTEGER NOT NULL DEFAULT 1,
+            archived_at TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+            last_message_at TEXT
+          )
+        `);
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_assistant_conversations_list
+             ON assistant_conversations (archived_at, last_message_at DESC, id DESC)`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_assistant_conversations_status
+             ON assistant_conversations (status, last_message_at DESC)`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_assistant_conversations_project
+             ON assistant_conversations (project_id, last_message_at DESC)`
+        );
+      }
+      if (!hasTable(db, "assistant_messages")) {
+        db.exec(`
+          CREATE TABLE assistant_messages (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL
+              REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+            sequence INTEGER NOT NULL,
+            turn_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            body TEXT NOT NULL,
+            search_text TEXT NOT NULL DEFAULT '',
+            provider TEXT,
+            model TEXT,
+            idempotency_key TEXT,
+            action_id TEXT,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (conversation_id, sequence)
+          )
+        `);
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_assistant_messages_turn
+             ON assistant_messages (conversation_id, turn_id)`
+        );
+        db.exec(
+          `CREATE UNIQUE INDEX IF NOT EXISTS idx_assistant_messages_idempotency
+             ON assistant_messages (conversation_id, idempotency_key)
+             WHERE idempotency_key IS NOT NULL`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_assistant_messages_sequence
+             ON assistant_messages (conversation_id, sequence DESC)`
+        );
+      }
+    },
+  },
+  {
+    id: 90,
+    name: "add_schedule_v2",
+    up: (db) => {
+      // V3-09: scheduled tasks v2. The definition columns are additive — every
+      // legacy row reads as send_prompt, version 1, skip. schedule_runs is the
+      // immutable occurrence ledger; it cascades only on a physical delete.
+      if (hasTable(db, "schedules")) {
+        for (const column of [
+          { name: "version", ddl: "version INTEGER NOT NULL DEFAULT 1" },
+          {
+            name: "action_kind",
+            ddl: "action_kind TEXT NOT NULL DEFAULT 'send_prompt'",
+          },
+          { name: "target_json", ddl: "target_json TEXT" },
+          { name: "action_hash", ddl: "action_hash TEXT" },
+          { name: "schedule_json", ddl: "schedule_json TEXT" },
+          { name: "timezone", ddl: "timezone TEXT" },
+          {
+            name: "missed_policy",
+            ddl: "missed_policy TEXT NOT NULL DEFAULT 'skip'",
+          },
+          { name: "last_occurrence_id", ddl: "last_occurrence_id TEXT" },
+          { name: "last_error", ddl: "last_error TEXT" },
+          { name: "archived_at", ddl: "archived_at TEXT" },
+          { name: "actor", ddl: "actor TEXT NOT NULL DEFAULT 'operator'" },
+        ]) {
+          addColumnIfMissing(db, "schedules", column);
+        }
+      }
+      if (!hasTable(db, "schedule_runs")) {
+        db.exec(`
+          CREATE TABLE schedule_runs (
+            id TEXT PRIMARY KEY,
+            schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+            schedule_version INTEGER NOT NULL,
+            definition_snapshot TEXT NOT NULL,
+            scheduled_for TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            status TEXT NOT NULL,
+            dispatch_lease_json TEXT,
+            session_id TEXT,
+            run_id TEXT,
+            turn_id TEXT,
+            action_hash TEXT,
+            failure_code TEXT,
+            error_summary TEXT,
+            actor TEXT NOT NULL DEFAULT 'scheduler',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            started_at TEXT,
+            ended_at TEXT
+          )
+        `);
+        db.exec(
+          `CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_runs_idempotency
+             ON schedule_runs (schedule_id, idempotency_key)`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_schedule_runs_history
+             ON schedule_runs (schedule_id, created_at DESC, id DESC)`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_schedule_runs_active
+             ON schedule_runs (schedule_id, status)`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_schedule_runs_due
+             ON schedule_runs (schedule_id, scheduled_for DESC)`
+        );
+        db.exec(
+          `CREATE INDEX IF NOT EXISTS idx_schedule_runs_status_due
+             ON schedule_runs (status, scheduled_for)`
+        );
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

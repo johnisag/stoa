@@ -6,18 +6,17 @@ import {
   beforeAll,
   afterAll,
   beforeEach,
-  afterEach,
 } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "../lib/db/schema";
 import { runMigrations } from "../lib/db/migrations";
 import { internalSessionProfile } from "./internal-session-fixture";
 
-// GET /api/sessions/cost feeds the cost UI AND is the same computation the
-// budget-kill / budget-park loops run — #22 locks its contract: per-session
-// failures (missing/garbled transcripts, unpriced models, readerless agents)
-// degrade to zeros/nulls with a 200; only a catastrophic DB failure may 500,
-// and even that is a clean JSON error, never an unhandled crash.
+// GET /api/sessions/cost feeds the cost UI (and shares its computation with the
+// cost sampler and auto-compact) — #22 locks its contract: per-session failures
+// (missing/garbled transcripts, unpriced models, readerless agents) degrade to
+// zeros/nulls with a 200; only a catastrophic DB failure may 500, and even that
+// is a clean JSON error, never an unhandled crash.
 
 const holder = vi.hoisted(() => ({
   db: null as unknown as import("better-sqlite3").Database,
@@ -29,8 +28,8 @@ vi.mock("@/lib/db", async (importOriginal) => {
 });
 
 // Mock the transcript fs boundary (same seam as session-cost.test.ts) so the
-// route runs its REAL pipeline — queries → computeSessionCosts → pricing →
-// budget levels — against controlled transcript bytes, no real files.
+// route runs its REAL pipeline — queries → computeSessionCosts → pricing —
+// against controlled transcript bytes, no real files.
 vi.mock("@/lib/claude-transcript", () => ({
   readClaudeTranscriptRaw: vi.fn(),
   resolveClaudeTranscriptPath: vi.fn(
@@ -131,13 +130,6 @@ beforeEach(() => {
   db().exec("DELETE FROM session_costs");
   db().exec("DELETE FROM sessions");
   vi.mocked(readClaudeTranscriptRaw).mockReset();
-  delete process.env.STOA_BUDGET_SOFT_USD;
-  delete process.env.STOA_BUDGET_HARD_USD;
-});
-
-afterEach(() => {
-  delete process.env.STOA_BUDGET_SOFT_USD;
-  delete process.env.STOA_BUDGET_HARD_USD;
 });
 
 describe("GET /api/sessions/cost (#22 — never 500s on per-session failures)", () => {
@@ -147,8 +139,8 @@ describe("GET /api/sessions/cost (#22 — never 500s on per-session failures)", 
     const body = await res.json();
     expect(body.sessions).toEqual({});
     expect(body.totalUsd).toBe(0);
-    expect(body.levels).toEqual({});
-    expect(body.budget).toEqual({ softUsd: null, hardUsd: null });
+    expect(body).not.toHaveProperty("budget");
+    expect(body).not.toHaveProperty("levels");
   });
 
   it("200 for a mixed fleet: priced claude + readerless codex + missing transcript", async () => {
@@ -195,16 +187,25 @@ describe("GET /api/sessions/cost (#22 — never 500s on per-session failures)", 
     });
   });
 
-  it("maps budget levels from the fleet's costs (soft breach)", async () => {
+  it("exposes spend with no cap fields, even with the removed STOA_BUDGET_* vars set", async () => {
     process.env.STOA_BUDGET_SOFT_USD = "1";
-    insertSession({ id: "pricey" });
-    vi.mocked(readClaudeTranscriptRaw).mockResolvedValue(
-      usageLine(1_000_000, 0) // $3 on sonnet > $1 soft cap
-    );
-    const res = await GET();
-    const body = await res.json();
-    expect(body.budget).toEqual({ softUsd: 1, hardUsd: null });
-    expect(body.levels["pricey"]).toBe("soft");
+    process.env.STOA_BUDGET_HARD_USD = "2";
+    try {
+      insertSession({ id: "pricey" });
+      vi.mocked(readClaudeTranscriptRaw).mockResolvedValue(
+        usageLine(1_000_000, 0) // $3 on sonnet
+      );
+      const res = await GET();
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.sessions["pricey"].costUsd).toBeCloseTo(3);
+      expect(body.totalUsd).toBeCloseTo(3);
+      expect(body).not.toHaveProperty("budget");
+      expect(body).not.toHaveProperty("levels");
+    } finally {
+      delete process.env.STOA_BUDGET_SOFT_USD;
+      delete process.env.STOA_BUDGET_HARD_USD;
+    }
   });
 
   it("does not read, report, or persist costs for server-owned sessions", async () => {

@@ -25,6 +25,12 @@ import { randomUUID } from "crypto";
 import { db, queries, type ScheduleRow, type Session } from "./db";
 import { normalizeRecurrence, nextOccurrence } from "./dispatch/recurrence";
 import { isInteractiveSessionRole } from "./session-role";
+import {
+  ScheduleValidationError,
+  ScheduleConflictError,
+} from "./schedule-errors";
+
+export { ScheduleValidationError, ScheduleConflictError };
 
 /** Max schedule name length — a short label. */
 export const SCHEDULE_NAME_MAX_LENGTH = 256;
@@ -36,13 +42,8 @@ export const SCHEDULE_LIST_LIMIT = 500;
  * caller can't pile hundreds of due schedules onto a single session's queue. */
 export const SCHEDULE_MAX_PER_SESSION = 100;
 
-/** A validation failure (the API route maps this to a 400). */
-export class ScheduleValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ScheduleValidationError";
-  }
-}
+/** A validation failure (the API route maps this to a 400). See
+ * lib/schedule-errors.ts for the class — re-exported here for legacy callers. */
 
 /** Validate + normalize the prompt: a non-empty string within the cap. Pure. */
 export function validateSchedulePrompt(raw: unknown): string {

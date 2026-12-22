@@ -71,6 +71,8 @@ export function DesktopView({
   onOpenAgentMonitor,
   onOpenActivity,
   onOpenAsk,
+  onOpenTasks,
+  onOpenProjects,
   onShowShortcuts,
   onShowGuide,
   onShowNotes,
@@ -213,6 +215,8 @@ export function DesktopView({
     onOpenAgentMonitor,
     onOpenActivity,
     onOpenAsk,
+    onOpenTasks,
+    onOpenProjects,
     onShowNotes,
     onShowCommands,
     onShowSharing,
@@ -395,7 +399,11 @@ export function DesktopView({
                 onNewSession={() => setShowNewSessionDialog(true)}
                 onQuickSwitch={nav.onQuickSwitch}
                 onOpenAsk={nav.onShowChat}
+                onNewConversation={nav.onShowChat}
+                onOpenTasks={nav.onShowTasks}
                 onOpenWorkflows={nav.onShowWorkflows}
+                onOpenRuns={nav.onShowFleetBoard}
+                onOpenProjects={nav.onShowProjects}
               />
             </div>
 
@@ -409,7 +417,6 @@ export function DesktopView({
             activeSessionId={focusedActiveTab?.sessionId || undefined}
             onSelect={handleSelect}
             onExpand={() => setSidebarOpenKeepFocus(true)}
-            onNewSession={() => setShowNewSessionDialog(true)}
             {...nav}
           />
         )}

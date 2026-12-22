@@ -1,5 +1,6 @@
 import {
   skipToken,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -7,35 +8,59 @@ import {
 // Type-only imports are erased at build, so pulling the pipeline types from the
 // (server-touching) lib/pipeline module does NOT drag node builtins into the
 // client bundle — the same trick data/dispatch/queries.ts uses for lib/dispatch.
-import type { PipelineRun, PipelineSpec } from "@/lib/pipeline/types";
+import {
+  isWorkflowRunTerminal,
+  RUN_LIST_DEFAULT_LIMIT,
+  type WorkflowRunListResponse,
+  type WorkflowRunStatus,
+  type WorkflowRunView,
+} from "@/lib/pipeline/run-contract";
+import { workflowApiError } from "./errors";
 import { pipelineKeys } from "./keys";
+
+/**
+ * A fetched run's full view. Its status reads as the durable set
+ * (WorkflowRunStatus): `interrupted` never appears in the in-process
+ * PipelineRun type — it is stamped by startup reconciliation over persisted
+ * rows — but the API returns it, so the client must accept it.
+ */
+export type RunView = Omit<WorkflowRunView, "status"> & {
+  status: WorkflowRunStatus;
+};
 
 // ── reads ──
 
-async function fetchRuns(): Promise<PipelineRun[]> {
-  const res = await fetch("/api/pipelines");
-  if (!res.ok) throw new Error("Failed to load pipeline runs");
+async function fetchRuns(offset: number): Promise<WorkflowRunListResponse> {
+  const res = await fetch(
+    `/api/pipelines?limit=${RUN_LIST_DEFAULT_LIMIT}&offset=${offset}`
+  );
+  if (!res.ok) throw new Error("Failed to load runs");
   const data = await res.json();
-  return data.runs ?? [];
+  return { runs: data.runs ?? [], nextOffset: data.nextOffset ?? null };
 }
 
-async function fetchRun(id: string): Promise<PipelineRun> {
+async function fetchRun(id: string): Promise<RunView> {
   const res = await fetch(`/api/pipelines/${id}`);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Pipeline run not found");
-  return data.run;
+  return data.run as RunView;
 }
 
 /** A run still doing work — poll it fast; a terminal run never changes again. */
-function isRunActive(run: PipelineRun | undefined): boolean {
-  return run?.status === "pending" || run?.status === "running";
+function isRunActive(run: RunView | undefined): boolean {
+  return run != null && !isWorkflowRunTerminal(run.status);
 }
 
-/** Recent runs, newest first. Polls only while the view is open (enabled). */
+/**
+ * Recent runs, newest first, one page at a time (Load more via `nextOffset`).
+ * Polls only while the view is open (enabled).
+ */
 export function useListRuns(enabled = true) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: pipelineKeys.list(),
-    queryFn: fetchRuns,
+    queryFn: ({ pageParam }) => fetchRuns(pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => lastPage.nextOffset,
     enabled,
     staleTime: 4000,
     refetchInterval: enabled ? 6000 : false,
@@ -53,37 +78,64 @@ export function usePollRun(id: string | null, enabled = true) {
     queryFn: enabled && id ? () => fetchRun(id) : skipToken,
     staleTime: 1500,
     refetchInterval: (query) =>
-      isRunActive(query.state.data as PipelineRun | undefined) ? 2500 : false,
+      isRunActive(query.state.data as RunView | undefined) ? 2500 : false,
   });
 }
 
-// ── mutation ──
+// ── mutations ──
 
 export interface StartRunInput {
-  spec: PipelineSpec;
-  conductorSessionId: string;
+  /** The saved workflow definition to run. */
+  workflowId: string;
+  /** The saved revision Start pins (a moved-on row 409s instead of running stale). */
+  revision: number;
+  /**
+   * One key per Start intent — reused across double-clicks and operator retries
+   * so a repeated POST replays the same run instead of spawning a duplicate.
+   */
+  idempotencyKey: string;
 }
 
 /**
- * Start a pipeline run. On success, seed the run-detail cache and invalidate the
- * list so the new run shows immediately, before the next poll tick.
+ * Start a workflow run. Never auto-retries (starting spawns workers; react-query
+ * retrying a POST could double-spawn — the operator re-confirms instead, with
+ * the same idempotency key).
  */
 export function useStartRun() {
   const qc = useQueryClient();
   return useMutation({
-    // Never auto-retry: starting a run spawns workers, so a retried POST could
-    // double-spawn (matches the explicit retry:0 on dispatch's mutations).
     retry: 0,
-    mutationFn: async (input: StartRunInput): Promise<PipelineRun> => {
+    mutationFn: async (input: StartRunInput): Promise<RunView> => {
       const res = await fetch("/api/pipelines", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
       });
+      if (!res.ok) throw await workflowApiError(res, "Failed to start the run");
+      return (await res.json()).run as RunView;
+    },
+    onSuccess: (run) => {
+      qc.setQueryData(pipelineKeys.detail(run.id), run);
+      qc.invalidateQueries({ queryKey: pipelineKeys.list() });
+    },
+  });
+}
+
+/**
+ * Cancel an active run. Idempotent server-side — a repeat cancels nothing new
+ * and returns the run — so the button may be pressed again after a failure.
+ */
+export function useCancelRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    retry: 0,
+    mutationFn: async (id: string): Promise<RunView> => {
+      const res = await fetch(`/api/pipelines/${id}/cancel`, {
+        method: "POST",
+      });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok)
-        throw new Error(data.error || "Failed to start the pipeline");
-      return data.run as PipelineRun;
+      if (!res.ok) throw new Error(data.error || "Failed to cancel the run");
+      return data.run as RunView;
     },
     onSuccess: (run) => {
       qc.setQueryData(pipelineKeys.detail(run.id), run);

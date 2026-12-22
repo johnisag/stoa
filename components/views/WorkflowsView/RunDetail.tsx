@@ -1,11 +1,18 @@
 "use client";
 
 import { useMemo } from "react";
-import { ArrowLeft, GitBranch, Loader2, Terminal } from "lucide-react";
-import { usePollRun } from "@/data/pipelines/queries";
+import {
+  ArrowLeft,
+  Ban,
+  GitBranch,
+  Loader2,
+  RotateCw,
+  Terminal,
+} from "lucide-react";
+import { useCancelRun, usePollRun } from "@/data/pipelines/queries";
+import { isWorkflowRunTerminal } from "@/lib/pipeline/run-contract";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { StepStatus } from "@/lib/pipeline/types";
 import type { Session } from "@/lib/db";
 import { describeStepWorktree } from "@/lib/pipeline/worktree-display";
 import { PipelineGraph } from "./PipelineGraph";
@@ -13,22 +20,21 @@ import {
   AGENT_BADGE,
   Centered,
   formatDuration,
-  RUN_STATUS_META,
-  STEP_STATUS_META,
+  runStatusMeta,
+  stepStatusMeta,
   timeAgoMs,
 } from "./shared";
 
 /**
  * One run's live step board. Polls via usePollRun (fast while active, stops once
- * terminal). Steps are rendered in the spec's authored order so the DAG reads
- * top-down; each row shows status, agent, dependencies, elapsed time, and any
- * failure/skip detail. A status dot pulses while a step is running.
+ * terminal — runs are durable server-side, so a kept run never changes). Steps
+ * are rendered in the spec's authored order so the DAG reads top-down; each row
+ * shows its evidence — status, worker session id, start/end, and any failure/
+ * skip detail. A status dot pulses while a step is running.
  *
- * Once a step has spawned its worker it carries a `sessionId` (StepState) — the
- * only produced-artifact identifier a pipeline step exposes (there is no PR/
- * branch on the run/step shape). When `onOpenSession` is wired, each such step
- * offers an "Open session" jump so a finished run hands off to its terminal
- * rather than dead-ending at "done".
+ * "Open session" appears ONLY for a worker that is an interactive session in
+ * the `sessions` prop: workflow workers are internal sessions the generic
+ * terminal can't attach to, so their ids stay as text evidence.
  */
 export function RunDetail({
   runId,
@@ -47,16 +53,21 @@ export function RunDetail({
    */
   onOpenSession?: (sessionId: string) => void;
   /**
-   * All Stoa sessions — used to surface each step's git worktree (branch +
+   * All Stoa sessions — gates "Open session" (only an interactive session
+   * present here is attachable) and surfaces each step's git worktree (branch +
    * path) by joining the step's worker sessionId to its session row. Optional;
-   * the worktree line is simply omitted when absent.
+   * both affordances are simply omitted when absent.
    */
   sessions?: Session[];
 }) {
-  const { data: run, isError } = usePollRun(runId, open);
-  const meta = run ? RUN_STATUS_META[run.status] : null;
+  const { data: run, isError, refetch } = usePollRun(runId, open);
+  const cancel = useCancelRun();
+  const meta = run ? runStatusMeta(run.status) : null;
+  // WF-056: an active run (pending/running) exposes Cancel; terminal runs can't change.
+  const cancelable = run != null && !isWorkflowRunTerminal(run.status);
 
-  // sessionId → session, so each step row can show its worker's worktree.
+  // sessionId → session, so each step row can show its worker's worktree and
+  // tell an attachable interactive session from an internal workflow worker.
   const sessionsById = useMemo(
     () => new Map((sessions ?? []).map((s) => [s.id, s])),
     [sessions]
@@ -74,9 +85,18 @@ export function RunDetail({
 
       {!run ? (
         isError ? (
-          <Centered className="text-red-500">
-            Run not found — it may have been lost on a server restart (runs are
-            kept in memory).
+          <Centered className="flex-col text-red-500">
+            <span>Couldn&apos;t load this run.</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void refetch();
+              }}
+            >
+              <RotateCw className="mr-1.5 h-3.5 w-3.5" /> Retry
+            </Button>
           </Centered>
         ) : (
           <Centered>
@@ -88,20 +108,57 @@ export function RunDetail({
           <div>
             <div className="flex items-center justify-between gap-2">
               <h3 className="truncate text-sm font-medium">{run.spec.name}</h3>
-              {meta && (
-                <span
-                  className={cn(
-                    "flex-shrink-0 rounded px-1.5 py-0.5 text-[11px]",
-                    meta.badge
-                  )}
-                >
-                  {meta.label}
-                </span>
-              )}
+              <div className="flex flex-shrink-0 items-center gap-2">
+                {meta && (
+                  <span
+                    className={cn(
+                      "rounded px-1.5 py-0.5 text-[11px]",
+                      meta.badge
+                    )}
+                  >
+                    {meta.label}
+                  </span>
+                )}
+                {cancelable && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    // Disabled while the request is in flight; the endpoint is
+                    // idempotent, so repeating after a failure is safe.
+                    disabled={cancel.isPending}
+                    onClick={() => cancel.mutate(run.id)}
+                  >
+                    {cancel.isPending ? (
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Ban className="mr-1.5 h-3.5 w-3.5" />
+                    )}
+                    Cancel
+                  </Button>
+                )}
+              </div>
             </div>
             <p className="text-muted-foreground text-xs">
               started {timeAgoMs(run.createdAt)} · {run.spec.steps.length} steps
+              {run.definitionRevision != null
+                ? ` · definition rev ${run.definitionRevision}`
+                : ""}
             </p>
+            {run.status === "canceled" && (
+              <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
+                Canceled — in-flight workers were stopped and remaining steps
+                were skipped.
+              </p>
+            )}
+            {run.status === "interrupted" && (
+              <p className="text-muted-foreground mt-1 text-xs leading-relaxed">
+                Stoa stopped while this run was active (for example a server
+                restart). Interrupted runs are not resumed or replayed — their
+                workers were stopped, and the session ids below remain as
+                evidence.
+              </p>
+            )}
           </div>
 
           {/* DAG overview — the same steps as the list below, laid out by
@@ -117,10 +174,7 @@ export function RunDetail({
               <PipelineGraph
                 spec={run.spec}
                 statusById={Object.fromEntries(
-                  run.spec.steps.map((s) => [
-                    s.id,
-                    run.steps[s.id]?.status as StepStatus | undefined,
-                  ])
+                  run.spec.steps.map((s) => [s.id, run.steps[s.id]?.status])
                 )}
               />
             </div>
@@ -129,7 +183,7 @@ export function RunDetail({
           <ol className="flex flex-col gap-2">
             {run.spec.steps.map((step) => {
               const st = run.steps[step.id];
-              const sm = STEP_STATUS_META[st?.status ?? "pending"];
+              const sm = stepStatusMeta(st?.status);
               const stepSessionId = st?.sessionId ?? null;
               const worker = stepSessionId
                 ? sessionsById.get(stepSessionId)
@@ -186,10 +240,20 @@ export function RunDetail({
                       {st.detail}
                     </span>
                   )}
+                  {/* Evidence: the worker's session id, kept even when the run
+                      was canceled/interrupted (nothing resumes it — the ids
+                      stay inspectable by exact id). */}
+                  {stepSessionId && (
+                    <span className="text-muted-foreground text-[11px]">
+                      session {stepSessionId}
+                    </span>
+                  )}
                   {st?.startedAt != null && (
                     <span className="text-muted-foreground text-[11px]">
-                      {formatDuration(st.startedAt, st.endedAt)}
-                      {st.endedAt == null ? " elapsed" : ""}
+                      started {new Date(st.startedAt).toLocaleTimeString()}
+                      {st.endedAt != null
+                        ? ` · ended ${new Date(st.endedAt).toLocaleTimeString()} (${formatDuration(st.startedAt, st.endedAt)})`
+                        : ` · ${formatDuration(st.startedAt, st.endedAt)} elapsed`}
                     </span>
                   )}
                   {/* The step's git worktree — its on-disk isolation. An "own"
@@ -214,10 +278,11 @@ export function RunDetail({
                         shared workflow worktree
                       </span>
                     ))}
-                  {/* Hand off to the step's spawned worker session — the only
-                      produced artifact a step exposes. Shown once a worker
-                      exists (sessionId set) and a jump handler is wired. */}
-                  {onOpenSession && stepSessionId && (
+                  {/* Hand off to the step's worker — ONLY when it's an
+                      interactive session in the `sessions` prop. Workflow
+                      workers are internal sessions the generic terminal 409s
+                      on; their id above stays as the evidence. */}
+                  {onOpenSession && stepSessionId && worker && (
                     <Button
                       variant="outline"
                       size="sm"

@@ -45,6 +45,34 @@ import {
 } from "@/lib/scheduler";
 import type { ScheduleRow } from "@/lib/db/types";
 
+/** A legacy prompt schedule as the migration-90 columns read it back. */
+function legacyRow(over: Partial<ScheduleRow> = {}): ScheduleRow {
+  return {
+    id: "x",
+    name: "",
+    session_id: "sess-1",
+    prompt: "p",
+    recurrence: null,
+    next_run_at: "",
+    last_run_at: null,
+    enabled: 1,
+    created_at: "",
+    updated_at: "",
+    version: 1,
+    action_kind: "send_prompt",
+    target_json: null,
+    action_hash: null,
+    schedule_json: null,
+    timezone: null,
+    missed_policy: "skip",
+    last_occurrence_id: null,
+    last_error: null,
+    archived_at: null,
+    actor: "operator",
+    ...over,
+  };
+}
+
 function db() {
   return state.db as InstanceType<typeof Database>;
 }
@@ -147,18 +175,12 @@ describe("pure helpers", () => {
   });
 
   it("isScheduleDue: enabled + past = due; disabled or future = not", () => {
-    const base: ScheduleRow = {
+    const base = legacyRow({
       id: "x",
-      name: "",
       session_id: "sess-1",
       prompt: "p",
-      recurrence: null,
       next_run_at: new Date(T0).toISOString(),
-      last_run_at: null,
-      enabled: 1,
-      created_at: "",
-      updated_at: "",
-    };
+    });
     expect(isScheduleDue(base, T0 + 1)).toBe(true);
     expect(isScheduleDue(base, T0 - 1)).toBe(false); // not yet
     expect(isScheduleDue({ ...base, enabled: 0 }, T0 + 1)).toBe(false); // paused
@@ -400,18 +422,12 @@ describe("dueSchedules / list / enable / delete", () => {
 
   it("never fires an injected legacy row for an internal target", () => {
     addSession("internal", "fleet_supervisor");
-    const row: ScheduleRow = {
+    const row = legacyRow({
       id: "legacy-internal",
-      name: "",
       session_id: "internal",
       prompt: "secret",
-      recurrence: null,
       next_run_at: new Date(T0).toISOString(),
-      last_run_at: null,
-      enabled: 1,
-      created_at: "",
-      updated_at: "",
-    };
+    });
     db()
       .prepare(
         `INSERT INTO schedules

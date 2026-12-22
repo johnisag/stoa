@@ -113,46 +113,23 @@ describe("executeCreateSession", () => {
     expect(row.tmux_name).toBe(`claude-${created.id}`);
   });
 
-  it("seeds a project recipe + pinned knowledge, and NEVER a foreign project's recipe (#13)", () => {
-    queries
-      .createPlaybook(db())
-      .run("pb_ok", "OK", "PROJECT RECIPE BODY", PROJECT.id, 0);
-    queries
-      .createPlaybook(db())
-      .run("pb_pin", "Pin", "PINNED FACT", PROJECT.id, 1);
-    // A recipe owned by ANOTHER project — a prompt-injected id must not pull it.
-    queries
-      .createProject(db())
-      .run("proj_other", "Other", "~/other", "claude", "sonnet", null, 9);
-    queries
-      .createPlaybook(db())
-      .run("pb_foreign", "Foreign", "FOREIGN SECRET BODY", "proj_other", 0);
-
-    const ok = executeCreateSession(
+  it("never reads a dormant playbooks row into the seed prompt", () => {
+    // The table survives (data preservation); no query layer reads it anymore.
+    db()
+      .prepare(
+        "INSERT INTO playbooks (id, name, body, project_id, pinned) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run("pb_pin", "Pinned", "DORMANT PINNED BODY", PROJECT.id, 1);
+    const created = executeCreateSession(
       {
         projectId: PROJECT.id,
         agentType: "claude",
         initialPrompt: "do it",
-        playbookId: "pb_ok",
       },
       PROJECT
     );
-    expect(ok.initialPrompt).toContain("PROJECT RECIPE BODY");
-    expect(ok.initialPrompt).toContain("PINNED FACT"); // auto-recalled
-    expect(ok.initialPrompt).toContain("do it");
-
-    const foreign = executeCreateSession(
-      {
-        projectId: PROJECT.id,
-        agentType: "claude",
-        initialPrompt: "task",
-        playbookId: "pb_foreign",
-      },
-      PROJECT
-    );
-    expect(foreign.initialPrompt).not.toContain("FOREIGN SECRET BODY"); // scoped out
-    expect(foreign.initialPrompt).toContain("PINNED FACT"); // still gets own pins
-    expect(foreign.initialPrompt).toContain("task");
+    expect(created.initialPrompt).toBe("do it");
+    expect(created.initialPrompt ?? "").not.toContain("DORMANT PINNED BODY");
   });
 
   it("never creates an auto-approving (permission-bypassing) session", () => {

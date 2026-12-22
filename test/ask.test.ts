@@ -10,8 +10,8 @@ const contextState = vi.hoisted(() => ({
 // Pin resolveBinary to null so buildAskArgs falls back to the BARE name, making
 // the argv assertions deterministic and identical on every OS (the real
 // resolveBinary would otherwise return an absolute .cmd path on Windows). isWindows
-// is left as the real value — buildAskArgs/buildAskPrompt don't read it, and the
-// route's spawn (which does) is not exercised here. We never spawn a real agent.
+// is left as the real value — buildAskArgs doesn't read it, and runAsk (which
+// does) runs only against a fake child here. We never spawn a real agent.
 vi.mock("@/lib/platform", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/platform")>();
   return { ...actual, resolveBinary: () => null };
@@ -39,8 +39,8 @@ vi.mock("@/lib/session-status", () => ({
 }));
 
 import {
+  AskCanceledError,
   buildAskArgs,
-  buildAskPrompt,
   gatherStoaContext,
   parseHermesLauncherPython,
   runAsk,
@@ -245,53 +245,78 @@ describe("runAsk stream failures", () => {
   });
 });
 
-describe("buildAskPrompt — grounds the question in the gathered context", () => {
-  it("includes the preamble, the context, and the question", () => {
-    const out = buildAskPrompt({
-      context: "FLEET_CONTEXT_MARKER",
-      question: "Which sessions need me?",
+function fakeAskChild() {
+  const child = new EventEmitter() as ChildProcessWithoutNullStreams;
+  const kill = vi.fn();
+  Object.assign(child, {
+    pid: undefined,
+    stdin: Object.assign(new EventEmitter(), { write: vi.fn(), end: vi.fn() }),
+    stdout: new EventEmitter(),
+    stderr: new EventEmitter(),
+    kill,
+  });
+  return { child, kill };
+}
+
+describe("runAsk cancellation boundary", () => {
+  it("never spawns when the signal is already aborted", async () => {
+    const spawnChild = vi.fn() as unknown as typeof spawn;
+    const controller = new AbortController();
+    controller.abort();
+
+    const failure = await runAsk("claude", PROMPT, {
+      spawnChild,
+      signal: controller.signal,
+    }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(AskCanceledError);
+    expect((failure as AskCanceledError).launched).toBe(false);
+    expect(spawnChild).not.toHaveBeenCalled();
+  });
+
+  it("kills the child and rejects with AskCanceledError when aborted mid-run", async () => {
+    const { child, kill } = fakeAskChild();
+    const spawnChild = vi.fn(() => child) as unknown as typeof spawn;
+    const controller = new AbortController();
+
+    const pending = runAsk("claude", PROMPT, {
+      spawnChild,
+      signal: controller.signal,
     });
-    expect(out).toContain("Stoa's built-in assistant");
-    expect(out).toContain("FLEET_CONTEXT_MARKER");
-    expect(out).toContain("Which sessions need me?");
-    // The instruction to stay grounded + tool-free must survive.
-    expect(out).toMatch(/ONLY the CONTEXT/i);
-    expect(out).toMatch(/Do not run commands or use tools/i);
+    controller.abort();
+
+    const failure = await pending.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AskCanceledError);
+    expect((failure as AskCanceledError).launched).toBe(true);
+    expect(kill).toHaveBeenCalled();
   });
 
-  it("renders prior history turns as labelled User/Assistant lines", () => {
-    const out = buildAskPrompt({
-      context: "CTX",
-      history: [
-        { role: "user", content: "earlier question" },
-        { role: "assistant", content: "earlier answer" },
-      ],
-      question: "follow-up question",
+  it("stops listening once the child has exited cleanly", async () => {
+    const { child, kill } = fakeAskChild();
+    const spawnChild = vi.fn(() => child) as unknown as typeof spawn;
+    const controller = new AbortController();
+
+    const pending = runAsk("claude", PROMPT, {
+      spawnChild,
+      signal: controller.signal,
     });
-    expect(out).toContain("User: earlier question");
-    expect(out).toContain("Assistant: earlier answer");
-    expect(out).toContain("follow-up question");
-    // History appears before the final question block.
-    expect(out.indexOf("earlier question")).toBeLessThan(
-      out.indexOf("follow-up question")
-    );
+    child.stdout.emit("data", Buffer.from("the answer"));
+    child.emit("close", 0);
+    controller.abort();
+
+    await expect(pending).resolves.toBe("the answer");
+    expect(kill).not.toHaveBeenCalled();
   });
 
-  it("omits the history section when no history is given", () => {
-    const out = buildAskPrompt({ context: "CTX", question: "q" });
-    expect(out).not.toContain("CONVERSATION SO FAR");
-  });
+  it("rejects and tears down when stdout exceeds the reply cap", async () => {
+    const { child, kill } = fakeAskChild();
+    const spawnChild = vi.fn(() => child) as unknown as typeof spawn;
 
-  it("sanitizes control bytes out of the question (defense-in-depth)", () => {
-    // ESC + CR injected into the question must not survive into the prompt. The
-    // control bytes are built from char codes so this source file carries none.
-    const ESC = String.fromCharCode(27);
-    const CR = String.fromCharCode(13);
-    const dirty = "list" + ESC + "[31m" + CR + "sessions";
-    const out = buildAskPrompt({ context: "CTX", question: dirty });
-    expect(out).not.toContain(ESC);
-    expect(out).not.toContain(CR);
-    // The visible text still survives — only the control bytes are stripped.
-    expect(out).toContain("sessions");
+    const pending = runAsk("claude", PROMPT, { spawnChild });
+    child.stdout.emit("data", Buffer.alloc(1_048_577, 0x61));
+    child.emit("close", 0);
+
+    await expect(pending).rejects.toThrow(/exceeded 1048576 bytes/);
+    expect(kill).toHaveBeenCalled();
   });
 });

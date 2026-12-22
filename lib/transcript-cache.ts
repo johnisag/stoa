@@ -52,8 +52,8 @@ export function createStatGatedCache<T>(opts?: {
   // Map preserves insertion order → the first key is the least-recently-used.
   const map = new Map<string, Entry<T>>();
   // In-flight loads, so concurrent misses on the same path share ONE read+parse
-  // instead of stampeding the file (the budget tick + the cost route can hit the
-  // same session at once).
+  // instead of stampeding the file (the cost sampler + the cost route can hit
+  // the same session at once).
   const pending = new Map<string, Promise<T | null>>();
   let hits = 0;
   let misses = 0;

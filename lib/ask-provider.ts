@@ -24,8 +24,8 @@ export function defaultAskModel(provider: AskProvider): string {
   return ASK_DEFAULT_MODEL[provider];
 }
 
-/** Models trusted for Ask Stoa's argv boundary. Hermes and Prime remain dynamic
- * in normal sessions, but Ask Stoa exposes only their Stoa-owned default. */
+/** Models trusted for the one-shot Ask argv boundary. Hermes and Prime remain dynamic
+ * in normal sessions, but the one-shot Ask path exposes only their Stoa-owned default. */
 export function getAskModelOptions(provider: AskProvider): ModelOption[] {
   if (provider === "hermes") {
     const model = defaultAskModel(provider);

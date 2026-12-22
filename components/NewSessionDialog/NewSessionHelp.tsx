@@ -7,7 +7,6 @@ import {
   Folder,
   FileJson,
   HelpCircle,
-  BookMarked,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -35,9 +34,11 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
           <code className="text-foreground">~/.claude</code> on its own. To run
           it against another provider — Kimi, GLM, Alibaba — keep that
           provider&apos;s connection details in their own file there (the name
-          must contain “settings” and end in “.json”, for example{" "}
-          <code className="text-foreground">settings-kimi.json</code>) and name
-          it here. The session then starts with{" "}
+          must contain “settings” or “config” and end in “.json”, for example{" "}
+          <code className="text-foreground">settings-kimi.json</code> or{" "}
+          <code className="text-foreground">configs-kimi.json</code> — the plain
+          file itself, named exactly, never a path or a link) and name it here.
+          The session then starts with{" "}
           <code className="text-foreground">
             claude --settings &lt;file&gt;
           </code>
@@ -143,24 +144,6 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
           Optional text sent to the agent the moment the session opens — handy
           for scripted tasks or Dispatch workflows. Leave blank to start with an
           empty terminal and type your first message yourself.
-        </p>
-      </section>
-
-      <section className="space-y-1.5">
-        <h3 className="flex items-center gap-2 text-base font-semibold">
-          <BookMarked className="h-4 w-4" aria-hidden="true" /> Playbooks &amp;
-          pinned knowledge
-        </h3>
-        <p className="text-muted-foreground">
-          A <span className="text-foreground font-medium">playbook</span> is a
-          named, reusable prompt — a recipe (success criteria + guardrails).
-          Save the current prompt as one with{" "}
-          <span className="text-foreground">Save current as…</span>, then click
-          any saved recipe to load it into the prompt. Choose a project first to{" "}
-          <span className="text-foreground font-medium">pin</span> a recipe: a
-          pinned recipe (📌) is <em>auto-prepended</em> to every future session
-          in that project — curated per-project knowledge (e.g. “this repo uses
-          npm, not yarn”) the agent always sees, no clicking required.
         </p>
       </section>
 

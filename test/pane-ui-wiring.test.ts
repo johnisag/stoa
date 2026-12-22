@@ -35,6 +35,8 @@ describe("pane UI wiring", () => {
       ["onVerdictInboxClick", "verdict-inbox"],
       ["onFleetBoardClick", "fleet-board"],
       ["onAskStoaClick", "ask"],
+      ["onTasksClick", "tasks"],
+      ["onProjectsClick", "projects"],
       ["onFleetManagementClick", "fleet-management"],
       ["onLiveWallClick", "live-wall"],
       ["onAgentMonitorClick", "agent-monitor"],

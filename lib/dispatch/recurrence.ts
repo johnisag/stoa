@@ -66,6 +66,27 @@ export function nextOccurrence(
 }
 
 /**
+ * Recovery helper (scheduler v2): how many fixed-interval instants have elapsed
+ * since `fromIso` (inclusive of the first unfired one), and the latest one.
+ * Pure arithmetic — same interval table as nextOccurrence, adds no new
+ * semantics and never replays anything by itself.
+ */
+export function elapsedOccurrences(
+  recurrence: string | null,
+  fromIso: string | null,
+  nowMs: number
+): { count: number; latestMs: number | null } {
+  const interval = recurrence ? INTERVAL_MS[recurrence] : undefined;
+  if (typeof interval !== "number") return { count: 0, latestMs: null };
+  const parsed = fromIso ? Date.parse(fromIso) : NaN;
+  if (!Number.isFinite(parsed) || parsed > nowMs) {
+    return { count: 0, latestMs: null };
+  }
+  const count = Math.floor((nowMs - parsed) / interval) + 1;
+  return { count, latestMs: parsed + (count - 1) * interval };
+}
+
+/**
  * Is a cadence-driven job due to run at `nowMs`? True when a cadence is armed AND
  * either it has never run (`lastIso` null → first run), its anchor is corrupt
  * (re-run and re-stamp), or at least one full interval has elapsed since `lastIso`.

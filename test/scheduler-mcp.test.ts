@@ -54,7 +54,7 @@ describe("schedule_create", () => {
     const f = firstFetch();
     expect(f.method).toBe("POST");
     expect(f.url).toContain("/api/schedules");
-    expect(f.body).toMatchObject({
+    expect(f.body).toEqual({
       sessionId: ME,
       prompt: "run tests",
       recurrence: "daily",
@@ -100,6 +100,44 @@ describe("schedule_create", () => {
     expect(text(r)).toMatch(/no target session/);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("passes a v2 action body through without the prompt/session defaults", async () => {
+    fetchMock.mockResolvedValueOnce({
+      json: async () => ({
+        schedule: {
+          id: "s3",
+          recurrence: null,
+          schedule: { kind: "daily", hour: 9, minute: 0 },
+          next_run_at: "2026-06-28T13:00:00.000Z",
+        },
+      }),
+    });
+    const r = await call("schedule_create", {
+      name: "nightly wf",
+      action: {
+        kind: "start_workflow",
+        workflowId: "wf-1",
+        revision: "follow_latest",
+      },
+      schedule: { kind: "daily", hour: 9, minute: 0 },
+      timezone: "America/New_York",
+      missedPolicy: "catchup_once",
+    });
+    const f = firstFetch();
+    expect(f.method).toBe("POST");
+    expect(f.body).toMatchObject({
+      action: { kind: "start_workflow", workflowId: "wf-1" },
+      schedule: { kind: "daily", hour: 9, minute: 0 },
+      timezone: "America/New_York",
+      missedPolicy: "catchup_once",
+      actor: "mcp",
+      enabled: false,
+    });
+    expect(f.body).not.toHaveProperty("sessionId");
+    expect(f.body).not.toHaveProperty("prompt");
+    expect(text(r)).toContain("s3");
+    expect(text(r)).toContain("daily");
+  });
 });
 
 describe("schedule_list", () => {
@@ -141,6 +179,32 @@ describe("schedule_list", () => {
   it("says so when there are none", async () => {
     fetchMock.mockResolvedValueOnce({ json: async () => ({ schedules: [] }) });
     expect(text(await call("schedule_list", {}))).toMatch(/No schedules/);
+  });
+
+  it("shows the action kind for a non-prompt v2 task", async () => {
+    fetchMock.mockResolvedValueOnce({
+      json: async () => ({
+        schedules: [
+          {
+            id: "v2id",
+            name: "nightly wf",
+            session_id: "",
+            prompt: "",
+            // A v2 rule carries no legacy recurrence: the cadence is the rule.
+            recurrence: null,
+            schedule: { kind: "weekly", weekdays: [1, 3], hour: 9, minute: 0 },
+            next_run_at: "t",
+            enabled: 1,
+            action_kind: "start_workflow",
+          },
+        ],
+      }),
+    });
+    const out = text(await call("schedule_list", {}));
+    expect(out).toContain("v2id");
+    expect(out).toContain("start_workflow");
+    expect(out).toContain("repeats weekly");
+    expect(out).not.toContain("once");
   });
 });
 

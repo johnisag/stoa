@@ -1,17 +1,24 @@
 /**
  * builder-helpers — pure helper tests.
  *
- * Locks the small I/O-free functions extracted from WorkflowBuilder:
- * worktree labelling, the same-repo worktree filter, and the timestamp
- * formatter's garbage fallback.
+ * Locks the small I/O-free functions extracted from WorkflowBuilder: the blank
+ * canvas a new workflow opens on, worktree labelling, the same-repo worktree
+ * filter, and the timestamp formatter's garbage fallback.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
+  blankCanvasDoc,
   worktreeLabel,
   availableWorktrees,
   formatSnapshotTime,
 } from "@/components/views/WorkflowsView/builder-helpers";
-import type { BuilderDoc } from "@/lib/pipeline/builder-model";
+import {
+  CANVAS,
+  serializeBuilderDoc,
+  type BuilderDoc,
+} from "@/lib/pipeline/builder-model";
 import type { StoaWorktree } from "@/data/worktrees/queries";
 
 function wt(over: Partial<StoaWorktree> & { path: string }): StoaWorktree {
@@ -38,6 +45,64 @@ function doc(over: Partial<BuilderDoc> = {}): BuilderDoc {
     ...over,
   };
 }
+
+describe("blankCanvasDoc", () => {
+  it("opens a new workflow on exactly ONE empty agent node", () => {
+    // An exact match: no sample role, prompt, edge, model, or output file anywhere.
+    expect(blankCanvasDoc()).toEqual({
+      name: "My workflow",
+      workingDirectory: "~/my-project",
+      nodes: [
+        {
+          step: { id: "step", agent: "claude", task: "" },
+          x: CANVAS.PAD,
+          y: CANVAS.PAD,
+        },
+      ],
+      notes: [],
+    });
+  });
+
+  it("is the same canvas every time, so a fresh canvas never reads as dirty", () => {
+    expect(serializeBuilderDoc(blankCanvasDoc())).toBe(
+      serializeBuilderDoc(blankCanvasDoc())
+    );
+    // ...but each call is its own doc, never a shared mutable object.
+    expect(blankCanvasDoc().nodes[0]).not.toBe(blankCanvasDoc().nodes[0]);
+  });
+});
+
+describe("builder wiring", () => {
+  const squash = (s: string) => s.replace(/\s+/g, "");
+  const builder = () =>
+    squash(
+      readFileSync(
+        join(
+          process.cwd(),
+          "components",
+          "views",
+          "WorkflowsView",
+          "WorkflowBuilder.tsx"
+        ),
+        "utf8"
+      )
+    );
+
+  it("opens on the blank canvas and selects its node for editing", () => {
+    const src = builder();
+    expect(src).toContain("useWorkflowDoc(blank,selection)");
+    expect(src).toContain("emptyDoc:blank,");
+    expect(src).toContain(
+      "setSelectedIds(newSet([blank.nodes[0].step.id]));setPrimaryId(blank.nodes[0].step.id);"
+    );
+  });
+
+  it('"New workflow" opens a fresh blank canvas with its node selected', () => {
+    expect(builder()).toContain(
+      "constnext=blankCanvasDoc();loadDoc(next,null);handleSelectNode(next.nodes[0].step.id);"
+    );
+  });
+});
 
 describe("worktreeLabel", () => {
   it("prefers the branch name", () => {

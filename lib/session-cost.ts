@@ -180,8 +180,8 @@ export function netForkUsage(
 
 /**
  * Stat-gated cache of parsed transcript usage (#18), shared across EVERY cost
- * consumer — the cost route, the budget tick (30s), the cost sampler (60s), the
- * auto-compact tick (60s), analytics, and the monitor all reach transcripts through
+ * consumer — the cost route, the cost sampler (60s), the auto-compact tick (60s),
+ * analytics, and the monitor all reach transcripts through
  * `readClaudeSessionUsage`, so one cache spares them re-reading + re-parsing the
  * same large append-only JSONL each tick (the biggest avoidable steady-state IO).
  * Bounded so a long-lived fleet can't grow it without limit.
@@ -281,8 +281,8 @@ export function costReaderFor(agentType: string): UsageReader | undefined {
  * Estimated cost for every session, keyed by id. Reads usage sources with
  * BOUNDED concurrency (a large window
  * could otherwise fan out hundreds of concurrent file reads → fd exhaustion +
- * a memory spike). Shared by the cost API, the analytics layer, and the
- * server-side budget enforcement loop.
+ * a memory spike). Shared by the cost API, the cost sampler, and the analytics
+ * layer.
  */
 const COST_READ_CONCURRENCY = 12;
 

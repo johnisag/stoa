@@ -1,8 +1,11 @@
 /**
  * Pipeline default-deps — tests the IMPURE outcome mapping (statusDetector
- * status → StepOutcome) and the spawn passthrough, with the DB + collaborators
- * mocked. The key contract: `idle` only counts as success AFTER the worker was
- * observed `running` (no spawn-time idle-at-prompt false positive).
+ * status → StepOutcome) and the spawn/terminate passthrough, with the DB +
+ * collaborators mocked. V3-05: deps are bound to the RUN — spawn passes the
+ * run's exact workflowOwner identity and terminate goes through
+ * terminateWorkflowWorker. The key outcome contract is unchanged: `idle` only
+ * counts as success AFTER the worker was observed `running` (no spawn-time
+ * idle-at-prompt false positive).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -16,13 +19,11 @@ const spawnWorkerMock = vi.hoisted(() =>
   }))
 );
 const getStatusMock = vi.hoisted(() => vi.fn(async () => state.status));
-const killWorkerMock = vi.hoisted(() =>
-  vi.fn(async (_id: string, _cleanup: boolean, _status: string) => {})
-);
+const terminateWorkerMock = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("@/lib/orchestration", () => ({
   spawnWorker: spawnWorkerMock,
-  killWorker: killWorkerMock,
+  terminateWorkflowWorker: terminateWorkerMock,
 }));
 vi.mock("@/lib/status-detector", () => ({
   statusDetector: { getStatus: getStatusMock },
@@ -50,6 +51,8 @@ vi.mock("@/lib/db", () => ({
 import { defaultExecutorDeps } from "@/lib/pipeline/default-deps";
 import type { PipelineStep, PipelineSpec } from "@/lib/pipeline/types";
 
+const RUN_ID = "run-1";
+
 const step: PipelineStep = { id: "a", agent: "claude", task: "do it" };
 const spec: PipelineSpec = {
   name: "p",
@@ -62,12 +65,12 @@ beforeEach(() => {
   state.sessionExists = true;
   spawnWorkerMock.mockClear();
   getStatusMock.mockClear();
-  killWorkerMock.mockClear();
+  terminateWorkerMock.mockClear();
 });
 
 describe("defaultExecutorDeps.spawn", () => {
-  it("forwards step fields to spawnWorker and returns the session id", async () => {
-    const deps = defaultExecutorDeps("conductor-1");
+  it("forwards step fields + the run's exact workflowOwner to spawnWorker", async () => {
+    const deps = defaultExecutorDeps(RUN_ID);
     const res = await deps.spawn(
       { ...step, model: "sonnet", workingDirectory: "/custom" },
       spec
@@ -75,7 +78,8 @@ describe("defaultExecutorDeps.spawn", () => {
     expect(res.sessionId).toBe("worker-1");
     expect(spawnWorkerMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        conductorSessionId: "conductor-1",
+        // Server-owned: the run + step identity, NEVER a conductor.
+        workflowOwner: { runId: RUN_ID, stepId: "a" },
         task: "do it",
         workingDirectory: "/custom",
         agentType: "claude",
@@ -83,10 +87,16 @@ describe("defaultExecutorDeps.spawn", () => {
         useWorktree: true,
       })
     );
+    // No conductorSessionId key at all — the run is not conductor-owned.
+    const arg = (spawnWorkerMock.mock.calls[0] as unknown[])[0] as Record<
+      string,
+      unknown
+    >;
+    expect("conductorSessionId" in arg).toBe(false);
   });
 
   it("falls back to the pipeline workingDirectory when the step omits one", async () => {
-    const deps = defaultExecutorDeps("conductor-1");
+    const deps = defaultExecutorDeps(RUN_ID);
     await deps.spawn(step, spec);
     expect(spawnWorkerMock).toHaveBeenCalledWith(
       expect.objectContaining({ workingDirectory: "/repo" })
@@ -94,7 +104,7 @@ describe("defaultExecutorDeps.spawn", () => {
   });
 
   it("shares ONE worktree across worktreePolicy:'shared' steps (create once, reuse)", async () => {
-    const deps = defaultExecutorDeps("conductor-1");
+    const deps = defaultExecutorDeps(RUN_ID);
     const shared = (id: string): PipelineStep => ({
       id,
       agent: "claude",
@@ -125,9 +135,34 @@ describe("defaultExecutorDeps.spawn", () => {
       })
     );
   });
+});
+
+describe("defaultExecutorDeps.terminate", () => {
+  it("goes through terminateWorkflowWorker bound to the RUN id", async () => {
+    const deps = defaultExecutorDeps(RUN_ID);
+    await deps.terminate!("other", { cleanupWorktree: true, succeeded: false });
+    expect(terminateWorkerMock).toHaveBeenCalledWith("other", {
+      runId: RUN_ID,
+      cleanupWorktree: true,
+      finalStatus: "failed",
+    });
+  });
+
+  it("records a succeeded step truthfully (completed) but still reaps it", async () => {
+    const deps = defaultExecutorDeps(RUN_ID);
+    await deps.terminate!("done-1", {
+      cleanupWorktree: false,
+      succeeded: true,
+    });
+    expect(terminateWorkerMock).toHaveBeenCalledWith("done-1", {
+      runId: RUN_ID,
+      cleanupWorktree: false,
+      finalStatus: "completed",
+    });
+  });
 
   it("NEVER reaps the shared worktree owner's worktree, even on owner failure", async () => {
-    const deps = defaultExecutorDeps("conductor-1");
+    const deps = defaultExecutorDeps(RUN_ID);
     spawnWorkerMock.mockResolvedValueOnce({
       id: "owner",
       worktree_path: "/wt/s",
@@ -139,13 +174,11 @@ describe("defaultExecutorDeps.spawn", () => {
     // The owner step FAILED → the executor passes cleanupWorktree:true, but the
     // shared worktree must survive (sibling shared steps ran in it). Forced false.
     await deps.terminate!("owner", { cleanupWorktree: true, succeeded: false });
-    expect(killWorkerMock).toHaveBeenCalledWith("owner", false, "failed");
-  });
-
-  it("reaps a NON-owner worker's worktree normally (cleanup honored)", async () => {
-    const deps = defaultExecutorDeps("conductor-1");
-    await deps.terminate!("other", { cleanupWorktree: true, succeeded: false });
-    expect(killWorkerMock).toHaveBeenCalledWith("other", true, "failed");
+    expect(terminateWorkerMock).toHaveBeenCalledWith("owner", {
+      runId: RUN_ID,
+      cleanupWorktree: false,
+      finalStatus: "failed",
+    });
   });
 });
 

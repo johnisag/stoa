@@ -58,7 +58,7 @@ export function PipelineCanvas({
   onGoToDefinitions,
   scrollRef,
   panEnabled = false,
-  onDropSnippet,
+  zoom = 1,
 }: {
   doc: BuilderDoc;
   selectedIds: Set<string>;
@@ -90,7 +90,8 @@ export function PipelineCanvas({
   scrollRef: RefObject<HTMLDivElement | null>;
   /** When true, hold-Space turns a drag into a canvas pan (builder tab only). */
   panEnabled?: boolean;
-  onDropSnippet?: (snippetId: string, x: number, y: number) => void;
+  /** Viewport zoom (1 = 100%); the svg is scaled around the top-left corner. */
+  zoom?: number;
 }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   // Hold-Space-to-pan: while Space is held the cursor is a grab hand and a drag
@@ -149,11 +150,15 @@ export function PipelineCanvas({
     []
   );
 
-  // Pointer client coords → SVG user space. viewBox == width/height (1:1, no
-  // transform), so subtracting the svg's rect is exact even while scrolled.
+  // Pointer client coords → SVG user space. viewBox == width/height (1:1), so
+  // subtracting the svg's rect is exact even while scrolled; a zoom scales the
+  // rect, so divide it back out.
   function toUser(e: ReactPointerEvent) {
     const r = svgRef.current?.getBoundingClientRect();
-    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+    return {
+      x: (e.clientX - (r?.left ?? 0)) / zoom,
+      y: (e.clientY - (r?.top ?? 0)) / zoom,
+    };
   }
 
   function onSvgPointerDown(e: ReactPointerEvent) {
@@ -497,372 +502,363 @@ export function PipelineCanvas({
       onPointerMove={onWrapperPointerMove}
       onPointerUp={onWrapperPointerUp}
       onPointerCancel={onWrapperPointerUp}
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes("workflow-snippet-id")) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "copy";
-        }
-      }}
-      onDrop={(e) => {
-        const snippetId = e.dataTransfer.getData("workflow-snippet-id");
-        if (!snippetId || !onDropSnippet) return;
-        e.preventDefault();
-        const r = svgRef.current?.getBoundingClientRect();
-        const el = scrollRef.current;
-        const x = e.clientX - (r?.left ?? 0) + (el?.scrollLeft ?? 0);
-        const y = e.clientY - (r?.top ?? 0) + (el?.scrollTop ?? 0);
-        onDropSnippet(snippetId, Math.max(0, x - 80), Math.max(0, y - 24));
-      }}
     >
-      <svg
-        ref={svgRef}
-        width={width}
-        height={height}
-        viewBox={`0 0 ${width} ${height}`}
-        className="text-foreground"
-        onPointerDown={onSvgPointerDown}
-        onPointerMove={onSvgPointerMove}
-        onPointerUp={onSvgPointerUp}
-        onPointerCancel={onSvgPointerUp}
-      >
-        <defs>
-          <marker
-            id="stoa-canvas-arrow"
-            viewBox="0 0 8 8"
-            refX={7}
-            refY={4}
-            markerWidth={6}
-            markerHeight={6}
-            orient="auto-start-reverse"
-          >
-            <path d="M 0 1 L 7 4 L 0 7 z" className="fill-border" />
-          </marker>
-        </defs>
+      {/* The zoom wrapper reserves the SCALED size so the scrollbars see the
+          true extent; the svg itself is scaled around its top-left corner. */}
+      <div style={{ width: width * zoom, height: height * zoom }}>
+        <svg
+          ref={svgRef}
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          className="text-foreground origin-top-left"
+          style={{ transform: `scale(${zoom})` }}
+          onPointerDown={onSvgPointerDown}
+          onPointerMove={onSvgPointerMove}
+          onPointerUp={onSvgPointerUp}
+          onPointerCancel={onSvgPointerUp}
+        >
+          <defs>
+            <marker
+              id="stoa-canvas-arrow"
+              viewBox="0 0 8 8"
+              refX={7}
+              refY={4}
+              markerWidth={6}
+              markerHeight={6}
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 7 4 L 0 7 z" className="fill-border" />
+            </marker>
+          </defs>
 
-        {/* Edges from each step to the steps that depend on it. Free node
+          {/* Edges from each step to the steps that depend on it. Free node
             positions, so a horizontal-tangent Bézier between node mid-heights. A
             wide transparent path under each edge makes it tappable to remove. */}
-        {doc.nodes.flatMap((n) =>
-          (n.step.dependsOn ?? []).map((depId) => {
-            const a = byId.get(depId);
-            const b = n;
-            if (!a) return null;
-            const x1 = a.x + NODE_W;
-            const y1 = a.y + NODE_H / 2;
-            const x2 = b.x - 4;
-            const y2 = b.y + NODE_H / 2;
-            const c = Math.max(40, Math.abs(x2 - x1) / 2);
-            const d = `M ${x1} ${y1} C ${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`;
-            return (
-              <g key={`${depId}->${n.step.id}`} className="cursor-pointer">
-                <path
-                  d={d}
-                  fill="none"
-                  stroke="transparent"
-                  strokeWidth={22}
-                  pointerEvents="stroke"
-                  onPointerDown={(e) => {
-                    if (spaceHeld) return; // a Space-drag pans, never unlinks
-                    e.stopPropagation();
-                    onDisconnect(depId, n.step.id);
-                  }}
-                >
-                  <title>Tap to remove this dependency</title>
-                </path>
-                <path
-                  d={d}
-                  fill="none"
-                  strokeWidth={1.5}
-                  markerEnd="url(#stoa-canvas-arrow)"
-                  className="stroke-border pointer-events-none"
-                />
-              </g>
-            );
-          })
-        )}
-
-        {/* Lasso selection rectangle. */}
-        {lasso && (
-          <rect
-            x={Math.min(lasso.x0, lasso.x1)}
-            y={Math.min(lasso.y0, lasso.y1)}
-            width={Math.abs(lasso.x1 - lasso.x0)}
-            height={Math.abs(lasso.y1 - lasso.y0)}
-            className="fill-primary stroke-primary pointer-events-none"
-            fillOpacity={0.1}
-            strokeWidth={1}
-            strokeDasharray="4 3"
-          />
-        )}
-
-        {/* Sticky notes. */}
-        {doc.notes.map((note) => {
-          const selected = selectedIds.has(note.id);
-          const lines = wrappedNoteLines.get(note.id) ?? [];
-          return (
-            <ContextMenu key={note.id}>
-              <ContextMenuTrigger asChild>
-                <g
-                  transform={`translate(${note.x}, ${note.y})`}
-                  tabIndex={0}
-                  role="button"
-                  aria-pressed={selected}
-                  aria-label={note.text || "Note"}
-                  className="group cursor-grab touch-none outline-none active:cursor-grabbing"
-                  onPointerDown={(e) => onNodePointerDown(e, note.id)}
-                  onPointerMove={onNodePointerMove}
-                  onPointerUp={onNodePointerUp}
-                  onPointerCancel={onNodePointerUp}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      // Like a click: keep a group selection; act once per press.
-                      if (!e.repeat) {
-                        onSelectNode(
-                          note.id,
-                          selected ? { keepSelection: true } : undefined
-                        );
-                      }
-                    }
-                  }}
-                >
-                  <title>{note.text || "Note"}</title>
-                  <rect
-                    width={NOTE_W}
-                    height={NOTE_H}
-                    rx={4}
-                    strokeWidth={selected ? 2 : 1}
-                    className={cn(
-                      "fill-yellow-100 stroke-yellow-300 dark:fill-yellow-900 dark:stroke-yellow-700",
-                      selected && "stroke-primary dark:stroke-primary",
-                      "group-focus:stroke-primary"
-                    )}
-                  />
-                  <text
-                    x={10}
-                    y={16}
-                    fill="currentColor"
-                    fontSize={12}
-                    fontWeight={500}
+          {doc.nodes.flatMap((n) =>
+            (n.step.dependsOn ?? []).map((depId) => {
+              const a = byId.get(depId);
+              const b = n;
+              if (!a) return null;
+              const x1 = a.x + NODE_W;
+              const y1 = a.y + NODE_H / 2;
+              const x2 = b.x - 4;
+              const y2 = b.y + NODE_H / 2;
+              const c = Math.max(40, Math.abs(x2 - x1) / 2);
+              const d = `M ${x1} ${y1} C ${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`;
+              return (
+                <g key={`${depId}->${n.step.id}`} className="cursor-pointer">
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={22}
+                    pointerEvents="stroke"
+                    onPointerDown={(e) => {
+                      if (spaceHeld) return; // a Space-drag pans, never unlinks
+                      e.stopPropagation();
+                      onDisconnect(depId, n.step.id);
+                    }}
                   >
-                    {lines.map((line, i) => (
-                      <tspan key={i} x={10} dy={i === 0 ? 0 : 15}>
-                        {line}
-                      </tspan>
-                    ))}
-                  </text>
+                    <title>Tap to remove this dependency</title>
+                  </path>
+                  <path
+                    d={d}
+                    fill="none"
+                    strokeWidth={1.5}
+                    markerEnd="url(#stoa-canvas-arrow)"
+                    className="stroke-border pointer-events-none"
+                  />
                 </g>
-              </ContextMenuTrigger>
-              <ContextMenuContent collisionPadding={8}>
-                <ContextMenuItem onSelect={() => onGoToDefinitions?.(note.id)}>
-                  <ListTree className="mr-2 h-3.5 w-3.5" /> Go to definitions
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                  className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-                  onSelect={() => onDeleteItem(note.id)}
-                >
-                  <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
-                </ContextMenuItem>
-              </ContextMenuContent>
-            </ContextMenu>
-          );
-        })}
+              );
+            })
+          )}
 
-        {doc.nodes.map((n) => {
-          const selected = selectedIds.has(n.step.id);
-          const isDropTarget = n.step.id === hoverTargetId;
-          const hasError = errorIds?.has(n.step.id) ?? false;
-          const label = n.step.name || n.step.id;
-          return (
-            <ContextMenu key={n.step.id}>
-              <ContextMenuTrigger asChild>
-                <g
-                  transform={`translate(${n.x}, ${n.y})`}
-                  tabIndex={0}
-                  role="button"
-                  aria-pressed={selected}
-                  aria-label={label}
-                  className="group cursor-grab touch-none outline-none active:cursor-grabbing"
-                  onPointerDown={(e) => onNodePointerDown(e, n.step.id)}
-                  onPointerMove={onNodePointerMove}
-                  onPointerUp={onNodePointerUp}
-                  onPointerCancel={onNodePointerUp}
-                  onMouseEnter={() => setHoveredNodeId(n.step.id)}
-                  onMouseLeave={() => setHoveredNodeId(null)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      if (!e.repeat) {
-                        onSelectNode(
-                          n.step.id,
-                          selected ? { keepSelection: true } : undefined
-                        );
+          {/* Lasso selection rectangle. */}
+          {lasso && (
+            <rect
+              x={Math.min(lasso.x0, lasso.x1)}
+              y={Math.min(lasso.y0, lasso.y1)}
+              width={Math.abs(lasso.x1 - lasso.x0)}
+              height={Math.abs(lasso.y1 - lasso.y0)}
+              className="fill-primary stroke-primary pointer-events-none"
+              fillOpacity={0.1}
+              strokeWidth={1}
+              strokeDasharray="4 3"
+            />
+          )}
+
+          {/* Sticky notes. */}
+          {doc.notes.map((note) => {
+            const selected = selectedIds.has(note.id);
+            const lines = wrappedNoteLines.get(note.id) ?? [];
+            return (
+              <ContextMenu key={note.id}>
+                <ContextMenuTrigger asChild>
+                  <g
+                    transform={`translate(${note.x}, ${note.y})`}
+                    tabIndex={0}
+                    role="button"
+                    aria-pressed={selected}
+                    aria-label={note.text || "Note"}
+                    className="group cursor-grab touch-none outline-none active:cursor-grabbing"
+                    onPointerDown={(e) => onNodePointerDown(e, note.id)}
+                    onPointerMove={onNodePointerMove}
+                    onPointerUp={onNodePointerUp}
+                    onPointerCancel={onNodePointerUp}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        // Like a click: keep a group selection; act once per press.
+                        if (!e.repeat) {
+                          onSelectNode(
+                            note.id,
+                            selected ? { keepSelection: true } : undefined
+                          );
+                        }
                       }
-                    }
-                  }}
-                >
-                  {/* Full label as a native tooltip / accessible name — node text is
+                    }}
+                  >
+                    <title>{note.text || "Note"}</title>
+                    <rect
+                      width={NOTE_W}
+                      height={NOTE_H}
+                      rx={4}
+                      strokeWidth={selected ? 2 : 1}
+                      className={cn(
+                        "fill-yellow-100 stroke-yellow-300 dark:fill-yellow-900 dark:stroke-yellow-700",
+                        selected && "stroke-primary dark:stroke-primary",
+                        "group-focus:stroke-primary"
+                      )}
+                    />
+                    <text
+                      x={10}
+                      y={16}
+                      fill="currentColor"
+                      fontSize={12}
+                      fontWeight={500}
+                    >
+                      {lines.map((line, i) => (
+                        <tspan key={i} x={10} dy={i === 0 ? 0 : 15}>
+                          {line}
+                        </tspan>
+                      ))}
+                    </text>
+                  </g>
+                </ContextMenuTrigger>
+                <ContextMenuContent collisionPadding={8}>
+                  <ContextMenuItem
+                    onSelect={() => onGoToDefinitions?.(note.id)}
+                  >
+                    <ListTree className="mr-2 h-3.5 w-3.5" /> Go to definitions
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+                    onSelect={() => onDeleteItem(note.id)}
+                  >
+                    <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            );
+          })}
+
+          {doc.nodes.map((n) => {
+            const selected = selectedIds.has(n.step.id);
+            const isDropTarget = n.step.id === hoverTargetId;
+            const hasError = errorIds?.has(n.step.id) ?? false;
+            const label = n.step.name || n.step.id;
+            return (
+              <ContextMenu key={n.step.id}>
+                <ContextMenuTrigger asChild>
+                  <g
+                    transform={`translate(${n.x}, ${n.y})`}
+                    tabIndex={0}
+                    role="button"
+                    aria-pressed={selected}
+                    aria-label={label}
+                    className="group cursor-grab touch-none outline-none active:cursor-grabbing"
+                    onPointerDown={(e) => onNodePointerDown(e, n.step.id)}
+                    onPointerMove={onNodePointerMove}
+                    onPointerUp={onNodePointerUp}
+                    onPointerCancel={onNodePointerUp}
+                    onMouseEnter={() => setHoveredNodeId(n.step.id)}
+                    onMouseLeave={() => setHoveredNodeId(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        if (!e.repeat) {
+                          onSelectNode(
+                            n.step.id,
+                            selected ? { keepSelection: true } : undefined
+                          );
+                        }
+                      }
+                    }}
+                  >
+                    {/* Full label as a native tooltip / accessible name — node text is
                       truncated, so two long shared-prefix names stay distinguishable. */}
-                  <title>{label}</title>
-                  <rect
-                    width={NODE_W}
-                    height={NODE_H}
-                    rx={8}
-                    strokeWidth={selected || isDropTarget || hasError ? 2 : 1}
-                    className={cn(
-                      isDropTarget ? "fill-primary/10" : "fill-card",
-                      hasError
-                        ? "stroke-red-500"
-                        : selected || isDropTarget
-                          ? "stroke-primary"
-                          : "stroke-border",
-                      "group-focus:stroke-primary"
+                    <title>{label}</title>
+                    <rect
+                      width={NODE_W}
+                      height={NODE_H}
+                      rx={8}
+                      strokeWidth={selected || isDropTarget || hasError ? 2 : 1}
+                      className={cn(
+                        isDropTarget ? "fill-primary/10" : "fill-card",
+                        hasError
+                          ? "stroke-red-500"
+                          : selected || isDropTarget
+                            ? "stroke-primary"
+                            : "stroke-border",
+                        "group-focus:stroke-primary"
+                      )}
+                    />
+                    <text
+                      x={10}
+                      y={18}
+                      fill="currentColor"
+                      fontSize={12}
+                      fontWeight={500}
+                    >
+                      {label.length > 18 ? `${label.slice(0, 17)}…` : label}
+                    </text>
+                    <text
+                      x={10}
+                      y={34}
+                      className="fill-muted-foreground"
+                      fontSize={10}
+                    >
+                      {n.step.agent}
+                      {n.step.task?.trim() ? "" : " · no task yet"}
+                    </text>
+                    {hasError && (
+                      <g
+                        transform={`translate(${NODE_W - 8}, -8)`}
+                        role="img"
+                        aria-label="Step has a validation error"
+                      >
+                        <title>Step has a validation error</title>
+                        <circle
+                          r={6}
+                          className="stroke-background fill-red-500"
+                          strokeWidth={1.5}
+                        />
+                      </g>
                     )}
-                  />
-                  <text
-                    x={10}
-                    y={18}
-                    fill="currentColor"
-                    fontSize={12}
-                    fontWeight={500}
+                    {(hoveredNodeId === n.step.id || selected) && (
+                      <g
+                        transform={"translate(" + (NODE_W - 10) + ", -10)"}
+                        style={{ cursor: "pointer" }}
+                        onClick={(e) => {
+                          if (spaceHeld) return; // a Space-drag pans, never deletes
+                          e.stopPropagation();
+                          onDeleteItem(n.step.id);
+                        }}
+                        onPointerDown={(e) => {
+                          if (!spaceHeld) e.stopPropagation();
+                        }}
+                        role="button"
+                        aria-label={"Delete " + (n.step.name || n.step.id)}
+                      >
+                        <title>Delete this step</title>
+                        <circle r={8} className="fill-destructive" />
+                        <line
+                          x1="-3.5"
+                          y1="-3.5"
+                          x2="3.5"
+                          y2="3.5"
+                          stroke="white"
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                        />
+                        <line
+                          x1="3.5"
+                          y1="-3.5"
+                          x2="-3.5"
+                          y2="3.5"
+                          stroke="white"
+                          strokeWidth={1.5}
+                          strokeLinecap="round"
+                        />
+                      </g>
+                    )}
+                  </g>
+                </ContextMenuTrigger>
+                <ContextMenuContent collisionPadding={8}>
+                  <ContextMenuItem
+                    onSelect={() => onGoToDefinitions?.(n.step.id)}
                   >
-                    {label.length > 18 ? `${label.slice(0, 17)}…` : label}
-                  </text>
-                  <text
-                    x={10}
-                    y={34}
-                    className="fill-muted-foreground"
-                    fontSize={10}
+                    <ListTree className="mr-2 h-3.5 w-3.5" /> Go to definitions
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem onSelect={() => onDuplicateNode(n.step.id)}>
+                    <Copy className="mr-2 h-3.5 w-3.5" /> Duplicate
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => onCopyId(n.step.id)}>
+                    Copy id
+                  </ContextMenuItem>
+                  <ContextMenuSeparator />
+                  <ContextMenuItem
+                    className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
+                    onSelect={() => onDeleteItem(n.step.id)}
                   >
-                    {n.step.agent}
-                    {n.step.task?.trim() ? "" : " · no task yet"}
-                  </text>
-                  {hasError && (
-                    <g
-                      transform={`translate(${NODE_W - 8}, -8)`}
-                      role="img"
-                      aria-label="Step has a validation error"
-                    >
-                      <title>Step has a validation error</title>
-                      <circle
-                        r={6}
-                        className="stroke-background fill-red-500"
-                        strokeWidth={1.5}
-                      />
-                    </g>
-                  )}
-                  {(hoveredNodeId === n.step.id || selected) && (
-                    <g
-                      transform={"translate(" + (NODE_W - 10) + ", -10)"}
-                      style={{ cursor: "pointer" }}
-                      onClick={(e) => {
-                        if (spaceHeld) return; // a Space-drag pans, never deletes
-                        e.stopPropagation();
-                        onDeleteItem(n.step.id);
-                      }}
-                      onPointerDown={(e) => {
-                        if (!spaceHeld) e.stopPropagation();
-                      }}
-                      role="button"
-                      aria-label={"Delete " + (n.step.name || n.step.id)}
-                    >
-                      <title>Delete this step</title>
-                      <circle r={8} className="fill-destructive" />
-                      <line
-                        x1="-3.5"
-                        y1="-3.5"
-                        x2="3.5"
-                        y2="3.5"
-                        stroke="white"
-                        strokeWidth={1.5}
-                        strokeLinecap="round"
-                      />
-                      <line
-                        x1="3.5"
-                        y1="-3.5"
-                        x2="-3.5"
-                        y2="3.5"
-                        stroke="white"
-                        strokeWidth={1.5}
-                        strokeLinecap="round"
-                      />
-                    </g>
-                  )}
-                </g>
-              </ContextMenuTrigger>
-              <ContextMenuContent collisionPadding={8}>
-                <ContextMenuItem
-                  onSelect={() => onGoToDefinitions?.(n.step.id)}
-                >
-                  <ListTree className="mr-2 h-3.5 w-3.5" /> Go to definitions
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => onDuplicateNode(n.step.id)}>
-                  <Copy className="mr-2 h-3.5 w-3.5" /> Duplicate
-                </ContextMenuItem>
-                <ContextMenuItem onSelect={() => onCopyId(n.step.id)}>
-                  Copy id
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                  className="text-red-600 focus:text-red-600 dark:text-red-400 dark:focus:text-red-400"
-                  onSelect={() => onDeleteItem(n.step.id)}
-                >
-                  <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
-                </ContextMenuItem>
-              </ContextMenuContent>
-            </ContextMenu>
-          );
-        })}
-
-        {/* Rubber-band line while dragging a new connection, from the source
-            node's output port to the pointer. */}
-        {connecting &&
-          (() => {
-            const src = byId.get(connecting.from);
-            if (!src) return null;
-            return (
-              <path
-                d={`M ${src.x + NODE_W} ${src.y + NODE_H / 2} L ${connecting.x} ${connecting.y}`}
-                fill="none"
-                className="stroke-primary"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-              />
+                    <Trash2 className="mr-2 h-3.5 w-3.5" /> Delete
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             );
-          })()}
+          })}
 
-        {/* Output ports (drawn last, on top): drag one onto another node to wire a
+          {/* Rubber-band line while dragging a new connection, from the source
+            node's output port to the pointer. */}
+          {connecting &&
+            (() => {
+              const src = byId.get(connecting.from);
+              if (!src) return null;
+              return (
+                <path
+                  d={`M ${src.x + NODE_W} ${src.y + NODE_H / 2} L ${connecting.x} ${connecting.y}`}
+                  fill="none"
+                  className="stroke-primary"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                />
+              );
+            })()}
+
+          {/* Output ports (drawn last, on top): drag one onto another node to wire a
             dependency. The visible dot is small (so most of the node stays a
             move-drag target), but a larger transparent circle gives it a ~44px
             touch target on a phone. */}
-        {doc.nodes.map((n) => (
-          <g key={`port-${n.step.id}`}>
-            <circle
-              cx={n.x + NODE_W}
-              cy={n.y + NODE_H / 2}
-              r={22}
-              fill="transparent"
-              pointerEvents="all"
-              className="cursor-crosshair touch-none"
-              onPointerDown={(e) => onPortPointerDown(e, n.step.id)}
-              onPointerMove={onPortPointerMove}
-              onPointerUp={onPortPointerUp}
-              onPointerCancel={onPortPointerUp}
-            >
-              <title>Drag to a step to make it depend on “{n.step.id}”</title>
-            </circle>
-            <circle
-              cx={n.x + NODE_W}
-              cy={n.y + NODE_H / 2}
-              r={6}
-              strokeWidth={1.5}
-              className="fill-primary stroke-card pointer-events-none"
-            />
-          </g>
-        ))}
-      </svg>
+          {doc.nodes.map((n) => (
+            <g key={`port-${n.step.id}`}>
+              <circle
+                cx={n.x + NODE_W}
+                cy={n.y + NODE_H / 2}
+                r={22}
+                fill="transparent"
+                pointerEvents="all"
+                className="cursor-crosshair touch-none"
+                onPointerDown={(e) => onPortPointerDown(e, n.step.id)}
+                onPointerMove={onPortPointerMove}
+                onPointerUp={onPortPointerUp}
+                onPointerCancel={onPortPointerUp}
+              >
+                <title>Drag to a step to make it depend on “{n.step.id}”</title>
+              </circle>
+              <circle
+                cx={n.x + NODE_W}
+                cy={n.y + NODE_H / 2}
+                r={6}
+                strokeWidth={1.5}
+                className="fill-primary stroke-card pointer-events-none"
+              />
+            </g>
+          ))}
+        </svg>
+      </div>
     </div>
   );
 }

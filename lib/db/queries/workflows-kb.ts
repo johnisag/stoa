@@ -2,12 +2,17 @@ import type Database from "better-sqlite3";
 import type { NoteRow } from "../types";
 import { getStmt } from "./_shared";
 
+// The seven workflow-run statuses; the five terminal ones settle exactly once
+// (see mirrorWorkflowRunSnapshot).
+const WORKFLOW_RUN_TERMINAL_SQL = `('succeeded','failed','partial','canceled','interrupted')`;
+
 export const workflowsKbQueries = {
   // Saved workflows (visual builder)
   createSavedWorkflow: (db: Database.Database) =>
     getStmt(
       db,
-      `INSERT INTO saved_workflows (id, name, builder_doc, history) VALUES (?, ?, ?, ?)`
+      `INSERT INTO saved_workflows (id, name, builder_doc, history, revision, execution_defaults_json, source_manifest_json)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
     ),
 
   getSavedWorkflow: (db: Database.Database) =>
@@ -27,6 +32,83 @@ export const workflowsKbQueries = {
 
   deleteSavedWorkflow: (db: Database.Database) =>
     getStmt(db, `DELETE FROM saved_workflows WHERE id = ?`),
+
+  // Saved-workflow revision + execution defaults (migration 88). Optimistic
+  // write: the WHERE revision match is the compare-and-set; zero changed rows
+  // means a concurrent tab won and nothing is written.
+  updateSavedWorkflowWithRevision: (db: Database.Database) =>
+    getStmt(
+      db,
+      `UPDATE saved_workflows
+       SET name = ?, builder_doc = ?, history = ?, revision = ?,
+           execution_defaults_json = ?, source_manifest_json = ?,
+           updated_at = datetime('now')
+       WHERE id = ? AND revision = ?`
+    ),
+
+  // Durable workflow runs (migration 88)
+  insertWorkflowRun: (db: Database.Database) =>
+    getStmt(
+      db,
+      `INSERT INTO workflow_runs
+       (id, definition_id, definition_revision, name, spec_json, state_json,
+        status, idempotency_key, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ),
+
+  // One-statement snapshot mirror: state_json + updated_at always; status is
+  // frozen once the row reached a terminal status (a settled terminal row can
+  // never be overwritten by a different terminal status); ended_at is written
+  // only with the FIRST terminal status.
+  mirrorWorkflowRunSnapshot: (db: Database.Database) =>
+    getStmt(
+      db,
+      `UPDATE workflow_runs
+       SET state_json = ?,
+           status = CASE
+             WHEN status IN ${WORKFLOW_RUN_TERMINAL_SQL} THEN status
+             ELSE ? END,
+           updated_at = ?,
+           ended_at = COALESCE(ended_at, ?)
+       WHERE id = ?`
+    ),
+
+  getWorkflowRun: (db: Database.Database) =>
+    getStmt(db, `SELECT * FROM workflow_runs WHERE id = ?`),
+
+  // List page: everything the summary shape needs, no spec_json (snapshots stay
+  // out of list responses). Newest first; id breaks created_at ties so paging
+  // is stable.
+  listWorkflowRunsPage: (db: Database.Database) =>
+    getStmt(
+      db,
+      `SELECT id, definition_id, definition_revision, name, state_json, status,
+              idempotency_key, created_at, updated_at, ended_at
+       FROM workflow_runs
+       ORDER BY created_at DESC, id DESC
+       LIMIT ? OFFSET ?`
+    ),
+
+  getWorkflowRunByIdempotencyKey: (db: Database.Database) =>
+    getStmt(db, `SELECT * FROM workflow_runs WHERE idempotency_key = ?`),
+
+  // Startup reconciliation (WF-055): every non-terminal persisted row becomes
+  // `interrupted` before Start is enabled. Terminal rows are never touched.
+  listNonTerminalWorkflowRuns: (db: Database.Database) =>
+    getStmt(
+      db,
+      `SELECT id, state_json FROM workflow_runs
+       WHERE status NOT IN ${WORKFLOW_RUN_TERMINAL_SQL}`
+    ),
+
+  reconcileInterruptedWorkflowRuns: (db: Database.Database) =>
+    getStmt(
+      db,
+      `UPDATE workflow_runs
+       SET status = 'interrupted', updated_at = ?,
+           ended_at = COALESCE(ended_at, ?)
+       WHERE status NOT IN ${WORKFLOW_RUN_TERMINAL_SQL}`
+    ),
 
   // Agent-accessible shared memory (fleet-wide key→value scratchpad)
   upsertAgentMemory: (db: Database.Database) =>

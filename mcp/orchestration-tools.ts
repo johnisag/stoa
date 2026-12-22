@@ -575,21 +575,13 @@ async function executeToolCall(
       }
 
       case "run_pipeline": {
+        // conductorId is OPTIONAL: server-owned workflow runs need no conductor
+        // session; supplying one still attributes the run to that session.
         const conductorId = getConductorId(args);
-        if (!conductorId) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var.",
-              },
-            ],
-          };
-        }
         const result = await apiCall("/api/pipelines", {
           method: "POST",
           body: JSON.stringify({
-            conductorSessionId: conductorId,
+            ...(conductorId ? { conductorSessionId: conductorId } : {}),
             spec: args?.spec,
           }),
         });
@@ -1020,6 +1012,47 @@ async function executeToolCall(
       }
 
       case "schedule_create": {
+        // Additive v2 shape: an `action` body skips the prompt/session defaults
+        // and goes through the same validated API fields a human UI uses.
+        if (args?.action && typeof args.action === "object") {
+          const result = await apiCall("/api/schedules", {
+            method: "POST",
+            body: JSON.stringify({
+              action: args.action,
+              schedule: args.schedule,
+              recurrence: args.recurrence,
+              timezone: args.timezone,
+              missedPolicy: args.missedPolicy,
+              name: args.name,
+              actor: "mcp",
+              enabled: false,
+            }),
+          });
+          if (result.error || !result.schedule) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: `Error: ${result.error || "failed to create schedule"}`,
+                },
+              ],
+            };
+          }
+          const s2 = result.schedule;
+          const cadence2 = s2.schedule
+            ? `repeats ${s2.schedule.kind}`
+            : s2.recurrence
+              ? `repeats ${s2.recurrence}`
+              : "once";
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `Scheduled (${cadence2}) — next run ${s2.next_run_at}. id: ${s2.id}`,
+              },
+            ],
+          };
+        }
         // Default the target to the caller's own session ("schedule for myself").
         const sessionId =
           typeof args?.sessionId === "string" && args.sessionId.trim()
@@ -1083,8 +1116,11 @@ async function executeToolCall(
           session_id: string;
           prompt: string;
           recurrence: string | null;
+          schedule?: { kind: string } | null;
           next_run_at: string;
           enabled: number;
+          action_kind?: string;
+          target_json?: string | null;
         }[] = result.schedules || [];
         if (schedules.length === 0) {
           return {
@@ -1092,12 +1128,23 @@ async function executeToolCall(
           };
         }
         // The FULL id (not a prefix) — an agent cancels with schedule_delete(id),
-        // which needs the complete id. Include the label when one was set.
+        // which needs the complete id. Include the label when one was set, and
+        // the action kind for the non-prompt v2 targets.
         const list = schedules
           .map((s) => {
             const label = s.name ? ` "${s.name}"` : "";
-            const cadence = s.enabled ? s.recurrence || "once" : "paused";
-            return `- ${s.id}${label} [${cadence}] → ${s.session_id.slice(0, 8)} @ ${s.next_run_at}: ${oneLinePreview(s.prompt, 80)}`;
+            // A v2 rule's kind is the cadence; the legacy field only when
+            // there is no rule.
+            const cadence = s.enabled
+              ? s.schedule
+                ? `repeats ${s.schedule.kind}`
+                : s.recurrence || "once"
+              : "paused";
+            const kind =
+              s.action_kind && s.action_kind !== "send_prompt"
+                ? `·${s.action_kind}`
+                : "";
+            return `- ${s.id}${label} [${cadence}${kind}] → ${s.session_id.slice(0, 8)} @ ${s.next_run_at}: ${oneLinePreview(s.prompt, 80)}`;
           })
           .join("\n");
         return {

@@ -62,6 +62,7 @@ import {
   togglePin,
   type PaletteStorage,
 } from "@/lib/palette-recents";
+import { setPendingComposerText } from "@/lib/composer-intake";
 import { useViewport } from "@/hooks/useViewport";
 
 // One icon per palette destination; a Record so a new target needs an icon here.
@@ -172,7 +173,7 @@ interface QuickSwitcherProps {
   onOpenInsight?: () => void;
   /** Start a new session. */
   onNewSession?: () => void;
-  /** Open the Ask Stoa chatbox. */
+  /** Open My Stoa. */
   onOpenAskStoa?: () => void;
   /** Open the Notes / shared knowledge base dialog. */
   onOpenNotes?: () => void;
@@ -323,6 +324,17 @@ export function QuickSwitcher({
   // single ordered list so ↑↓ flows across both groups seamlessly.
   const totalResults = filteredCommands.length + filteredSessions.length;
 
+  // MY-003: the one NL handoff. Typed text (never empty) offers ONE explicit
+  // row — "Ask My Stoa: <text>" — after every result, or FIRST when no command
+  // matches. Enter pre-fills My Stoa's composer; nothing is sent or executed.
+  const askText = query.trim();
+  const askHandoff = askText && onOpenAskStoa ? askText : null;
+  const askFirst = askHandoff !== null && filteredCommands.length === 0;
+  const askIndex = askHandoff === null ? -1 : askFirst ? 0 : totalResults;
+  // The offset every session/command row shifts by while the handoff leads.
+  const askRowOffset = askFirst ? 1 : 0;
+  const navTotal = totalResults + (askHandoff === null ? 0 : 1);
+
   // Reset state when dialog opens
   useEffect(() => {
     if (open) {
@@ -355,8 +367,8 @@ export function QuickSwitcher({
   // refresh dropped a match — so the highlight and Enter never point past the
   // end. Keyed on length (not identity) so a mere re-rank keeps the position.
   useEffect(() => {
-    setSelectedIndex((i) => Math.min(i, Math.max(0, totalResults - 1)));
-  }, [totalResults]);
+    setSelectedIndex((i) => Math.min(i, Math.max(0, navTotal - 1)));
+  }, [navTotal]);
 
   // Keep the highlighted row on screen: the list is a 300px scroll box, and ↑↓
   // would otherwise walk the highlight out of view.
@@ -406,25 +418,36 @@ export function QuickSwitcher({
     [selectedIndex, filteredSessions, query, sessions, recents]
   );
 
-  // Fire the result at `selectedIndex` (sessions render first, then commands)
-  // and close the palette.
+  // Fire the result at `selectedIndex` (the handoff row when it leads, then
+  // sessions, then commands) and close the palette.
   const activateSelected = useCallback(() => {
-    if (selectedIndex < filteredSessions.length) {
-      const session = filteredSessions[selectedIndex];
+    if (askIndex >= 0 && selectedIndex === askIndex && askHandoff !== null) {
+      setPendingComposerText(askHandoff);
+      onOpenChange(false);
+      onOpenAskStoa?.();
+      return;
+    }
+    const sessionIndex = selectedIndex - askRowOffset;
+    if (sessionIndex >= 0 && sessionIndex < filteredSessions.length) {
+      const session = filteredSessions[sessionIndex];
       if (session) selectSession(session.id);
       return;
     }
-    const command = filteredCommands[selectedIndex - filteredSessions.length];
+    const command = filteredCommands[sessionIndex - filteredSessions.length];
     if (command) {
       onOpenChange(false);
       command.run();
     }
   }, [
+    askIndex,
+    askHandoff,
+    askRowOffset,
     selectedIndex,
     filteredCommands,
     filteredSessions,
     selectSession,
     onOpenChange,
+    onOpenAskStoa,
   ]);
 
   // The modes Tab cycles through: Sessions, Code (only when ripgrep is present),
@@ -458,7 +481,7 @@ export function QuickSwitcher({
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
-          setSelectedIndex((prev) => Math.min(prev + 1, totalResults - 1));
+          setSelectedIndex((prev) => Math.min(prev + 1, navTotal - 1));
           break;
         case "ArrowUp":
           e.preventDefault();
@@ -470,7 +493,7 @@ export function QuickSwitcher({
           break;
       }
     },
-    [mode, availableModes, totalResults, activateSelected, onOpenChange]
+    [mode, availableModes, navTotal, activateSelected, onOpenChange]
   );
 
   // Format relative time
@@ -495,6 +518,31 @@ export function QuickSwitcher({
     },
     [onOpenChange, onSelectFile]
   );
+
+  // The one handoff row (MY-003): stores the typed text for My Stoa's composer
+  // and opens the view — never sends or executes anything itself.
+  const askRow =
+    askHandoff === null ? null : (
+      <button
+        key="ask-handoff"
+        type="button"
+        data-palette-index={askIndex}
+        onClick={() => {
+          setPendingComposerText(askHandoff);
+          onOpenChange(false);
+          onOpenAskStoa?.();
+        }}
+        className={cn(
+          "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors",
+          askIndex === selectedIndex ? "bg-accent" : "hover:bg-accent/50"
+        )}
+      >
+        <div className="bg-muted text-muted-foreground flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md">
+          <Sparkles className="h-4 w-4" />
+        </div>
+        <span className="truncate font-medium">Ask My Stoa: {askHandoff}</span>
+      </button>
+    );
 
   return (
     <>
@@ -583,12 +631,14 @@ export function QuickSwitcher({
           {/* Content */}
           <div ref={listRef} className="max-h-[300px] overflow-y-auto py-2">
             {mode === "sessions" ? (
-              totalResults === 0 ? (
+              navTotal === 0 ? (
                 <div className="text-muted-foreground px-4 py-8 text-center text-sm">
                   No matches found
                 </div>
               ) : (
                 <>
+                  {/* The MY-003 handoff leads only when no command matched. */}
+                  {askFirst && askRow}
                   {/* Sessions group — FIRST, so the palette's main action
                     (⌘K → Enter on an empty/short query) still lands on the top
                     session, not a command. */}
@@ -609,17 +659,18 @@ export function QuickSwitcher({
                           st.lastLine?.trim()
                             ? st.lastLine.trim()
                             : null;
+                        const rowIndex = askRowOffset + index;
                         return (
                           <button
                             key={session.id}
-                            data-palette-index={index}
+                            data-palette-index={rowIndex}
                             onClick={() => selectSession(session.id)}
                             className={cn(
                               "group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors",
                               // The current session's tint comes first so the
                               // keyboard highlight still shows on top of it.
                               isCurrent && "bg-sidebar-accent/60",
-                              index === selectedIndex
+                              rowIndex === selectedIndex
                                 ? "bg-accent"
                                 : "hover:bg-accent/50"
                             )}
@@ -710,7 +761,7 @@ export function QuickSwitcher({
                                 isPinned
                                   ? "text-foreground"
                                   : "text-muted-foreground opacity-40 sm:opacity-0 sm:group-hover:opacity-100",
-                                index === selectedIndex && "opacity-100"
+                                rowIndex === selectedIndex && "opacity-100"
                               )}
                             >
                               <Pin
@@ -734,7 +785,8 @@ export function QuickSwitcher({
                         Commands
                       </div>
                       {filteredCommands.map((command, i) => {
-                        const index = filteredSessions.length + i;
+                        const index =
+                          askRowOffset + filteredSessions.length + i;
                         return (
                           <button
                             key={command.id}
@@ -761,6 +813,8 @@ export function QuickSwitcher({
                       })}
                     </>
                   )}
+                  {/* The handoff trails every result (MY-003). */}
+                  {!askFirst && askRow}
                 </>
               )
             ) : mode === "code" ? (

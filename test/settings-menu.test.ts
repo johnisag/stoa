@@ -26,6 +26,8 @@ const ALL_HANDLER_KEYS = [
   "onShowAgentMonitor",
   "onShowActivity",
   "onShowChat",
+  "onShowTasks",
+  "onShowProjects",
   "onShowNotes",
   "onShowCommands",
   "onShowSharing",
@@ -33,6 +35,16 @@ const ALL_HANDLER_KEYS = [
   "onShowShortcuts",
   "onShowGuide",
   "onQuickSwitch",
+];
+
+// The primary destinations (V3 §3.1): sidebar rows, never menu items — their
+// handlers are wired by the views for the sidebar/rail/palette, not the menu.
+const PRIMARY_DESTINATIONS = [
+  "workflows",
+  "fleet-board",
+  "ask-stoa",
+  "tasks",
+  "projects",
 ];
 
 const allHandlers = (): NavHandlerProps =>
@@ -51,16 +63,13 @@ describe("SETTINGS_MENU", () => {
     expect(SETTINGS_MENU[0].items.map((i) => i.id)).toEqual([
       "insight",
       "dispatch",
-      "workflows",
       "verdict-inbox",
-      "fleet-board",
       "fleet-management",
       "live-wall",
       "agent-monitor",
       "activity",
     ]);
     expect(SETTINGS_MENU[1].items.map((i) => i.id)).toEqual([
-      "ask-stoa",
       "notes",
       "commands",
     ]);
@@ -75,10 +84,17 @@ describe("SETTINGS_MENU", () => {
     ]);
   });
 
-  it("19 unique ids, each item has exactly one of handler or dialog", () => {
+  it("no primary destination appears in the menu (V3 §3.1)", () => {
     const all = ids(SETTINGS_MENU);
-    expect(all).toHaveLength(19);
-    expect(new Set(all).size).toBe(19);
+    for (const id of PRIMARY_DESTINATIONS) {
+      expect(all, id).not.toContain(id);
+    }
+  });
+
+  it("16 unique ids, each item has exactly one of handler or dialog", () => {
+    const all = ids(SETTINGS_MENU);
+    expect(all).toHaveLength(16);
+    expect(new Set(all).size).toBe(16);
     for (const item of SETTINGS_MENU_ITEMS) {
       expect(
         (item.handler ? 1 : 0) + (item.dialog ? 1 : 0),
@@ -99,13 +115,22 @@ describe("SETTINGS_MENU", () => {
     for (const item of SETTINGS_MENU_ITEMS) {
       if (item.handler) expect(ALL_HANDLER_KEYS).toContain(item.handler);
     }
-    // Every key but the Search row's opens a menu item, each a different one.
+    // Every key but the Search row's and the primary destinations' opens a menu
+    // item, each a different one.
     const used = SETTINGS_MENU_ITEMS.flatMap((i) =>
       i.handler ? [i.handler] : []
     );
     expect(new Set(used).size).toBe(used.length);
     expect([...used].sort()).toEqual(
-      ALL_HANDLER_KEYS.filter((k) => k !== "onQuickSwitch").sort()
+      ALL_HANDLER_KEYS.filter(
+        (k) =>
+          k !== "onQuickSwitch" &&
+          k !== "onShowWorkflows" &&
+          k !== "onShowFleetBoard" &&
+          k !== "onShowChat" &&
+          k !== "onShowTasks" &&
+          k !== "onShowProjects"
+      ).sort()
     );
   });
 
@@ -124,7 +149,7 @@ describe("SETTINGS_MENU", () => {
         expect(item.label, item.id).toBe(entry.label);
       }
     }
-    expect(compared).toBe(15);
+    expect(compared).toBe(12);
   });
 
   it("the four destinations FLEET_NAV lacks use the frozen icons and labels", () => {
@@ -141,13 +166,20 @@ describe("SETTINGS_MENU", () => {
     expect(byId.get("agents")).toMatchObject({ label: "Agents", icon: Bot });
   });
 
-  it("NOT_IN_MENU is the search row only", () => {
-    expect(NOT_IN_MENU).toEqual(["quick-switch"]);
+  it("NOT_IN_MENU is the search row plus the primary destinations", () => {
+    expect(NOT_IN_MENU).toEqual([
+      "quick-switch",
+      "workflows",
+      "fleet-board",
+      "ask-stoa",
+      "tasks",
+      "projects",
+    ]);
     const menuIds = new Set(SETTINGS_MENU_ITEMS.map((i) => i.id));
     for (const { id } of FLEET_NAV) {
       expect(
         menuIds.has(id) || NOT_IN_MENU.includes(id),
-        `FLEET_NAV "${id}" is neither a menu item nor the search row`
+        `FLEET_NAV "${id}" is neither a menu item nor a sidebar row`
       ).toBe(true);
     }
   });
@@ -158,10 +190,10 @@ describe("SETTINGS_MENU", () => {
     );
   });
 
-  it("only the inbox and the board show the review count", () => {
+  it("only the inbox shows the review count", () => {
     expect(
       SETTINGS_MENU_ITEMS.filter((i) => i.showsReviewCount).map((i) => i.id)
-    ).toEqual(["verdict-inbox", "fleet-board"]);
+    ).toEqual(["verdict-inbox"]);
   });
 
   it("chords are the frozen ones", () => {
@@ -171,11 +203,8 @@ describe("SETTINGS_MENU", () => {
     expect(chords).toEqual({
       insight: "mod+shift+u",
       dispatch: "mod+shift+x",
-      workflows: "mod+shift+z",
       "verdict-inbox": "mod+shift+y",
-      "fleet-board": "mod+shift+l",
       "live-wall": "mod+shift+m",
-      "ask-stoa": "mod+shift+c",
       shortcuts: "shift+?",
     });
   });
@@ -192,7 +221,7 @@ describe("visibleSettingsMenu", () => {
       "Workspace",
       "App",
     ]);
-    expect(ids(withoutAgents)).toHaveLength(18);
+    expect(ids(withoutAgents)).toHaveLength(15);
     expect(ids(withoutAgents)).not.toContain("agents");
 
     const notesOnly = visibleSettingsMenu(
@@ -219,7 +248,7 @@ describe("visibleSettingsMenu", () => {
 
   it("Agents appears once its dialog is registered", () => {
     const all = ids(visibleSettingsMenu(allHandlers(), () => true));
-    expect(all).toHaveLength(19);
+    expect(all).toHaveLength(16);
     expect(all[all.length - 1]).toBe("agents");
   });
 });
@@ -253,17 +282,18 @@ describe("spendLine", () => {
     ).toEqual({ text: "$0.00 · 1 untracked", tone: "warn", untracked: 1 });
   });
 
-  it("takes its tone from the worst budget level", () => {
-    expect(
-      spendLine({ totalUsd: 5, sessions: {}, levels: { a: "ok", b: "soft" } })
-        ?.tone
-    ).toBe("warn");
-    expect(
-      spendLine({ totalUsd: 5, sessions: {}, levels: { a: "soft", b: "hard" } })
-        ?.tone
-    ).toBe("danger");
-    expect(
-      spendLine({ totalUsd: 5, sessions: {}, levels: { a: "ok" } })?.tone
-    ).toBe("ok");
+  it("plain spend is ok, not a warning", () => {
+    expect(spendLine({ totalUsd: 5, sessions: {} })?.tone).toBe("ok");
+  });
+
+  it("a legacy budget level changes nothing", () => {
+    // Session budget caps were removed (V3): a cost payload that still carries
+    // the old levels must not colour the line.
+    const legacy = { totalUsd: 5, sessions: {}, levels: { a: "hard" } };
+    expect(spendLine(legacy)).toEqual({
+      text: "$5.00",
+      tone: "ok",
+      untracked: 0,
+    });
   });
 });

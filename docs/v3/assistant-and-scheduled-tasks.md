@@ -1,8 +1,8 @@
 # My Stoa assistant and scheduled tasks
 
-**Status:** Proposed. This specification reuses Stoa's current one-shot assistant,
-command-action, scheduler, session, and workflow services. It introduces neither a
-hosted agent nor a new terminal/execution engine.
+**Status:** Implemented. Last verified: 2026-12-22. This specification reuses Stoa's
+one-shot assistant, command-action, scheduler, session, and workflow services. It
+introduces neither a hosted agent nor a new terminal/execution engine.
 
 ## 1. Assistant boundary
 
@@ -218,7 +218,7 @@ Extend `schedules` additively. The logical definition contains:
 | Field                            | Contract                                                               |
 | -------------------------------- | ---------------------------------------------------------------------- |
 | `id` / `name`                    | Existing id and bounded name (maximum 256)                             |
-| `enabled`                        | Assistant-proposed tasks start paused                                  |
+| `enabled`                        | Assistant and v2 MCP action proposals start paused                     |
 | `version`                        | Incremented on prompt, target, profile, schedule, or timezone change   |
 | `actionKind`                     | `send_prompt`, `assistant_turn`, `create_session`, or `start_workflow` |
 | `prompt` / `targetJson`          | Bounded action input; maximum prompt remains 20,000 characters         |
@@ -394,7 +394,7 @@ cannot create another occurrence.
 - Reuse the current push/service-worker policy with a new `schedule` payload kind;
   assistant approval uses the existing waiting/needs-you path rather than another
   notification system.
-- Task and occurrence events record actor (`operator`, `assistant_proposal`,
+- Task and occurrence events record actor (`operator`, `assistant_proposal`, `mcp`,
   `scheduler`, `recovery`), definition version, and canonical target ids.
 - Metrics/logs contain no prompt body by default: task id, occurrence id, schedule kind,
   status, durations, and failure code are sufficient.

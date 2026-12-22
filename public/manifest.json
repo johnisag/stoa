@@ -39,9 +39,9 @@
       ]
     },
     {
-      "name": "Fleet Board",
-      "short_name": "Board",
-      "description": "Open the fleet board",
+      "name": "Runs",
+      "short_name": "Runs",
+      "description": "Open runs: fleet and workflow execution",
       "url": "/?action=board",
       "icons": [
         {
@@ -52,9 +52,9 @@
       ]
     },
     {
-      "name": "Ask Stoa",
-      "short_name": "Ask",
-      "description": "Ask the Stoa chatbox",
+      "name": "My Stoa",
+      "short_name": "My Stoa",
+      "description": "Open the My Stoa assistant",
       "url": "/?action=ask",
       "icons": [
         {

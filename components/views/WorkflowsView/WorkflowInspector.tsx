@@ -10,7 +10,14 @@ import {
   type BuilderNode,
   type BuilderNote,
 } from "@/lib/pipeline/builder-model";
-import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
+import {
+  WORKER_AGENTS,
+  profileHidesModel,
+  profileModelOptions,
+} from "@/lib/pipeline/generation-profiles";
+import type { ProviderId } from "@/lib/providers/registry";
+import { getProviderDefinition } from "@/lib/providers/registry";
+import { IN_SESSION_MODEL_NOTE } from "@/lib/model-catalog";
 import type { AgentType } from "@/lib/providers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,6 +39,11 @@ import type { SetDocOptions } from "@/hooks/useBuilderHistory";
  * conditional rendering — so behavior is byte-identical; it's a pure view over
  * the doc + the doc-mutation callbacks the builder passes down.
  *
+ * The step's execution profile exposes BOTH agent and model (WF-013); harness
+ * lists and model options come only from lib/pipeline/generation-profiles.ts.
+ * With "same profile for all" on, per-node launch edits are disabled — the
+ * designer's Settings toggle clears any overrides (with confirmation) first.
+ *
  * Renders nothing when neither a node nor a note is selected (the builder used
  * to gate this with `{(primaryNode || primaryNote) && (...)}`; that gate now
  * lives here so the parent JSX stays flat).
@@ -45,6 +57,7 @@ export function WorkflowInspector({
   taskRef,
   showRefMenu,
   setShowRefMenu,
+  sameProfileForAll = false,
   onDuplicate,
   onConfirmDelete,
   onCommitRename,
@@ -63,6 +76,8 @@ export function WorkflowInspector({
   taskRef: React.RefObject<HTMLTextAreaElement | null>;
   showRefMenu: boolean;
   setShowRefMenu: React.Dispatch<React.SetStateAction<boolean>>;
+  /** Definition-level "same profile for all": per-node launch edits are locked. */
+  sameProfileForAll?: boolean;
   onDuplicate: (id?: string) => void;
   onConfirmDelete: (id: string) => void;
   onCommitRename: (oldId: string, raw: string) => void;
@@ -150,25 +165,98 @@ export function WorkflowInspector({
             <span className="text-muted-foreground text-xs">Agent</span>
             <Select
               value={primaryNode.step.agent}
+              disabled={sameProfileForAll}
               onValueChange={(v) =>
-                onPatch(primaryNode.step.id, { agent: v as AgentType })
+                // A model chosen for the old harness isn't trusted for this one.
+                onPatch(primaryNode.step.id, {
+                  agent: v as AgentType,
+                  model: undefined,
+                })
               }
             >
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {AGENT_OPTIONS.map((o) => (
-                  <SelectItem key={o.value} value={o.value}>
-                    <span className="font-medium">{o.label}</span>
-                    <span className="text-muted-foreground ml-2 text-xs">
-                      {o.description}
-                    </span>
+                {WORKER_AGENTS.map((id) => (
+                  <SelectItem key={id} value={id}>
+                    {getProviderDefinition(id as ProviderId).name}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {sameProfileForAll && (
+              <span className="text-muted-foreground text-[11px]">
+                Same harness and model for everyone is on — turn it off in
+                Settings to override this node.
+              </span>
+            )}
           </label>
+
+          {!sameProfileForAll &&
+            (profileHidesModel(primaryNode.step.agent, "worker") ? (
+              <p className="text-muted-foreground text-[11px]">
+                {IN_SESSION_MODEL_NOTE}
+              </p>
+            ) : profileModelOptions(primaryNode.step.agent, "worker").length ===
+              0 ? (
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-muted-foreground text-xs">
+                  Model (optional)
+                </span>
+                <Input
+                  value={primaryNode.step.model ?? ""}
+                  onChange={(e) =>
+                    onPatchTransient(primaryNode.step.id, {
+                      model: e.target.value || undefined,
+                    })
+                  }
+                  onBlur={onCommit}
+                  placeholder="Blank = the harness default"
+                  spellCheck={false}
+                />
+              </label>
+            ) : (
+              <label className="flex flex-col gap-1 text-sm">
+                <span className="text-muted-foreground text-xs">
+                  Model (optional)
+                </span>
+                <Select
+                  key={`${primaryNode.step.id}:${primaryNode.step.agent}`}
+                  value={
+                    primaryNode.step.model &&
+                    profileModelOptions(primaryNode.step.agent, "worker").some(
+                      (m) => m.value === primaryNode.step.model
+                    )
+                      ? primaryNode.step.model
+                      : "default"
+                  }
+                  onValueChange={(v) =>
+                    onPatch(primaryNode.step.id, {
+                      model: v === "default" ? undefined : v,
+                    })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="default">
+                      <span className="text-muted-foreground">
+                        Default model
+                      </span>
+                    </SelectItem>
+                    {profileModelOptions(primaryNode.step.agent, "worker").map(
+                      (m) => (
+                        <SelectItem key={m.value} value={m.value}>
+                          {m.label}
+                        </SelectItem>
+                      )
+                    )}
+                  </SelectContent>
+                </Select>
+              </label>
+            ))}
 
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-muted-foreground text-xs">

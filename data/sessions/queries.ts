@@ -308,8 +308,6 @@ export interface CreateSessionInput {
   /** Claude Code only: a settings file NAME in ~/.claude, passed as
    *  `--settings` (null or "settings.json" = the default, no flag). */
   settingsFile?: string | null;
-  /** #21: lifetime USD budget cap (null = no budget). */
-  budgetUsd?: number | null;
 }
 
 interface CreateSessionResponse {

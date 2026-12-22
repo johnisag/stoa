@@ -81,15 +81,20 @@ export type StepStatus =
   | "running" // a worker has been spawned and is in flight
   | "succeeded" // completed successfully
   | "failed" // the worker failed / errored
-  | "skipped"; // a (transitive) dependency failed, so this can never run
+  | "skipped" // a (transitive) dependency failed, so this can never run
+  | "canceled"; // the operator canceled the run before this step could finish
 
-/** Status of the run as a whole (derived from its steps). */
+/** Status of the run as a whole. `canceled` is derived by the engine (a
+ * canceled step settles the run); `interrupted` is NOT derived — it is stamped
+ * only by startup reconciliation over persisted rows (a process restart). */
 export type RunStatus =
   | "pending" // created, nothing started yet
   | "running" // at least one step running or still runnable
   | "succeeded" // every step succeeded
   | "failed" // finished with at least one failure and no successes salvageable
-  | "partial"; // finished: some steps succeeded, some failed/skipped
+  | "partial" // finished: some steps succeeded, some failed/skipped
+  | "canceled" // finished: the operator canceled the run
+  | "interrupted"; // finished by the server: a restart interrupted the executor
 
 /** Live state of one step inside a run. */
 export interface StepState {

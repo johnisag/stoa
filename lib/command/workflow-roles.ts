@@ -2,19 +2,20 @@
  * Assisted workflow generator — the ROLE layer.
  *
  * The pipeline engine has no concept of a "role": a step's `agent` is a raw
- * provider id (claude/codex/…). The generator deliberately inserts a role
- * abstraction BETWEEN the LLM and the executable spec: the model emits a
- * structural `role` (never an `agent`), and the server maps role → agent here.
- * Keeping the LLM out of provider-name invention means an unknown role is a
- * fail-closed reject rather than a silently-coerced agent, and the role→agent
- * policy is a single auditable constant.
+ * provider id (claude/codex/…). The generator inserts a role abstraction
+ * BETWEEN the LLM and the executable spec: the model emits a structural `role`
+ * (never an `agent`). Since V3-06 the role is a structural hint ONLY — it still
+ * fails closed on an unknown token, but it no longer selects the executable
+ * agent: the server applies the trusted execution profile (WF-014). Exports
+ * stay stable because lib/subagents.ts consumes the vocabulary.
  *
- * The codomain is intentionally restricted to claude | codex (both have static,
- * shell-inert model catalogs). The free-text-model agents (hermes/kilo/kimi)
- * are excluded because their model would ride unescaped into the launch — the
- * model-token-injection class — and a generated step's model is never taken
- * from the LLM anyway. The user can switch any node to any agent in the builder
- * after generation. A unit test asserts every value here stays spawnable.
+ * The codomain of ROLE_TO_AGENT is still restricted to claude | codex (both
+ * have static, shell-inert model catalogs). The free-text-model agents
+ * (hermes/kilo/kimi) are excluded because their model would ride unescaped
+ * into the launch — the model-token-injection class — and a generated step's
+ * model is never taken from the LLM anyway. The user can switch any node to
+ * any agent in the builder after generation. A unit test asserts every value
+ * here stays spawnable.
  */
 
 /**

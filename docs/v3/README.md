@@ -1,9 +1,8 @@
 # Stoa V3 specification
 
-**Status:** Proposed — no behavior in this specification is implemented unless the
-current repository already provides it.
+**Status:** Implemented — this specification describes current V3 behavior.
+**Last verified:** 2026-12-22.
 **Research baseline:** `ae514ad` (`main`, 2026-12-21).
-**Implementation audience:** GLM coding agents and Stoa maintainers.
 
 Stoa V3 turns the existing cross-platform terminal cockpit into a personal agent
 control center. It adds a full-page **My Stoa** assistant, durable scheduled tasks,
@@ -24,15 +23,14 @@ terminals and the `SessionBackend` / `PtyTransport` boundaries remain canonical.
    conversations, tools and approvals, scheduling, recovery, and notifications.
 4. [Architecture](architecture.md) — current-system reuse, data contracts, APIs,
    security, and cross-platform invariants.
-5. [Implementation blueprint](implementation-blueprint.md) — PR-sized GLM work
-   packets, requirement traceability, tests, and the documentation gate.
-6. [Research and decisions](research.md) — current-code evidence, external sources,
+5. [Research and decisions](research.md) — dated baseline evidence, external sources,
    product-value judgments, and resolved design choices.
 
-Normative **MUST**, **SHOULD**, and **MAY** statements describe the V3 target, not
-current behavior. Requirement identifiers (`MY-###`, `WF-###`, `SCH-###`, `UI-###`,
-`SES-###`, `CFG-###`, and `DOC-###`) are stable references for
-implementation and test traceability.
+Normative **MUST**, **SHOULD**, and **MAY** statements describe current V3 behavior.
+Requirement identifiers (`MY-###`, `WF-###`, `SCH-###`, `UI-###`, `SES-###`,
+`CFG-###`, and `DOC-###`) remain stable references for implementation and test
+traceability. The research page is explicitly historical; any future behavior must
+be labelled as a proposal.
 
 ## Product decisions
 
@@ -86,11 +84,10 @@ touch targets even where desktop rows are denser.
 - Removing cost measurement, audit evidence, provider choice, or terminal access.
 - Claiming feature parity with a hosted product from marketing-page similarities.
 
-## Completion contract
+## Documentation maintenance
 
-V3 is not complete when the last code phase merges. A final documentation
-reconciliation phase MUST review `README.md` and every surviving document under
-`docs/` against the implemented behavior, update or remove stale material, verify
-links, and rerun the full repository gate. Future behavior must remain clearly
-labelled as proposed; shipped behavior must never continue to be described as a
-plan. See **DOC-001** in the implementation blueprint.
+Behavior-affecting changes update these references and the affected in-app help in
+the same PR. Keep this material limited to current behavior and clearly labelled
+proposals; completed campaign plans and resolved issue write-ups do not belong here
+as current guidance. Documentation links and the repository verification gate run
+with every behavior change.

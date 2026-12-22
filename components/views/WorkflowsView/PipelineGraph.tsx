@@ -4,7 +4,7 @@ import { useId } from "react";
 import { layoutDag } from "@/lib/pipeline/graph-layout";
 import type { PipelineSpec, StepStatus } from "@/lib/pipeline/types";
 import { cn } from "@/lib/utils";
-import { STEP_STATUS_META } from "./shared";
+import { stepStatusMeta } from "./shared";
 
 const NODE_W = 132;
 const NODE_H = 34;
@@ -17,7 +17,7 @@ const PAD = 8;
  * no-library idiom as the analytics charts). Columns = longest-path depth, rows =
  * spec order; each node is colored by its live step status (the shared
  * STEP_STATUS_META palette — same source as the list rows) when `statusById` is
- * given (the Runs board) or neutral when it isn't (the Custom editor preview).
+ * given (the Runs board) or neutral when it isn't.
  * Edges carry an arrowhead so the dependency direction reads even when the graph
  * is wider than the viewport; horizontally scrollable on a phone.
  */
@@ -109,7 +109,7 @@ export function PipelineGraph({
                 cx={nx + 12}
                 cy={ny + NODE_H / 2}
                 r={4}
-                className={cn(STEP_STATUS_META[status].swatch)}
+                className={cn(stepStatusMeta(status).swatch)}
               />
               <text
                 x={nx + 24}

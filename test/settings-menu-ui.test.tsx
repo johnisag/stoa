@@ -215,15 +215,13 @@ describe("SettingsMenu", () => {
     expect(itemLabels(groups[0])).toEqual([
       "Insight",
       "Dispatch",
-      "Workflows",
       "Verdict Inbox",
-      "Fleet Board",
       "Fleet Management",
       "Live Wall",
       "Agent Monitor",
       "Activity",
     ]);
-    expect(itemLabels(groups[1])).toEqual(["Ask Stoa", "Notes", "Commands"]);
+    expect(itemLabels(groups[1])).toEqual(["Notes", "Commands"]);
     // Worktrees and Agents are not registered in this mock.
     expect(itemLabels(groups[2])).toEqual([
       "Sharing",
@@ -244,7 +242,7 @@ describe("SettingsMenu", () => {
     const handlers = makeHandlers(menuOpenAtCall);
     renderMenu(handlers);
     const handlerItems = SETTINGS_MENU_ITEMS.filter((i) => i.handler);
-    expect(handlerItems).toHaveLength(16);
+    expect(handlerItems).toHaveLength(13);
 
     for (const item of handlerItems) {
       for (const fn of Object.values(handlers)) fn.mockClear();
@@ -302,7 +300,7 @@ describe("SettingsMenu", () => {
     expect(state.autoFocusEvents[0].defaultPrevented).toBe(true);
   });
 
-  it("reviews show as a dot on the row and as a number beside Verdict Inbox and Fleet Board", () => {
+  it("reviews show as a dot on the row and as a number beside Verdict Inbox", () => {
     state.reviews = 3;
     renderMenu(makeHandlers());
     const button = screen.getByRole("button", {
@@ -312,17 +310,17 @@ describe("SettingsMenu", () => {
     expect(button.querySelector(".bg-status-waiting")).not.toBeNull();
     expect(button.textContent).not.toMatch(/\d/);
     openMenu();
-    for (const label of ["Verdict Inbox", "Fleet Board"]) {
-      const item = menuItem(label);
-      expect(within(item).getByText("3")).toBeTruthy();
-      // The count takes the chord's place.
-      expect(item.textContent).not.toContain("Ctrl+Shift+");
-    }
+    const item = menuItem("Verdict Inbox");
+    expect(within(item).getByText("3")).toBeTruthy();
+    // The count takes the chord's place.
+    expect(item.textContent).not.toContain("Ctrl+Shift+");
     expect(menuItem("Dispatch").textContent).not.toContain("3");
+    // Fleet Board is a sidebar destination now — it is not a menu item.
+    expect(menuItems().some((el) => ownText(el) === "Fleet Board")).toBe(false);
   });
 
   it("the spend item shows the figure and opens Insight", async () => {
-    state.costs = { totalUsd: 12.3, sessions: {}, levels: {} };
+    state.costs = { totalUsd: 12.3, sessions: {} };
     const handlers = makeHandlers();
     renderMenu(handlers);
     openMenu();
@@ -340,7 +338,7 @@ describe("SettingsMenu", () => {
     expect(menuItems().map(ownText)).not.toContain("Spend");
     cleanup();
 
-    state.costs = { totalUsd: 12.3, sessions: {}, levels: {} };
+    state.costs = { totalUsd: 12.3, sessions: {} };
     renderMenu({ onShowNotes: vi.fn() });
     openMenu();
     expect(menuItems().map(ownText)).toContain("Notes");
@@ -509,7 +507,7 @@ describe("SidebarRail", () => {
     sessions: Session[] = [],
     sessionStatuses: Record<string, SessionStatus> = {}
   ) {
-    const own = { onSelect: vi.fn(), onExpand: vi.fn(), onNewSession: vi.fn() };
+    const own = { onSelect: vi.fn(), onExpand: vi.fn() };
     render(
       <TooltipProvider>
         <SidebarRail
@@ -528,16 +526,39 @@ describe("SidebarRail", () => {
   it("shows an action only when it is wired", () => {
     const onQuickSwitch = vi.fn();
     renderRail({ onQuickSwitch });
-    for (const name of ["Expand sidebar", "New session", "Search"]) {
+    for (const name of ["Expand sidebar", "Search"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
-    expect(screen.queryByRole("button", { name: "Ask Stoa" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "My Stoa" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Runs" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Projects" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(onQuickSwitch).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll("[data-settings-trigger]")).toHaveLength(
       1
     );
+  });
+
+  it("pins the primary destinations in the sidebar's order", () => {
+    renderRail(makeHandlers());
+    const names = [
+      "New conversation",
+      "Search",
+      "My Stoa",
+      "Tasks",
+      "Workflows",
+      "Runs",
+      "Projects",
+    ];
+    const rows = names.map((name) => screen.getByRole("button", { name }));
+    for (let i = 1; i < rows.length; i++) {
+      expect(
+        rows[i - 1].compareDocumentPosition(rows[i]) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    }
   });
 
   it("each action runs only its own handler", () => {
@@ -546,10 +567,12 @@ describe("SidebarRail", () => {
     const all = [...Object.values(own), ...Object.values(nav)];
     for (const [name, fn] of [
       ["Expand sidebar", own.onExpand],
-      ["New session", own.onNewSession],
       ["Search", nav.onQuickSwitch],
-      ["Ask Stoa", nav.onShowChat],
+      ["My Stoa", nav.onShowChat],
+      ["Tasks", nav.onShowTasks],
       ["Workflows", nav.onShowWorkflows],
+      ["Runs", nav.onShowFleetBoard],
+      ["Projects", nav.onShowProjects],
     ] as const) {
       for (const f of all) f.mockClear();
       fireEvent.click(screen.getByRole("button", { name }));
@@ -557,6 +580,10 @@ describe("SidebarRail", () => {
         expect(f, name).toHaveBeenCalledTimes(f === fn ? 1 : 0);
       }
     }
+    // "New conversation" opens the assistant surface, like the My Stoa row.
+    for (const f of all) f.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    expect(nav.onShowChat).toHaveBeenCalledTimes(1);
   });
 
   it("tooltips show each chord in this platform's notation", () => {
@@ -564,7 +591,7 @@ describe("SidebarRail", () => {
     for (const [name, chord] of [
       ["Expand sidebar", "Ctrl+B"],
       ["Search", "Ctrl+K"],
-      ["Ask Stoa", "Ctrl+Shift+C"],
+      ["My Stoa", "Ctrl+Shift+C"],
       ["Workflows", "Ctrl+Shift+Z"],
     ]) {
       const button = screen.getByRole("button", { name });

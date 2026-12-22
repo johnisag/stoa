@@ -171,9 +171,9 @@ const COCKPIT: Item[] = [
   },
   {
     icon: CalendarClock,
-    title: "Scheduler",
+    title: "Scheduled tasks",
     blurb:
-      "Fire a prompt into a session on a cadence — a nightly test run, a scheduled summary, a deferred follow-up. Once or hourly/daily/weekly; created over MCP (and a plain /api/schedules route).",
+      "Tasks run work for you on a schedule — a prompt into a session, a My Stoa turn, a new agent session in a project, or a saved workflow: once, every N minutes, daily, or weekly at a time of day in a timezone you choose. Every run is kept in the task's run history; a run missed while Stoa was down is skipped, or caught up once if the task says so; and enabling a task never bypasses action approval. The Stoa server must be running for tasks to fire. Tasks are also created over MCP (and the /api/schedules route); one created by My Stoa or an advanced MCP action request always starts paused.",
   },
   {
     icon: Split,
@@ -185,7 +185,7 @@ const COCKPIT: Item[] = [
     icon: Layers,
     title: "Best of N",
     blurb:
-      "Fan one task out to 2–3 Claude agents in parallel, each in its own worktree; when they finish, compare each candidate's diff and pick the winner — the losing sessions and worktrees are cleaned up (commit or push anything you want to keep from a losing branch first). Launched from Ask Stoa.",
+      "Fan one task out to 2–3 Claude agents in parallel, each in its own worktree; when they finish, compare each candidate's diff and pick the winner — the losing sessions and worktrees are cleaned up (commit or push anything you want to keep from a losing branch first). Launched from My Stoa.",
   },
   {
     icon: Hand,
@@ -207,9 +207,9 @@ const COCKPIT: Item[] = [
   },
   {
     icon: Wand2,
-    title: "Ask Stoa",
+    title: "My Stoa",
     blurb:
-      "A chat pane grounded in your fleet's live state — ask what the fleet did today, which sessions are stuck on you, what your sessions cost. It can also act (start a session, create a dispatch task, launch a Best-of-N run, open a view): every action is proposed as a card and nothing runs until you Confirm.",
+      "A persistent assistant grounded in your fleet's live state — ask what the fleet did today, which sessions are stuck on you, what your sessions cost — and attach a project, session, run, workflow, spec file, note, or memory as context. Conversations are saved. It can also act (start a session, create a dispatch task, launch a Best-of-N run, save or generate a workflow, start a saved workflow, manage a scheduled task, open a view): every action is proposed as a card and nothing runs until you Confirm.",
   },
   {
     icon: LayoutGrid,
@@ -239,7 +239,7 @@ const COCKPIT: Item[] = [
     icon: Workflow,
     title: "Workflows",
     blurb:
-      "Declarative agent-pipeline DAGs: fan out agents in their own worktrees, fan in, gate on results.",
+      "Declarative agent-pipeline DAGs with Build and Runs tabs. Build a step graph on the canvas — agent, model, task, dependencies, exit criteria — or let a designer agent draft one from your Markdown specs (generating never runs anything). Start runs one saved revision after a review: each step spawns a worker in its own worktree, independent steps run in parallel, a failed step skips its dependents, and Runs keeps every run with per-step evidence.",
   },
 ];
 

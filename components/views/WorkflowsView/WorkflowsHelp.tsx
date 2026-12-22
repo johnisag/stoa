@@ -3,8 +3,9 @@
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-/** A short in-dialog primer on what a Workflow run is and how the steps execute.
- * The full pattern catalog lives in the Examples tab. */
+/** A short primer on the visual workflow designer: building on the canvas,
+ * generating from specifications, profiles, saving/validation, Start, and how
+ * a run's durable record behaves (statuses, cancel, evidence). */
 export function WorkflowsHelp({ onClose }: { onClose: () => void }) {
   return (
     <div
@@ -27,93 +28,121 @@ export function WorkflowsHelp({ onClose }: { onClose: () => void }) {
       <ol className="text-muted-foreground flex flex-col gap-3 leading-relaxed">
         <li>
           <span className="text-foreground font-medium">
-            1. Pick a template.
+            1. Build it on the canvas.
           </span>{" "}
-          Each one is a small DAG of steps — e.g. the 3-agent review gate fans a
-          change out to three independent critics, then folds their findings
-          into a final pass. Read-only templates (badged) change no code.
+          Workflows has two tabs: <span className="text-foreground">Build</span>{" "}
+          and <span className="text-foreground">Runs</span>. Build opens on the
+          saved-workflow list;{" "}
+          <span className="text-foreground">Blank canvas</span> starts one empty
+          node, ready to edit. Tap{" "}
+          <span className="text-foreground">Add node</span> to add another and
+          drag the boxes to arrange your DAG. Tap a node to edit its agent,
+          model, task, dependencies, and exit criteria.
+          <span className="text-foreground"> Dependency direction</span>: an
+          arrow points from a step to the step that WAITS on it — drag the dot
+          on a box&apos;s right edge onto the box that should run after it, and
+          tap an edge to remove it. A step starts only once everything it
+          depends on has succeeded.
+          <span className="text-foreground"> Output references</span>: a step
+          reads an upstream step&apos;s result with{" "}
+          <code className="text-foreground">{"{{steps.<id>.output}}"}</code>{" "}
+          (the inspector inserts it and wires the dependency).
         </li>
         <li>
           <span className="text-foreground font-medium">
-            2. Fill the slots.
+            2. Generate designs — nothing runs.
           </span>{" "}
-          Templates take a repo path plus a few specifics (the task, an issue
-          number, the modules to cover). Choose a{" "}
-          <span className="text-foreground">conductor session</span> — an
-          existing Stoa session the pipeline spawns its workers from.
-        </li>
-        <li>
-          <span className="text-foreground font-medium">3. Watch it run.</span>{" "}
-          Each step spawns a worker (Claude, Codex, or Hermes) in its own git
-          worktree off the base branch. Independent steps run in parallel; a
-          step starts only once every step it depends on has succeeded. If a
-          step fails, its dependents are skipped rather than chasing a broken
-          precondition.
-        </li>
-        <li>
-          <span className="text-foreground font-medium">Or build it.</span> The{" "}
-          <span className="text-foreground">Build</span> tab is a visual canvas
-          — tap <span className="text-foreground">Add step</span> to drop a
-          node, drag the boxes to arrange your DAG, and tap one to edit its
-          agent, task, dependencies, and exit criteria. Drag the dot on a
-          box&apos;s right edge onto another box to make it depend on this one,
-          and tap an edge to remove it. It validates live and runs the same way;
-          under the hood it&apos;s the same spec as Custom. Use the{" "}
-          <span className="text-foreground">Saved</span> menu to save the
-          current canvas (its positions included), reload one later, save a
-          copy, <span className="text-foreground">Tidy layout</span> to
-          auto-arrange the boxes, or{" "}
-          <span className="text-foreground">Import/Export</span> a workflow as a
-          JSON file to share it. Saving over a loaded workflow overwrites it; an
-          amber dot on the Saved button means you have unsaved changes.
+          <span className="text-foreground">From specifications</span> (or the
+          top bar&apos;s{" "}
+          <span className="text-foreground">Generate from specs</span>) hands
+          your project&apos;s Markdown specs, an optional summary, and{" "}
+          <span className="text-foreground">Agents</span> — the number of agent
+          nodes to generate and the maximum workers that ever run in parallel
+          (1–40, default 4) — to an agent that drafts a graph on the canvas.
+          Only <span className="text-foreground">Generate</span> launches that
+          designer; choosing files, editing, and saving never run anything.
+          Starting work is a separate, explicit step (see Start below).
         </li>
         <li>
           <span className="text-foreground font-medium">
-            Let AI design it for you.
+            3. Profiles: who runs what.
           </span>{" "}
-          The <span className="text-foreground">Build</span> tab&apos;s{" "}
-          <span className="text-foreground">Design a workflow with AI</span> bar
-          turns a one-line goal into a full role-fleet DAG —{" "}
           <span className="text-foreground">
-            researchers → architects → engineers
+            Use the same harness and model for everyone
           </span>{" "}
-          + ui/ux → testers → integrator → a final review gate — each node
-          pre-filled with its task, inputs, outputs, and dependencies. Pick a{" "}
-          <span className="text-foreground">Project context</span>, describe
-          what to build, and tap{" "}
-          <span className="text-foreground">Generate</span>: an agent{" "}
-          <span className="text-foreground">designs</span> the workflow and
-          loads it onto the canvas. It only ever <em>designs</em> — nothing runs
-          until you review, tweak the 20% that needs your touch, and hit Start.
+          (on by default) sets one harness/model for the designer and all
+          workers. Turn it off to pick a{" "}
+          <span className="text-foreground">Conductor</span> harness (the
+          one-shot designer) and a{" "}
+          <span className="text-foreground">Workers</span> harness separately.
+          Each node can override its agent and model in the inspector — turning
+          same-for-all back on asks first and clears those overrides. A harness
+          that picks its model inside the session shows no model field here.
         </li>
         <li>
-          <span className="text-foreground font-medium">Or go Custom.</span> The{" "}
-          <span className="text-foreground">Custom</span> tab lets you author a
-          pipeline by hand — paste a spec (a name, a working directory, and a
-          list of steps each with an <code className="text-foreground">id</code>
-          , <code className="text-foreground">agent</code>,{" "}
-          <code className="text-foreground">task</code>, and optional{" "}
-          <code className="text-foreground">dependsOn</code>). It validates as
-          you type; tap <span className="text-foreground">Load example</span> to
-          start from a working one. A step reads an upstream step&apos;s result
-          with{" "}
-          <code className="text-foreground">{"{{steps.<id>.output}}"}</code>.
-          Add <code className="text-foreground">exitCriteria</code> (unbreakable
-          rules folded into the worker&apos;s prompt) or{" "}
-          <code className="text-foreground">
-            {'"worktreePolicy": "shared"'}
-          </code>{" "}
-          to make steps reuse one workflow worktree (those steps run one at a
-          time).
+          <span className="text-foreground font-medium">
+            4. Saving requires a valid graph.
+          </span>{" "}
+          <span className="text-foreground">Validate</span> lists any problems,
+          each naming its node — click it to jump to the culprit.{" "}
+          <span className="text-foreground">Save</span> persists only a workflow
+          that validates and is named — an invalid draft stays on your canvas
+          but is never saved. Every save is revision-checked: if another session
+          saved the same workflow first, you choose{" "}
+          <span className="text-foreground">Reload</span> or{" "}
+          <span className="text-foreground">Save as copy</span> — your version
+          is never silently overwritten.
+        </li>
+        <li>
+          <span className="text-foreground font-medium">
+            5. Start runs a saved revision.
+          </span>{" "}
+          <span className="text-foreground">Start</span> first shows a review:
+          the workflow&apos;s name and revision, project and working directory,
+          worktree behavior, step count, maximum parallel workers, and the
+          harness/model each worker uses (plus any per-node model overrides). If
+          the canvas has unsaved changes, you&apos;re asked to{" "}
+          <span className="text-foreground">Save and review start</span> first —
+          Start always runs one saved revision, exactly once, even if you
+          double-click or retry.
+        </li>
+        <li>
+          <span className="text-foreground font-medium">
+            6. Approval behavior.
+          </span>{" "}
+          Starting requires your explicit confirmation in the Start review —
+          that is the one approval. After it, workflow workers run unattended
+          with auto-approve (the runtime&apos;s existing policy for workflow
+          workers); nothing else is merged or approved on your behalf, and
+          generating a draft never grants any approval.
+        </li>
+        <li>
+          <span className="text-foreground font-medium">
+            7. Watch it run — and the worktrees it uses.
+          </span>{" "}
+          Each step spawns a worker (Claude, Codex, Hermes, …) in its own git{" "}
+          <span className="text-foreground">worktree</span> off the base branch
+          (main), so your checkout is never touched; steps marked{" "}
+          <span className="text-foreground">Shared worktree</span> share one
+          workflow worktree and run one at a time. Independent steps run in
+          parallel up to the Agents cap. If a step fails, its dependents are
+          skipped rather than chasing a broken precondition. An active run shows{" "}
+          <span className="text-foreground">Cancel</span>, which stops its
+          workers and marks the run{" "}
+          <span className="text-foreground">Canceled</span>. A run that was
+          underway when Stoa stopped shows{" "}
+          <span className="text-foreground">Interrupted</span>: it is never
+          resumed or replayed on its own — start it again if you want it to run.
         </li>
       </ol>
 
       <p className="text-muted-foreground text-xs leading-relaxed">
-        The board shows each step’s status — to read a worker’s full output,
-        open its session from the sidebar. Steps pass context by convention
-        today (a step writes its findings to a file; a later step reads its
-        siblings’ worktrees). Runs are held in memory — a server restart clears
-        them.
+        Runs are kept on the server, so they survive a restart as records. The
+        run detail is the evidence: each step&apos;s status, its worker session
+        id, start/end times, and any failure detail. Steps whose worker was an
+        interactive session offer{" "}
+        <span className="text-foreground">Open session</span>; workflow workers
+        are internal and stay listed by id.
       </p>
     </div>
   );

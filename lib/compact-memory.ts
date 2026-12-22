@@ -23,7 +23,7 @@
  *      with an expiry so a dead/never-idle session doesn't hold state forever.
  *
  * Pure decisions/builders only — the fs write, the state maps, and the paste
- * live in server.ts's auto-compact tick (the budget-park pattern).
+ * live in server.ts's auto-compact tick.
  */
 
 import { sanitizeDigest, type TranscriptEntry } from "./summarize";

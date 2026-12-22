@@ -1,6 +1,7 @@
 # V3 research and decisions
 
-**Status:** Current research for a proposed specification.
+**Status:** Dated historical research for the implemented V3 specification; not a
+current behavior or competitor-parity reference.
 **Research date:** 2026-12-21.
 **Code baseline:** `ae514ad` on `main`.
 
@@ -163,7 +164,7 @@ also intentionally omitted as irrelevant to the local architecture.
 | Session budget    | Remove UI fields, global per-session enforcement, park behavior, and cap cards; keep telemetry | Removing only the form leaves active hidden budget behavior                                                   |
 | Removed storage   | Dormant budget/playbook storage for one release                                                | Immediate destructive migration is unnecessary and harms rollback/data preservation                           |
 | Settings names    | Add `config` to the existing `settings` substring rule                                         | Prefix-only matching breaks currently valid names; arbitrary JSON broadens secret exposure                    |
-| Documentation     | Small current docs plus proposed specs; final all-docs reconciliation                          | Campaign ledgers and resolved issue reports become stale on `main`                                            |
+| Documentation     | Small current behavior specs plus this dated research record                                   | Campaign ledgers and resolved issue reports become stale on `main`                                            |
 
 ## 7. Documentation cleanup evidence
 

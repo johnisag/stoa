@@ -130,7 +130,7 @@ export function SegmentedTabs<T extends string>({
             disabled={disabled}
             onClick={() => onChange(t.key)}
             className={cn(
-              "inline-flex min-h-[40px] items-center gap-1.5 rounded px-3 py-1.5 whitespace-nowrap transition-colors",
+              "inline-flex min-h-11 items-center gap-1.5 rounded px-3 py-1.5 whitespace-nowrap transition-colors md:min-h-[40px]",
               active
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground",

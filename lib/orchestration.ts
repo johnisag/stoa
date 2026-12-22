@@ -48,6 +48,10 @@ import {
   fleetSessionProfile,
   type FleetSessionOwner,
 } from "./fleet/session-profile";
+import {
+  workflowWorkerProfile,
+  workflowWorkerProfileError,
+} from "./pipeline/worker-sessions";
 
 const execFileAsync = promisify(execFile);
 
@@ -97,6 +101,14 @@ export interface SpawnWorkerOptions {
   fleetOwnershipKey?: string;
   /** Durable owner identity for a server-owned Fleet agent session. */
   fleetOwner?: FleetSessionOwner;
+  /**
+   * Durable owner identity for a server-owned workflow-run worker: the session
+   * row is created with the internal `workflow_worker` role, a canonical hashed
+   * profile pinning it to this run + step, and NO conductor — a workflow worker
+   * never references an interactive session. Only
+   * terminateWorkflowWorker(runId) may operate on such a row.
+   */
+  workflowOwner?: { runId: string; stepId: string };
   /** Override the default worker approval policy (planners use prompt mode). */
   approvalMode?: ApprovalMode;
   model?: string;
@@ -340,7 +352,7 @@ export async function spawnWorker(
   }
   const backend = getSessionBackend();
   const {
-    conductorSessionId,
+    conductorSessionId: requestedConductorId,
     task,
     deliveryTask = task,
     workingDirectory: rawWorkingDir,
@@ -352,6 +364,11 @@ export async function spawnWorker(
     skipSetup = false,
     agentType = "claude",
   } = options;
+  // A workflow worker is server-owned: it never references an interactive
+  // session, so any supplied conductor is dropped, not validated.
+  const conductorSessionId = options.workflowOwner
+    ? null
+    : requestedConductorId;
   // Fail fast BEFORE creating a worktree or DB row on an unsupported host
   // (e.g. FreeHand on native Windows), so no orphaned worktree/row is left.
   const hostError = providerHostError(agentType);
@@ -479,7 +496,22 @@ export async function spawnWorker(
           fleetOwnershipKey: options.fleetOwnershipKey ?? null,
           workerTask: task,
         })
-      : null;
+      : options.workflowOwner
+        ? workflowWorkerProfile({
+            runId: options.workflowOwner.runId,
+            stepId: options.workflowOwner.stepId,
+            sessionId,
+            backendKey: tmuxName,
+            provider: provider.id,
+            model: model || null,
+            approvalMode: options.approvalMode ?? null,
+            workingDirectory: actualWorkingDir,
+            worktreePath,
+            branchName: worktreePath ? actualBranchName : null,
+            baseBranch: worktreePath ? actualBaseBranch : null,
+            workerTask: task,
+          })
+        : null;
     queries.createWorkerSession(db).run(
       sessionId,
       sessionName,
@@ -887,12 +919,30 @@ export async function killWorker(
   if (!session) {
     return;
   }
+  await killSessionBackendAndWorktree(
+    session,
+    cleanupWorktree,
+    finalStatus,
+    options
+  );
+}
 
+/**
+ * The shared kill/cleanup body for both generic (interactive) workers and
+ * server-owned workflow workers: kill the backend session, optionally remove
+ * the worktree, and record the final worker status.
+ */
+async function killSessionBackendAndWorktree(
+  session: Session,
+  cleanupWorktree: boolean,
+  finalStatus: "completed" | "failed",
+  options: { failOnBackendError?: boolean } = {}
+): Promise<void> {
   const backend = getSessionBackend();
   const provider = getProvider(session.agent_type || "claude");
   const tmuxSessionName =
     session.tmux_name ||
-    sessionKey({ kind: "agent", provider: provider.id, id: workerId });
+    sessionKey({ kind: "agent", provider: provider.id, id: session.id });
 
   // Kill tmux session
   try {
@@ -933,7 +983,42 @@ export async function killWorker(
     }
   }
 
-  queries.updateWorkerStatus(db).run(finalStatus, workerId);
+  queries.updateWorkerStatus(db).run(finalStatus, session.id);
+}
+
+/**
+ * Terminate a server-owned workflow worker (V3-05). Ownership is exact: the
+ * session row must carry the `workflow_worker` role and a launch profile that
+ * provably belongs to `runId` (canonical profile rebuilt from the row's
+ * immutable fields, JSON + SHA-256 compared). A missing session or ANY mismatch
+ * is a no-op that never touches the backend — a stale/wrong run id must not be
+ * able to kill an unrelated session.
+ */
+export async function terminateWorkflowWorker(
+  workerId: string,
+  opts: {
+    runId: string;
+    cleanupWorktree?: boolean;
+    finalStatus?: "completed" | "failed";
+  }
+): Promise<void> {
+  const session = queries.getSession(db).get(workerId) as Session | undefined;
+  if (!session) return;
+  const ownershipError = workflowWorkerProfileError(session, {
+    runId: opts.runId,
+    sessionId: workerId,
+  });
+  if (ownershipError) {
+    console.warn(
+      `workflow: refusing to terminate session ${workerId}: ${ownershipError}`
+    );
+    return;
+  }
+  await killSessionBackendAndWorktree(
+    session,
+    opts.cleanupWorktree ?? false,
+    opts.finalStatus ?? "failed"
+  );
 }
 
 /**

@@ -104,8 +104,8 @@ export const NAV_COMMANDS = [
   },
   {
     id: "open-fleet-board",
-    label: "Open Fleet Board",
-    keywords: ["kanban", "lifecycle", "board", "stages"],
+    label: "Open Runs",
+    keywords: ["kanban", "lifecycle", "board", "stages", "runs", "fleet"],
     target: "fleet-board",
   },
   {
@@ -123,12 +123,12 @@ export const NAV_COMMANDS = [
   {
     id: "open-workflows",
     label: "Open Workflows",
-    keywords: ["pipeline", "template", "run"],
+    keywords: ["pipeline", "run"],
     target: "workflows",
   },
   {
     id: "open-ask-stoa",
-    label: "Open Ask Stoa",
+    label: "Open My Stoa",
     keywords: ["chat", "ask", "question", "help", "ai", "assistant"],
     target: "ask-stoa",
   },

@@ -95,8 +95,7 @@ export function AnalyticsHelp({ onClose }: { onClose: () => void }) {
               <DollarSign className="h-3.5 w-3.5" aria-hidden="true" /> Cost
             </span>{" "}
             — live and historical spend: fleet totals, per-model and
-            per-provider breakdowns, per-session estimates, and budget-cap
-            status.
+            per-provider breakdowns, per-session estimates.
           </li>
         </ul>
       </section>

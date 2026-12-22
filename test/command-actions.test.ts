@@ -17,6 +17,11 @@ import {
   WORKFLOW_ROLES,
   MAX_GENERATED_STEPS,
 } from "@/lib/command/workflow-roles";
+import {
+  MAX_GENERATION_FIELD_ERRORS,
+  type WorkflowProposalOptions,
+} from "@/lib/command/actions";
+import type { ExecutionProfile } from "@/lib/pipeline/generation-contract";
 
 describe("validateProposal — fail-closed allowlist", () => {
   it("accepts a well-formed create_session proposal", () => {
@@ -152,7 +157,17 @@ describe("validateCreateSessionParams — per-field rules", () => {
 });
 
 describe("validateWorkflowProposal — generation-only, fail-closed", () => {
-  const OPTS = { projectId: "proj_1", projectDir: "/home/u/proj" };
+  const WORKER: ExecutionProfile = { agent: "codex", model: null };
+  const OPTS: WorkflowProposalOptions = {
+    projectId: "proj_1",
+    projectDir: "/home/u/proj",
+    agentCount: 3,
+    workerProfile: WORKER,
+  };
+  const opts = (over: Partial<WorkflowProposalOptions> = {}) => ({
+    ...OPTS,
+    ...over,
+  });
 
   // A small but valid generated design (passes the same validateSpec gate).
   const validDesign = {
@@ -184,32 +199,69 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
     },
   };
 
-  it("accepts a well-formed design, maps roles→agents, and stamps the project", () => {
+  it("accepts a well-formed design, applies the TRUSTED worker profile, and stamps the project", () => {
     const res = validateWorkflowProposal(validDesign, OPTS);
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.doc.nodes).toHaveLength(3);
-    const byId = Object.fromEntries(
-      res.doc.nodes.map((n) => [n.step.id, n.step])
-    );
-    expect(byId.r1.agent).toBe("claude"); // researcher → claude
-    expect(byId.eng.agent).toBe("codex"); // software-engineer → codex
-    expect(byId.review.agent).toBe("claude"); // review-gate → claude
+    // Every node runs the trusted worker profile — the role is a structural
+    // hint only and no longer selects the executable agent (WF-014).
+    for (const node of res.doc.nodes) {
+      expect(node.step.agent).toBe("codex");
+      expect(node.step.model).toBeUndefined();
+    }
     // Working directory is the SERVER-resolved project dir; projectId stamped.
     expect(res.doc.workingDirectory).toBe(OPTS.projectDir);
     expect(res.doc.projectId).toBe(OPTS.projectId);
+  });
+
+  it("applies the profile's model to every node (and omits it when null)", () => {
+    const res = validateWorkflowProposal(validDesign, {
+      ...OPTS,
+      workerProfile: { agent: "claude", model: "opus" },
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    for (const node of res.doc.nodes) {
+      expect(node.step.agent).toBe("claude");
+      expect(node.step.model).toBe("opus");
+    }
+  });
+
+  it("requires EXACTLY agentCount steps (bounded field error)", () => {
+    const two = {
+      kind: "workflow",
+      spec: { name: "X", steps: validDesign.spec.steps.slice(0, 2) },
+    };
+    const res = validateWorkflowProposal(two, OPTS);
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.fields).toHaveLength(1);
+    expect(res.fields[0]).toMatchObject({
+      stepId: null,
+      message: "expected exactly 3 steps, got 2",
+    });
   });
 
   it("fails closed on an unknown role (never coerces to a default agent)", () => {
     const res = validateWorkflowProposal(
       {
         kind: "workflow",
-        spec: { name: "X", steps: [{ id: "a", role: "ceo", task: "lead" }] },
+        spec: {
+          name: "X",
+          steps: [
+            { id: "a", role: "researcher", task: "t" },
+            { id: "b", role: "researcher", task: "t" },
+            { id: "c", role: "ceo", task: "lead" },
+          ],
+        },
       },
       OPTS
     );
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toMatch(/unknown role/i);
+    if (res.ok) return;
+    expect(res.fields[0]).toMatchObject({ stepId: "c" });
+    expect(res.fields[0].message).toMatch(/unknown role/i);
   });
 
   it("DROPS any LLM-supplied agent / model / workingDirectory / worktreePolicy", () => {
@@ -223,7 +275,7 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
               id: "only",
               role: "researcher",
               task: "do the thing",
-              agent: "hermes", // must be ignored — agent comes from the role
+              agent: "hermes", // must be ignored — the trusted profile decides
               model: "$(rm -rf /)", // must be dropped (no shell payload reaches a launch)
               workingDirectory: "/etc; evil", // must be dropped (server owns the dir)
               worktreePolicy: "shared", // must be dropped (default parallel)
@@ -231,18 +283,18 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
           ],
         },
       },
-      OPTS
+      opts({ agentCount: 1 })
     );
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     const step = res.doc.nodes[0].step;
-    expect(step.agent).toBe("claude"); // from role, NOT the injected hermes
+    expect(step.agent).toBe("codex"); // from the profile, NOT the injected hermes
     expect(step.model).toBeUndefined();
     expect(step.workingDirectory).toBeUndefined();
     expect(step.worktreePolicy).toBeUndefined();
   });
 
-  it("rejects an out-of-closure output reference (degrade, not a broken canvas)", () => {
+  it("rejects an out-of-closure output reference (bounded fields, not a broken canvas)", () => {
     const res = validateWorkflowProposal(
       {
         kind: "workflow",
@@ -256,12 +308,16 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
               // references a's output but does NOT depend on it
               task: "use {{steps.a.output}}",
             },
+            { id: "c", role: "review-gate", task: "judge", dependsOn: ["b"] },
           ],
         },
       },
       OPTS
     );
     expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.fields[0]).toMatchObject({ stepId: "b" });
+    expect(res.fields[0].message).toMatch(/does not depend on it/i);
   });
 
   it("rejects a dependency cycle", () => {
@@ -272,13 +328,37 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
           name: "X",
           steps: [
             { id: "a", role: "researcher", task: "t", dependsOn: ["b"] },
-            { id: "b", role: "architect", task: "t", dependsOn: ["a"] },
+            { id: "b", role: "researcher", task: "t", dependsOn: ["a"] },
+            { id: "c", role: "review-gate", task: "t", dependsOn: ["b"] },
           ],
         },
       },
       OPTS
     );
     expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.fields[0].message).toMatch(/cycle/i);
+  });
+
+  it("rejects a dangling dependency", () => {
+    const res = validateWorkflowProposal(
+      {
+        kind: "workflow",
+        spec: {
+          name: "X",
+          steps: [
+            { id: "a", role: "researcher", task: "t", dependsOn: ["ghost"] },
+            { id: "b", role: "researcher", task: "t" },
+            { id: "c", role: "review-gate", task: "t", dependsOn: ["b"] },
+          ],
+        },
+      },
+      OPTS
+    );
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.fields[0]).toMatchObject({ stepId: "a" });
+    expect(res.fields[0].message).toMatch(/unknown step/i);
   });
 
   it("rejects a design with more than the step cap", () => {
@@ -292,19 +372,31 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
       OPTS
     );
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toMatch(/too many steps/i);
+    if (!res.ok) {
+      expect(res.reason).toMatch(/too many steps/i);
+      expect(res.fields[0].message).toMatch(/too many steps/i);
+    }
   });
 
-  it("rejects a step with a missing/blank id (clear reason, before validateSpec)", () => {
+  it("rejects a step with a missing/blank id (bounded field error)", () => {
     const res = validateWorkflowProposal(
       {
         kind: "workflow",
-        spec: { name: "X", steps: [{ role: "researcher", task: "t" }] },
+        spec: {
+          name: "X",
+          steps: [
+            { role: "researcher", task: "t" },
+            { id: "b", role: "researcher", task: "t" },
+            { id: "c", role: "review-gate", task: "t", dependsOn: ["b"] },
+          ],
+        },
       },
       OPTS
     );
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toMatch(/id/i);
+    if (res.ok) return;
+    expect(res.fields[0]).toMatchObject({ stepId: null });
+    expect(res.fields[0].message).toMatch(/missing its id/i);
   });
 
   it("rejects a step with an empty task (after control-byte sanitization)", () => {
@@ -313,13 +405,34 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
         kind: "workflow",
         spec: {
           name: "X",
-          steps: [{ id: "a", role: "researcher", task: "   " }],
+          steps: [
+            { id: "a", role: "researcher", task: "   " },
+            { id: "b", role: "researcher", task: "t" },
+            { id: "c", role: "review-gate", task: "t", dependsOn: ["b"] },
+          ],
         },
       },
       OPTS
     );
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toMatch(/task/i);
+    if (res.ok) return;
+    expect(res.fields[0].message).toMatch(/non-empty task/i);
+  });
+
+  it("bounds the returned field errors", () => {
+    const steps = Array.from({ length: 30 }, (_, i) => ({
+      id: `s${i}`,
+      role: "ceo", // invalid → one field error per step
+      task: "t",
+    }));
+    const res = validateWorkflowProposal(
+      { kind: "workflow", spec: { name: "X", steps } },
+      opts({ agentCount: 30 })
+    );
+    expect(res.ok).toBe(false);
+    if (res.ok) return;
+    expect(res.fields).toHaveLength(MAX_GENERATION_FIELD_ERRORS);
+    expect(MAX_GENERATION_FIELD_ERRORS).toBe(20);
   });
 
   it("rejects a non-object / missing-spec / empty-steps design", () => {
@@ -331,6 +444,10 @@ describe("validateWorkflowProposal — generation-only, fail-closed", () => {
         OPTS
       ).ok
     ).toBe(false);
+    // Every failure shape still carries bounded fields.
+    const res = validateWorkflowProposal(null, OPTS);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.fields).toEqual([]);
   });
 });
 

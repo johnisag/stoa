@@ -65,12 +65,16 @@ interface MobileTabBarProps {
   onInsightClick?: () => void;
   /** Opens the Dispatch control plane (GitHub issues → agent fleet). */
   onDispatchClick?: () => void;
-  /** Opens the Workflows view (run a multi-step agent pipeline from a template). */
+  /** Opens the Workflows view (build and run a multi-step agent pipeline). */
   onWorkflowsClick?: () => void;
   /** Opens the Verdict Inbox (the fleet review queue). */
   onVerdictInboxClick?: () => void;
   /** Opens the Fleet Board (the fleet by lifecycle stage). */
   onFleetBoardClick?: () => void;
+  /** Opens the Tasks view (scheduled tasks). */
+  onTasksClick?: () => void;
+  /** Opens the Projects view (repository context and defaults). */
+  onProjectsClick?: () => void;
   /** Opens Fleet Management (plan and maintain agent fleets). */
   onFleetManagementClick?: () => void;
   /** Opens the Live Wall (read-only grid of agent terminals). */
@@ -79,7 +83,7 @@ interface MobileTabBarProps {
   onAgentMonitorClick?: () => void;
   /** Opens Activity (the raw audit-event timeline). */
   onActivityClick?: () => void;
-  /** Opens the Ask Stoa chatbox. */
+  /** Opens My Stoa. */
   onAskStoaClick?: () => void;
   /** Opens the Quick switcher (sessions / code / output search) from the top
    * of the session menu — the touch route to Cmd/Ctrl+K. */
@@ -102,6 +106,8 @@ export function MobileTabBar({
   onWorkflowsClick,
   onVerdictInboxClick,
   onFleetBoardClick,
+  onTasksClick,
+  onProjectsClick,
   onFleetManagementClick,
   onLiveWallClick,
   onAgentMonitorClick,
@@ -136,6 +142,8 @@ export function MobileTabBar({
     workflows: onWorkflowsClick,
     "verdict-inbox": onVerdictInboxClick,
     "fleet-board": onFleetBoardClick,
+    tasks: onTasksClick,
+    projects: onProjectsClick,
     "fleet-management": onFleetManagementClick,
     "live-wall": onLiveWallClick,
     "agent-monitor": onAgentMonitorClick,

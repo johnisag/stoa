@@ -59,6 +59,8 @@ const FLEET_PROPS = {
   workflows: "onWorkflowsClick",
   "verdict-inbox": "onVerdictInboxClick",
   "fleet-board": "onFleetBoardClick",
+  tasks: "onTasksClick",
+  projects: "onProjectsClick",
   "fleet-management": "onFleetManagementClick",
   "live-wall": "onLiveWallClick",
   "agent-monitor": "onAgentMonitorClick",
@@ -365,10 +367,10 @@ describe("MobileTabBar", () => {
     expect(screen.queryByRole("group", { name: "Session" })).toBeNull();
   });
 
-  it("the review count is on More and beside Verdict Inbox and Fleet Board, and polls only when one is wired", () => {
+  it("the review count is on More and beside Verdict Inbox and Runs, and polls only when one is wired", () => {
     reviews.count = 3;
     renderBar(allWired());
-    // Verdict Inbox and Fleet Board are wired: the count polls.
+    // Verdict Inbox and the board (Runs) are wired: the count polls.
     expect(reviews.enabled.length).toBeGreaterThan(0);
     expect(reviews.enabled.every(Boolean)).toBe(true);
     const more = screen.getByRole("button", { name: "More, 3 to review" });
@@ -378,9 +380,9 @@ describe("MobileTabBar", () => {
     expect(
       goTo.getByRole("menuitem", { name: /^Verdict Inbox/ }).textContent
     ).toContain("3");
-    expect(
-      goTo.getByRole("menuitem", { name: /^Fleet Board/ }).textContent
-    ).toContain("3");
+    expect(goTo.getByRole("menuitem", { name: /^Runs/ }).textContent).toContain(
+      "3"
+    );
     expect(goTo.getByRole("menuitem", { name: /^Dispatch/ }).textContent).toBe(
       "Dispatch"
     );

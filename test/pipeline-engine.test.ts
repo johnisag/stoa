@@ -215,7 +215,7 @@ describe("validateSpec", () => {
   });
 
   it("stays total on a non-array dependsOn (reports, does not throw)", () => {
-    // validateSpec runs on arbitrary parsed JSON (Custom editor / a stored doc),
+    // validateSpec runs on arbitrary parsed JSON (a stored doc / a request body),
     // so a malformed dependsOn must surface as an error, not throw `.map`/`for…of`.
     const bad = { id: "b", agent: "claude", task: "t", dependsOn: 42 };
     let r: ReturnType<typeof validateSpec>;
@@ -359,11 +359,70 @@ describe("validateSpec", () => {
     ).toBe(true);
   });
 
-  it("rejects a pipeline-level workingDirectory with metacharacters", () => {
+  it("rejects more than 40 nodes before validating the graph", () => {
+    const steps = Array.from({ length: 41 }, (_, i) => step({ id: `s${i}` }));
+    const r = validateSpec(spec(steps));
+    expect(r.valid).toBe(false);
+    expect(r.errors.some((e) => /too many steps/.test(e.message))).toBe(true);
+  });
+
+  it("rejects an excessive edge set before walking it", () => {
+    const steps = Array.from({ length: 40 }, (_, i) =>
+      step({ id: `s${i}`, dependsOn: Array.from({ length: 20 }, () => "s0") })
+    );
+    const r = validateSpec(spec(steps));
+    expect(r.valid).toBe(false);
+    expect(r.errors.some((e) => /too many dependencies/.test(e.message))).toBe(
+      true
+    );
+  });
+
+  it("bounds workflow names, ids, tasks, and verification text", () => {
     const r = validateSpec(
-      spec([step({ id: "a" })], { workingDirectory: "/repo && evil" })
+      spec(
+        [
+          step({
+            id: "i".repeat(121),
+            name: "n".repeat(81),
+            task: "t".repeat(6001),
+            exitCriteria: "e".repeat(2001),
+          }),
+        ],
+        { name: "w".repeat(121) }
+      )
     );
     expect(r.valid).toBe(false);
+    expect(r.errors.map((e) => e.message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("pipeline name exceeds 120"),
+        expect.stringContaining("step id exceeds 120"),
+        expect.stringContaining("name must be a string of at most 80"),
+        expect.stringContaining("task exceeds 6000"),
+        expect.stringContaining(
+          "exitCriteria must be a string of at most 2000"
+        ),
+      ])
+    );
+  });
+
+  it("stays total on non-string step ids, tasks, models, and output paths", () => {
+    const bad = {
+      id: 42,
+      agent: "claude",
+      task: { text: "hostile" },
+      model: 7,
+      outputFile: 9,
+    };
+    let r: ReturnType<typeof validateSpec>;
+    expect(() => {
+      r = validateSpec(spec([bad as unknown as PipelineStep]));
+    }).not.toThrow();
+    expect(r!.valid).toBe(false);
+
+    const badTask = { ...bad, id: "valid-id" };
+    expect(() =>
+      validateSpec(spec([badTask as unknown as PipelineStep]))
+    ).not.toThrow();
   });
 });
 

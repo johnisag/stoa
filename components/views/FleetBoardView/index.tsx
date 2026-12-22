@@ -13,15 +13,20 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { fleetNavEntry, NavIconButton } from "@/components/nav/fleet-nav";
 import { useFleetBoard } from "@/data/fleet-board/useFleetBoard";
+import { useListRuns } from "@/data/pipelines/queries";
 import { LANES, cardNeedsMe } from "@/lib/fleet-board/lanes";
+import type { Session } from "@/lib/db";
+import { RunsList } from "@/components/views/WorkflowsView/RunsList";
+import { RunDetail } from "@/components/views/WorkflowsView/RunDetail";
 import { FleetCard } from "./FleetCard";
 import { FleetBoardHelp } from "./FleetBoardHelp";
 
 /**
- * Fleet Board — a kanban of the autonomous fleet (dispatch tasks + auto-mode
- * sessions) across lifecycle lanes, so "what needs me?" is one glance. Now a
- * first-class pane TAB (like a session), not a dialog — so it sits side-by-side
- * with terminals. Mobile: lanes stack vertically; desktop: columns.
+ * Runs (V3 §3.1) — the execution-evidence destination. The Fleet Board's lanes
+ * stay the attention-first top half; a compact "Workflow runs" section below
+ * reuses the Workflows view's RunsList/RunDetail, so workflow and Fleet
+ * execution sit under one destination. A first-class pane TAB (like a
+ * session), not a dialog. Mobile: lanes stack vertically; desktop: columns.
  */
 export function FleetBoardView({
   onOpenSession,
@@ -29,6 +34,7 @@ export function FleetBoardView({
   onOpenWorkflows,
   onOpenVerdictInbox,
   onOpenFleetRun,
+  sessions,
   onClose,
 }: {
   /** Jump into a card's live worker session (ceremony rows carry a session id).
@@ -41,10 +47,14 @@ export function FleetBoardView({
   onOpenVerdictInbox?: () => void;
   /** Open an exact durable Fleet Management run/task in the sibling view. */
   onOpenFleetRun?: (runId: string, taskId?: string) => void;
+  /** All Stoa sessions — RunDetail joins worker ids against it to gate
+   * "Open session" and show each step's worktree. Optional. */
+  sessions?: Session[];
   /** Optional close affordance, used on mobile where the tab strip is hidden. */
   onClose?: () => void;
 }) {
   const [showHelp, setShowHelp] = useState(false);
+  const [openRunId, setOpenRunId] = useState<string | null>(null);
   const {
     lanes,
     repoById,
@@ -62,6 +72,12 @@ export function FleetBoardView({
     refetchFleetRuns,
     refetchElicitations,
   } = useFleetBoard(true);
+  // Workflow runs share the Workflows view's query (React Query dedupes), so
+  // this only feeds the active count beside the section heading — no new hook.
+  const { data: runsData } = useListRuns(true);
+  const activeWorkflowRuns = (
+    runsData?.pages.flatMap((p) => p.runs) ?? []
+  ).filter((r) => r.status === "running" || r.status === "pending").length;
   // Surfaced in the header so "what needs me?" is answered without scrolling.
   // Includes Verdict Inbox cards, one card for every Fleet run with at least one
   // durable run/task/worker signal, and pending operator questions surfaced
@@ -73,7 +89,7 @@ export function FleetBoardView({
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
         <span className="flex min-w-0 items-center gap-2">
           <Columns3 className="h-4 w-4 flex-shrink-0" />
-          <span className="text-sm font-medium">Fleet Board</span>
+          <span className="text-sm font-medium">Runs</span>
           <span className="text-muted-foreground flex items-center gap-1.5 truncate text-xs">
             {isLoading ? (
               "…"
@@ -118,10 +134,11 @@ export function FleetBoardView({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="How the Fleet Board works"
-            title="How the Fleet Board works"
+            aria-label="How Runs works"
+            title="How Runs works"
             aria-pressed={showHelp}
             onClick={() => setShowHelp((v) => !v)}
+            className="h-11 w-11 md:h-8 md:w-8"
           >
             <HelpCircle className="h-4 w-4" />
           </Button>
@@ -129,9 +146,10 @@ export function FleetBoardView({
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="Close Fleet Board"
-              title="Close Fleet Board"
+              aria-label="Close Runs"
+              title="Close Runs"
               onClick={onClose}
+              className="h-11 w-11 md:h-8 md:w-8"
             >
               <X className="h-4 w-4" />
             </Button>
@@ -328,6 +346,39 @@ export function FleetBoardView({
               );
             })}
           </div>
+        )}
+
+        {/* Workflow execution evidence under the same Runs roof (V3 §3.1),
+            attention first: the lanes above. Reuses the Workflows view's
+            RunsList/RunDetail — no second run engine. */}
+        {!showHelp && (
+          <section
+            className="mt-6 border-t pt-3"
+            aria-label="Workflow runs"
+            data-testid="workflow-runs-section"
+          >
+            <div className="flex items-center justify-between gap-2 py-1">
+              <h2 className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+                Workflow runs
+              </h2>
+              {activeWorkflowRuns > 0 && (
+                <span className="rounded-full bg-amber-500/15 px-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+                  {activeWorkflowRuns} active
+                </span>
+              )}
+            </div>
+            {openRunId ? (
+              <RunDetail
+                runId={openRunId}
+                open={true}
+                onBack={() => setOpenRunId(null)}
+                onOpenSession={onOpenSession}
+                sessions={sessions}
+              />
+            ) : (
+              <RunsList open={true} onOpen={setOpenRunId} />
+            )}
+          </section>
         )}
       </div>
     </div>

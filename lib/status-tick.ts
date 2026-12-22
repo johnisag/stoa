@@ -26,7 +26,7 @@
  * on a tick it doesn't itself write (claimWrite never fires for it); the cross-tick
  * once-guards (once-per-idle queueDispatched, once-per-episode rateLimitResumed,
  * once-per-prompt autoAnswered, in-flight channelDelivering, per-day budget) live
- * on `ctx.maps` and persist across ticks; and budget-park stays a per-actor gate.
+ * on `ctx.maps` and persist across ticks.
  * The escalate-only stages (error-loop, watchdog) and the observe-only stages
  * (WS/push/verify/snapshot/prune/idle-clear) never claim a write and stay in
  * server.ts.
@@ -78,7 +78,6 @@ export interface TickMaps {
  * unit-testable (the tick's real deps are wired in server.ts). */
 export interface TickDeps {
   backend: () => SessionBackend;
-  isBudgetParked: (id: string) => boolean;
   peekPrompt: (id: string) => string | null;
   dequeuePrompt: (id: string) => void;
   /** Promote a settled (prompt-less) waiting turn to idle so its queue dispatches
@@ -217,7 +216,6 @@ export const queueActor: WriteActor = {
   failLog: "queue dispatch failed:",
   decide(ctx, s) {
     const { maps, deps } = ctx;
-    if (deps.isBudgetParked(s.id)) return null;
     if (
       queueDispatchBlocked({
         rateLimited: !!s.rateLimit,
@@ -288,7 +286,6 @@ export const resumeActor: WriteActor = {
     if (!maps.rateLimitParkedAt.has(s.id))
       maps.rateLimitParkedAt.set(s.id, ctx.nowMs);
     if (!ctx.flags.autoResume || maps.rateLimitResumed.has(s.id)) return null;
-    if (deps.isBudgetParked(s.id)) return null;
     // Per-day budget: roll over on a UTC-day change.
     let budget = maps.rateLimitResumeDay.get(s.id);
     if (!budget || budget.day !== ctx.resumeDay) {
@@ -403,7 +400,6 @@ export const channelActor: WriteActor = {
   failLog: "channel delivery failed:",
   decide(ctx, s) {
     const { maps, deps } = ctx;
-    if (deps.isBudgetParked(s.id)) return null;
     if (
       channelDeliveryBlocked({
         rateLimited: !!s.rateLimit,

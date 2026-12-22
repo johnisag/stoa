@@ -73,9 +73,9 @@ describe("VerdictInboxView Fleet attention handoff", () => {
     );
 
     expect(
-      screen.getByText("2 Fleet runs need attention in Fleet Board.")
+      screen.getByText("2 Fleet runs need attention in Runs.")
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Fleet Board" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Runs" }));
     expect(onOpenFleetBoard).toHaveBeenCalledOnce();
   });
 

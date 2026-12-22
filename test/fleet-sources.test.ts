@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { BuilderDoc, SavedWorkflow } from "@/lib/pipeline/builder-model";
+import {
+  DEFAULT_EXECUTION_DEFAULTS,
+  withAgentCount,
+} from "@/lib/pipeline/run-contract";
 import type { PipelineSpec } from "@/lib/pipeline/types";
 import {
   FLEET_SOURCE_TASK_CAP,
@@ -270,6 +274,9 @@ describe("Fleet source adapters", () => {
       name: "Saved release",
       doc,
       history: [],
+      revision: 1,
+      executionDefaults: withAgentCount(DEFAULT_EXECUTION_DEFAULTS, 4),
+      sourceManifest: null,
       createdAt: "2026-08-01T00:00:00.000Z",
       updatedAt: "2026-08-01T00:00:00.000Z",
     };

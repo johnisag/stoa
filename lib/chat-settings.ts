@@ -6,7 +6,7 @@ import {
   type AskProvider,
 } from "@/lib/ask-provider";
 
-// Which agent provider answers "Ask Stoa" questions. Persisted in localStorage so
+// Which agent provider answers "My Stoa" questions. Persisted in localStorage so
 // the choice sticks across reloads — mirrors the AGENT_TYPE_KEY pattern in
 // components/NewSessionDialog (load-on-mount / write-on-change).
 export const CHAT_PROVIDER_KEY = "stoa:chatProvider";
@@ -41,7 +41,7 @@ export function saveChatProvider(provider: ChatProvider): void {
 
 /**
  * The picker options for the chat provider — reuses AGENT_OPTIONS' labels and
- * descriptions, narrowed to the providers Ask Stoa can use (the underlying list
+ * descriptions, narrowed to the providers My Stoa can use (the underlying list
  * already excludes "shell").
  */
 export const CHAT_PROVIDER_OPTIONS = AGENT_OPTIONS.filter(
