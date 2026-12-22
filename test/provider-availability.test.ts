@@ -1,10 +1,11 @@
 /**
- * OpenCode + FreeHand availability, prompt-gating, and host/delivery boundary
+ * FreeHand availability (native Windows is now supported — FreeHand ships a
+ * Windows Preview installed via install.ps1) and prompt-gating boundary
  * tests. Runs in the node environment (no jsdom / real agent binaries):
- *  - pure picker/reset/prompt decisions (lib/provider-availability.ts)
- *  - server host + dispatch gates (lib/providers/host-support.ts)
+ *  - pure prompt decisions (lib/provider-availability.ts)
+ *  - the Dispatch delivery gate (lib/providers/host-support.ts)
  *  - API route + executor enforcement (sessions, orchestrate/spawn, dispatch
- *    repos, projects PATCH, Command Stoa create_session, spawnWorker).
+ *    repos, projects PATCH, Command Stoa create_session).
  */
 import {
   afterEach,
@@ -22,16 +23,8 @@ import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
 import { tmpDir } from "@/lib/platform";
-import {
-  freehandAvailabilityHint,
-  launchPromptForAgent,
-  shouldResetFreehandSelection,
-} from "@/lib/provider-availability";
-import {
-  dispatchProviderError,
-  isProviderSupportedOnHost,
-  providerHostError,
-} from "@/lib/providers/host-support";
+import { launchPromptForAgent } from "@/lib/provider-availability";
+import { dispatchProviderError } from "@/lib/providers/host-support";
 
 const holder = vi.hoisted(() => ({
   db: null as unknown as Database.Database,
@@ -112,24 +105,7 @@ afterEach(() => {
   if (fixtureRoot) rmSync(fixtureRoot, { recursive: true, force: true });
 });
 
-describe("provider-availability — pure picker + prompt decisions", () => {
-  it("describes each FreeHand probe state accurately", () => {
-    expect(freehandAvailabilityHint("available")).toBe("");
-    expect(freehandAvailabilityHint("loading")).toContain("checking");
-    expect(freehandAvailabilityHint("windows")).toContain("native Windows");
-    expect(freehandAvailabilityHint("windows")).toContain("WSL2");
-    expect(freehandAvailabilityHint("error")).toContain("failed");
-  });
-
-  it("resets FreeHand to Claude ONLY on confirmed native Windows", () => {
-    expect(shouldResetFreehandSelection("freehand", "loading")).toBe(false);
-    expect(shouldResetFreehandSelection("freehand", "error")).toBe(false);
-    expect(shouldResetFreehandSelection("freehand", "available")).toBe(false);
-    expect(shouldResetFreehandSelection("freehand", "windows")).toBe(true);
-    expect(shouldResetFreehandSelection("opencode", "windows")).toBe(false);
-    expect(shouldResetFreehandSelection("claude", "windows")).toBe(false);
-  });
-
+describe("provider-availability — pure prompt decisions", () => {
   it("never submits a hidden launch prompt for FreeHand, and trims for others", () => {
     expect(launchPromptForAgent("freehand", "fix the bug")).toBeNull();
     expect(launchPromptForAgent("freehand", "   ")).toBeNull();
@@ -141,41 +117,33 @@ describe("provider-availability — pure picker + prompt decisions", () => {
   });
 });
 
-describe("host-support — server host + dispatch gates", () => {
-  it("supports FreeHand on POSIX but not native Windows", () => {
-    expect(isProviderSupportedOnHost("freehand", true)).toBe(false);
-    expect(isProviderSupportedOnHost("freehand", false)).toBe(true);
-    expect(isProviderSupportedOnHost("opencode", true)).toBe(true);
-    expect(providerHostError("freehand", true)).toContain("WSL2");
-    expect(providerHostError("freehand", false)).toBeNull();
-    expect(providerHostError("opencode", true)).toBeNull();
+describe("host-support — dispatch delivery gate", () => {
+  it("rejects FreeHand for Dispatch (no launch-prompt flag)", () => {
+    expect(dispatchProviderError("freehand")).toContain("launch prompt");
   });
 
-  it("rejects FreeHand for Dispatch even on POSIX (no launch-prompt flag)", () => {
-    expect(dispatchProviderError("freehand", false)).toContain("launch prompt");
-    expect(dispatchProviderError("freehand", true)).toContain("WSL2");
-    expect(dispatchProviderError("opencode", true)).toBeNull();
-    expect(dispatchProviderError("claude", true)).toBeNull();
+  it("accepts prompt-capable providers", () => {
+    expect(dispatchProviderError("opencode")).toBeNull();
+    expect(dispatchProviderError("claude")).toBeNull();
   });
 });
 
-describe("POST /api/sessions + POST /api/orchestrate/spawn host gate", () => {
-  it("rejects FreeHand on native Windows with 400 and creates no session row", async () => {
+describe("POST /api/sessions + POST /api/orchestrate/spawn FreeHand acceptance", () => {
+  it("creates a FreeHand session on native Windows — no host gate, no WSL2 error", async () => {
     const res = await createSession(
       jsonRequest("http://stoa.local/api/sessions", {
+        projectId: PROJECT_ID,
         agentType: "freehand",
         workingDirectory: projectRoot,
         useTmux: false,
       })
     );
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toContain("WSL2");
-    expect(
-      holder.db.prepare("SELECT COUNT(*) AS n FROM sessions").get()
-    ).toMatchObject({ n: 0 });
+    const body = (await res.json()) as { session: Session; error?: string };
+    expect(res.status, body.error).toBe(201);
+    expect(body.session.agent_type).toBe("freehand");
   });
 
-  it("allows FreeHand on POSIX and OpenCode on native Windows", async () => {
+  it("allows FreeHand on POSIX too, and OpenCode on native Windows", async () => {
     holder.isWindows = false;
     const posix = await createSession(
       jsonRequest("http://stoa.local/api/sessions", {
@@ -190,10 +158,7 @@ describe("POST /api/sessions + POST /api/orchestrate/spawn host gate", () => {
       error?: string;
     };
     expect(posix.status, posixBody.error).toBe(201);
-    expect(posixBody.session).toMatchObject({
-      agent_type: "freehand",
-      model: "glm-5.4",
-    });
+    expect(posixBody.session).toMatchObject({ agent_type: "freehand" });
 
     holder.isWindows = true;
     const win = await createSession(
@@ -211,7 +176,8 @@ describe("POST /api/sessions + POST /api/orchestrate/spawn host gate", () => {
     expect(winBody.session.model || null).toBeNull();
   });
 
-  it("rejects FreeHand in orchestrate/spawn on native Windows before spawnWorker", async () => {
+  it("passes FreeHand through orchestrate/spawn to spawnWorker on native Windows", async () => {
+    mocks.spawnWorker.mockResolvedValue({ id: "worker-1" });
     const res = await orchestrateSpawn(
       jsonRequest("http://stoa.local/api/orchestrate/spawn", {
         conductorSessionId: "conductor-1",
@@ -220,9 +186,10 @@ describe("POST /api/sessions + POST /api/orchestrate/spawn host gate", () => {
         agentType: "freehand",
       })
     );
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toContain("WSL2");
-    expect(mocks.spawnWorker).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(mocks.spawnWorker).toHaveBeenCalledWith(
+      expect.objectContaining({ agentType: "freehand" })
+    );
   });
 });
 
@@ -334,27 +301,25 @@ describe("PATCH /api/projects/[id] agent validation", () => {
   });
 });
 
-describe("Command Stoa + spawnWorker boundaries", () => {
+describe("Command Stoa + launch-prompt boundaries", () => {
   const resolvedProject = {
     id: PROJECT_ID,
     working_directory: projectRoot,
     default_model: "sonnet",
   };
 
-  it("executeCreateSession blocks FreeHand on Windows before inserting a row", () => {
-    expect(() =>
-      executeCreateSession(
-        { projectId: PROJECT_ID, agentType: "freehand" },
-        resolvedProject
-      )
-    ).toThrow(/WSL2/);
+  it("executeCreateSession creates a FreeHand session on native Windows (no host rejection)", () => {
+    const created = executeCreateSession(
+      { projectId: PROJECT_ID, agentType: "freehand" },
+      resolvedProject
+    );
+    expect(created.id).toBeTruthy();
     expect(
       holder.db.prepare("SELECT COUNT(*) AS n FROM sessions").get()
-    ).toMatchObject({ n: 0 });
+    ).toMatchObject({ n: 1 });
   });
 
-  it("executeCreateSession never returns a seed prompt for FreeHand on POSIX", () => {
-    holder.isWindows = false;
+  it("executeCreateSession never returns a seed prompt for FreeHand", () => {
     const created = executeCreateSession(
       {
         projectId: PROJECT_ID,

@@ -37,11 +37,6 @@ import { repositoryKeys } from "@/data/repositories";
 import { getProvider, type AgentType } from "@/lib/providers";
 import { getProviderDefinition } from "@/lib/providers/registry";
 import { baseName } from "@/lib/path-display";
-import { useFreehandAvailability } from "@/hooks/useFreehandAvailability";
-import {
-  freehandAvailabilityHint,
-  shouldResetFreehandSelection,
-} from "@/lib/provider-availability";
 import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
 import {
   getDefaultModelForAgent,
@@ -569,13 +564,6 @@ export function ProjectSettingsDialog({
     setDefaultModel((current) => nextModelOnAgentChange(value, current));
   }, []);
 
-  const freehandAvailability = useFreehandAvailability();
-  useEffect(() => {
-    if (shouldResetFreehandSelection(agentType, freehandAvailability)) {
-      handleAgentTypeChange("claude");
-    }
-  }, [agentType, freehandAvailability, handleAgentTypeChange]);
-
   if (!project) return null;
 
   return (
@@ -622,18 +610,8 @@ export function ProjectSettingsDialog({
                 </SelectTrigger>
                 <SelectContent className="max-h-[40vh] overflow-y-auto">
                   {AGENT_OPTIONS.map((opt) => (
-                    <SelectItem
-                      key={opt.value}
-                      value={opt.value}
-                      disabled={
-                        opt.value === "freehand" &&
-                        freehandAvailability !== "available"
-                      }
-                    >
+                    <SelectItem key={opt.value} value={opt.value}>
                       {opt.label}
-                      {opt.value === "freehand"
-                        ? freehandAvailabilityHint(freehandAvailability)
-                        : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -653,7 +631,11 @@ export function ProjectSettingsDialog({
                 <Input
                   value={defaultModel}
                   onChange={(e) => setDefaultModel(e.target.value)}
-                  placeholder="e.g. kimi-k3 or provider/model — blank for the trusted default"
+                  placeholder={
+                    agentType === "freehand"
+                      ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                      : "e.g. kimi-k3 or provider/model — blank for the trusted default"
+                  }
                 />
               ) : (
                 <Select

@@ -13,6 +13,7 @@ export const PROVIDER_IDS = [
   "prime",
   "opencode",
   "freehand",
+  "qwen",
   "shell",
 ] as const;
 
@@ -316,12 +317,23 @@ export const PROVIDERS: ProviderDefinition[] = [
     description: "Microsoft's minimal agent harness",
     cli: "freehand",
     configDir: "~/.freehand",
-    // FreeHand (microsoft/FreeHand, verified via `freehand --help` on 0.1.5):
-    // no native Windows build (macOS/Linux/WSL2 only — gated at the API and UI).
-    //  - defaultArgs select Z.AI's OpenAI-compatible chat endpoint with the key
-    //    read from GLM_API_KEY (FreeHand defaults to OpenAI Responses otherwise).
-    //  - modelFlag is "--model": FREE-TEXT model slug (raw `glm-5.4` for the
-    //    direct openai-chat endpoint, not a `provider/model` prefix).
+    // FreeHand (microsoft/FreeHand, verified via `freehand --help` on 0.1.6):
+    // native Windows build ships as a Preview; runs on all platforms.
+    //  - modelFlag is "--model": FREE-TEXT model slug. The default is BLANK —
+    //    an empty model delegates to FreeHand's own active connection (its
+    //    auth.json), so Stoa passes no connection args and no --model.
+    //  - Connection routing lives in the model token, resolved by
+    //    resolveFreehandLaunch (lib/providers.ts), shared by both spawn paths:
+    //      "kimi:<model>" → --provider anthropic --api-base
+    //        https://api.kimi.ai/coding/ --api-key-env KIMI_API_KEY, -m <model>
+    //      "glm:<model>"  → --provider anthropic --api-base
+    //        https://api.z.ai/api/anthropic --api-key-env GLM_API_KEY, -m <model>
+    //      unqualified "glm-*" (legacy sessions) → the exact pre-prefix args
+    //        (--provider openai-chat --api-base
+    //        https://api.z.ai/api/coding/paas/v4 --api-key-env GLM_API_KEY).
+    //      any other unqualified model → no connection args (FreeHand config).
+    //    Keys resolve from FreeHand's own auth.json when the env var is absent;
+    //    Stoa never reads or stores API keys.
     //  - NO auto-approve flag on the interactive CLI, and NO launch-prompt flag
     //    (`-p/--print` is a headless one-shot, not an interactive session), so
     //    supportsInitialPrompt is false and Fleet/Dispatch exclude it.
@@ -330,17 +342,34 @@ export const PROVIDERS: ProviderDefinition[] = [
     autoApproveFlag: undefined,
     resumeFlag: "--resume",
     modelFlag: "--model",
-    defaultArgs: [
-      "--provider",
-      "openai-chat",
-      "--api-base",
-      "https://api.z.ai/api/coding/paas/v4",
-      "--api-key-env",
-      "GLM_API_KEY",
-    ],
     supportsResume: false,
     supportsFork: false,
     supportsInitialPrompt: false,
+    supportsOrchestration: false,
+  },
+  {
+    id: "qwen",
+    name: "Qwen Code",
+    description: "Alibaba's coding agent CLI",
+    cli: "qwen",
+    configDir: "~/.qwen",
+    // Qwen Code (@qwen-code/qwen-code, verified via `qwen --help` on 0.31.0):
+    // bare `qwen` launches the interactive TUI; npm-installed, config in ~/.qwen.
+    //  - modelFlag is "-m": models are arbitrary/dynamic (custom endpoints), so
+    //    Stoa offers a FREE-TEXT model field (no static list) with NO Stoa-owned
+    //    default — an empty model leaves Qwen on its own config (no -m passed).
+    //  - auto-approve: "-y, --yolo" wired here.
+    //  - initial prompt: "-i, --prompt-interactive <string>" executes the prompt
+    //    then STAYS interactive (unlike a one-shot -p), so it seeds a session.
+    //  - `-r, --resume <id>` and `--fork-session` exist, but Stoa has no Qwen
+    //    session-id capture yet, so supportsResume/supportsFork stay false
+    //    (scrollback fork); resumeFlag is kept so the plumbing is ready.
+    autoApproveFlag: "--yolo",
+    resumeFlag: "--resume",
+    modelFlag: "-m",
+    initialPromptFlag: "--prompt-interactive",
+    supportsResume: false,
+    supportsFork: false,
     supportsOrchestration: false,
   },
   {

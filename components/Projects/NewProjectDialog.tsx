@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -25,14 +24,9 @@ import {
   isFreeTextModelAgent,
   picksModelInSession,
 } from "@/lib/model-catalog";
-import { useFreehandAvailability } from "@/hooks/useFreehandAvailability";
-import {
-  freehandAvailabilityHint,
-  shouldResetFreehandSelection,
-} from "@/lib/provider-availability";
-import { AGENT_OPTIONS, CLONE_STEP } from "./NewProjectDialog.types";
-import type { NewProjectDialogProps } from "./NewProjectDialog.types";
 import { useNewProjectForm } from "./hooks/useNewProjectForm";
+import type { NewProjectDialogProps } from "./NewProjectDialog.types";
+import { AGENT_OPTIONS, CLONE_STEP } from "./NewProjectDialog.types";
 import { DevServersSection } from "./DevServersSection";
 import { DirectoryField } from "./DirectoryField";
 import {
@@ -57,14 +51,7 @@ export function NewProjectDialog({
   const selectedModelLabel =
     modelOptions.find((option) => option.value === form.defaultModel)?.label ||
     "Select a model";
-  const freehandAvailability = useFreehandAvailability();
   const { agentType, handleAgentTypeChange } = form;
-
-  useEffect(() => {
-    if (shouldResetFreehandSelection(agentType, freehandAvailability)) {
-      handleAgentTypeChange("claude");
-    }
-  }, [agentType, freehandAvailability, handleAgentTypeChange]);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && form.handleClose()}>
@@ -144,18 +131,8 @@ export function NewProjectDialog({
               </SelectTrigger>
               <SelectContent className="max-h-[40vh] overflow-y-auto">
                 {AGENT_OPTIONS.map((opt) => (
-                  <SelectItem
-                    key={opt.value}
-                    value={opt.value}
-                    disabled={
-                      opt.value === "freehand" &&
-                      freehandAvailability !== "available"
-                    }
-                  >
+                  <SelectItem key={opt.value} value={opt.value}>
                     {opt.label}
-                    {opt.value === "freehand"
-                      ? freehandAvailabilityHint(freehandAvailability)
-                      : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -175,7 +152,11 @@ export function NewProjectDialog({
               <Input
                 value={form.defaultModel}
                 onChange={(e) => form.setDefaultModel(e.target.value)}
-                placeholder="e.g. kimi-k3 or provider/model — blank for the trusted default"
+                placeholder={
+                  form.agentType === "freehand"
+                    ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                    : "e.g. kimi-k3 or provider/model — blank for the trusted default"
+                }
               />
             ) : (
               <Select

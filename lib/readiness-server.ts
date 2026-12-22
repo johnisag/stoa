@@ -14,7 +14,7 @@
 
 import { statSync } from "fs";
 import path from "path";
-import { homeDir, resolveBinary, isWindows } from "@/lib/platform";
+import { homeDir, resolveBinary } from "@/lib/platform";
 import { getProviderDefinition } from "@/lib/providers/registry";
 import {
   READINESS_AGENTS,
@@ -29,8 +29,6 @@ export interface ReadinessProbes {
   resolve?: (name: string) => string | null;
   exists?: (p: string) => boolean;
   home?: () => string;
-  /** Host OS override so tests can exercise both Windows and POSIX behavior. */
-  isWindows?: boolean;
 }
 
 /** Default `exists` probe: statSync().isFile(), never throws. */
@@ -84,14 +82,15 @@ export function hasAgentAuthEvidence(
   });
 }
 
-/** The full GET /api/readiness payload. */
+/** The full GET /api/readiness payload. Every provider counts on every host:
+ *  FreeHand's old native-Windows exclusion is gone, so no host-capability
+ *  field remains. */
 export function collectReadiness(
   probes: ReadinessProbes = {}
 ): ReadinessPayload {
   const resolve = probes.resolve ?? resolveBinary;
   return {
     agents: detectAgentBinaries(resolve),
-    freehandAvailable: !(probes.isWindows ?? isWindows),
     gh: resolve("gh") !== null,
     authHint: hasAgentAuthEvidence(probes.exists, probes.home),
   };

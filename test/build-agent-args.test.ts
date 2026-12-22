@@ -124,6 +124,29 @@ describe("buildAgentArgs", () => {
     expect(buildAgentArgs("kimi", { sessionId: null }).args).toEqual([]);
   });
 
+  it("qwen: fresh launch emits --yolo -m <free-text> --prompt-interactive <prompt>", () => {
+    const { binary, args } = buildAgentArgs("qwen", {
+      autoApprove: true,
+      model: "qwen3-coder-plus",
+      initialPrompt: "fix the tests",
+    });
+    expect(binary).toBe("qwen");
+    expect(args).toEqual([
+      "--yolo",
+      "-m",
+      "qwen3-coder-plus",
+      "--prompt-interactive",
+      "fix the tests",
+    ]);
+    // empty model must not append -m (Qwen falls back to its own config)
+    expect(
+      buildAgentArgs("qwen", { autoApprove: true, model: "" }).args
+    ).toEqual(["--yolo"]);
+    // resume/fork ids suppressed while unsupported (no id-capture yet)
+    expect(buildAgentArgs("qwen", { sessionId: "sid" }).args).toEqual([]);
+    expect(buildAgentArgs("qwen", { parentSessionId: "sid" }).args).toEqual([]);
+  });
+
   it("shell: empty binary (server spawns a plain shell)", () => {
     const { binary, args } = buildAgentArgs("shell", {});
     expect(binary).toBe("");
@@ -224,6 +247,85 @@ describe("buildAgentArgs — per-session settings file (claude --settings, pty p
         "--settings"
       );
     }
+  });
+});
+
+describe("buildAgentArgs — FreeHand connection routing (kimi:/glm: prefixes + legacy glm-*)", () => {
+  const LEGACY = [
+    "--provider",
+    "openai-chat",
+    "--api-base",
+    "https://api.z.ai/api/coding/paas/v4",
+    "--api-key-env",
+    "GLM_API_KEY",
+  ];
+
+  it("blank model: no provider/api-base/key-env and no --model (FreeHand's own config)", () => {
+    expect(buildAgentArgs("freehand", {}).args).toEqual([]);
+    expect(buildAgentArgs("freehand", { model: "" }).args).toEqual([]);
+    expect(buildAgentArgs("freehand", { model: "   " }).args).toEqual([]);
+  });
+
+  it("kimi:<model> routes to the Kimi anthropic endpoint, prefix stripped from -m", () => {
+    const { binary, args } = buildAgentArgs("freehand", {
+      model: "kimi:k3.1-pro[1m]",
+    });
+    expect(binary).toBe("freehand");
+    expect(args).toEqual([
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://api.kimi.ai/coding/",
+      "--api-key-env",
+      "KIMI_API_KEY",
+      "--model",
+      "k3.1-pro[1m]",
+    ]);
+  });
+
+  it("glm:<model> routes to the Z.AI anthropic endpoint, prefix stripped from -m", () => {
+    expect(
+      buildAgentArgs("freehand", { model: "glm:glm-5.4[1m]" }).args
+    ).toEqual([
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://api.z.ai/api/anthropic",
+      "--api-key-env",
+      "GLM_API_KEY",
+      "--model",
+      "glm-5.4[1m]",
+    ]);
+  });
+
+  it("legacy unqualified glm-* keeps the EXACT pre-prefix connection args", () => {
+    expect(buildAgentArgs("freehand", { model: "glm-5.4" }).args).toEqual([
+      ...LEGACY,
+      "--model",
+      "glm-5.4",
+    ]);
+    expect(buildAgentArgs("freehand", { model: "glm-4.7" }).args).toEqual([
+      ...LEGACY,
+      "--model",
+      "glm-4.7",
+    ]);
+  });
+
+  it("any other unqualified model gets NO forced connection args", () => {
+    expect(buildAgentArgs("freehand", { model: "my-model" }).args).toEqual([
+      "--model",
+      "my-model",
+    ]);
+  });
+
+  it("passes a metacharacter-bearing model as ONE raw argv token on the pty path", () => {
+    // pty argv is shell-less: the token rides verbatim (the tmux path quotes
+    // it — locked in providers.test.ts). Mirrors the kilo/kimi raw-token lock.
+    const evil = "evil; touch /tmp/pwned";
+    expect(buildAgentArgs("freehand", { model: evil }).args).toEqual([
+      "--model",
+      evil,
+    ]);
   });
 });
 

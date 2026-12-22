@@ -59,6 +59,21 @@ describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection d
     }
   });
 
+  it("accepts gateway suffixes and routing prefixes ([1m], kimi:, glm:)", () => {
+    // Exact gateway ids like glm-5.4[1m] and connection prefixes like
+    // kimi:k3.1-pro[1m] must be storable — they are inert inside the
+    // downstream shell-quoting (brackets are NOT in shellQuoteArg's bare-word
+    // class, so the tmux path double-quotes them).
+    for (const m of [
+      "glm-5.4[1m]",
+      "kimi:k3.1-pro[1m]",
+      "glm:glm-5.4[1m]",
+      "k3.1-pro[1m]",
+    ]) {
+      expect(isSafeModel(m)).toBe(true);
+    }
+  });
+
   it("rejects shell metacharacters that could break out of the `-m <model>` launch", () => {
     for (const m of [
       "a b",
@@ -70,6 +85,11 @@ describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection d
       "a'b",
       "a&b",
       "a\nb",
+      "a{b}", // braces stay rejected — only square brackets are allowed
+      "a]b; touch /tmp/pwned", // a bracket does NOT launder a metacharacter
+      "kimi:x$(id)",
+      "kimi:",
+      "glm:",
     ]) {
       expect(isSafeModel(m)).toBe(false);
     }
@@ -210,6 +230,7 @@ describe("model catalog — OpenCode and FreeHand defaults", () => {
       "kimi",
       "prime",
       "freehand",
+      "qwen",
     ] as const) {
       expect(picksModelInSession(agent)).toBe(false);
     }
@@ -221,13 +242,42 @@ describe("model catalog — OpenCode and FreeHand defaults", () => {
     ).not.toThrow();
   });
 
-  it("FreeHand defaults to Z.AI GLM 5.4 with free-text models", () => {
+  it("FreeHand defaults to blank (its own active connection) with prefix-routed models", () => {
     expect(isFreeTextModelAgent("freehand")).toBe(true);
     expect(getModelOptions("freehand")).toEqual([]);
-    expect(getDefaultModelForAgent("freehand")).toBe("glm-5.4");
-    expect(resolveModelForAgent("freehand", null)).toBe("glm-5.4");
-    expect(resolveModelForAgent("freehand", "sonnet")).toBe("glm-5.4");
+    // No Stoa-owned default: blank delegates to FreeHand's own connection.
+    expect(getDefaultModelForAgent("freehand")).toBe("");
+    expect(resolveModelForAgent("freehand", null)).toBe("");
+    expect(resolveModelForAgent("freehand", "")).toBe("");
+    // A foreign static model still falls back to blank (never forwarded).
+    expect(resolveModelForAgent("freehand", "sonnet")).toBe("");
+    // Connection-routing prefixes and gateway [1m] suffixes pass through
+    // verbatim — the launch boundary (resolveFreehandLaunch) routes them.
+    expect(resolveModelForAgent("freehand", "kimi:k3.1-pro[1m]")).toBe(
+      "kimi:k3.1-pro[1m]"
+    );
+    expect(resolveModelForAgent("freehand", "glm:glm-5.4[1m]")).toBe(
+      "glm:glm-5.4[1m]"
+    );
+    expect(resolveModelForAgent("freehand", "glm-5.4")).toBe("glm-5.4");
     expect(getProviderDefinition("freehand").supportsInitialPrompt).toBe(false);
+  });
+
+  it("qwen is free-text with a blank default (its own config) and no static list", () => {
+    expect(isFreeTextModelAgent("qwen")).toBe(true);
+    expect(getModelOptions("qwen")).toEqual([]);
+    expect(getDefaultModelForAgent("qwen")).toBe("");
+    expect(resolveModelForAgent("qwen", null)).toBe("");
+    expect(resolveModelForAgent("qwen", "qwen3-coder-plus")).toBe(
+      "qwen3-coder-plus"
+    );
+    // A foreign static model must NOT leak in.
+    expect(resolveModelForAgent("qwen", "opus")).toBe("");
+    expect(resolveModelForAgent("qwen", "gpt-5.5")).toBe("");
+    expect(resolveExactModelForAgent("qwen", null)).toEqual({
+      ok: true,
+      model: null,
+    });
   });
 });
 
@@ -281,5 +331,7 @@ describe("model catalog — free-text agents (kilo + kimi)", () => {
   it("nextModelOnAgentChange resets to empty when switching to a free-text agent", () => {
     expect(nextModelOnAgentChange("kilo", "sonnet")).toBe("");
     expect(nextModelOnAgentChange("kimi", "gpt-5.5")).toBe("");
+    expect(nextModelOnAgentChange("qwen", "sonnet")).toBe("");
+    expect(nextModelOnAgentChange("freehand", "glm-5.4")).toBe("");
   });
 });

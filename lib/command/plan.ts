@@ -52,7 +52,7 @@ const COMMAND_PREAMBLE = [
   "   - create_session: start a new agent session. Shape:",
   '     {"kind":"proposal","action":"create_session","params":{',
   '       "projectId":"<an id from PROJECTS below — never invent a path>",',
-  '       "agentType":"claude" | "codex" | "hermes",',
+  '       "agentType":"claude" | "codex" | "hermes" | "kilo" | "kimi" | "prime" | "opencode" | "freehand" | "qwen",',
   '       "model":"<optional model alias, e.g. opus>",',
   '       "name":"<optional short session title>",',
   '       "initialPrompt":"<optional first message to send the agent — the seed prompt>"}}',

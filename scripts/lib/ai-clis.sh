@@ -15,6 +15,7 @@ detect_ai_clis() {
     command -v prime-agent &> /dev/null && installed+=("prime-agent")
     command -v opencode &> /dev/null && installed+=("opencode")
     command -v freehand &> /dev/null && installed+=("freehand")
+    command -v qwen &> /dev/null && installed+=("qwen")
 
     echo "${installed[*]}"
 }

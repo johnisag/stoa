@@ -36,9 +36,10 @@ if [ "${STOA_BACKEND:-}" != "pty" ]; then
     fi
 fi
 
-# At least one supported AI CLI should be available, but we no longer hard-require
-# Claude — users may prefer Codex, Hermes, Kilo Code, or Kimi Code.
-AGENTS=(claude codex hermes kilo kimi)
+# At least one supported AI CLI should be available. The list mirrors the
+# `cli` of every provider in lib/providers/registry.ts (Prime Agent's binary
+# is `prime-agent`, not its id).
+AGENTS=(claude codex hermes kilo kimi prime-agent opencode freehand qwen)
 FOUND=()
 for agent in "${AGENTS[@]}"; do
     if command -v "$agent" &> /dev/null; then
@@ -46,7 +47,7 @@ for agent in "${AGENTS[@]}"; do
     fi
 done
 if [ ${#FOUND[@]} -eq 0 ]; then
-    echo "Warning: No supported AI agent CLI found (claude, codex, hermes, kilo, kimi). Install at least one before creating an agent session."
+    echo "Warning: No supported AI agent CLI found (claude, codex, hermes, kilo, kimi, prime-agent, opencode, freehand, qwen). Install at least one before creating an agent session."
 else
     echo "AI agents found: ${FOUND[*]}"
 fi

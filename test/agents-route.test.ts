@@ -250,7 +250,7 @@ describe("POST /api/agents/update", () => {
     mocks.updateAgent.mockResolvedValueOnce({
       kind: "refused",
       status: 400,
-      error: "FreeHand has no updater that Stoa knows of",
+      error: "FreeHand is not installed: freehand is not on Stoa's PATH",
     });
     const refused = await postUpdate(
       post(JSON.stringify({ agent: "freehand" }))
@@ -258,7 +258,7 @@ describe("POST /api/agents/update", () => {
     expect(refused.status).toBe(400);
     const body = await refused.json();
     expect(body).toEqual({
-      error: "FreeHand has no updater that Stoa knows of",
+      error: "FreeHand is not installed: freehand is not on Stoa's PATH",
     });
     expect(Object.keys(body)).toEqual(["error"]);
   });

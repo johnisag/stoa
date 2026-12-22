@@ -458,14 +458,9 @@ describe("OpenCode provider wiring", () => {
   it("does not resume when supportsResume is false", () => {
     const id = "session_must_not_resume";
     expect(buildAgentArgs("opencode", { sessionId: id }).args).toEqual([]);
-    expect(buildAgentArgs("freehand", { sessionId: id }).args).toEqual([
-      "--provider",
-      "openai-chat",
-      "--api-base",
-      "https://api.z.ai/api/coding/paas/v4",
-      "--api-key-env",
-      "GLM_API_KEY",
-    ]);
+    // A blank FreeHand model carries no connection args either — the launch is
+    // a bare `freehand` (its own active connection), never a --resume.
+    expect(buildAgentArgs("freehand", { sessionId: id }).args).toEqual([]);
   });
 
   it("is fresh-launch-only until session-id capture is wired", () => {
@@ -477,7 +472,16 @@ describe("OpenCode provider wiring", () => {
 });
 
 describe("FreeHand provider wiring", () => {
-  it("has the expected registry definition (GLM default, fresh-launch only)", () => {
+  const LEGACY_GLM_ARGS = [
+    "--provider",
+    "openai-chat",
+    "--api-base",
+    "https://api.z.ai/api/coding/paas/v4",
+    "--api-key-env",
+    "GLM_API_KEY",
+  ];
+
+  it("has the expected registry definition (blank default, connection routing on the model)", () => {
     const def = getProviderDefinition("freehand");
     expect(def.cli).toBe("freehand");
     expect(def.autoApproveFlag).toBeUndefined();
@@ -485,50 +489,102 @@ describe("FreeHand provider wiring", () => {
     expect(def.supportsResume).toBe(false); // fresh-launch-only until id-capture
     expect(def.supportsFork).toBe(false); // native --fork/--fork-session stay off until id-capture
     expect(def.modelFlag).toBe("--model");
-    expect(def.defaultArgs).toEqual([
-      "--provider",
-      "openai-chat",
-      "--api-base",
-      "https://api.z.ai/api/coding/paas/v4",
-      "--api-key-env",
-      "GLM_API_KEY",
-    ]);
+    // The legacy connection args moved OUT of the registry into
+    // resolveFreehandLaunch (lib/providers.ts) — routing is model-driven now.
+    expect(def.defaultArgs).toBeUndefined();
     expect(def.supportsInitialPrompt).toBe(false);
     expect(def.supportsOrchestration).toBe(false);
     expect(isFreeTextModelAgent("freehand")).toBe(true);
     expect(getModelOptions("freehand")).toEqual([]);
   });
 
-  it("emits provider/base/key-env and the raw GLM model slug on both spawn paths", () => {
+  it("launches bare (no provider/api-base/model args) when the model is blank", () => {
+    const { binary, args } = buildAgentArgs("freehand", {});
+    expect(binary).toBe("freehand");
+    expect(args).toEqual([]);
+    expect(getProvider("freehand").buildFlags({})).toEqual([]);
+  });
+
+  it("routes kimi:<model> to the Kimi anthropic endpoint, prefix stripped, on BOTH paths", () => {
+    const { args } = buildAgentArgs("freehand", { model: "kimi:k3.1-pro[1m]" });
+    expect(args).toEqual([
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://api.kimi.ai/coding/",
+      "--api-key-env",
+      "KIMI_API_KEY",
+      "--model",
+      "k3.1-pro[1m]",
+    ]);
+    expect(
+      getProvider("freehand").buildFlags({ model: "kimi:k3.1-pro[1m]" })
+    ).toEqual([
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://api.kimi.ai/coding/",
+      "--api-key-env",
+      "KIMI_API_KEY",
+      // tmux path double-quotes the bracketed id (brackets are outside
+      // shellQuoteArg's bare-word class) — quoted form locked below.
+      '--model "k3.1-pro[1m]"',
+    ]);
+  });
+
+  it("routes glm:<model> to the Z.AI anthropic endpoint, prefix stripped, on BOTH paths", () => {
+    const { args } = buildAgentArgs("freehand", { model: "glm:glm-5.4[1m]" });
+    expect(args).toEqual([
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://api.z.ai/api/anthropic",
+      "--api-key-env",
+      "GLM_API_KEY",
+      "--model",
+      "glm-5.4[1m]",
+    ]);
+    expect(
+      getProvider("freehand").buildFlags({ model: "glm:glm-5.4[1m]" })
+    ).toEqual([
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://api.z.ai/api/anthropic",
+      "--api-key-env",
+      "GLM_API_KEY",
+      '--model "glm-5.4[1m]"',
+    ]);
+  });
+
+  it("keeps a legacy unqualified glm-* launch BYTE-COMPATIBLE with the old defaultArgs", () => {
     const { binary, args } = buildAgentArgs("freehand", {
       autoApprove: true,
       model: "glm-5.4",
     });
     expect(binary).toBe("freehand");
-    expect(args).toEqual([
-      "--provider",
-      "openai-chat",
-      "--api-base",
-      "https://api.z.ai/api/coding/paas/v4",
-      "--api-key-env",
-      "GLM_API_KEY",
-      "--model",
-      "glm-5.4",
-    ]);
+    expect(args).toEqual([...LEGACY_GLM_ARGS, "--model", "glm-5.4"]);
     expect(
       getProvider("freehand").buildFlags({
         autoApprove: true,
         model: "glm-5.4",
       })
-    ).toEqual([
-      "--provider",
-      "openai-chat",
-      "--api-base",
-      "https://api.z.ai/api/coding/paas/v4",
-      "--api-key-env",
-      "GLM_API_KEY",
-      "--model glm-5.4",
-    ]);
+    ).toEqual([...LEGACY_GLM_ARGS, "--model glm-5.4"]);
+  });
+
+  it("passes any other unqualified model with NO forced connection args", () => {
+    const { args } = buildAgentArgs("freehand", { model: "my-custom-model" });
+    expect(args).toEqual(["--model", "my-custom-model"]);
+    expect(
+      getProvider("freehand").buildFlags({ model: "my-custom-model" })
+    ).toEqual(["--model my-custom-model"]);
+  });
+
+  it("double-quotes a bracketed model on the tmux path (brackets are outside the bare-word class)", () => {
+    const flags = getProvider("freehand").buildFlags({
+      model: "glm:glm-5.4[1m]",
+    });
+    expect(flags[flags.length - 1]).toBe('--model "glm-5.4[1m]"');
   });
 
   it("is fresh-launch-only until session-id capture is wired", () => {
@@ -537,6 +593,85 @@ describe("FreeHand provider wiring", () => {
     expect(getProvider("freehand").supportsResume).toBe(false);
     expect(getProvider("freehand").supportsFork).toBe(false);
     expect(AGENT_OPTIONS.some((o) => o.value === "freehand")).toBe(true);
+  });
+});
+
+describe("Qwen provider wiring", () => {
+  it("has the expected registry definition (free-text model, --yolo, interactive prompt)", () => {
+    const def = getProviderDefinition("qwen");
+    expect(def.cli).toBe("qwen");
+    expect(def.autoApproveFlag).toBe("--yolo");
+    expect(def.resumeFlag).toBe("--resume"); // kept for future id-capture
+    expect(def.supportsResume).toBe(false); // fresh-launch-only until id-capture
+    expect(def.supportsFork).toBe(false); // scrollback fork
+    expect(def.modelFlag).toBe("-m"); // free-text model via -m
+    expect(def.initialPromptFlag).toBe("--prompt-interactive");
+    expect(def.supportsOrchestration).toBe(false);
+    expect(isFreeTextModelAgent("qwen")).toBe(true);
+    expect(getModelOptions("qwen")).toEqual([]);
+  });
+
+  it("has a provider object whose buildFlags emits --yolo only on auto-approve", () => {
+    const p = getProvider("qwen");
+    expect(p.command).toBe("qwen");
+    expect(p.supportsResume).toBe(false); // lockstep with the registry definition
+    expect(p.buildFlags({})).toEqual([]);
+    expect(p.buildFlags({ autoApprove: true })).toEqual(["--yolo"]);
+    expect(p.buildFlags({ skipPermissions: true })).toEqual(["--yolo"]);
+  });
+
+  // The picker must work on BOTH backends — the pty path (buildAgentArgs) and the
+  // tmux path (buildFlags) have to emit the free-text model and the interactive
+  // prompt identically.
+  it("emits --yolo + the free-text model + --prompt-interactive on a fresh launch on BOTH paths", () => {
+    const { binary, args } = buildAgentArgs("qwen", {
+      autoApprove: true,
+      model: "qwen3-coder-plus",
+      initialPrompt: "fix the tests",
+    });
+    expect(binary).toBe("qwen");
+    expect(args).toEqual([
+      "--yolo",
+      "-m",
+      "qwen3-coder-plus",
+      "--prompt-interactive",
+      "fix the tests",
+    ]);
+    expect(
+      getProvider("qwen").buildFlags({
+        autoApprove: true,
+        model: "qwen3-coder-plus",
+        initialPrompt: "fix the tests",
+      })
+    ).toEqual([
+      "--yolo",
+      "-m qwen3-coder-plus",
+      "--prompt-interactive 'fix the tests'",
+    ]);
+  });
+
+  it("omits -m for an empty model (Qwen falls back to its own config)", () => {
+    expect(buildAgentArgs("qwen", { model: "" }).args).toEqual([]);
+    expect(
+      buildAgentArgs("qwen", { autoApprove: true, model: "" }).args
+    ).toEqual(["--yolo"]);
+  });
+
+  it("suppresses resume/fork ids while unsupported (no --resume, no --fork-session)", () => {
+    const id = "session_abc123";
+    expect(buildAgentArgs("qwen", { sessionId: id }).args).toEqual([]);
+    expect(buildAgentArgs("qwen", { parentSessionId: id }).args).toEqual([]);
+    expect(
+      buildAgentArgs("qwen", { model: "qwen3-coder-plus", sessionId: id }).args
+    ).toEqual(["-m", "qwen3-coder-plus"]);
+    expect(getProvider("qwen").buildFlags({ sessionId: id })).toEqual([]);
+    expect(getProvider("qwen").buildFlags({ parentSessionId: id })).toEqual([]);
+  });
+
+  it("is a valid agent type and appears in the New Session picker", () => {
+    expect(isValidProviderId("qwen")).toBe(true);
+    expect(isValidAgentType("qwen")).toBe(true);
+    expect(AGENT_OPTIONS.some((o) => o.value === "qwen")).toBe(true);
   });
 });
 
@@ -636,6 +771,7 @@ describe("orchestration readiness contract", () => {
     "prime",
     "opencode",
     "freehand",
+    "qwen",
   ]);
   it("every agent provider advertises supportsOrchestration; shell does not", () => {
     for (const id of PROVIDER_IDS) {
@@ -760,14 +896,21 @@ describe("buildFlags shell-quotes value tokens (tmux command-injection guard)", 
     expect(getProvider("kimi").buildFlags({ model: EVIL })[0]).toBe(
       '-m "evil; touch /tmp/pwned"'
     );
+    expect(getProvider("qwen").buildFlags({ model: EVIL })).toEqual([
+      `-m ${shellQuoteArg(EVIL)}`,
+    ]);
+    expect(getProvider("qwen").buildFlags({ model: EVIL })[0]).toBe(
+      '-m "evil; touch /tmp/pwned"'
+    );
   });
 
-  it("does NOT quote kilo/kimi on the pty/argv path — buildAgentArgs passes raw tokens", () => {
+  it("does NOT quote kilo/kimi/qwen on the pty/argv path — buildAgentArgs passes raw tokens", () => {
     expect(buildAgentArgs("kilo", { model: EVIL }).args).toEqual([
       "--model",
       EVIL,
     ]);
     expect(buildAgentArgs("kimi", { model: EVIL }).args).toEqual(["-m", EVIL]);
+    expect(buildAgentArgs("qwen", { model: EVIL }).args).toEqual(["-m", EVIL]);
   });
 
   it("quotes a metacharacter-bearing session id on the tmux resume path", () => {

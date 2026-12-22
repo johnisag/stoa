@@ -16,7 +16,6 @@
 import { randomUUID } from "crypto";
 import { getDb, queries, type Session } from "@/lib/db";
 import { sessionKey, getProviderDefinition } from "@/lib/providers/registry";
-import { providerHostError } from "@/lib/providers/host-support";
 import { resolveModelForAgent } from "@/lib/model-catalog";
 import { composeLaunchPrompt } from "@/lib/prompt-compose";
 import type { CreateSessionParams } from "./actions";
@@ -60,8 +59,6 @@ export function executeCreateSession(
 ): CreatedSession {
   const db = getDb();
   const { agentType } = params;
-  const hostError = providerHostError(agentType);
-  if (hostError) throw new Error(hostError);
   const model = resolveModelForAgent(
     agentType,
     params.model || project.default_model

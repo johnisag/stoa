@@ -52,11 +52,24 @@ export function ModelSelector({
       ) : isFreeTextModelAgent(agentType) ? (
         // Dynamic-model agents (e.g. Hermes): free-text. Blank selects the
         // trusted Stoa/provider default; Hermes resolves to kimi-k3.
-        <Input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder="e.g. kimi-k3 or provider/model — blank for the trusted default"
-        />
+        <>
+          <Input
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={
+              agentType === "freehand"
+                ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                : "e.g. kimi-k3 or provider/model — blank for the trusted default"
+            }
+          />
+          {agentType === "freehand" && (
+            <p className="text-muted-foreground text-xs">
+              Prefix with kimi: or glm: for those gateways; blank uses
+              FreeHand&apos;s active connection. Keys come from FreeHand&apos;s
+              credential store.
+            </p>
+          )}
+        </>
       ) : (
         <>
           <Select key={agentType} value={value} onValueChange={onChange}>

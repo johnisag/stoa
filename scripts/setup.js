@@ -86,13 +86,25 @@ function main() {
     }
   }
 
-  // At least one supported AI CLI should be available, but we no longer hard-
-  // require Claude — users may prefer Codex, Hermes, Kilo Code, or Kimi Code.
-  const agents = ["claude", "codex", "hermes", "kilo", "kimi"];
+  // At least one supported AI CLI should be available. The list mirrors the
+  // `cli` of every provider in lib/providers/registry.ts (Prime Agent's
+  // binary is `prime-agent`, not its id).
+  const agents = [
+    "claude",
+    "codex",
+    "hermes",
+    "kilo",
+    "kimi",
+    "prime-agent",
+    "opencode",
+    "freehand",
+    "qwen",
+  ];
   const found = agents.filter(hasCommand);
   if (found.length === 0) {
     warn(
-      "No supported AI agent CLI found (claude, codex, hermes, kilo, kimi). " +
+      "No supported AI agent CLI found (claude, codex, hermes, kilo, kimi, " +
+        "prime-agent, opencode, freehand, qwen). " +
         "Install at least one before creating an agent session."
     );
   } else {

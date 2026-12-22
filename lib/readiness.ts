@@ -21,6 +21,7 @@ export const READINESS_AGENTS = [
   "prime",
   "opencode",
   "freehand",
+  "qwen",
 ] as const;
 export type ReadinessAgent = (typeof READINESS_AGENTS)[number];
 
@@ -28,8 +29,6 @@ export type ReadinessAgent = (typeof READINESS_AGENTS)[number];
 export interface ReadinessPayload {
   /** Which agent CLIs resolve on PATH. */
   agents: Record<ReadinessAgent, boolean>;
-  /** Whether the Stoa host can launch FreeHand (not native Windows). */
-  freehandAvailable: boolean;
   /** GitHub CLI on PATH (powers Dispatch / PR features — advisory only). */
   gh: boolean;
   /** Best-effort evidence some agent CLI has been run + signed in. */
@@ -47,21 +46,19 @@ export const EMPTY_READINESS: ReadinessPayload = Object.freeze({
     prime: false,
     opencode: false,
     freehand: false,
+    qwen: false,
   }),
-  freehandAvailable: false,
   gh: false,
   authHint: false,
 });
 
-/** The usable agent CLIs present in a payload, in registry order. A FreeHand
- * binary on native Windows cannot launch, so it doesn't count as usable. */
+/** The usable agent CLIs present in a payload, in registry order. Every
+ *  provider counts on every host — FreeHand's old native-Windows exclusion is
+ *  gone (it runs on Windows now), so no host-capability filter remains. */
 export function foundAgents(
-  agents: Record<ReadinessAgent, boolean>,
-  freehandAvailable = true
+  agents: Record<ReadinessAgent, boolean>
 ): ReadinessAgent[] {
-  return READINESS_AGENTS.filter(
-    (a) => agents[a] && (a !== "freehand" || freehandAvailable)
-  );
+  return READINESS_AGENTS.filter((a) => agents[a]);
 }
 
 export type OnboardingStepId =
@@ -96,7 +93,7 @@ export interface OnboardingInputs {
  * a stale ~/.claude.json without the CLI on PATH must not read as signed-in.
  */
 export function computeOnboardingSteps(i: OnboardingInputs): OnboardingStep[] {
-  const found = foundAgents(i.readiness.agents, i.readiness.freehandAvailable);
+  const found = foundAgents(i.readiness.agents);
   const hasAgent = found.length > 0;
   const agentChoices = [
     "Claude Code",
@@ -106,8 +103,9 @@ export function computeOnboardingSteps(i: OnboardingInputs): OnboardingStep[] {
     "Kimi",
     "Prime",
     "OpenCode",
+    "FreeHand",
+    "Qwen Code",
   ];
-  if (i.readiness.freehandAvailable) agentChoices.push("FreeHand");
   return [
     {
       id: "agent-cli",

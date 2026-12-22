@@ -3,7 +3,6 @@ import { existsSync, realpathSync } from "fs";
 import { randomUUID } from "crypto";
 import { getDb, queries, type Session, type Group } from "@/lib/db";
 import { isValidAgentType, type AgentType } from "@/lib/providers";
-import { providerHostError } from "@/lib/providers/host-support";
 import { sessionKey, getProviderDefinition } from "@/lib/providers/registry";
 import { resolveModelForAgent, isSafeModel } from "@/lib/model-catalog";
 import {
@@ -408,10 +407,6 @@ export async function POST(request: NextRequest) {
     const agentType: AgentType = isValidAgentType(rawAgentType)
       ? rawAgentType
       : "claude";
-    const hostError = providerHostError(agentType);
-    if (hostError) {
-      return NextResponse.json({ error: hostError }, { status: 400 });
-    }
     const project = projectId ? getProject(projectId) : null;
     if (projectId && !project) {
       return NextResponse.json({ error: "Project not found" }, { status: 400 });
