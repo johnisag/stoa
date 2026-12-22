@@ -10,8 +10,6 @@ interface AdvancedSettingsProps {
   onUseTmuxChange: (checked: boolean) => void;
   skipPermissions: boolean;
   onSkipPermissionsChange: (checked: boolean) => void;
-  enableOrchestration: boolean;
-  onEnableOrchestrationChange: (checked: boolean) => void;
 }
 
 export function AdvancedSettings({
@@ -22,13 +20,10 @@ export function AdvancedSettings({
   onUseTmuxChange,
   skipPermissions,
   onSkipPermissionsChange,
-  enableOrchestration,
-  onEnableOrchestrationChange,
 }: AdvancedSettingsProps) {
   const provider = getProviderDefinition(agentType);
   const supportsAutoApprove = Boolean(provider.autoApproveFlag);
   const autoApproveOn = dialogAutoApprove(agentType, skipPermissions);
-  const supportsOrchestration = Boolean(provider.supportsOrchestration);
 
   return (
     <div className="border-border rounded-lg border">
@@ -87,37 +82,6 @@ export function AdvancedSettings({
               <p className="text-destructive mt-1 ml-6 text-xs">
                 The agent will edit files and run shell commands without asking
                 you first — enable only for code and machines you trust.
-              </p>
-            )}
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                id="enableOrchestration"
-                checked={supportsOrchestration && enableOrchestration}
-                disabled={!supportsOrchestration}
-                onChange={(e) => onEnableOrchestrationChange(e.target.checked)}
-                className="border-border bg-background accent-primary h-4 w-4 rounded disabled:cursor-not-allowed disabled:opacity-50"
-              />
-              <label
-                htmlFor="enableOrchestration"
-                className="cursor-pointer text-sm"
-              >
-                Enable orchestration
-                <span className="text-muted-foreground ml-1">
-                  {supportsOrchestration
-                    ? "(conductor — can spawn worker sessions via spawn_worker)"
-                    : "(not supported by this agent)"}
-                </span>
-              </label>
-            </div>
-            {supportsOrchestration && enableOrchestration && (
-              // The workers a conductor spawns ALWAYS run auto-approve — surface
-              // that here too, so enabling orchestration is informed consent.
-              <p className="text-destructive mt-1 ml-6 text-xs">
-                Worker sessions always run with auto-approve — they edit files
-                and run commands without asking.
               </p>
             )}
           </div>

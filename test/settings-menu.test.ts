@@ -25,7 +25,6 @@ const ALL_HANDLER_KEYS = [
   "onShowLiveWall",
   "onShowAgentMonitor",
   "onShowActivity",
-  "onShowChat",
   "onShowTasks",
   "onShowProjects",
   "onShowNotes",
@@ -39,13 +38,7 @@ const ALL_HANDLER_KEYS = [
 
 // The primary destinations (V3 §3.1): sidebar rows, never menu items — their
 // handlers are wired by the views for the sidebar/rail/palette, not the menu.
-const PRIMARY_DESTINATIONS = [
-  "workflows",
-  "fleet-board",
-  "ask-stoa",
-  "tasks",
-  "projects",
-];
+const PRIMARY_DESTINATIONS = ["workflows", "fleet-board", "tasks", "projects"];
 
 const allHandlers = (): NavHandlerProps =>
   Object.fromEntries(NAV_HANDLER_KEYS.map((key) => [key, () => {}]));
@@ -127,7 +120,6 @@ describe("SETTINGS_MENU", () => {
           k !== "onQuickSwitch" &&
           k !== "onShowWorkflows" &&
           k !== "onShowFleetBoard" &&
-          k !== "onShowChat" &&
           k !== "onShowTasks" &&
           k !== "onShowProjects"
       ).sort()
@@ -171,7 +163,6 @@ describe("SETTINGS_MENU", () => {
       "quick-switch",
       "workflows",
       "fleet-board",
-      "ask-stoa",
       "tasks",
       "projects",
     ]);

@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button";
 import { useViewport } from "@/hooks/useViewport";
 import { useSessionsQuery } from "@/data/sessions/queries";
 import { useProjectsQuery } from "@/data/projects/queries";
-import { useAssistantConversations } from "@/data/assistant/queries";
 import { useSavedWorkflows } from "@/data/saved-workflows/queries";
 import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
 import {
@@ -36,16 +35,15 @@ import { TasksHelp } from "./TasksHelp";
  * list (SCH-UI-001), the new/edit form, the detail with the occurrence history
  * (SCH-UI-002/003), and the schedule deep link intake (`?action=tasks&…`).
  * Polls over the existing HTTP routes — it never opens a WebSocket.
+ * Legacy assistant_turn tasks render as retired history (no editing, no
+ * assistant links); the three live kinds create/edit normally.
  */
 export function TasksView({
   onOpenSession,
-  onOpenConversation,
   onClose,
 }: {
   /** Open a linked session in the pane. Wired by Pane like the other views. */
   onOpenSession?: (sessionId: string) => void;
-  /** Open the exact assistant conversation behind an occurrence. */
-  onOpenConversation?: (conversationId: string) => void;
   /** Optional close affordance, used on mobile where the tab strip is hidden. */
   onClose?: () => void;
 }) {
@@ -80,25 +78,17 @@ export function TasksView({
   // only degrades a row to its id, never blocks the list.
   const sessionsQuery = useSessionsQuery();
   const projectsQuery = useProjectsQuery();
-  const conversationsQuery = useAssistantConversations(undefined);
   const workflowsQuery = useSavedWorkflows();
 
   const lookups = useMemo<TargetNameLookups>(
     () => ({
       sessionName: (id) =>
         sessionsQuery.data?.sessions.find((s) => s.id === id)?.name,
-      conversationTitle: (id) =>
-        conversationsQuery.data?.find((c) => c.id === id)?.title,
       projectName: (id) => projectsQuery.data?.find((p) => p.id === id)?.name,
       workflowName: (id) => workflowsQuery.data?.find((w) => w.id === id)?.name,
       agentLabel: (id) => AGENT_OPTIONS.find((a) => a.value === id)?.label,
     }),
-    [
-      sessionsQuery.data,
-      conversationsQuery.data,
-      projectsQuery.data,
-      workflowsQuery.data,
-    ]
+    [sessionsQuery.data, projectsQuery.data, workflowsQuery.data]
   );
 
   // The push-notification / assistant deep link (`?action=tasks&schedule=…`):
@@ -207,7 +197,6 @@ export function TasksView({
             onHighlight={setHighlightOccurrenceId}
             lookups={lookups}
             onOpenSession={onOpenSession}
-            onOpenConversation={onOpenConversation}
             onBack={() => {
               setSelectedId(null);
               setHighlightOccurrenceId(null);
@@ -269,7 +258,6 @@ export function TasksView({
                 onHighlight={setHighlightOccurrenceId}
                 lookups={lookups}
                 onOpenSession={onOpenSession}
-                onOpenConversation={onOpenConversation}
                 onBack={() => {
                   setSelectedId(null);
                   setHighlightOccurrenceId(null);
@@ -290,7 +278,6 @@ export function TasksView({
         schedule={form?.schedule ?? null}
         sessions={sessionsQuery.data?.sessions ?? []}
         projects={projectsQuery.data ?? []}
-        conversations={conversationsQuery.data ?? []}
         workflows={workflowsQuery.data ?? []}
         onClose={() => setForm(null)}
         onSaved={(saved) => {

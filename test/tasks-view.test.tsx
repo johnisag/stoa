@@ -38,8 +38,6 @@ export function stubCatalogs(
     if (path === "/api/sessions")
       return jsonResponse({ sessions: [], groups: [] });
     if (path === "/api/projects") return jsonResponse({ projects: [] });
-    if (path === "/api/assistant/conversations")
-      return jsonResponse({ conversations: [] });
     if (path === "/api/saved-workflows") return jsonResponse({ workflows: [] });
     return jsonResponse({ error: "not found" }, 404);
   });

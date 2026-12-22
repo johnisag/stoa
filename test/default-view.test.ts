@@ -11,19 +11,20 @@ import {
   type PaneState,
 } from "@/lib/panes";
 
-// V3 §3.1: a NEW or EMPTY workspace (nothing saved) opens on My Stoa; a
+// A NEW or EMPTY workspace (nothing saved) opens on a blank terminal; a
 // returning operator's saved pane layout is restored UNCHANGED — never yanked
-// away from live terminals.
+// away from live terminals. My Stoa (the old "ask" view) is gone: a persisted
+// ask tab sanitizes to a plain terminal tab, never a blank pane.
 describe("default view", () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
 
-  it("a new workspace seeds My Stoa (the 'ask' view) as its active tab", () => {
+  it("a new workspace seeds a blank terminal tab as its active tab", () => {
     const state = createInitialPaneState();
     const [pane] = Object.values(state.panes);
     expect(pane.tabs).toHaveLength(1);
-    expect(pane.tabs[0]?.view).toBe("ask");
+    expect(pane.tabs[0]?.view).toBe("terminal");
     expect(pane.tabs[0]?.sessionId).toBeNull();
     expect(pane.activeTabId).toBe(pane.tabs[0]?.id);
   });
@@ -52,18 +53,47 @@ describe("default view", () => {
     // The seed never leaks a view tab into a restored layout.
     expect(
       Object.values(loaded!.panes).some((p) =>
-        p.tabs.some((t) => t.view === "ask")
+        p.tabs.some((t) => t.view !== "terminal")
       )
     ).toBe(false);
   });
 
-  it("nothing saved (loadPaneState null) leaves the My Stoa seed standing", () => {
+  it("nothing saved (loadPaneState null) leaves the blank-terminal seed standing", () => {
     expect(loadPaneState()).toBeNull();
-    expect(
-      Object.values(createInitialPaneState().panes).some((p) =>
-        p.tabs.some((t) => t.view === "ask")
-      )
-    ).toBe(true);
+    const [pane] = Object.values(createInitialPaneState().panes);
+    expect(pane.tabs[0]?.view).toBe("terminal");
+  });
+
+  it("a legacy persisted 'ask' (My Stoa) tab sanitizes to a plain terminal tab", () => {
+    const paneId = generatePaneId();
+    const saved: PaneState = {
+      layout: { type: "leaf", paneId },
+      focusedPaneId: paneId,
+      panes: {
+        [paneId]: {
+          tabs: [
+            {
+              id: "ask-tab",
+              sessionId: "stamped",
+              attachedTmux: "stamped-x",
+              view: "ask" as never,
+            },
+          ],
+          activeTabId: "ask-tab",
+        },
+      },
+    };
+    savePaneState(saved);
+    const loaded = loadPaneState();
+    expect(loaded).not.toBeNull();
+    expect(loaded!.panes[paneId].tabs).toEqual([
+      {
+        id: "ask-tab",
+        sessionId: null,
+        attachedTmux: null,
+        view: "terminal",
+      },
+    ]);
   });
 
   it("PaneContext takes the default from createInitialPaneState (no second seed)", () => {

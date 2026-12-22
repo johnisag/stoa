@@ -1,16 +1,19 @@
 /**
- * Long-running occurrence progression (docs/v3 §6.4/§7.2): assistant turns and
- * workflow runs stay open past their launch, so the tick reconciles every
- * active occurrence of those kinds against its canonical state — the assistant
- * turn, or the workflow run view. The distinct terminal meanings never
- * collapse: a delivered prompt is not a completed turn, and a workflow is
- * `succeeded` only from its own accepted `succeeded` status.
+ * Long-running occurrence progression (docs/v3 §6.4/§7.2): workflow runs stay
+ * open past their launch, so the tick reconciles every active occurrence of a
+ * long-running kind against its canonical state — the workflow run view. A
+ * legacy assistant_turn occurrence (the kind is retired with the My Stoa
+ * assistant backend) can never complete: the pass settles it canceled with the
+ * bounded retired diagnostic. The distinct terminal meanings never collapse:
+ * a delivered prompt is not a completed turn, and a workflow is `succeeded`
+ * only from its own accepted `succeeded` status.
  */
 import { db, queries, type ScheduleRow, type ScheduleRunRow } from "./db";
 import { isScheduleRunTerminal } from "./schedule-contract";
 import { actionFromRow } from "./schedule-definition";
 import {
   isLongRunningKind,
+  RETIRED_ASSISTANT_TURN_SUMMARY,
   targetService,
   type ScheduleDispatchDeps,
   type ScheduleExecuteResult,
@@ -133,33 +136,10 @@ async function canonicalOutcome(
   const action = actionFromRow(row);
   if (!action) return null;
   if (action.kind === "assistant_turn") {
-    if (!run.turn_id) return null; // still dispatching — startup recovery owns it
-    const turn = targetService(deps, "getAssistantTurn")(
-      action.conversationId,
-      run.turn_id
-    );
-    if (!turn) return null;
-    switch (turn.status) {
-      case "completed":
-        return { status: "completed", turnId: turn.id };
-      case "needs_approval":
-        return { status: "waiting_approval", turnId: turn.id };
-      case "failed":
-        return {
-          status: "failed",
-          failureCode: "EXECUTOR_FAILED",
-          turnId: turn.id,
-          errorSummary: "assistant turn failed",
-        };
-      case "canceled":
-        return {
-          status: "canceled",
-          turnId: turn.id,
-          errorSummary: "assistant turn was canceled",
-        };
-      case "generating":
-        return null; // still running
-    }
+    // Retired with the assistant backend: an occurrence still open (running /
+    // waiting_approval) can never move again — settle canceled, never a crash
+    // on a missing turn and never an infinite in-flight state.
+    return { status: "canceled", errorSummary: RETIRED_ASSISTANT_TURN_SUMMARY };
   }
   if (action.kind === "start_workflow") {
     if (!run.run_id) return null;

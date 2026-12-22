@@ -15,7 +15,7 @@ export const ASK_PROVIDERS: readonly AskProvider[] = [
 
 const ASK_DEFAULT_MODEL: Record<AskProvider, string> = {
   claude: "opus",
-  codex: "gpt-5.4",
+  codex: "gpt-5.6-sol",
   hermes: getDefaultModelForAgent("hermes"),
   prime: getDefaultModelForAgent("prime"),
 };
@@ -24,9 +24,13 @@ export function defaultAskModel(provider: AskProvider): string {
   return ASK_DEFAULT_MODEL[provider];
 }
 
-/** Models trusted for the one-shot Ask argv boundary. Hermes and Prime remain dynamic
- * in normal sessions, but the one-shot Ask path exposes only their Stoa-owned default. */
+/** Models trusted for the one-shot Ask argv boundary. Codex, Hermes and Prime remain dynamic
+ * in normal sessions, but the one-shot Ask path exposes only a Stoa-owned default. */
 export function getAskModelOptions(provider: AskProvider): ModelOption[] {
+  if (provider === "codex") {
+    const model = defaultAskModel(provider);
+    return [{ value: model, label: "GPT-5.6 Sol" }];
+  }
   if (provider === "hermes") {
     const model = defaultAskModel(provider);
     return [{ value: model, label: "Kimi K3" }];

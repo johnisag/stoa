@@ -4,6 +4,10 @@
  * the field, and the plain-words labels the list and detail render. No React,
  * no node builtins — the schedule math comes from lib/schedule-rules
  * (Intl-only, safe in the browser).
+ *
+ * The assistant_turn kind is RETIRED with the My Stoa assistant backend: it
+ * stays in the wire union (legacy rows remain readable history) but the form
+ * never offers it — parsing/rendering label it retired instead.
  */
 import {
   SCHEDULE_MISSED_POLICIES,
@@ -32,8 +36,6 @@ export interface TaskFormState {
   kind: ScheduleActionKind;
   // send_prompt
   sessionId: string;
-  // assistant_turn
-  conversationId: string;
   // create_session
   projectId: string;
   agentType: string;
@@ -72,13 +74,13 @@ export const WEEKDAY_LABELS: Readonly<Record<number, string>> = {
   7: "Sun",
 };
 
-export const ACTION_KIND_LABELS: Readonly<Record<ScheduleActionKind, string>> =
-  {
-    send_prompt: "Prompt to a session",
-    assistant_turn: "Assistant turn",
-    create_session: "New agent session",
-    start_workflow: "Start a workflow",
-  };
+export const ACTION_KIND_LABELS: Readonly<
+  Record<Exclude<ScheduleActionKind, "assistant_turn">, string>
+> = {
+  send_prompt: "Prompt to a session",
+  create_session: "New agent session",
+  start_workflow: "Start a workflow",
+};
 
 export const RUN_STATUS_LABELS: Readonly<Record<ScheduleRunStatus, string>> = {
   scheduled: "Scheduled",
@@ -171,7 +173,6 @@ export function emptyTaskForm(): TaskFormState {
     name: "",
     kind: "send_prompt",
     sessionId: "",
-    conversationId: "",
     projectId: "",
     agentType: "claude",
     model: "",
@@ -210,8 +211,8 @@ export function formFromSchedule(def: ScheduleDefinition): TaskFormState {
     form.sessionId = action.sessionId;
     form.prompt = action.prompt;
   } else if (action.kind === "assistant_turn") {
-    form.conversationId = action.conversationId;
-    form.prompt = action.prompt;
+    // Retired: a legacy row's edit prefill keeps the kind (the detail labels
+    // it retired and refuses the edit); the form offers no assistant fields.
   } else if (action.kind === "create_session") {
     form.projectId = action.projectId;
     form.agentType = action.agentType;
@@ -261,7 +262,6 @@ export function isTaskFormValid(errors: TaskFormErrors): boolean {
 
 export interface TargetNameLookups {
   sessionName: (id: string) => string | undefined;
-  conversationTitle: (id: string) => string | undefined;
   projectName: (id: string) => string | undefined;
   workflowName: (id: string) => string | undefined;
   agentLabel: (id: string) => string | undefined;
@@ -269,7 +269,6 @@ export interface TargetNameLookups {
 
 const FALLBACK_LOOKUPS: TargetNameLookups = {
   sessionName: () => undefined,
-  conversationTitle: () => undefined,
   projectName: () => undefined,
   workflowName: () => undefined,
   agentLabel: () => undefined,
@@ -284,7 +283,8 @@ export function describeTarget(
     case "send_prompt":
       return `Prompt → ${lookups.sessionName(action.sessionId) ?? action.sessionId}`;
     case "assistant_turn":
-      return `Assistant turn → ${lookups.conversationTitle(action.conversationId) ?? action.conversationId}`;
+      // Retired: readable history, never a live link into the assistant.
+      return `Retired assistant task (${action.conversationId})`;
     case "create_session": {
       const agent = lookups.agentLabel(action.agentType) ?? action.agentType;
       const project = lookups.projectName(action.projectId) ?? action.projectId;
@@ -504,8 +504,8 @@ export function validateTaskForm(
       if (!prompt.trim()) errors.prompt = "Prompt is required";
       break;
     case "assistant_turn":
-      if (!form.conversationId) errors.conversationId = "Pick a conversation";
-      if (!prompt.trim()) errors.prompt = "Prompt is required";
+      // Retired: the form can no longer build a valid assistant task.
+      errors.kind = "Assistant tasks are retired — pick another action";
       break;
     case "create_session":
       if (!form.projectId) errors.projectId = "Pick a project";
@@ -544,11 +544,9 @@ export function buildWriteBody(
     form.kind === "send_prompt"
       ? { kind: "send_prompt", sessionId: form.sessionId, prompt: form.prompt }
       : form.kind === "assistant_turn"
-        ? {
-            kind: "assistant_turn",
-            conversationId: form.conversationId,
-            prompt: form.prompt,
-          }
+        ? // Unreachable from the UI (the picker never offers it) and refused
+          // 422 by the API — kept only so the exhaustive switch typechecks.
+          { kind: "assistant_turn", conversationId: "", prompt: form.prompt }
         : form.kind === "create_session"
           ? {
               kind: "create_session",

@@ -44,7 +44,6 @@ export type { SessionListProps } from "./SessionList.types";
  * section. Declared beside the component (not in SessionList.types.ts) so the
  * shell change stays local to this packet. */
 interface DestinationProps {
-  onNewConversation?: () => void;
   onOpenTasks?: () => void;
   onOpenRuns?: () => void;
   onOpenProjects?: () => void;
@@ -63,9 +62,7 @@ export function SessionList({
   collapseLabel,
   onNewSession,
   onQuickSwitch,
-  onOpenAsk,
   onOpenWorkflows,
-  onNewConversation,
   onOpenTasks,
   onOpenRuns,
   onOpenProjects,
@@ -176,8 +173,6 @@ export function SessionList({
         collapseLabel={collapseLabel}
         onNewSession={onNewSession}
         onQuickSwitch={onQuickSwitch}
-        onOpenAsk={onOpenAsk}
-        onNewConversation={onNewConversation}
         onOpenTasks={onOpenTasks}
         onOpenWorkflows={onOpenWorkflows}
         onOpenRuns={onOpenRuns}

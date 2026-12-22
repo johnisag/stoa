@@ -529,7 +529,6 @@ describe("SidebarRail", () => {
     for (const name of ["Expand sidebar", "Search"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
-    expect(screen.queryByRole("button", { name: "My Stoa" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Runs" })).toBeNull();
@@ -543,15 +542,7 @@ describe("SidebarRail", () => {
 
   it("pins the primary destinations in the sidebar's order", () => {
     renderRail(makeHandlers());
-    const names = [
-      "New conversation",
-      "Search",
-      "My Stoa",
-      "Tasks",
-      "Workflows",
-      "Runs",
-      "Projects",
-    ];
+    const names = ["Search", "Tasks", "Workflows", "Runs", "Projects"];
     const rows = names.map((name) => screen.getByRole("button", { name }));
     for (let i = 1; i < rows.length; i++) {
       expect(
@@ -568,7 +559,6 @@ describe("SidebarRail", () => {
     for (const [name, fn] of [
       ["Expand sidebar", own.onExpand],
       ["Search", nav.onQuickSwitch],
-      ["My Stoa", nav.onShowChat],
       ["Tasks", nav.onShowTasks],
       ["Workflows", nav.onShowWorkflows],
       ["Runs", nav.onShowFleetBoard],
@@ -580,10 +570,6 @@ describe("SidebarRail", () => {
         expect(f, name).toHaveBeenCalledTimes(f === fn ? 1 : 0);
       }
     }
-    // "New conversation" opens the assistant surface, like the My Stoa row.
-    for (const f of all) f.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
-    expect(nav.onShowChat).toHaveBeenCalledTimes(1);
   });
 
   it("tooltips show each chord in this platform's notation", () => {
@@ -591,7 +577,6 @@ describe("SidebarRail", () => {
     for (const [name, chord] of [
       ["Expand sidebar", "Ctrl+B"],
       ["Search", "Ctrl+K"],
-      ["My Stoa", "Ctrl+Shift+C"],
       ["Workflows", "Ctrl+Shift+Z"],
     ]) {
       const button = screen.getByRole("button", { name });
@@ -669,7 +654,6 @@ describe("QuickSwitcher", () => {
     "fleet-management": "onOpenFleetManagement",
     insight: "onOpenInsight",
     workflows: "onOpenWorkflows",
-    "ask-stoa": "onOpenAskStoa",
     notes: "onOpenNotes",
     commands: "onOpenCommands",
     "live-wall": "onOpenLiveWall",
@@ -695,7 +679,7 @@ describe("QuickSwitcher", () => {
       />
     );
     const wired = NAV_COMMANDS.filter((c) => c.target in PROP_FOR);
-    expect(wired).toHaveLength(17);
+    expect(wired).toHaveLength(16);
     for (const command of wired) {
       for (const fn of Object.values(handlers)) fn.mockClear();
       fireEvent.click(screen.getByRole("button", { name: command.label }));

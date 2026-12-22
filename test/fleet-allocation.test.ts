@@ -17,7 +17,7 @@ describe("allocateFleetAgents", () => {
       })
     ).toEqual([
       { provider: "claude", model: "sonnet" },
-      { provider: "codex", model: "gpt-5.5" },
+      { provider: "codex", model: null },
       { provider: "kimi", model: null },
       { provider: "claude", model: "sonnet" },
     ]);
@@ -51,8 +51,8 @@ describe("allocateFleetAgents", () => {
         defaultModel: "kilo/model",
       })
     ).toEqual([
-      { provider: "codex", model: "gpt-5.5" },
-      { provider: "codex", model: "gpt-5.5" },
+      { provider: "codex", model: null },
+      { provider: "codex", model: null },
     ]);
 
     expect(() =>

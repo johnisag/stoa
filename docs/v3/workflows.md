@@ -19,9 +19,9 @@ Accordingly:
 - **Do not build:** a second scheduler, a plugin/graph SDK, conditional-expression
   language, loops, subworkflows, or marketplace nodes in V3.
 
-Single-agent work starts in My Stoa. Goal-driven work that does not need a reusable
-graph can start a normal run. The workflow UI must not steer every prompt into a
-multi-agent graph.
+Single-agent work starts in an ordinary session. Goal-driven work that does not
+need a reusable graph can start a normal run. The workflow UI must not steer every
+prompt into a multi-agent graph.
 
 ## 2. Vocabulary
 
@@ -164,8 +164,8 @@ stable because `lib/subagents.ts` also consumes them.
 ### 5.1 Lifecycle
 
 **WF-020** Selecting **Generate** is the only action that automatically launches a
-conductor. Opening the designer, selecting source files, loading a saved workflow,
-and receiving an Ask/My Stoa proposal launch nothing.
+conductor. Opening the designer, selecting source files, and loading a saved
+workflow launch nothing.
 
 **WF-021** Generation states are `idle → validating → generating → draft_ready` with
 terminal `failed` or `canceled` transitions. The client disables duplicate Generate
@@ -310,22 +310,15 @@ cancellation races settle exactly once.
 
 ## 8. My Stoa integration
 
-**WF-060** My Stoa can open a blank designer, prefill a specification-source form, or
-request generation through the same workflow service. It never has a private graph
-parser or execution path.
-
-**WF-061** A My Stoa generation proposal opens as a new visual draft or a proposed new
-`BuilderDoc` revision with a change summary. Applying it requires confirmation when the
-canvas is dirty; subsequent editing stays visual and Start remains separate. No second
-natural-language graph editor is added.
-
-**WF-062** Commands that formerly returned templates or examples now open the saved
-workflow list or blank designer. No replacement “recommended workflow” gallery is
-added.
-
-**WF-063** A workflow action response links to the definition and, only after explicit
-Start, its run. Model text claiming a workflow has started without a server run id is
-displayed as unverified prose, not state.
+**Removed 2026-12-22.** WF-060 through WF-063 are retired with the assistant
+surface: no chat surface opens the designer, prefills a specification form, or
+requests generation, and no model-generated workflow action exists. Generation is
+reachable only from the designer's own **Generate from specs** action, a workflow
+draft always opens in the designer for direct review, and **Start** remains the
+separate review-and-confirm step. The surviving rules from this section: commands
+that formerly returned templates or examples open the saved workflow list or
+blank designer, and a workflow action response links to the definition and, only
+after explicit Start, its run.
 
 ## 9. Errors, limits, and adversarial cases
 

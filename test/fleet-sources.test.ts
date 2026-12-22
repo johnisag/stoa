@@ -113,16 +113,16 @@ describe("Fleet source adapters", () => {
       preferredModel: "kimi-k3",
     });
 
-    expect(allocated).toMatchObject({ provider: "codex", model: "gpt-5.5" });
+    expect(allocated).toMatchObject({ provider: "codex", model: null });
     expect(
       allocated.plan.tasks.map((task) => ({
         provider: task.agentType,
         model: task.model,
       }))
     ).toEqual([
-      { provider: "codex", model: "gpt-5.5" },
+      { provider: "codex", model: null },
       { provider: "kimi", model: null },
-      { provider: "codex", model: "gpt-5.5" },
+      { provider: "codex", model: null },
     ]);
   });
 

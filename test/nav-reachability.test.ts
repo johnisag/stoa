@@ -34,9 +34,9 @@ describe("nav reachability", () => {
     }
   });
 
-  it("today's thirteen commands are unchanged, in order", () => {
+  it("today's twelve commands are unchanged, in order", () => {
     expect(
-      NAV_COMMANDS.slice(0, 13).map(({ id, label, keywords }) => ({
+      NAV_COMMANDS.slice(0, 12).map(({ id, label, keywords }) => ({
         id,
         label,
         keywords: [...keywords],
@@ -76,11 +76,6 @@ describe("nav reachability", () => {
         id: "open-workflows",
         label: "Open Workflows",
         keywords: ["pipeline", "run"],
-      },
-      {
-        id: "open-ask-stoa",
-        label: "Open My Stoa",
-        keywords: ["chat", "ask", "question", "help", "ai", "assistant"],
       },
       {
         id: "open-notes",
@@ -140,7 +135,7 @@ describe("nav reachability", () => {
       },
     ]);
     // Each of today's commands opens what its id says.
-    expect(NAV_COMMANDS.slice(0, 13).map((c) => c.target)).toEqual([
+    expect(NAV_COMMANDS.slice(0, 12).map((c) => c.target)).toEqual([
       "new-session",
       "dispatch",
       "verdict-inbox",
@@ -148,7 +143,6 @@ describe("nav reachability", () => {
       "fleet-management",
       "insight",
       "workflows",
-      "ask-stoa",
       "notes",
       "commands",
       "live-wall",
@@ -159,7 +153,7 @@ describe("nav reachability", () => {
 
   it("the seven new commands follow with their targets", () => {
     expect(
-      NAV_COMMANDS.slice(13).map(({ id, label, keywords, target }) => ({
+      NAV_COMMANDS.slice(12).map(({ id, label, keywords, target }) => ({
         id,
         label,
         keywords: [...keywords],

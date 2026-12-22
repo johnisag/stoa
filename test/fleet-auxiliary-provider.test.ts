@@ -39,7 +39,7 @@ describe("Fleet auxiliary provider allocation", () => {
         preferredProvider: "kilo",
         preferredModel: "kilo/model",
       })
-    ).toEqual({ provider: "codex", model: "gpt-5.5" });
+    ).toEqual({ provider: "codex", model: null });
 
     expect(() =>
       allocateFleetAuxiliaryProvider({

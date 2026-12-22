@@ -118,7 +118,6 @@ import { evictStale as evictStaleWarmPool } from "./lib/dispatch/warm-pool";
 import { backendKeyForSession } from "./lib/providers/registry";
 import { reconcileWorkflowRunsAtStartup } from "./lib/pipeline/start";
 import { registerEventBroadcaster } from "./lib/server-events";
-import { reconcileAssistantTurnsAtStartup } from "./lib/assistant/service";
 import {
   makeGuardedInterval,
   startRecoverableFleetRuntime,
@@ -1403,13 +1402,12 @@ app.prepare().then(() => {
     // whose executor died with the previous process. Already-launched workers
     // of those runs are stopped in the background (worktrees kept).
     await reconcileWorkflowRunsAtStartup();
-    // MY-017: a one-shot assistant turn killed by the restart has an unknown
-    // outcome — settle it as interrupted before the server accepts traffic, and
-    // never relaunch its provider call.
-    await reconcileAssistantTurnsAtStartup();
     // ── scheduler (scheduled tasks v2: durable occurrences + recovery) ──
-    // Armed AFTER the canonical reconcilers above, so a catch-up dispatch
-    // never precedes them and recovery reads settled run and turn states.
+    // Armed AFTER the canonical reconciler above, so a catch-up dispatch
+    // never precedes it and recovery reads settled run states. Legacy
+    // assistant_turn tasks are retired (migration 91 paused the enabled ones):
+    // the scheduler's own startup recovery settles any in-flight legacy
+    // occurrence canceled — never a re-fire.
     // Always armed but cheap when idle: one indexed due query that returns
     // nothing unless a task's time has come. Exactly ONE server-owned timer:
     // startup recovery runs before the first tick, every dispatch commits its

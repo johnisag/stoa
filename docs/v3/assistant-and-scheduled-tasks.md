@@ -1,10 +1,21 @@
 # My Stoa assistant and scheduled tasks
 
-**Status:** Implemented. Last verified: 2026-12-22. This specification reuses Stoa's
-one-shot assistant, command-action, scheduler, session, and workflow services. It
-introduces neither a hosted agent nor a new terminal/execution engine.
+**Status:** Split by the 2026-12-22 simplification. Sections 1–5 (the My Stoa
+assistant: boundary, conversation model, lifecycle, actions/authority, retention)
+describe a surface that was **removed** — the My Stoa UI, the
+`/api/assistant/*` routes, and the `/api/command/propose|preview|execute` routes
+no longer exist, and the `MY-###` requirements are retired. Those sections are
+kept only as the record of the shipped-then-removed design. Sections 6–10 (the
+scheduled Tasks model, semantics, notifications, APIs, and tests) remain
+**current**, minus the retired `assistant_turn` kind: an additive migration
+paused every enabled assistant-turn task, the kind cannot dispatch or be
+created, and its conversations, tasks, and occurrences remain dormant read-only
+history. Last verified: 2026-12-22.
 
 ## 1. Assistant boundary
+
+**Removed 2026-12-22.** Retained as the record of the removed design; nothing in
+this section is current behavior.
 
 My Stoa is a durable conversation and action layer over the existing
 `runAsk` → propose → confirm → execute spine. The current Ask implementation already
@@ -27,6 +38,10 @@ with no client caller. My Stoa uses the same service as `/api/command/propose`, 
 answer path already subsumes it and whose client is the current chat UI.
 
 ## 2. Conversation model
+
+**Removed 2026-12-22.** The tables below stay in the database as dormant,
+read-only history (nothing deleted); the contracts are listed for retention
+reference only.
 
 ### 2.1 Conversation
 
@@ -94,6 +109,9 @@ message evidence.
 
 ## 3. Send and receive lifecycle
 
+**Removed 2026-12-22.** MY-010 through MY-019 are retired with the assistant
+surface; no one-shot turns exist.
+
 **MY-010** Sending persists the user message, turn id, next sequence, and
 `activeTurnId` in one transaction before any provider process starts. The UI shows
 accepted/generating/completed/error from server state, not optimistic success.
@@ -139,6 +157,12 @@ Unknown actions or malformed structured output degrade to a plain answer and an 
 event; they never become executable content.
 
 ## 4. Actions and authority
+
+**Removed 2026-12-22.** MY-020 through MY-026 are retired with the assistant
+surface and the Command propose/preview/execute routes. The surviving schedule
+service keeps the underlying principles: an enable confirms only that exact
+definition version, fail-closed unattended gates stay with their owning
+subsystems, and model or schedule triggers never mint approval.
 
 ### 4.1 V3 action allowlist
 
@@ -189,6 +213,9 @@ Fleet/workflow sessions remain under their owning run's output rules.
 
 ## 5. Conversation retention and history
 
+**Removed 2026-12-22.** Retained as the record of the removed design; the dormant
+rows keep whatever retention the database already holds and are only read.
+
 - Archive hides a conversation without deleting linked session/run evidence.
 - Delete is separate and confirmed; it does not kill or delete linked sessions/runs.
 - Messages and attachments are bounded in API responses and eligible for explicit
@@ -215,28 +242,31 @@ hash-pin, and recovery patterns without creating a third general scheduler.
 
 Extend `schedules` additively. The logical definition contains:
 
-| Field                            | Contract                                                               |
-| -------------------------------- | ---------------------------------------------------------------------- |
-| `id` / `name`                    | Existing id and bounded name (maximum 256)                             |
-| `enabled`                        | Assistant and v2 MCP action proposals start paused                     |
-| `version`                        | Incremented on prompt, target, profile, schedule, or timezone change   |
-| `actionKind`                     | `send_prompt`, `assistant_turn`, `create_session`, or `start_workflow` |
-| `prompt` / `targetJson`          | Bounded action input; maximum prompt remains 20,000 characters         |
-| `actionHash`                     | SHA-256 of canonical action, prompt, target, and launch profile        |
-| `schedule`                       | Tagged union below; legacy `recurrence` remains supported              |
-| `timezone`                       | IANA timezone for wall-clock daily/weekly rules                        |
-| `missedPolicy`                   | `skip` (default and all migrated legacy rows) or `catchup_once`        |
-| `nextRunAt`                      | Nullable UTC ISO string; null when paused                              |
-| `lastOccurrenceId` / `lastError` | Nullable latest occurrence / bounded safe diagnostic                   |
-| `createdAt` / `updatedAt`        | UTC ISO timestamps                                                     |
+| Field                            | Contract                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------ |
+| `id` / `name`                    | Existing id and bounded name (maximum 256)                                                 |
+| `enabled`                        | v2 MCP action proposals start paused (historical assistant-proposed rows stay paused)      |
+| `version`                        | Incremented on prompt, target, profile, schedule, or timezone change                       |
+| `actionKind`                     | `send_prompt`, `create_session`, or `start_workflow` (`assistant_turn` retired 2026-12-22) |
+| `prompt` / `targetJson`          | Bounded action input; maximum prompt remains 20,000 characters                             |
+| `actionHash`                     | SHA-256 of canonical action, prompt, target, and launch profile                            |
+| `schedule`                       | Tagged union below; legacy `recurrence` remains supported                                  |
+| `timezone`                       | IANA timezone for wall-clock daily/weekly rules                                            |
+| `missedPolicy`                   | `skip` (default and all migrated legacy rows) or `catchup_once`                            |
+| `nextRunAt`                      | Nullable UTC ISO string; null when paused                                                  |
+| `lastOccurrenceId` / `lastError` | Nullable latest occurrence / bounded safe diagnostic                                       |
+| `createdAt` / `updatedAt`        | UTC ISO timestamps                                                                         |
 
 Targets map to existing services:
 
 - `send_prompt`: existing session id plus prompt;
-- `assistant_turn`: assistant conversation id plus prompt;
-- `create_session`: a validated Command `create_session` parameter subset;
+- `create_session`: a validated session-creation parameter subset;
 - `start_workflow`: saved workflow id plus pinned revision, or an explicit
   `follow_latest` policy.
+
+The retired `assistant_turn` target (assistant conversation id plus prompt) was
+paused by an additive migration and can neither be created nor dispatch; its
+tasks and occurrences remain read-only history.
 
 Following latest pauses dispatch on an invalid/deleted revision and never silently
 uses an older one. No arbitrary Command action is schedulable; each `actionKind` has a
@@ -272,7 +302,9 @@ parser and preserves the smaller tested recurrence surface.
 
 ### 6.4 Occurrence ledger
 
-New table: `schedule_runs`.
+New table: `schedule_runs`. (Statuses referencing the retired assistant surface —
+`waiting_approval`, `completed` — survive on historical rows; nothing new creates
+them.)
 
 | Field                                   | Contract                                                                    |
 | --------------------------------------- | --------------------------------------------------------------------------- |
@@ -330,8 +362,7 @@ definition version and recomputes `nextRunAt`; it does not rewrite past occurren
 
 **SCH-010** Exactly one server-owned scheduler loop uses the existing cheap due-row
 query and cadence. Add a maximum of 50 due dispatches per tick in `nextRunAt` order and
-at most four concurrent asynchronous target calls. Routes and assistant requests never
-arm another loop.
+at most four concurrent asynchronous target calls. Routes never arm another loop.
 
 **SCH-011** Before a side effect, a SQLite transaction verifies enabled state,
 version/action hash, `nextRunAt`, overlap, and unique occurrence key; inserts the
@@ -354,7 +385,7 @@ occurrence and archive/delete task are separate operations.
 **SCH-020** Long-running targets use `skip` overlap: if the previous occurrence is
 dispatching, waiting, or running, persist `skipped_overlap`, link it, and advance to
 the next future instant. Existing prompt-level coalescing remains the final guard for
-`send_prompt`; assistant turns also retain the one-active-turn conversation rule.
+`send_prompt`.
 
 **SCH-021** **Run now** creates a manual occurrence with the current definition version
 and the same approval rules. If a long-running occurrence is active, return `409` with
@@ -377,7 +408,7 @@ the window becomes `missed` with an explicit Run now option.
 
 **SCH-033** For legacy prompt enqueue, a crash after the DB transition but before the
 in-memory enqueue becomes `interrupted`, not silent delivery and not a blind duplicate.
-For spawn/workflow/assistant calls, if a side effect may have occurred but no exact
+For spawn/workflow calls, if a side effect may have occurred but no exact
 identity is recoverable, block further occurrences and request inspection.
 
 **SCH-034** V3 does not auto-retry failed occurrences. The operator can inspect and Run
@@ -388,14 +419,14 @@ cannot create another occurrence.
 
 - Default notifications are for `waiting_approval`, `failed`, `interrupted`, and
   `missed`; delivery/completion updates the task list without a push.
+  (`waiting_approval` survives on historical assistant-era rows only.)
 - Notification deep links open the exact occurrence and its approval/output surface.
 - No notification action sends blind Enter/approval keystrokes. Existing push-response
   opt-ins remain independent and fail closed.
-- Reuse the current push/service-worker policy with a new `schedule` payload kind;
-  assistant approval uses the existing waiting/needs-you path rather than another
-  notification system.
-- Task and occurrence events record actor (`operator`, `assistant_proposal`, `mcp`,
-  `scheduler`, `recovery`), definition version, and canonical target ids.
+- Reuse the current push/service-worker policy with a `schedule` payload kind.
+- Task and occurrence events record actor (`operator`, `assistant_proposal`
+  (historical), `mcp`, `scheduler`, `recovery`), definition version, and canonical
+  target ids.
 - Metrics/logs contain no prompt body by default: task id, occurrence id, schedule kind,
   status, durations, and failure code are sufficient.
 - The UI exposes next run in the selected display timezone while preserving definition
@@ -403,17 +434,16 @@ cannot create another occurrence.
 
 ## 9. API behavior
 
-New assistant routes:
+The assistant routes were **removed 2026-12-22** and no longer exist:
 
 - `GET/POST /api/assistant/conversations`;
-- `GET/PATCH/DELETE /api/assistant/conversations/[id]` (archive is the normal DELETE
-  behavior; physical deletion is a separate confirmed operation if offered);
+- `GET/PATCH/DELETE /api/assistant/conversations/[id]` (archive was the normal DELETE
+  behavior; physical deletion was a separate confirmed operation);
 - `GET/POST /api/assistant/conversations/[id]/messages`;
-- `POST /api/assistant/conversations/[id]/cancel` (cancels the active one-shot call
-  through the existing Ask cancellation boundary; it does not affect linked sessions).
+- `POST /api/assistant/conversations/[id]/cancel`.
 
-Existing `/api/command/execute` remains the action execution boundary. Existing
-`/api/schedules` and `/api/schedules/[id]` gain the additive fields plus:
+The Command propose/preview/execute routes were removed with them. Existing
+`/api/schedules` and `/api/schedules/[id]` keep the additive fields plus:
 
 - `GET /api/schedules/[id]/runs`;
 - `POST /api/schedules/[id]/run` for Run now;
@@ -435,9 +465,10 @@ conversation, task, occurrence, action, session, or run id.
   recurrence tests.
 - Idempotency derivation, overlap, missed-policy/catch-up cutoff, bounded coalescing,
   and occurrence transitions.
-- Prompt history bounds/omission disclosure, per-conversation turn serialization, and
-  provider/model validation.
-- Canonical action digest invalidation on every material field change.
+- (Retired with the assistant.) Prompt history bounds/omission disclosure,
+  per-conversation turn serialization, and provider/model validation.
+- (Retired with the assistant.) Canonical action digest invalidation on every
+  material field change.
 
 ### Database/runtime with fakes
 
@@ -452,11 +483,12 @@ conversation, task, occurrence, action, session, or run id.
 
 ### UI
 
-- Project-free/project-attached conversations, offline draft, reconnect,
-  duplicate-send prevention, action preview/edit/confirm, and linked-terminal open.
+- (Retired with the assistant.) Project-free/project-attached conversations,
+  offline draft, reconnect, duplicate-send prevention, action
+  preview/edit/confirm, and linked-terminal open.
 - Task create/validate/enable/pause/Run-now/conflict/history flows with accessible
   mobile and keyboard states.
 - Notifications link to the exact occurrence and expose no approval by default.
 
-All runtime tests use fake clocks, fake Ask/session/run services, and isolated
+All runtime tests use fake clocks, fake session/run services, and isolated
 databases. They never require a real agent CLI, `tmux`, or provider credentials.

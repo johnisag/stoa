@@ -25,7 +25,6 @@ export type ViewKind =
   | "verdict-inbox"
   | "fleet-board"
   | "fleet-management"
-  | "ask"
   | "best-of-n"
   | "live-wall"
   | "agent-monitor"
@@ -240,12 +239,12 @@ export function generatePaneId(): string {
   return `pane-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// Create initial state with a single pane. V3 §3.1: the seed is My Stoa — a
-// NEW/EMPTY workspace (nothing saved) opens there, while PaneContext hydration
+// Create initial state with a single pane holding one blank terminal tab.
+// A NEW/EMPTY workspace (nothing saved) opens there; PaneContext hydration
 // still replaces this with a returning operator's saved layout unchanged.
 export function createInitialPaneState(): PaneState {
   const paneId = generatePaneId();
-  const tab = createTab("ask");
+  const tab = createTab();
   return {
     layout: { type: "leaf", paneId },
     focusedPaneId: paneId,
@@ -429,9 +428,16 @@ export function loadPaneState(): PaneState | null {
       );
       if (!wellFormed) return null;
       // A view never runs a session; an old bug stamped one onto view tabs,
-      // which then mislabeled the pane and Alt+arrow's starting point.
+      // which then mislabeled the pane and Alt+arrow's starting point. The
+      // removed My Stoa view ("ask") sanitizes to a plain terminal tab — its
+      // pane must never come back blank or sessionless-stamped.
       for (const pane of panes) {
         for (const tab of Array.isArray(pane.tabs) ? pane.tabs : []) {
+          if (tab.view === ("ask" as ViewKind)) {
+            tab.view = "terminal";
+            tab.sessionId = null;
+            tab.attachedTmux = null;
+          }
           if (isViewTab(tab.view)) {
             tab.sessionId = null;
             tab.attachedTmux = null;

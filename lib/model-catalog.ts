@@ -6,8 +6,7 @@ export interface ModelOption {
   label: string;
 }
 
-// Default first (Sonnet), matching the Codex list — the top item is the default,
-// not a "most capable" ranking. Values include both unversioned family aliases
+// Default first (Sonnet). Values include both unversioned family aliases
 // ('opus' resolves to the latest Opus) and versioned aliases so callers can pick
 // a specific Claude 4.x family. The versioned aliases reflect the active model
 // families as of mid-2026; verify with `claude --help` on the target deployment.
@@ -20,12 +19,18 @@ const CLAUDE_MODEL_OPTIONS: ModelOption[] = [
   { value: "claude-haiku-4-5", label: "Haiku 4.5" },
 ];
 
-// Updated for the Codex CLI surface as of mid-2026. `gpt-5.5` is the current
-// recommended flagship; `gpt-5.3-codex` / `gpt-5.3-codex-spark` are current coding
-// specialists. `gpt-5.4` is kept as a valid fallback and `gpt-5.4-mini` /
-// `gpt-5.4-nano` remain available. `gpt-5.2-codex` has been removed (listed for
-// shutdown). Verify the exact list with `codex --help` / `codex models list` on
-// the target deployment.
+// LEGACY codex catalog — kept for FOREIGN-STATIC-MODEL DETECTION ONLY, not as a
+// picker list. Codex models are dynamic/free-text (the CLI accepts arbitrary
+// slugs incl. custom providers), so `codex` sits in FREE_TEXT_MODEL_AGENTS and
+// getModelOptions("codex") returns [] via the free-text early return. These
+// entries survive SOLELY so isForeignStaticModel still recognizes a legacy
+// stored codex slug ("gpt-5.4" …) as belonging to ANOTHER agent's catalog and
+// drops it from a free-text agent's field (e.g. a project's codex default must
+// not leak into Hermes as `hermes -m gpt-5.4`). For codex ITSELF these values
+// are NOT foreign (own-catalog entries are skipped there), so a stored legacy
+// codex model still launches `--model gpt-5.4` unchanged. For CURRENT codex
+// suggestions the UI fetches `codex debug models` via /api/codex-models — never
+// this stale table. Frozen as of mid-2026; do not "refresh" it.
 const CODEX_MODEL_OPTIONS: ModelOption[] = [
   { value: "gpt-5.5", label: "GPT-5.5" },
   { value: "gpt-5.4", label: "GPT-5.4" },
@@ -35,6 +40,9 @@ const CODEX_MODEL_OPTIONS: ModelOption[] = [
   { value: "gpt-5.4-nano", label: "GPT-5.4 nano" },
 ];
 
+// Static picker catalogs, keyed by agent. `codex` stays in this map ONLY for
+// isForeignStaticModel (see the CODEX_MODEL_OPTIONS note) — getModelOptions
+// never serves it because codex is a free-text agent.
 const MODEL_OPTIONS_BY_AGENT: Partial<Record<AgentType, ModelOption[]>> = {
   claude: CLAUDE_MODEL_OPTIONS,
   codex: CODEX_MODEL_OPTIONS,
@@ -48,7 +56,9 @@ export const HERMES_DEFAULT_MODEL = "kimi-k3";
 
 const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
   claude: "sonnet",
-  codex: "gpt-5.5",
+  // Codex's default is BLANK (no entry): an empty model delegates to Codex's
+  // own configured default (no --model flag). Codex accepts arbitrary
+  // free-text slugs (incl. custom providers), so Stoa imposes no default.
   hermes: HERMES_DEFAULT_MODEL,
   // Prime Agent models are free-text "provider/id" patterns. The default is
   // Kimi K3.1 Pro (1M context) via Prime's kimi-coding login. Users can type any
@@ -68,12 +78,19 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
 // Kilo (free-text "provider/model" via the Kilo gateway, 500+) and Kimi
 // (config-defined aliases) are likewise dynamic — no static catalog, so the UI
 // shows a free-text field and any foreign static model is dropped to the default.
+// Codex (0.144.0): `--model` takes free strings/custom providers, so it joins
+// the free-text set with a BLANK default (its own config decides). The model
+// field is a free-text input with dynamic suggestions fetched once from
+// /api/codex-models (`codex debug models`). The stale CODEX_MODEL_OPTIONS table
+// above is legacy-only: it lets isForeignStaticModel catch a codex slug stored
+// on ANOTHER agent, never a picker list.
 // OpenCode stays listed although it picks its model in-session (see
 // picksModelInSession): it keeps getModelOptions() from falling back to Claude's.
 // Qwen Code joins with NO Stoa-owned default: its models are arbitrary/custom
 // (custom endpoints in ~/.qwen), so an empty model delegates to Qwen's own
 // config and no -m flag is passed.
 const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
+  "codex",
   "hermes",
   "kilo",
   "kimi",
@@ -105,11 +122,16 @@ export const IN_SESSION_MODEL_NOTE =
   "Picked inside the session: it starts on the default model in its own config. In OpenCode, type /models to switch.";
 
 /**
- * True if `model` is a static catalog value belonging to a DIFFERENT (static)
- * agent — e.g. "opus"/"sonnet" (Claude) or "gpt-5.4" (Codex). Used to stop a
- * project's Claude/Codex `default_model` (the column defaults to "sonnet") from
- * leaking into a free-text agent like Hermes, which would then forward the bogus
- * name to its backend (`hermes -m opus` → Anthropic 404 model: opus).
+ * True if `model` is a static catalog value belonging to a DIFFERENT (static
+ * or legacy-cataloged) agent — e.g. "opus"/"sonnet" (Claude) or a legacy
+ * "gpt-5.4" (Codex's frozen detector list). Used to stop a project's
+ * Claude/Codex `default_model` (the column defaults to "sonnet") from leaking
+ * into a free-text agent like Hermes, which would then forward the bogus name
+ * to its backend (`hermes -m opus` → Anthropic 404 model: opus). Codex's
+ * entries in MODEL_OPTIONS_BY_AGENT are exactly such a LEGACY detector list
+ * (codex itself is free-text): they mark a stored codex slug as foreign for
+ * OTHER agents, while for codex they are skipped (a stored legacy codex model
+ * still launches verbatim).
  */
 export function isForeignStaticModel(
   agentType: AgentType,

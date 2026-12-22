@@ -648,7 +648,7 @@ export function createOrchestrationServer(): Server {
       {
         name: "schedule_create",
         description:
-          'Schedule work on a cadence — a prompt into a session ("re-run the tests in 1 hour", the default shape), or an assistant turn / session creation / saved-workflow start via `action`. At the due time the server dispatches through the canonical service. A prompt schedule defaults to YOUR OWN session unless you pass sessionId. Advanced `action` tasks are created paused as proposals; a human must enable them in Tasks. Returns the schedule id (cancel with schedule_delete).',
+          'Schedule work on a cadence — a prompt into a session ("re-run the tests in 1 hour", the default shape), or a session creation / saved-workflow start via `action`. At the due time the server dispatches through the canonical service. A prompt schedule defaults to YOUR OWN session unless you pass sessionId. Advanced `action` tasks are created paused as proposals; a human must enable them in Tasks. Returns the schedule id (cancel with schedule_delete).',
         inputSchema: {
           type: "object" as const,
           properties: {
@@ -680,7 +680,7 @@ export function createOrchestrationServer(): Server {
             action: {
               type: "object",
               description:
-                "Advanced: dispatch something other than a prompt. One of { kind: 'assistant_turn', conversationId, prompt }, { kind: 'create_session', projectId, agentType?, model?, name?, prompt }, or { kind: 'start_workflow', workflowId, revision } (revision is a pinned integer or the literal 'follow_latest'). When present, prompt/sessionId defaults do not apply.",
+                "Advanced: dispatch something other than a prompt. One of { kind: 'create_session', projectId, agentType?, model?, name?, prompt }, or { kind: 'start_workflow', workflowId, revision } (revision is a pinned integer or the literal 'follow_latest'). When present, prompt/sessionId defaults do not apply.",
             },
             schedule: {
               type: "object",

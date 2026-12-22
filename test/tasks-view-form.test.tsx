@@ -112,13 +112,6 @@ const CATALOG_ROUTES = (path: string): Response => {
     return jsonResponse({
       projects: [{ id: "proj-1", name: "Stoa" }],
     });
-  if (path === "/api/assistant/conversations")
-    return jsonResponse({
-      conversations: [
-        { id: "conv-1", title: "Refactor plan" },
-        { id: "conv-2", title: "Docs" },
-      ],
-    });
   if (path === "/api/saved-workflows")
     return jsonResponse({
       workflows: [{ id: "wf-1", name: "Nightly suite", revision: 4 }],
@@ -343,35 +336,6 @@ describe("task form (new task and edit)", () => {
     ).toBeTruthy();
   });
 
-  it("assistant_turn: conversation picker and prompt", async () => {
-    const calls = stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Turn task" },
-    });
-    fireEvent.change(selectByLabel("What it does"), {
-      target: { value: "assistant_turn" },
-    });
-    fireEvent.change(selectByLabel("Conversation"), {
-      target: { value: "conv-1" },
-    });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "summarize" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    await waitFor(() => {
-      const create = calls.find((c) => c.method === "POST");
-      expect(create?.body).toMatchObject({
-        action: {
-          kind: "assistant_turn",
-          conversationId: "conv-1",
-          prompt: "summarize",
-        },
-      });
-    });
-  });
-
   it("create_session: project, agent, optional model (default stays null), optional name", async () => {
     const calls = stubFormRouter();
     renderTasksView();
@@ -383,8 +347,8 @@ describe("task form (new task and edit)", () => {
       target: { value: "create_session" },
     });
     fireEvent.change(selectByLabel("Project"), { target: { value: "proj-1" } });
-    fireEvent.change(selectByLabel("Agent"), { target: { value: "codex" } });
-    fireEvent.change(selectByLabel("Model"), { target: { value: "gpt-5.5" } });
+    fireEvent.change(selectByLabel("Agent"), { target: { value: "claude" } });
+    fireEvent.change(selectByLabel("Model"), { target: { value: "sonnet" } });
     fireEvent.change(screen.getByLabelText(/Session name/), {
       target: { value: "  fresh  " },
     });
@@ -398,16 +362,16 @@ describe("task form (new task and edit)", () => {
         action: {
           kind: "create_session",
           projectId: "proj-1",
-          agentType: "codex",
-          model: "gpt-5.5",
+          agentType: "claude",
+          model: "sonnet",
           name: "fresh",
           prompt: "build",
         },
       });
     });
 
-    // A fresh dialog: switching the agent drops the previous agent's model
-    // (catalog safety), and no model stays null (the agent default).
+    // A fresh dialog: free-text-agent models are not accepted by the scheduled
+    // create_session boundary, so Codex hides the field and uses its own default.
     cleanup();
     renderTasksView();
     await openNewTaskDialog();
@@ -419,10 +383,12 @@ describe("task form (new task and edit)", () => {
     });
     fireEvent.change(selectByLabel("Project"), { target: { value: "proj-1" } });
     fireEvent.change(selectByLabel("Agent"), { target: { value: "codex" } });
-    fireEvent.change(selectByLabel("Model"), { target: { value: "gpt-5.5" } });
-    fireEvent.change(selectByLabel("Agent"), { target: { value: "claude" } });
-    // The native select falls back to the placeholder option visually; the
-    // submitted model is what matters (asserted below).
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+    expect(
+      screen.getByText(
+        "This agent picks its own model; the model field is hidden."
+      )
+    ).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Prompt"), {
       target: { value: "build" },
     });
@@ -430,9 +396,9 @@ describe("task form (new task and edit)", () => {
     await waitFor(() => {
       const creates = calls.filter((c) => c.method === "POST");
       const body = creates[creates.length - 1]?.body as {
-        action: { model?: string | null };
+        action: { agentType?: string; model?: string | null };
       };
-      expect(body.action.model).toBeNull();
+      expect(body.action).toMatchObject({ agentType: "codex", model: null });
     });
   });
 

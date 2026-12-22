@@ -9,7 +9,7 @@
  *
  * and calls stopScheduler() on shutdown. Recovery runs BEFORE the first tick —
  * every tick awaits the boot promise, so a slow recovery can never race a
- * dispatch. Routes and assistant requests never arm another loop.
+ * dispatch. Routes never arm another loop.
  */
 import { runSchedulerTick, type ScheduleDispatchDeps } from "./schedule-tick";
 import {

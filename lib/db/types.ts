@@ -212,45 +212,6 @@ export interface ScheduleRunRow {
   ended_at: string | null;
 }
 
-/** A durable My Stoa conversation (assistant_conversations, migration 89).
- * status is active | generating | needs_approval | error | archived;
- * attachments_json is the explicit context list. Timestamps are UTC ISO. */
-export interface AssistantConversationRow {
-  id: string;
-  title: string;
-  project_id: string | null;
-  default_provider: string;
-  default_model: string | null;
-  attachments_json: string;
-  active_turn_id: string | null;
-  status: string;
-  revision: number;
-  archived_at: string | null;
-  created_at: string;
-  updated_at: string;
-  last_message_at: string | null;
-}
-
-/** One My Stoa message (assistant_messages, migration 89). role is user |
- * assistant | system | action; kind is text | proposal | plan | action_result |
- * approval | error; body is bounded JSON and search_text its normalized plain
- * text. */
-export interface AssistantMessageRow {
-  id: string;
-  conversation_id: string;
-  sequence: number;
-  turn_id: string;
-  role: string;
-  kind: string;
-  body: string;
-  search_text: string;
-  provider: string | null;
-  model: string | null;
-  idempotency_key: string | null;
-  action_id: string | null;
-  created_at: string;
-}
-
 /** A 1:1 inter-agent channel message (channel_messages). `pair_key` is the
  * order-independent thread id; `delivered_at`/`read_at` are NULL until set. */
 export interface ChannelMessageRow {

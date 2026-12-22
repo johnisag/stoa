@@ -6,7 +6,7 @@ import { scheduleNotificationTag } from "./notification-policy";
 /**
  * Scheduled-task push plumbing (V3-10). The scheduler service (a later packet)
  * calls notifyScheduleOccurrence when an occurrence lands in one of the four
- * attention statuses; everything else must stay quiet (assistant spec §8).
+ * attention statuses; everything else must stay quiet (the scheduled-tasks attention spec §8).
  * The payload is attention-only BY CONSTRUCTION: no approve/stop buttons and no
  * session binding — a tap can only deep-link to the exact occurrence in the
  * Tasks view, so /respond is unreachable from it. The prompt never enters this

@@ -37,7 +37,6 @@ export const NAV_HANDLER_KEYS = [
   "onShowLiveWall",
   "onShowAgentMonitor",
   "onShowActivity",
-  "onShowChat",
   "onShowTasks",
   "onShowProjects",
   "onShowNotes",
@@ -73,9 +72,9 @@ export interface SettingsMenuGroup {
   items: readonly SettingsMenuItem[];
 }
 
-/** The 16 items, in menu order. V3 §3.1: the primary destinations (My Stoa,
- *  Tasks, Workflows, Runs, Projects) are sidebar rows, NOT menu items — a
- *  destination must not appear in both navigations. */
+/** The 16 items, in menu order. V3 §3.1: the primary destinations (Tasks,
+ *  Workflows, Runs, Projects) are sidebar rows, NOT menu items — a destination
+ *  must not appear in both navigations. */
 export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
   {
     label: "Fleet",
@@ -191,7 +190,6 @@ export const NOT_IN_MENU: readonly string[] = [
   "quick-switch",
   "workflows",
   "fleet-board",
-  "ask-stoa",
   "tasks",
   "projects",
 ];

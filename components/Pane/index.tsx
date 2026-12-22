@@ -57,7 +57,6 @@ import { PromptQueueModal } from "@/components/PromptQueueModal";
 import { useSnapshot } from "valtio";
 import { fileOpenStore, fileOpenActions } from "@/stores/fileOpen";
 import { paneCommandStore, paneCommandActions } from "@/stores/paneCommands";
-import { setPendingMyStoaConversation } from "@/lib/my-stoa-intake";
 
 // Dynamic imports for client-only components with loading states
 const Terminal = dynamic(
@@ -119,10 +118,6 @@ const VerdictInboxView = dynamic(
     ),
   { ssr: false }
 );
-const MyStoaView = dynamic(
-  () => import("@/components/views/MyStoaView").then((mod) => mod.MyStoaView),
-  { ssr: false }
-);
 const BestOfNView = dynamic(
   () => import("@/components/views/BestOfNView").then((mod) => mod.BestOfNView),
   { ssr: false }
@@ -168,7 +163,6 @@ interface PaneProps {
   onWorkflowsClick?: () => void;
   onVerdictInboxClick?: () => void;
   onFleetBoardClick?: () => void;
-  onAskStoaClick?: () => void;
   onTasksClick?: () => void;
   onProjectsClick?: () => void;
   /** Mobile-only tab-bar destinations (desktop reaches them from Settings & tools and Ctrl/Cmd+K). */
@@ -203,7 +197,6 @@ export const Pane = memo(function Pane({
   onWorkflowsClick,
   onVerdictInboxClick,
   onFleetBoardClick,
-  onAskStoaClick,
   onTasksClick,
   onProjectsClick,
   onFleetManagementClick,
@@ -232,7 +225,6 @@ export const Pane = memo(function Pane({
     getActiveTab,
     addTab,
     addViewTab,
-    addBonRunTab,
     closeTab,
     switchTab,
     detachSession,
@@ -691,28 +683,6 @@ export const Pane = memo(function Pane({
             onClose={() => closeTab(paneId, tab.id)}
           />
         );
-      case "ask":
-        return (
-          <MyStoaView
-            tabId={tab.id}
-            sessions={sessions}
-            projects={projects}
-            onClose={() => closeTab(paneId, tab.id)}
-            onNavigate={(view) => {
-              if (view === "dispatch") onDispatchClick?.();
-              else if (view === "analytics") addViewTab(paneId, "analytics");
-              else if (view === "verdict-inbox") onVerdictInboxClick?.();
-              else if (view === "fleet-board") onFleetBoardClick?.();
-              else if (view === "fleet-management")
-                addViewTab(paneId, "fleet-management");
-              else if (view === "tasks") onTasksClick?.();
-            }}
-            onOpenBonRun={(runId) => addBonRunTab(paneId, runId, isMobile)}
-            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
-            onOpenWorkflows={() => onWorkflowsClick?.()}
-            onOpenRun={(runId) => handleOpenFleetRun(runId)}
-          />
-        );
       case "best-of-n":
         return tab.bonRunId ? (
           <BestOfNView
@@ -745,14 +715,6 @@ export const Pane = memo(function Pane({
           <TasksView
             onClose={() => closeTab(paneId, tab.id)}
             onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
-            onOpenConversation={
-              onAskStoaClick
-                ? (conversationId) => {
-                    setPendingMyStoaConversation(conversationId);
-                    onAskStoaClick();
-                  }
-                : undefined
-            }
           />
         );
       case "projects":
@@ -804,7 +766,6 @@ export const Pane = memo(function Pane({
           onAgentMonitorClick={onAgentMonitorClick}
           onInsightClick={onInsightClick}
           onActivityClick={onActivityClick}
-          onAskStoaClick={onAskStoaClick}
           onQuickSwitchClick={onQuickSwitchClick}
           onComposeClick={session ? () => setShowCompose(true) : undefined}
           onViewModeChange={setViewMode}
@@ -848,7 +809,7 @@ export const Pane = memo(function Pane({
           onClose={() => close(paneId)}
           onDetach={handleDetach}
           // viewMode is per pane, so it stays "terminal" on a view tab
-          // (Ask/Live Wall/…) — which has no terminal ref to act on.
+          // (Live Wall/…) — which has no terminal ref to act on.
           showTerminalActions={
             viewMode === "terminal" && !!activeTab && !isViewTab(activeTab.view)
           }

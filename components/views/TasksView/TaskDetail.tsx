@@ -53,7 +53,6 @@ export interface TaskDetailProps {
   onHighlight: (occurrenceId: string) => void;
   lookups: TargetNameLookups;
   onOpenSession?: (sessionId: string) => void;
-  onOpenConversation?: (conversationId: string) => void;
   onBack: () => void;
   onEdit: (schedule: ScheduleDefinition) => void;
   onAnnounce: (message: string) => void;
@@ -81,7 +80,6 @@ export function TaskDetail({
   onHighlight,
   lookups,
   onOpenSession,
-  onOpenConversation,
   onBack,
   onEdit,
   onAnnounce,
@@ -262,10 +260,10 @@ export function TaskDetail({
 
   const proposed =
     schedule.actor === "assistant_proposal" || schedule.actor === "mcp";
-  const assistantConversationId =
-    schedule.action.kind === "assistant_turn"
-      ? schedule.action.conversationId
-      : null;
+  // The assistant_turn kind is retired with the My Stoa assistant backend:
+  // the task and its occurrences stay readable as history but can never run
+  // again — no editing, no run-now, no assistant links.
+  const retired = schedule.action.kind === "assistant_turn";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -281,7 +279,11 @@ export function TaskDetail({
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
           {schedule.name}
         </h2>
-        {proposed ? (
+        {retired ? (
+          <span className="border-border text-muted-foreground rounded border px-1 text-[11px]">
+            Retired
+          </span>
+        ) : proposed ? (
           <span className="border-border text-muted-foreground rounded border px-1 text-[11px]">
             Proposed — enable to confirm
           </span>
@@ -290,15 +292,17 @@ export function TaskDetail({
         ) : (
           <span className="text-muted-foreground text-[11px]">Paused</span>
         )}
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onEdit(schedule)}
-          aria-label={`Edit ${schedule.name}`}
-        >
-          <Pencil className="h-4 w-4" />
-          Edit
-        </Button>
+        {!retired ? (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onEdit(schedule)}
+            aria-label={`Edit ${schedule.name}`}
+          >
+            <Pencil className="h-4 w-4" />
+            Edit
+          </Button>
+        ) : null}
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-4">
@@ -336,42 +340,48 @@ export function TaskDetail({
           ) : null}
         </dl>
 
-        {/* SCH-UI-004: enable, pause, run-now, cancel are distinct controls. */}
+        {/* SCH-UI-004: enable, pause, run-now, cancel are distinct controls.
+            A retired assistant task keeps only the management actions — it can
+            never run again, but its history stays archivable/deletable. */}
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {schedule.enabled ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handleToggleEnabled(false)}
-              disabled={enabled.isPending}
-            >
-              <Pause className="h-4 w-4" />
-              Pause
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => handleToggleEnabled(true)}
-              disabled={enabled.isPending}
-            >
-              <Play className="h-4 w-4" />
-              {proposed ? "Enable (confirm proposal)" : "Enable"}
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleRunNow}
-            aria-label={`Run ${schedule.name} now`}
-          >
-            {runNow.isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Zap className="h-4 w-4" />
-            )}
-            Run now
-          </Button>
+          {!retired ? (
+            <>
+              {schedule.enabled ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleToggleEnabled(false)}
+                  disabled={enabled.isPending}
+                >
+                  <Pause className="h-4 w-4" />
+                  Pause
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleToggleEnabled(true)}
+                  disabled={enabled.isPending}
+                >
+                  <Play className="h-4 w-4" />
+                  {proposed ? "Enable (confirm proposal)" : "Enable"}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRunNow}
+                aria-label={`Run ${schedule.name} now`}
+              >
+                {runNow.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Zap className="h-4 w-4" />
+                )}
+                Run now
+              </Button>
+            </>
+          ) : null}
           <Button
             variant="outline"
             size="sm"
@@ -392,9 +402,17 @@ export function TaskDetail({
             Delete
           </Button>
         </div>
-        <p className="text-muted-foreground mt-1.5 text-xs">
-          {ENABLE_APPROVAL_NOTE}
-        </p>
+        {retired ? (
+          <p className="text-muted-foreground mt-1.5 text-xs" role="note">
+            This assistant task is retired — the My Stoa assistant no longer
+            runs, so it can never dispatch again. The history stays readable;
+            archive it to hide it, or delete it to remove it.
+          </p>
+        ) : (
+          <p className="text-muted-foreground mt-1.5 text-xs">
+            {ENABLE_APPROVAL_NOTE}
+          </p>
+        )}
 
         {conflictOccurrenceId ? (
           <ConflictBanner
@@ -524,22 +542,9 @@ export function TaskDetail({
                         </span>
                       ) : null}
                       {run.turnId ? (
-                        assistantConversationId && onOpenConversation ? (
-                          <Button
-                            variant="link"
-                            size="sm"
-                            className="h-6 px-0 text-xs"
-                            onClick={() =>
-                              onOpenConversation(assistantConversationId)
-                            }
-                          >
-                            Open in My Stoa
-                          </Button>
-                        ) : (
-                          <span className="text-muted-foreground">
-                            Assistant turn {run.turnId}
-                          </span>
-                        )
+                        <span className="text-muted-foreground">
+                          Assistant turn {run.turnId}
+                        </span>
                       ) : null}
                     </div>
                   )}

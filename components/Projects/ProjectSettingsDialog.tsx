@@ -38,6 +38,7 @@ import { getProvider, type AgentType } from "@/lib/providers";
 import { getProviderDefinition } from "@/lib/providers/registry";
 import { baseName } from "@/lib/path-display";
 import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
+import { CodexModelInput } from "@/components/CodexModelInput";
 import {
   getDefaultModelForAgent,
   getModelOptions,
@@ -626,17 +627,25 @@ export function ProjectSettingsDialog({
                   {IN_SESSION_MODEL_NOTE}
                 </p>
               ) : isFreeTextModelAgent(agentType) ? (
-                // Dynamic-model agents (e.g. Hermes): free-text instead of a
-                // list. Blank selects Stoa's/provider's trusted default.
-                <Input
-                  value={defaultModel}
-                  onChange={(e) => setDefaultModel(e.target.value)}
-                  placeholder={
-                    agentType === "freehand"
-                      ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
-                      : "e.g. kimi-k3 or provider/model — blank for the trusted default"
-                  }
-                />
+                // Dynamic-model agents (e.g. Codex, Hermes): free-text instead
+                // of a list. Blank selects Stoa's/provider's trusted default.
+                agentType === "codex" ? (
+                  <CodexModelInput
+                    value={defaultModel}
+                    onChange={setDefaultModel}
+                    placeholder="Model ID or custom provider/model — blank for Codex's configured default"
+                  />
+                ) : (
+                  <Input
+                    value={defaultModel}
+                    onChange={(e) => setDefaultModel(e.target.value)}
+                    placeholder={
+                      agentType === "freehand"
+                        ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                        : "e.g. kimi-k3 or provider/model — blank for the trusted default"
+                    }
+                  />
+                )
               ) : (
                 <Select
                   key={agentType}

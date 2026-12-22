@@ -1,11 +1,12 @@
 /**
  * V3-10 targets + occurrence semantics over a real in-memory SQLite (schema +
  * migrations, the `db` proxy mocked), a fake clock and injected canonical
- * services: assistant_turn / create_session / start_workflow success, failure
- * and ambiguous recovery; hash/target/revision drift; follow_latest on a
- * valid, invalid and deleted definition; Run now overlap + idempotency;
- * per-target cancel; archive vs physical delete; the long-running progression
- * mapping every run/turn state to the right occurrence state; assistant
+ * services: create_session / start_workflow success, failure and ambiguous
+ * recovery; the retired assistant_turn kind (un-creatable, non-dispatchable,
+ * in-flight occurrences settle canceled); hash/target/revision drift;
+ * follow_latest on a valid, invalid and deleted definition; Run now overlap +
+ * idempotency; per-target cancel; archive vs physical delete; the long-running
+ * progression mapping run states to the right occurrence state; assistant
  * proposals starting paused; notifications only for the four attention
  * statuses; events carrying ids only.
  */
@@ -58,6 +59,7 @@ import {
   listScheduleTasks,
 } from "@/lib/schedule-service";
 import { dispatchInstant, runSchedulerTick } from "@/lib/schedule-tick";
+import { computeActionHash } from "@/lib/schedule-definition";
 import {
   expireStaleDispatchLeases,
   recoverSchedulesAtStartup,
@@ -71,7 +73,6 @@ import {
 } from "@/lib/schedule-manual";
 import { reconcileLongRunningOccurrences } from "@/lib/schedule-progression";
 import { ScheduleValidationError } from "@/lib/schedule-errors";
-import { AssistantError } from "@/lib/assistant/errors";
 import type { ScheduleDispatchDeps } from "@/lib/schedule-tick";
 import type { ScheduleAction } from "@/lib/schedule-contract";
 import type { ScheduleRow, ScheduleRunRow } from "@/lib/db/types";
@@ -123,6 +124,42 @@ function addConversation(id: string, opts: { archived?: boolean } = {}) {
     .run(id, id, opts.archived ? iso(T0) : null);
 }
 
+/** Insert a pre-retirement assistant_turn task DIRECTLY, the way an upgraded
+ * database carries one: the create API refuses the kind since the retirement,
+ * so the legacy-row paths are exercised through the stored shape. */
+function addLegacyAssistantTurnTask(
+  id: string,
+  opts: { enabled?: boolean; conversationId?: string; runAt?: string } = {}
+) {
+  const action: ScheduleAction = {
+    kind: "assistant_turn",
+    conversationId: opts.conversationId ?? "conv-1",
+    prompt: "summarize",
+  };
+  db()
+    .prepare(
+      `INSERT INTO schedules
+       (id, name, session_id, prompt, enabled, version, action_kind,
+        target_json, action_hash, schedule_json, timezone, missed_policy,
+        next_run_at, created_at, updated_at, actor)
+       VALUES (?, ?, '', '', ?, 1, 'assistant_turn', ?, ?, NULL, NULL,
+               'skip', ?, ?, ?, 'operator')`
+    )
+    .run(
+      id,
+      "legacy turn",
+      opts.enabled === false ? 0 : 1,
+      JSON.stringify({
+        conversationId: action.conversationId,
+        prompt: "summarize",
+      }),
+      computeActionHash(action),
+      opts.runAt ?? iso(T0 + HOUR),
+      iso(T0),
+      iso(T0)
+    );
+}
+
 function addSavedWorkflow(id: string, revision: number) {
   db()
     .prepare(
@@ -132,34 +169,8 @@ function addSavedWorkflow(id: string, revision: number) {
     .run(id, id, revision);
 }
 
-function addConversationWithTurn(
-  conversationId: string,
-  turnId: string,
-  idempotencyKey: string
-) {
-  addConversation(conversationId);
-  db()
-    .prepare(
-      `INSERT INTO assistant_messages
-       (id, conversation_id, sequence, turn_id, role, kind, body, idempotency_key)
-       VALUES ('m1', ?, 1, ?, 'user', 'text', '{}', ?)`
-    )
-    .run(conversationId, turnId, idempotencyKey);
-}
-
 // ── injected canonical services (fakes) ──────────────────────────────────────
 
-const CTX = {
-  attachments: [],
-  historyMessages: 0,
-  historyBytes: 0,
-  olderMessagesOmitted: 0,
-};
-
-let turnId = "turn-1";
-let turnStatus = "generating";
-const sendCalls: unknown[] = [];
-const cancelTurnCalls: string[] = [];
 const createdSessions: { id: string; name: string; initialPrompt?: string }[] =
   [];
 let workflowRevision = 3;
@@ -180,44 +191,10 @@ let workflowDoc: unknown = {
 const startCalls: unknown[] = [];
 let runView: { id: string; status: string } | null = null;
 const cancelRunCalls: string[] = [];
-let foundTurn: { id: string; status: string } | null | undefined;
 let foundRunRow: { id: string; status: string } | null | undefined;
 
 function fakeServices() {
   return {
-    sendAssistantTurn: (async (input: {
-      conversationId: string;
-      idempotencyKey?: unknown;
-      revision?: unknown;
-    }) => {
-      sendCalls.push(input);
-      return {
-        conversation: {},
-        turn: { id: turnId, status: "generating", context: CTX, messages: [] },
-        completion: Promise.resolve(),
-      };
-    }) as never,
-    cancelAssistantTurn: ((conversationId: string) => {
-      cancelTurnCalls.push(conversationId);
-      return { ok: true, conversationId };
-    }) as never,
-    getAssistantTurn: (() => {
-      if (foundTurn !== undefined) {
-        return foundTurn === null
-          ? null
-          : { id: turnId, status: turnStatus, context: CTX, messages: [] };
-      }
-      return { id: turnId, status: turnStatus, context: CTX, messages: [] };
-    }) as never,
-    findAssistantTurn: (() => {
-      if (foundTurn === null) return null;
-      return {
-        id: turnId,
-        status: turnStatus,
-        context: CTX,
-        messages: [],
-      };
-    }) as never,
     createSession: ((params: unknown, project: unknown) => {
       const created = {
         id: `sess-new-${createdSessions.length + 1}`,
@@ -312,7 +289,12 @@ function lastEvent(): Record<string, unknown> | undefined {
   return events[events.length - 1] as Record<string, unknown> | undefined;
 }
 
-const ASSISTANT_TURN: ScheduleAction = {
+const SEND_PROMPT: ScheduleAction = {
+  kind: "send_prompt",
+  sessionId: "sess-1",
+  prompt: "summarize",
+};
+const LEGACY_ASSISTANT_TURN: ScheduleAction = {
   kind: "assistant_turn",
   conversationId: "conv-1",
   prompt: "summarize",
@@ -362,15 +344,10 @@ beforeEach(() => {
   addConversation("conv-1");
   addSavedWorkflow("wf-1", 3);
   nowMs = T0;
-  turnId = "turn-1";
-  turnStatus = "generating";
-  sendCalls.length = 0;
-  cancelTurnCalls.length = 0;
   createdSessions.length = 0;
   startCalls.length = 0;
   cancelRunCalls.length = 0;
   runView = null;
-  foundTurn = undefined;
   foundRunRow = undefined;
   workflowRevision = 3;
   workflowDoc = {
@@ -394,230 +371,94 @@ beforeEach(() => {
 
 // ── assistant_turn ────────────────────────────────────────────────────────────
 
-describe("assistant_turn target", () => {
-  it("validates fields with 422s and a missing/archived conversation with 404", () => {
+describe("assistant_turn target (retired)", () => {
+  it("refuses to CREATE with a 422 retired diagnostic", () => {
     const once = { kind: "once" as const, runAt: iso(T0 + HOUR) };
+    for (const action of [
+      { kind: "assistant_turn", prompt: "p" },
+      { kind: "assistant_turn", conversationId: "conv-1" },
+      LEGACY_ASSISTANT_TURN,
+    ]) {
+      let message = "";
+      try {
+        createScheduledTask({ action, schedule: once }, T0);
+      } catch (err) {
+        message = err instanceof Error ? err.message : String(err);
+      }
+      expect(message).toMatch(/retired/i);
+    }
     expect(
       statusOf(() =>
         createScheduledTask(
-          {
-            action: { kind: "assistant_turn", prompt: "p" },
-            schedule: once,
-          },
+          { action: LEGACY_ASSISTANT_TURN, schedule: once },
           T0
         )
       )
     ).toBe(422);
-    expect(
-      statusOf(() =>
-        createScheduledTask(
-          {
-            action: { kind: "assistant_turn", conversationId: "conv-1" },
-            schedule: once,
-          },
-          T0
-        )
-      )
-    ).toBe(422);
-    expect(
-      statusOf(() =>
-        createScheduledTask(
-          {
-            action: {
-              kind: "assistant_turn",
-              conversationId: "ghost",
-              prompt: "p",
-            },
-            schedule: once,
-          },
-          T0
-        )
-      )
-    ).toBe(404);
-    addConversation("conv-arch", { archived: true });
-    expect(
-      statusOf(() =>
-        createScheduledTask(
-          {
-            action: {
-              kind: "assistant_turn",
-              conversationId: "conv-arch",
-              prompt: "p",
-            },
-            schedule: once,
-          },
-          T0
-        )
-      )
-    ).toBe(404);
-    const ok = createScheduledTask(
-      { action: ASSISTANT_TURN, schedule: once },
-      T0
-    );
-    expect(ok.action).toEqual(ASSISTANT_TURN);
-    expect(ok.actor).toBe("operator");
   });
 
-  it("dispatches through sendAssistantMessage and stays running with the turn id", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
+  it("a due legacy row is paused with the retired diagnostic — never dispatched, never reinterpreted", async () => {
+    addLegacyAssistantTurnTask("legacy-1");
     nowMs = T0 + HOUR;
+    const deps = makeDeps();
     const outcome = await dispatchInstant(
-      getScheduleTask(s.id)! as ScheduleRow,
-      T0 + HOUR,
-      "scheduler",
-      makeDeps(),
-      nowMs
-    );
-    expect(outcome).toBe("dispatched");
-    expect(sendCalls).toHaveLength(1);
-    const run = singleRun(s.id);
-    expect(run.status).toBe("running");
-    expect(run.turn_id).toBe("turn-1");
-    // The occurrence id is the send's idempotency key; the conversation's own
-    // revision is passed through.
-    expect(sendCalls[0]).toMatchObject({
-      conversationId: "conv-1",
-      text: "summarize",
-      revision: 3,
-    });
-    expect((sendCalls[0] as { idempotencyKey: string }).idempotencyKey).toBe(
-      run.id
-    );
-    expect(lastEvent()).toMatchObject({
-      type: "schedule_changed",
-      scheduleId: s.id,
-      occurrenceId: run.id,
-    });
-  });
-
-  it("an active conversation turn skips the occurrence (one-active-turn rule)", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
-    const deps = makeDeps();
-    deps.services!.sendAssistantTurn = (async () => {
-      throw new AssistantError("TURN_ACTIVE", 409, "already generating", {
-        activeTurnId: "turn-ui",
-      });
-    }) as never;
-    nowMs = T0 + HOUR;
-    await dispatchInstant(
-      getScheduleTask(s.id)! as ScheduleRow,
+      getScheduleTask("legacy-1")! as ScheduleRow,
       T0 + HOUR,
       "scheduler",
       deps,
       nowMs
     );
-    const run = singleRun(s.id);
-    expect(run.status).toBe("skipped_overlap");
-    expect(run.error_summary).toContain("active turn");
+    expect(outcome).toBe("target-gone");
+    const row = getScheduleTask("legacy-1")!;
+    expect(row.enabled).toBe(0);
+    expect(row.last_error).toMatch(/retired/i);
+    expect(allRuns("legacy-1")).toHaveLength(0); // no occurrence churn
   });
 
-  it("progression maps the turn states to the right occurrence states", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
-    nowMs = T0 + HOUR;
-    const deps = makeDeps();
-    await dispatchInstant(
-      getScheduleTask(s.id)! as ScheduleRow,
-      T0 + HOUR,
-      "scheduler",
-      deps,
-      nowMs
-    );
-    const run = singleRun(s.id);
-    expect(run.status).toBe("running");
-
-    turnStatus = "completed";
-    expect(await reconcileLongRunningOccurrences(deps)).toBe(1);
-    expect(singleRun(s.id).status).toBe("completed");
-    expect(notifyMock).not.toHaveBeenCalled(); // completion is quiet
-
-    // waiting_approval → attention push
-    db()
-      .prepare(`UPDATE schedule_runs SET status = 'running' WHERE id = ?`)
-      .run(run.id);
-    turnStatus = "needs_approval";
-    notifyMock.mockClear();
-    expect(await reconcileLongRunningOccurrences(deps)).toBe(1);
-    expect(singleRun(s.id).status).toBe("waiting_approval");
-    expect(notifyMock).toHaveBeenCalledTimes(1);
-    expect(notifyMock.mock.calls[0][0]).toMatchObject({
-      kind: "schedule",
-      url: expect.stringContaining(encodeURIComponent(run.id)),
-    });
-
-    // The operator's decision moves the SAME waiting_approval occurrence to a
-    // terminal state; it must not remain active and skip every later instant.
-    turnStatus = "completed";
-    notifyMock.mockClear();
-    expect(await reconcileLongRunningOccurrences(deps)).toBe(1);
-    expect(singleRun(s.id).status).toBe("completed");
-    expect(notifyMock).not.toHaveBeenCalled();
-
-    // failed → attention push
-    db()
-      .prepare(`UPDATE schedule_runs SET status = 'running' WHERE id = ?`)
-      .run(run.id);
-    turnStatus = "failed";
-    notifyMock.mockClear();
-    await reconcileLongRunningOccurrences(deps);
-    expect(singleRun(s.id).status).toBe("failed");
-    expect(notifyMock).toHaveBeenCalledTimes(1);
-
-    // canceled → quiet terminal
-    db()
-      .prepare(`UPDATE schedule_runs SET status = 'running' WHERE id = ?`)
-      .run(run.id);
-    turnStatus = "canceled";
-    notifyMock.mockClear();
-    await reconcileLongRunningOccurrences(deps);
-    expect(singleRun(s.id).status).toBe("canceled");
-    expect(notifyMock).not.toHaveBeenCalled();
-
-    // still generating → untouched
-    db()
-      .prepare(`UPDATE schedule_runs SET status = 'running' WHERE id = ?`)
-      .run(run.id);
-    turnStatus = "generating";
-    expect(await reconcileLongRunningOccurrences(deps)).toBe(0);
-    expect(singleRun(s.id).status).toBe("running");
-  });
-
-  it("recovers by the idempotency key: settled turn resolves, missing turn interrupts", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
-    nowMs = T0 + HOUR;
-    const deps = makeDeps();
-    await dispatchInstant(
-      getScheduleTask(s.id)! as ScheduleRow,
-      T0 + HOUR,
-      "scheduler",
-      deps,
-      nowMs
-    );
-    const run = singleRun(s.id);
-
-    // Simulate the restart: the occurrence is in flight again.
+  it("progression settles an in-flight legacy occurrence canceled", async () => {
+    addLegacyAssistantTurnTask("legacy-2");
+    // An occurrence left running by the pre-upgrade process.
     db()
       .prepare(
-        `UPDATE schedule_runs SET status = 'running', dispatch_lease_json = ? WHERE id = ?`
+        `INSERT INTO schedule_runs
+         (id, schedule_id, schedule_version, definition_snapshot, scheduled_for,
+          idempotency_key, status, turn_id, actor, created_at, started_at)
+         VALUES ('occ-legacy-2', 'legacy-2', 1, '{}', ?, ?, 'running',
+                 'turn-9', 'scheduler', ?, ?)`
       )
-      .run(
-        JSON.stringify({ owner: "scheduler-1", expiresAt: iso(T0) }),
-        run.id
-      );
-    foundTurn = null; // the send never persisted → interrupted, no duplicate
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.resolved).toBe(1);
-    expect(singleRun(s.id).status).toBe("interrupted");
-    expect(sendCalls).toHaveLength(1); // never re-sent
+      .run(iso(T0), iso(T0), iso(T0), iso(T0));
+    expect(await reconcileLongRunningOccurrences(makeDeps())).toBe(1);
+    const run = singleRun("legacy-2");
+    expect(run.status).toBe("canceled");
+    expect(run.error_summary).toMatch(/retired/i);
+  });
 
-    // A settled turn resolves from its durable state.
+  it("startup recovery settles a legacy waiting_approval occurrence canceled", async () => {
+    addLegacyAssistantTurnTask("legacy-3");
     db()
-      .prepare(`UPDATE schedule_runs SET status = 'running' WHERE id = ?`)
-      .run(run.id);
-    foundTurn = undefined;
-    turnStatus = "needs_approval";
-    const second = await recoverSchedulesAtStartup(deps);
-    expect(second.resolved).toBe(1);
-    expect(singleRun(s.id).status).toBe("waiting_approval");
+      .prepare(
+        `INSERT INTO schedule_runs
+         (id, schedule_id, schedule_version, definition_snapshot, scheduled_for,
+          idempotency_key, status, turn_id, actor, created_at, started_at)
+         VALUES ('occ-legacy-3', 'legacy-3', 1, '{}', ?, ?, 'waiting_approval',
+                 'turn-9', 'scheduler', ?, ?)`
+      )
+      .run(iso(T0), iso(T0), iso(T0), iso(T0));
+    const result = await recoverSchedulesAtStartup(makeDeps());
+    expect(result.resolved).toBe(1);
+    expect(result.quarantined).toBe(0); // canceled, not quarantined
+    const run = singleRun("legacy-3");
+    expect(run.status).toBe("canceled");
+    expect(run.error_summary).toMatch(/retired/i);
+  });
+
+  it("Run now on a legacy row is a 404 with the retired diagnostic", async () => {
+    addLegacyAssistantTurnTask("legacy-4");
+    expect(
+      await statusOfAsync(() =>
+        runScheduledTaskNow("legacy-4", { deps: makeDeps(), nowMs: T0 + 1 })
+      )
+    ).toBe(404);
   });
 });
 
@@ -696,6 +537,29 @@ describe("create_session target", () => {
       kind: "create_session",
       projectId: "proj-1",
       agentType: "claude",
+      model: null,
+    });
+
+    // The scheduled create_session boundary is catalog-only even for a
+    // free-text agent: an API/MCP-supplied Codex model never becomes a launch
+    // token. The Tasks form hides this field so the default is explicit.
+    const dynamic = createScheduledTask(
+      {
+        action: {
+          kind: "create_session",
+          projectId: "proj-1",
+          agentType: "codex",
+          model: "gpt-5.6-sol",
+          prompt: "p",
+        },
+        schedule: once,
+      },
+      T0
+    );
+    expect(dynamic.action).toMatchObject({
+      kind: "create_session",
+      projectId: "proj-1",
+      agentType: "codex",
       model: null,
     });
   });
@@ -1269,84 +1133,27 @@ describe("cancel per target (SCH-014)", () => {
     }
   });
 
-  it("cancels an active assistant turn and reflects the settled state", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
-    nowMs = T0 + HOUR;
-    const deps = makeDeps();
-    await dispatchInstant(
-      getScheduleTask(s.id)! as ScheduleRow,
-      T0 + HOUR,
-      "scheduler",
-      deps,
-      nowMs
-    );
-    const run = singleRun(s.id);
-    turnStatus = "canceled";
-    const occurrence = await cancelScheduleOccurrence(s.id, run.id, { deps });
-    expect(cancelTurnCalls).toEqual(["conv-1"]);
-    expect(occurrence.status).toBe("canceled");
-    expect(occurrence.turnId).toBe("turn-1");
-  });
-
-  it("cancels the occurrence's snapshotted conversation after a task edit", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
-    nowMs = T0 + HOUR;
-    const deps = makeDeps();
-    const canonicalCancel = deps.services!.cancelAssistantTurn!;
-    deps.services!.cancelAssistantTurn = ((
-      conversationId: string,
-      expectedTurnId?: string
-    ) => {
-      expect(expectedTurnId).toBe("turn-1");
-      return canonicalCancel(conversationId, expectedTurnId);
-    }) as never;
-    await dispatchInstant(
-      getScheduleTask(s.id)! as ScheduleRow,
-      T0 + HOUR,
-      "scheduler",
-      deps,
-      nowMs
-    );
-    const run = singleRun(s.id);
-    addConversation("conv-2");
-    updateScheduledTask(
-      s.id,
-      {
-        version: 1,
-        action: { ...ASSISTANT_TURN, conversationId: "conv-2" },
-        schedule: { kind: "once", runAt: iso(T0 + 5 * HOUR) },
-      },
-      T0 + HOUR + 1
-    );
-
-    await cancelScheduleOccurrence(s.id, run.id, { deps });
-    expect(cancelTurnCalls).toEqual(["conv-1"]);
-  });
-
-  it("refuses canceling a waiting_approval occurrence (cancel is not approval)", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
-    nowMs = T0 + HOUR;
-    const deps = makeDeps();
-    await dispatchInstant(
-      getScheduleTask(s.id)! as ScheduleRow,
-      T0 + HOUR,
-      "scheduler",
-      deps,
-      nowMs
-    );
-    const run = singleRun(s.id);
+  it("a legacy assistant_turn occurrence is retired — cancel is refused with 409", async () => {
+    addLegacyAssistantTurnTask("legacy-cancel");
     db()
       .prepare(
-        `UPDATE schedule_runs SET status = 'waiting_approval' WHERE id = ?`
+        `INSERT INTO schedule_runs
+         (id, schedule_id, schedule_version, definition_snapshot, scheduled_for,
+          idempotency_key, status, turn_id, actor, created_at, started_at)
+         VALUES ('occ-legacy-cancel', 'legacy-cancel', 1, '{}', ?, ?, 'running',
+                 'turn-9', 'scheduler', ?, ?)`
       )
-      .run(run.id);
+      .run(iso(T0), iso(T0), iso(T0), iso(T0));
     try {
-      await cancelScheduleOccurrence(s.id, run.id, { deps });
+      await cancelScheduleOccurrence("legacy-cancel", "occ-legacy-cancel", {
+        deps: makeDeps(),
+      });
       throw new Error("should have refused");
     } catch (err) {
       expect((err as ScheduleValidationError).status).toBe(409);
+      expect((err as ScheduleValidationError).code).toBe("CANCEL_CONFLICT");
+      expect((err as ScheduleValidationError).message).toMatch(/retired/i);
     }
-    expect(cancelTurnCalls).toHaveLength(0);
   });
 });
 
@@ -1444,7 +1251,7 @@ describe("assistant-proposed tasks (MY-024)", () => {
       {
         name: "proposed",
         enabled: true,
-        action: ASSISTANT_TURN,
+        action: SEND_PROMPT,
         schedule: { kind: "once", runAt: iso(T0 + HOUR) },
       },
       T0,
@@ -1460,7 +1267,7 @@ describe("assistant-proposed tasks (MY-024)", () => {
     expect(resumed.actor).toBe("assistant_proposal");
     const operatorTask = createScheduledTask(
       {
-        action: ASSISTANT_TURN,
+        action: SEND_PROMPT,
         schedule: { kind: "once", runAt: iso(T0 + 5 * HOUR) },
       },
       T0
@@ -1474,7 +1281,7 @@ describe("assistant-proposed tasks (MY-024)", () => {
       {
         name: "from mcp",
         enabled: true,
-        action: ASSISTANT_TURN,
+        action: SEND_PROMPT,
         schedule: { kind: "once", runAt: iso(T0 + HOUR) },
       },
       T0,
@@ -1548,7 +1355,7 @@ describe("notifications and events", () => {
   });
 
   it("every broadcast carries ids only under the schedule_changed shape", async () => {
-    const s = dueOnceTask(ASSISTANT_TURN);
+    const s = dueOnceTask(SEND_PROMPT);
     nowMs = T0 + HOUR;
     const deps = makeDeps();
     await runScheduledTaskNow(s.id, { deps, nowMs });

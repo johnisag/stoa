@@ -34,7 +34,6 @@ describe("pane UI wiring", () => {
       ["onDispatchClick", "dispatch"],
       ["onVerdictInboxClick", "verdict-inbox"],
       ["onFleetBoardClick", "fleet-board"],
-      ["onAskStoaClick", "ask"],
       ["onTasksClick", "tasks"],
       ["onProjectsClick", "projects"],
       ["onFleetManagementClick", "fleet-management"],
@@ -47,6 +46,7 @@ describe("pane UI wiring", () => {
         squash(`${prop}={() => addViewTab(paneId, "${view}")}`)
       );
     }
+    expect(page).not.toContain(squash('addViewTab(paneId, "ask")'));
     expect(page).toContain(
       squash("onQuickSwitchClick={() => setShowQuickSwitcher(true)}")
     );

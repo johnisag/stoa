@@ -3,11 +3,11 @@ import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { parseAppAction } from "@/lib/share-intake";
 
-// V3 deep links: `?action=ask` still opens the My Stoa view (id unchanged);
-// `?action=tasks` (with optional schedule/run params, parsed by share-intake)
-// opens the Tasks view and hands the ids to lib/tasks-intake. HomeContent
-// reads them ONCE on mount, then strips the query — the wiring lives inside
-// the big page component, so the dispatch is locked by source contract.
+// V3 deep links: `?action=tasks` (with optional schedule/run params, parsed
+// by share-intake) opens the Tasks view and hands the ids to lib/tasks-intake.
+// HomeContent reads them ONCE on mount, then strips the query — the wiring
+// lives inside the big page component, so the dispatch is locked by source
+// contract. The removed My Stoa view ("ask") has no handler anymore.
 const squash = (code: string) => code.replace(/\s+/g, "");
 const page = () =>
   squash(readFileSync(join(process.cwd(), "app", "page.tsx"), "utf8"));
@@ -26,11 +26,14 @@ describe("V3 deep links", () => {
     });
   });
 
-  it("ask still opens the ask view; tasks stores the ids and opens Tasks", () => {
+  it("the ask action has no My Stoa handler anymore", () => {
     const src = page();
-    expect(src).toContain(
-      'parsed.action==="ask"){addViewTab(focusedPaneId,"ask");}'
-    );
+    expect(src).not.toContain('parsed.action==="ask"');
+    expect(src).not.toContain('addViewTab(focusedPaneId,"ask")');
+  });
+
+  it("tasks stores the ids and opens Tasks", () => {
+    const src = page();
     expect(src).toContain(
       squash(
         "setPendingTasksTarget({ scheduleId: parsed.scheduleId ?? null, occurrenceId: parsed.occurrenceId ?? null, });"

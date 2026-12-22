@@ -480,12 +480,12 @@ describe("saved-workflow revisions (WF-032/033)", () => {
     ).toEqual(defaults(4));
     expect(
       parseExecutionDefaults(
-        '{"agentCount":6,"sameProfileForAll":false,"conductor":{"agent":"codex","model":"gpt-5.5"}}'
+        '{"agentCount":6,"sameProfileForAll":false,"conductor":{"agent":"codex","model":"gpt-5.6-sol"}}'
       )
     ).toEqual({
       ...defaults(6),
       sameProfileForAll: false,
-      conductor: { agent: "codex", model: "gpt-5.5" },
+      conductor: { agent: "codex", model: "gpt-5.6-sol" },
     });
   });
 });

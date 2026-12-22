@@ -38,7 +38,6 @@ import {
   Command,
   FolderGit2,
   Layers,
-  Wand2,
   BellOff,
   Settings2,
   ListCollapse,
@@ -173,7 +172,7 @@ const COCKPIT: Item[] = [
     icon: CalendarClock,
     title: "Scheduled tasks",
     blurb:
-      "Tasks run work for you on a schedule — a prompt into a session, a My Stoa turn, a new agent session in a project, or a saved workflow: once, every N minutes, daily, or weekly at a time of day in a timezone you choose. Every run is kept in the task's run history; a run missed while Stoa was down is skipped, or caught up once if the task says so; and enabling a task never bypasses action approval. The Stoa server must be running for tasks to fire. Tasks are also created over MCP (and the /api/schedules route); one created by My Stoa or an advanced MCP action request always starts paused.",
+      "Tasks run work for you on a schedule — a prompt into a session, a new agent session in a project, or a saved workflow: once, every N minutes, daily, or weekly at a time of day in a timezone you choose. Every run is kept in the task's run history; a run missed while Stoa was down is skipped, or caught up once if the task says so; and enabling a task never bypasses action approval. The Stoa server must be running for tasks to fire. Tasks are also created over MCP (and the /api/schedules route); one created by an advanced MCP action request always starts paused.",
   },
   {
     icon: Split,
@@ -185,7 +184,7 @@ const COCKPIT: Item[] = [
     icon: Layers,
     title: "Best of N",
     blurb:
-      "Fan one task out to 2–3 Claude agents in parallel, each in its own worktree; when they finish, compare each candidate's diff and pick the winner — the losing sessions and worktrees are cleaned up (commit or push anything you want to keep from a losing branch first). Launched from My Stoa.",
+      "Fan one task out to 2–3 Claude agents in parallel, each in its own worktree; when they finish, compare each candidate's diff and pick the winner — the losing sessions and worktrees are cleaned up (commit or push anything you want to keep from a losing branch first).",
   },
   {
     icon: Hand,
@@ -204,12 +203,6 @@ const COCKPIT: Item[] = [
     title: "Commands",
     blurb:
       "Author a slash command in the UI — Stoa writes it to the agent's native command dir (~/.claude/commands/) so it becomes a real /name its terminal autocompletes. Claude today; more providers as their conventions are wired.",
-  },
-  {
-    icon: Wand2,
-    title: "My Stoa",
-    blurb:
-      "A persistent assistant grounded in your fleet's live state — ask what the fleet did today, which sessions are stuck on you, what your sessions cost — and attach a project, session, run, workflow, spec file, note, or memory as context. Conversations are saved. It can also act (start a session, create a dispatch task, launch a Best-of-N run, save or generate a workflow, start a saved workflow, manage a scheduled task, open a view): every action is proposed as a card and nothing runs until you Confirm.",
   },
   {
     icon: LayoutGrid,

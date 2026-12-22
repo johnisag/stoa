@@ -245,7 +245,9 @@ export const claudeProvider: AgentProvider = {
 
 /**
  * Codex Provider
- * OpenAI's CLI for code generation
+ * OpenAI's CLI for code generation. Models are FREE-TEXT (dynamic catalog via
+ * `codex debug models`; --model takes arbitrary slugs) — the value is
+ * shell-quoted on the tmux path exactly like the other free-text agents.
  */
 export const codexProvider: AgentProvider = {
   id: "codex",

@@ -180,6 +180,50 @@ describe("Claude provider wiring", () => {
   });
 });
 
+describe("Codex provider wiring", () => {
+  it("has the expected registry definition (free-text model via --model)", () => {
+    const def = getProviderDefinition("codex");
+    expect(def.cli).toBe("codex");
+    expect(def.autoApproveFlag).toBe(
+      "--dangerously-bypass-approvals-and-sandbox"
+    );
+    expect(def.supportsResume).toBe(false);
+    expect(def.supportsFork).toBe(false);
+    expect(def.modelFlag).toBe("--model"); // free-text slugs via --model
+    expect(def.initialPromptFlag).toBe("");
+    // Codex models are dynamic (0.144.0: --model accepts arbitrary slugs), so
+    // it is a free-text agent with NO static catalog and a blank default.
+    expect(isFreeTextModelAgent("codex")).toBe(true);
+    expect(getModelOptions("codex")).toEqual([]);
+  });
+
+  it("emits a free-text model on a fresh launch on BOTH the pty and tmux paths", () => {
+    const { binary, args } = buildAgentArgs("codex", {
+      model: "my-provider/custom-model",
+    });
+    expect(binary).toBe("codex");
+    expect(args).toEqual(["--model", "my-provider/custom-model"]);
+    expect(
+      getProvider("codex").buildFlags({ model: "my-provider/custom-model" })
+    ).toEqual(["--model my-provider/custom-model"]);
+  });
+
+  it("omits --model for a blank model (Codex falls back to its own config)", () => {
+    expect(buildAgentArgs("codex", {}).args).toEqual([]);
+    expect(buildAgentArgs("codex", { model: "" }).args).toEqual([]);
+    expect(getProvider("codex").buildFlags({})).toEqual([]);
+    expect(
+      getProvider("codex").buildFlags({ autoApprove: true, model: "" })
+    ).toEqual(["--dangerously-bypass-approvals-and-sandbox"]);
+  });
+
+  it("is a valid agent type and appears in the New Session picker", () => {
+    expect(isValidProviderId("codex")).toBe(true);
+    expect(isValidAgentType("codex")).toBe(true);
+    expect(AGENT_OPTIONS.some((o) => o.value === "codex")).toBe(true);
+  });
+});
+
 // The settings file must work on BOTH backends, like the model picker above:
 // the tmux path (buildFlags) emits the flag into a string the backend execs in
 // a shell, so its value HAS to go through shellQuoteArg; the pty path

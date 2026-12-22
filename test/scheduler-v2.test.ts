@@ -195,8 +195,11 @@ describe("createScheduledTask (definition validation)", () => {
       parseScheduleWriteBody(
         {
           action: {
-            kind: "assistant_turn",
-            conversationId: "conv-1",
+            kind: "create_session",
+            projectId: "proj-1",
+            agentType: "claude",
+            model: null,
+            name: "",
             prompt: "😀".repeat(3000),
           },
           schedule: { kind: "once", runAt: iso(T0 + HOUR) },
@@ -233,7 +236,7 @@ describe("createScheduledTask (definition validation)", () => {
           T0
         )
       )
-    ).toBe(404); // executable since V3-10 — but conversation "c" does not exist
+    ).toBe(422); // assistant_turn is retired — un-creatable whatever the target
     expect(
       statusOf(() =>
         createScheduledTask(

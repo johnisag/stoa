@@ -2,7 +2,10 @@
 
 **Status:** Implemented. Last verified: 2026-12-22. Research baseline: `ae514ad`.
 This document maps the product contracts to the current codebase and defines data,
-migration, and trust boundaries.
+migration, and trust boundaries. The 2026-12-22 simplification removed the My Stoa
+assistant surface, the Command propose/preview/execute routes, and retired
+`assistant_turn` tasks (paused, read-only history); the affected subsections below
+are marked dormant or removed.
 
 ## 1. Pre-V3 baseline facts (historical)
 
@@ -26,38 +29,37 @@ architecture.
 | Database           | better-sqlite3, WAL, FK on; schema plus numbered migrations through 87                                              | New migrations begin at 88 and are never reused across PRs                                   |
 
 Two current components are named `ChatView`: `components/ChatView.tsx` (session
-transcript) and `components/views/ChatView/` (Ask). The assistant view is named
-**MyStoaView** in V3 so imports cannot accidentally couple the two.
+transcript) and `components/views/ChatView/` (Ask). The assistant view was named
+**MyStoaView** in V3 so imports could not accidentally couple the two; the 2026-12-22
+simplification removed it along with the rest of the assistant surface.
 
 ## 2. Ownership map
 
 ```text
-MyStoaView / command palette / Tasks view / Workflow designer
-                         │
-                         ▼
-       assistant service │ command actions │ schedule service
-                         │                 │
-             existing runAsk/propose       ├── send_prompt ──► prompt queue/status tick
-             parser/audit                  ├── assistant_turn ► assistant service
-                                           ├── create_session ► Command create-session
-                                           └── start_workflow ► startPipeline
-                                                             │
-                                                             ▼
-                                               existing pipeline executor
-                                                             │
-                                                             ▼
-                                               orchestration / SessionBackend
+Tasks view / Workflow designer
+              │
+              ▼
+       schedule service │ generation service
+              │
+              ├── send_prompt ──► prompt queue/status tick
+              ├── create_session ► session-creation service
+              └── start_workflow ► startPipeline
+                                     │
+                                     ▼
+                         existing pipeline executor
+                                     │
+                                     ▼
+                         orchestration / SessionBackend
 ```
 
 Rules:
 
-- Assistant route handlers and schedule dispatch call shared services directly. No
-  loopback HTTP self-calls and no synthetic trusted-localhost authority.
-- New assistant code does not spawn provider CLIs itself; it calls `runAsk`.
+- Schedule dispatch calls shared services directly. No loopback HTTP self-calls
+  and no synthetic trusted-localhost authority.
 - New workflow code does not spawn terminals itself; it uses pipeline/orchestration
   dependencies and exact workflow ownership profiles.
 - New schedule code does not implement provider/worktree execution; it calls one of
-  the four validated target services.
+  the three validated target services.
 - UI route modules contain transport validation, not a second copy of business rules.
 
 ## 3. Non-negotiable execution invariants
@@ -78,8 +80,8 @@ These current Fleet lessons apply to every new V3 side effect:
    canonical run, Git, verification, or rendered-screen evidence.
 7. **Unknown states fail closed.** Unknown actions, schedule kinds, roles, models,
    paths, and ownership records are rejected/disabled with an attention event.
-8. **One active writer per logical turn/occurrence.** Assistant conversations and
-   schedule occurrences serialize their own dispatch; existing file/worktree conflict
+8. **One active writer per logical turn/occurrence.** Schedule occurrences
+   serialize their own dispatch; existing file/worktree conflict
    rules remain authoritative.
 
 ## 4. Database contracts
@@ -88,6 +90,11 @@ Names below are physical unless marked logical. Fields not listed in the subsyst
 specs are optional implementation details; fields listed there are normative.
 
 ### 4.1 Assistant
+
+**Dormant — retired 2026-12-22.** The assistant UI, routes, and services were
+removed. These tables and their rows remain in the database as read-only history;
+no runtime reader or writer touches them and nothing is deleted. They are listed
+here only to document the retention contract.
 
 `assistant_conversations`:
 
@@ -124,6 +131,8 @@ Existing Command audit rows remain in `session_events` under `stoa:command`. Eph
 pre-V3 chat history is not recoverable; migration preserves audit rows and does not
 invent conversations from them. Existing localStorage provider/model may seed a new
 conversation's defaults, but no client history is trusted as a server migration.
+(The 2026-12-22 simplification removed the command/assistant surfaces that wrote
+conversation rows; `session_events` audit evidence is untouched.)
 
 ### 4.2 Saved workflows and runs
 
@@ -187,6 +196,10 @@ DELETE cascades to occurrences only after a separate confirmation. Existing MCP/
 DELETE behavior must be deliberately versioned or kept as physical delete; it must
 not silently change to archive without a contract test.
 
+The 2026-12-22 retirement migration was additive: every enabled `assistant_turn`
+row was paused, those tasks cannot dispatch, and their occurrences remain
+read-only history. No schedule or occurrence row was deleted.
+
 ### 4.4 Session-budget and Playbook storage
 
 For the V3 removal release:
@@ -207,21 +220,13 @@ modules are explicitly outside this removal.
 
 ### 5.1 Assistant service
 
-Extract the current propose operation into a shared server service used by both
-`/api/command/propose` and the new assistant routes. It owns:
-
-- conversation/turn transaction and idempotency;
-- context/history bounds and provider/model validation;
-- one active generation per conversation;
-- `runAsk` invocation, timeout/cancellation, parse, persistence, and audit;
-- canonical proposal digest and links to action/audit ids.
-
-`/api/command/execute` remains the sole Command action executor. New schedule/workflow
-actions are registered in `lib/command/actions.ts` with server-side validators and
-previews before they appear in My Stoa.
-
-Assistant cancel aborts only the active `runAsk` child through an injected
-cancellation boundary. It does not kill a linked interactive session or workflow.
+**Removed 2026-12-22.** The assistant service, the `/api/assistant/*` routes, and
+the `/api/command/propose|preview|execute` routes no longer exist; nothing executes
+through a proposal digest. The schedule create/edit/pause/resume/run-now actions
+that once rode the Command execute path are served directly by the schedule
+service, and the three validated schedule targets (send_prompt, create_session,
+start_workflow) call their canonical services directly. Conversation tables are
+dormant read-only history (4.1).
 
 ### 5.2 Workflow APIs
 
@@ -238,16 +243,17 @@ corrected to document dependency output interpolation. No other MCP execution
 authority is expanded.
 
 Generation accepts the normalized source manifest, optional summary, agent count,
-and trusted profiles. It returns a `BuilderDoc`, not a run. The same shared generation
-service backs the designer and My Stoa proposal card.
+and trusted profiles. It returns a `BuilderDoc`, not a run. The same shared
+generation service backs the designer.
 
 ### 5.3 Schedule APIs
 
 Extend existing `/api/schedules` CRUD, add occurrence list/run-now/cancel routes from
-the subsystem spec, and keep MCP `schedule_*` on the same service. Assistant-proposed
-and v2 MCP `action` schedules are paused until a human enables them in Tasks. The
-legacy MCP prompt body keeps its existing enabled behavior byte-for-byte. Unknown
-action kinds or hash mismatches disable and notify.
+the subsystem spec, and keep MCP `schedule_*` on the same service. V2 MCP `action`
+schedules are paused until a human enables them in Tasks (historical
+assistant-proposed rows from the retired surface remain paused). The legacy MCP
+prompt body keeps its existing enabled behavior byte-for-byte. Unknown action kinds
+or hash mismatches disable and notify.
 
 No manual `/recover` endpoint is needed in V3: startup recovery is automatic, and an
 operator resolves attention through occurrence/target inspection rather than issuing
@@ -257,12 +263,9 @@ a broad recovery mutation.
 
 ### 6.1 Assistant turn
 
-1. Validate body/provider/model/context and allocate turn/messages transactionally.
-2. Build the bounded prompt and canonical action context.
-3. Invoke `runAsk` with clean argv/stdin and an abort/timeout handle.
-4. Parse answer/proposal/plan through the existing parser and validators.
-5. Persist result, clear active turn, emit conversation invalidation.
-6. Execute a mutation only after a separate current digest confirmation.
+**Removed 2026-12-22.** One-shot assistant turns no longer exist; nothing in the
+current system runs a provider CLI from a chat turn or executes through a
+proposal digest. Schedule occurrence dispatch is 6.3.
 
 ### 6.2 Workflow generation and Start
 
@@ -287,8 +290,8 @@ Generation never reaches step 4.
 
 ## 7. Security and privacy
 
-- All new HTTP/WS surfaces use existing token/origin/admin-observer gates. Read-only
-  assistant proposals do not grant content access beyond the caller's existing role.
+- All HTTP/WS surfaces use existing token/origin/admin-observer gates. No route
+  grants content access beyond the caller's existing role.
 - Static models use provider catalogs. Dynamic models follow existing free-text and
   shell-metachar rules. Model strings from LLM output are never executable input.
 - Specification paths use existing sandbox/realpath helpers, native path operations,
@@ -297,14 +300,14 @@ Generation never reaches step 4.
   `lstat`/realpath confinement, masked previews, and direct argv. `providers.json`
   and traversal/symlink targets are not exposed.
 - Settings-file V3 requirements apply to the existing interactive Claude session
-  launch/resume/fork path. My Stoa, conductors, Fleet workers, Dispatch, and
-  containers do not silently inherit that file; unsupported launch contexts fail or
-  remain explicitly outside the capability as documented in CFG-006.
+  launch/resume/fork path. Workflow conductor and worker sessions, Fleet workers,
+  Dispatch, and containers do not silently inherit that file; unsupported launch
+  contexts fail or remain explicitly outside the capability as documented in
+  CFG-006.
 - Scheduled action hashes cover prompt, target, profile, and version. Tampering,
   deleted targets, or unknown actions disable and notify rather than retry forever.
-- Assistant-proposed scheduled tasks and generated workflows start paused/unexecuted;
-  v2 MCP `action` tasks also start paused. The one-shot assistant receives no general
-  orchestration MCP grant.
+- Generated workflows start unexecuted; v2 MCP `action` tasks start paused until a
+  human enables them. No natural-language surface holds an orchestration MCP grant.
 - Prompt/specification bodies are excluded from default logs. API errors contain
   bounded codes/summaries, not provider settings or source contents.
 - Scheduled push actions never introduce blind approval keystrokes. Existing opt-in
@@ -326,25 +329,26 @@ Generation never reaches step 4.
 
 ## 9. Bounds and retention
 
-| Surface                       | Bound                                                |
-| ----------------------------- | ---------------------------------------------------- |
-| Assistant message page        | 50 default / 100 maximum                             |
-| Assistant prompt history      | latest 20 messages within 64 KiB; omission disclosed |
-| Assistant generation          | one active turn per conversation                     |
-| Schedule async target calls   | at most four concurrent calls per scheduler tick     |
-| Specification import          | 20 files, 64 KiB each, 256 KiB total                 |
-| Generated graph               | 40 nodes maximum                                     |
-| Workflow run list/history     | paginated; no unbounded `state_json` growth          |
-| Schedule due dispatch         | 50 per tick, four concurrent asynchronous calls      |
-| Schedule target JSON / prompt | 8 KiB / 20,000 characters                            |
-| Legacy schedule count         | existing list and per-session caps remain            |
+| Surface                       | Bound                                            |
+| ----------------------------- | ------------------------------------------------ |
+| Schedule async target calls   | at most four concurrent calls per scheduler tick |
+| Specification import          | 20 files, 64 KiB each, 256 KiB total             |
+| Generated graph               | 40 nodes maximum                                 |
+| Workflow run list/history     | paginated; no unbounded `state_json` growth      |
+| Schedule due dispatch         | 50 per tick, four concurrent asynchronous calls  |
+| Schedule target JSON / prompt | 8 KiB / 20,000 characters                        |
+| Legacy schedule count         | existing list and per-session caps remain        |
+
+(Assistant message-page, prompt-history, and generation bounds retired with the
+assistant surface in 2026-12-22.)
 
 Durable history is not unbounded API output. Retention/archive policies remove or
 page data explicitly; they do not silently truncate a source, message, run, or error.
 
 ## 10. Compatibility checklist
 
-- Existing saved panes restore; only new/empty workspaces default to My Stoa.
+- Existing saved panes restore; legacy My Stoa tabs sanitize to blank terminal tabs,
+  and a new/empty workspace starts on one blank terminal tab.
 - Removed workflow tab ids in localStorage coerce to Build; saved `BuilderDoc` and
   history parse unchanged.
 - Legacy MCP `conductorSessionId` is accepted, not required; output interpolation is
@@ -352,7 +356,9 @@ page data explicitly; they do not silently truncate a source, message, run, or e
 - Legacy schedule rows fire with their current fixed-interval semantics and prompt
   coalescing; no DST semantics migration occurs.
 - Ephemeral Ask messages are not claimed as migrated history; Command audit evidence
-  remains.
+  remains in `session_events`.
+- Assistant conversation/task/occurrence rows are dormant read-only history; the
+  retired `assistant_turn` kind is paused and never dispatches.
 - Legacy `budgetUsd`/`playbookId` create fields return `400 REMOVED_FIELD`; playbook
   routes are gone and budget status fields disappear.
 - Dormant budget/playbook storage never influences behavior or appears in API output.

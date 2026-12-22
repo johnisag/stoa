@@ -24,6 +24,7 @@ import {
   isFreeTextModelAgent,
   picksModelInSession,
 } from "@/lib/model-catalog";
+import { CodexModelInput } from "@/components/CodexModelInput";
 import { useNewProjectForm } from "./hooks/useNewProjectForm";
 import type { NewProjectDialogProps } from "./NewProjectDialog.types";
 import { AGENT_OPTIONS, CLONE_STEP } from "./NewProjectDialog.types";
@@ -147,17 +148,25 @@ export function NewProjectDialog({
                 {IN_SESSION_MODEL_NOTE}
               </p>
             ) : isFreeTextModelAgent(form.agentType) ? (
-              // Dynamic-model agents (e.g. Hermes): free-text instead of a list.
-              // Blank selects Stoa's/provider's trusted default.
-              <Input
-                value={form.defaultModel}
-                onChange={(e) => form.setDefaultModel(e.target.value)}
-                placeholder={
-                  form.agentType === "freehand"
-                    ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
-                    : "e.g. kimi-k3 or provider/model — blank for the trusted default"
-                }
-              />
+              // Dynamic-model agents (e.g. Codex, Hermes): free-text instead of
+              // a list. Blank selects Stoa's/provider's trusted default.
+              form.agentType === "codex" ? (
+                <CodexModelInput
+                  value={form.defaultModel}
+                  onChange={form.setDefaultModel}
+                  placeholder="Model ID or custom provider/model — blank for Codex's configured default"
+                />
+              ) : (
+                <Input
+                  value={form.defaultModel}
+                  onChange={(e) => form.setDefaultModel(e.target.value)}
+                  placeholder={
+                    form.agentType === "freehand"
+                      ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                      : "e.g. kimi-k3 or provider/model — blank for the trusted default"
+                  }
+                />
+              )
             ) : (
               <Select
                 key={form.agentType}

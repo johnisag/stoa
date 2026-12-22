@@ -27,7 +27,6 @@ export function MobileView({
   showNewSessionDialog,
   setShowNewSessionDialog,
   newSessionProjectId,
-  newSessionPromptSeed,
   showQuickSwitcher,
   setShowQuickSwitcher,
   onOpenDispatch,
@@ -39,7 +38,6 @@ export function MobileView({
   onOpenLiveWall,
   onOpenAgentMonitor,
   onOpenActivity,
-  onOpenAsk,
   onOpenTasks,
   onOpenProjects,
   showNotificationSettings,
@@ -87,7 +85,6 @@ export function MobileView({
       onOpenLiveWall,
       onOpenAgentMonitor,
       onOpenActivity,
-      onOpenAsk,
       onOpenTasks,
       onOpenProjects,
       onShowNotes,
@@ -130,8 +127,6 @@ export function MobileView({
                 setSidebarOpen(false);
               }}
               onQuickSwitch={nav.onQuickSwitch}
-              onOpenAsk={nav.onShowChat}
-              onNewConversation={nav.onShowChat}
               onOpenTasks={nav.onShowTasks}
               onOpenWorkflows={nav.onShowWorkflows}
               onOpenRuns={nav.onShowFleetBoard}
@@ -191,7 +186,6 @@ export function MobileView({
         open={showNewSessionDialog}
         projects={projects}
         selectedProjectId={newSessionProjectId ?? undefined}
-        promptSeed={newSessionPromptSeed}
         onClose={() => setShowNewSessionDialog(false)}
         onCreated={handleSessionCreated}
         onCreateProject={handleCreateProject}
@@ -209,7 +203,6 @@ export function MobileView({
         onOpenFleetBoard={onOpenFleetBoard}
         onOpenFleetManagement={onOpenFleetManagement}
         onOpenInsight={onOpenAnalytics}
-        onOpenAskStoa={onOpenAsk}
         onOpenNotes={onShowNotes}
         onOpenCommands={onShowCommands}
         onOpenLiveWall={onOpenLiveWall}

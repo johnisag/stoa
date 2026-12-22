@@ -181,10 +181,6 @@ function installRouter(fixtures: {
       return jsonResponse({
         projects: [{ id: "proj-1", name: "Stoa" }],
       });
-    if (path === "/api/assistant/conversations")
-      return jsonResponse({
-        conversations: [{ id: "conv-1", title: "Plan" }],
-      });
     if (path === "/api/saved-workflows")
       return jsonResponse({
         workflows: [{ id: "wf-1", name: "Nightly suite", revision: 4 }],
@@ -316,7 +312,6 @@ describe("task list (SCH-UI-001)", () => {
         sessions: [],
         groups: [],
         projects: [],
-        conversations: [],
         workflows: [],
       });
     });
@@ -376,8 +371,6 @@ describe("task list (SCH-UI-001)", () => {
           return jsonResponse({ sessions: [], groups: [] });
         if (url.pathname === "/api/projects")
           return jsonResponse({ projects: [] });
-        if (url.pathname === "/api/assistant/conversations")
-          return jsonResponse({ conversations: [] });
         if (url.pathname === "/api/saved-workflows")
           return jsonResponse({ workflows: [] });
         return jsonResponse({ error: "not found" }, 404);
@@ -497,8 +490,7 @@ describe("task detail (SCH-UI-002, SCH-UI-003)", () => {
     expect(onOpenSession).toHaveBeenCalledWith("sess-1");
   });
 
-  it("an assistant occurrence opens its exact conversation in My Stoa", async () => {
-    const onOpenConversation = vi.fn();
+  it("a legacy assistant task renders as retired history — no assistant links, no edit", async () => {
     installRouter({
       detail: makeSchedule({
         action: {
@@ -510,7 +502,7 @@ describe("task detail (SCH-UI-002, SCH-UI-003)", () => {
       runs: {
         runs: [
           makeRun({
-            status: "waiting_approval",
+            status: "canceled",
             sessionId: null,
             turnId: "turn-7",
           }),
@@ -518,10 +510,23 @@ describe("task detail (SCH-UI-002, SCH-UI-003)", () => {
         nextOffset: null,
       },
     });
-    renderTasksView({ onOpenConversation });
+    renderTasksView();
     await openDetail();
-    fireEvent.click(screen.getByRole("button", { name: "Open in My Stoa" }));
-    expect(onOpenConversation).toHaveBeenCalledWith("conv-1");
+    // The retired badge, the plain-words target and the occurrence's turn id
+    // stay readable — with no "Open in My Stoa" link anywhere.
+    expect(screen.getByText("Retired")).toBeTruthy();
+    expect(screen.getByText("Retired assistant task (conv-1)")).toBeTruthy();
+    expect(screen.getByText("Assistant turn turn-7")).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Open in My Stoa" })
+    ).toBeNull();
+    // Retired tasks carry no editing or run-now affordance.
+    expect(
+      screen.queryByRole("button", { name: "Edit Nightly check" })
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Run Nightly check now" })
+    ).toBeNull();
   });
 
   it("without an onOpenSession prop the linked ids stay readable text", async () => {

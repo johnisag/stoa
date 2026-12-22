@@ -65,7 +65,6 @@ const FLEET_PROPS = {
   "live-wall": "onLiveWallClick",
   "agent-monitor": "onAgentMonitorClick",
   activity: "onActivityClick",
-  "ask-stoa": "onAskStoaClick",
 } as const satisfies Record<string, keyof Props>;
 
 // FLEET_NAV entries a phone reaches some other way: the drawer's Settings &

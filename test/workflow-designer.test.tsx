@@ -7,11 +7,11 @@
  *    nodes, and clears the per-node overrides ONLY after the confirm (WF-013);
  *  - a generated draft is applied only after a dirty-canvas confirm, and
  *    declining keeps the canvas draft (WF-027/028);
- *  - a My Stoa "prefill the specification-source form" handoff opens the
- *    generate form prefilled (WF-060);
+ *  - a "prefill the specification-source form" intake opens the generate form
+ *    prefilled;
  *  - generation never starts a run — Start stays a separate review.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   configure,
@@ -26,10 +26,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { WorkflowBuilder } from "@/components/views/WorkflowsView/WorkflowBuilder";
-import {
-  clearPendingDesignerRequest,
-  type PendingDesignerRequest,
-} from "@/lib/workflow-designer-intake";
+import type { PendingDesignerRequest } from "@/lib/workflow-designer-intake";
 import { defaults, docWith, savedRow, step } from "./workflow-fixtures";
 import type { BuilderDoc } from "@/lib/pipeline/builder-model";
 import type { PipelineStep } from "@/lib/pipeline/types";
@@ -197,13 +194,8 @@ function rerenderWithIntake(
   view.rerender(<Harness intake={intake} />);
 }
 
-beforeEach(() => {
-  clearPendingDesignerRequest();
-});
-
 afterEach(() => {
   cleanup();
-  clearPendingDesignerRequest();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -298,11 +290,12 @@ describe("WorkflowBuilder (designer)", () => {
     );
     // Let the agent listbox fully close before opening the model select.
     await new Promise((r) => setTimeout(r, 50));
-    // The inspector's field is labeled "Model (optional)"; the Settings groups
-    // are "Model". The inspector renders last in the DOM.
-    const modelSelects = screen.getAllByLabelText(/^Model/);
-    fireEvent.click(modelSelects[modelSelects.length - 1]);
-    fireEvent.click(await screen.findByRole("option", { name: "GPT-5.5" }));
+    // Codex is free-text: type an override instead of selecting a stale
+    // Stoa-owned catalog entry, then commit it on blur.
+    const modelFields = screen.getAllByLabelText(/^Model/);
+    const modelField = modelFields[modelFields.length - 1];
+    fireEvent.change(modelField, { target: { value: "gpt-5.6-sol" } });
+    fireEvent.blur(modelField);
 
     // Turning same-for-all back on now REQUIRES the confirmation, and it must
     // name the affected node. (Settings is still open from above.)
@@ -371,7 +364,7 @@ describe("WorkflowBuilder (designer)", () => {
     fireEvent.change(name, { target: { value: "Dirty rename" } });
     fireEvent.blur(name);
 
-    // A My Stoa "prefill the specification-source form" handoff opens the form.
+    // A "prefill the specification-source form" intake opens the form.
     rerenderWithIntake({ rerender } as ReturnType<typeof renderBuilder>, {
       kind: "specs",
       projectId: "p1",
@@ -414,7 +407,7 @@ describe("WorkflowBuilder (designer)", () => {
       ).toBe("Dirty rename")
     );
 
-    // Re-open the prefilled form (My Stoa handoff): a fresh form, generate
+    // Re-open the prefilled form (specs intake): a fresh form, generate
     // again, and confirm the apply this time — the draft lands on the canvas.
     rerenderWithIntake({ rerender } as ReturnType<typeof renderBuilder>, {
       kind: "specs",

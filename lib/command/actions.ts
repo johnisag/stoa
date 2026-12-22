@@ -382,9 +382,9 @@ export function validateCreateSessionParams(
   // for a free-text agent (hermes), and that value rides UNESCAPED into the POSIX
   // tmux launch (`-m <model>`) — a prompt-injected `model` would be shell
   // injection. getModelOptions("hermes") is [] → a hermes model is always dropped
-  // (session creation resolves Stoa's `kimi-k3` default), and claude/codex are
-  // clamped to their fixed, shell-inert catalogs. Otherwise drop to the trusted
-  // provider default.
+  // (session creation resolves Stoa's `kimi-k3` default). Claude is clamped to
+  // its fixed, shell-inert catalog; Codex and other free-text agents likewise
+  // drop model proposals and use their own configured default.
   let model: string | undefined;
   if (typeof raw.model === "string" && raw.model.trim()) {
     const candidate = raw.model.trim();
@@ -760,11 +760,14 @@ function validateSchedulePrompt(
   return { ok: true, prompt };
 }
 
-/** Validate one task's `action` payload: one of the four ScheduleAction kinds
- * with bounded ids and sanitized free text. The create_session kind reuses
+/** Validate one task's `action` payload: one of the live ScheduleAction kinds
+ * (send_prompt / create_session / start_workflow) with bounded ids and
+ * sanitized free text. The create_session kind reuses
  * validateCreateSessionParams, so agentType stays in the session catalog and a
  * model is clamped to the STATIC catalog — the same gate the Command boundary
- * and the schedule target handler apply. */
+ * and the schedule target handler apply. assistant_turn is RETIRED with the
+ * My Stoa assistant backend: it is not a creatable action through any command
+ * surface (the schedule service refuses it the same way). */
 export function validateScheduleTaskAction(
   raw: unknown
 ): { ok: true; action: ScheduleAction } | { ok: false; reason: string } {
@@ -783,6 +786,14 @@ export function validateScheduleTaskAction(
         'action.kind must be one of "send_prompt", "assistant_turn", "create_session", "start_workflow"',
     };
   }
+  if (kind === "assistant_turn") {
+    // Retired with the assistant backend: never a creatable/editable action.
+    return {
+      ok: false,
+      reason:
+        "assistant_turn tasks are retired — the My Stoa assistant no longer runs",
+    };
+  }
   if (kind === "send_prompt") {
     const sessionId = sanitizeText(obj.sessionId, WORKFLOW_TOKEN_MAX);
     if (!sessionId) {
@@ -793,22 +804,6 @@ export function validateScheduleTaskAction(
     return {
       ok: true,
       action: { kind: "send_prompt", sessionId, prompt: prompt.prompt },
-    };
-  }
-  if (kind === "assistant_turn") {
-    const conversationId = sanitizeText(obj.conversationId, WORKFLOW_TOKEN_MAX);
-    if (!conversationId) {
-      return { ok: false, reason: "action.conversationId is required" };
-    }
-    const prompt = validateSchedulePrompt(obj.prompt);
-    if (!prompt.ok) return prompt;
-    return {
-      ok: true,
-      action: {
-        kind: "assistant_turn",
-        conversationId,
-        prompt: prompt.prompt,
-      },
     };
   }
   if (kind === "create_session") {

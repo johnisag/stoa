@@ -65,7 +65,7 @@ describe("attachTarget — never another tab's hidden terminal", () => {
   });
 
   it("opens a new tab when the pane has no terminal tab or is missing", () => {
-    const viewsOnly = pane("tab-v", [tab("tab-v", { view: "ask" })]);
+    const viewsOnly = pane("tab-v", [tab("tab-v", { view: "workflows" })]);
     expect(attachTarget(viewsOnly, "s1", true)).toEqual({ kind: "new" });
     expect(attachTarget(undefined, "s1", true)).toEqual({ kind: "new" });
   });
@@ -108,13 +108,17 @@ describe("loadPaneState", () => {
       panes: {
         p1: pane("tab-v", [
           tab("tab-a", { sessionId: "s1", attachedTmux: "stoa-s1" }),
-          tab("tab-v", { view: "ask", sessionId: "s2", attachedTmux: "x" }),
+          tab("tab-v", {
+            view: "workflows",
+            sessionId: "s2",
+            attachedTmux: "x",
+          }),
         ]),
       },
     });
     expect(loadPaneState()?.panes.p1.tabs).toEqual([
       tab("tab-a", { sessionId: "s1", attachedTmux: "stoa-s1" }),
-      tab("tab-v", { view: "ask" }),
+      tab("tab-v", { view: "workflows" }),
     ]);
   });
 

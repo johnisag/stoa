@@ -235,7 +235,7 @@ describe("normalizeFleetRunDraft", () => {
     ).toEqual({ error: `model must be at most ${FLEET_MODEL_MAX} characters` });
   });
 
-  it("rejects unsafe and unsupported models and preserves dynamic defaults", () => {
+  it("accepts safe custom Codex models, rejects unsafe models, and preserves dynamic defaults", () => {
     expect(
       normalizeFleetRunDraft({
         name: "Run",
@@ -243,7 +243,7 @@ describe("normalizeFleetRunDraft", () => {
         provider: "codex",
         model: "gpt-4-unsupported",
       })
-    ).toEqual({ error: "model is not supported by codex" });
+    ).toMatchObject({ draft: { model: "gpt-4-unsupported" } });
     expect(
       normalizeFleetRunDraft({
         name: "Run",

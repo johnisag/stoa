@@ -1,7 +1,12 @@
 /**
  * Scheduled tasks v2 — the wire contract shared by the scheduler service, its
- * routes (API/MCP), the assistant's schedule actions and the Tasks view. Pure
- * types and tiny helpers only: no node builtins, so client hooks can import it.
+ * routes (API/MCP) and the Tasks view. Pure types and tiny helpers only: no
+ * node builtins, so client hooks can import it.
+ *
+ * `assistant_turn` stays in the kind union (and `assistant_proposal` in the
+ * actors) for historical rows/occurrences, but the kind is RETIRED with the
+ * My Stoa assistant backend: the schedule-targets handler refuses to validate
+ * or dispatch it (legacy definitions remain readable, never runnable).
  */
 import type { StoaSchedule } from "./schedule-rules";
 
@@ -16,6 +21,8 @@ export type ScheduleActionKind = (typeof SCHEDULE_ACTION_KINDS)[number];
 /**
  * What a task dispatches. Each kind has its own validator and executor — no
  * arbitrary Command action is schedulable. Every id is resolved server-side.
+ * The assistant_turn member is legacy: parseable for history, never
+ * dispatchable (the schedule-targets registry owns the retired refusal).
  */
 export type ScheduleAction =
   | { kind: "send_prompt"; sessionId: string; prompt: string }
