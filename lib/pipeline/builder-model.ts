@@ -13,9 +13,10 @@
  */
 
 import type { PipelineSpec, PipelineStep } from "./types";
+import type { WorkflowExecutionDefaults } from "./run-contract";
+import type { SpecManifest } from "./spec-manifest";
 import type { AgentType } from "../providers";
 import { layoutDag } from "./graph-layout";
-import { parsePipelineSpec } from "./engine";
 
 /** Canvas geometry (1 SVG user-unit = 1 px, matching PipelineGraph). Roomier than
  * the read-only graph — these nodes are tap/drag targets, so mobile-first sizing. */
@@ -61,12 +62,20 @@ export interface HistorySnapshot {
   createdAt: string;
 }
 
-/** A persisted builder doc with its store identity + timestamps (the API shape). */
+/** A persisted builder doc with its store identity + timestamps (the API shape).
+ * `revision` increments on every saved MATERIAL change (WF-032/WF-033); Start
+ * pins the revision it runs. `executionDefaults` carries the definition's
+ * execution defaults (agent count). `sourceManifest` is the latest generation's
+ * immutable specification manifest (WF-006) — null when the workflow was never
+ * generated from a source; a changed digest is a material change. */
 export interface SavedWorkflow {
   id: string;
   name: string;
   doc: BuilderDoc;
   history: HistorySnapshot[];
+  revision: number;
+  executionDefaults: WorkflowExecutionDefaults;
+  sourceManifest: SpecManifest | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -217,20 +226,13 @@ export function relayout(doc: BuilderDoc): BuilderDoc {
 }
 
 /**
- * Load an imported JSON string as a builder doc. Accepts EITHER a BuilderDoc
- * (canvas positions preserved) OR a bare PipelineSpec (positions seeded from the
- * layout) — so a workflow exported from the builder AND a spec authored in the
- * Custom tab both import. Null if the text is neither.
+ * Load an imported JSON string as a builder doc. Accepts ONLY an exported
+ * BuilderDoc (canvas positions preserved), through the defensive parser — there
+ * is no free-text PipelineSpec import. Null if the text isn't one.
  */
 export function docFromImportedJson(text: string): BuilderDoc | null {
-  try {
-    const doc = parseBuilderDoc(text);
-    if (doc) return dedupeStepIds(doc); // a BuilderDoc (has name + workingDirectory + nodes[])
-    const { spec } = parsePipelineSpec(text); // else a bare PipelineSpec?
-    return spec ? dedupeStepIds(docFromSpec(spec)) : null;
-  } catch {
-    return null; // never throw — a bad import file is a null, not a crash
-  }
+  const doc = parseBuilderDoc(text);
+  return doc ? dedupeStepIds(doc) : null;
 }
 
 /**
@@ -335,28 +337,6 @@ export function addStep(
     ...doc,
     nodes: [...doc.nodes, { step: { id, agent, task: "" }, x, y }],
   };
-}
-
-/**
- * Append a step pre-filled from a template/snippet at the next auto-grid slot.
- * The id is derived from `preset.id` (made unique) and agent/task — plus optional
- * exitCriteria — are copied in. Pure twin of the snippets panel's "tap to add",
- * kept here so the construction is unit-tested rather than buried in the component.
- */
-export function addPresetStep(
-  doc: BuilderDoc,
-  preset: { id: string; agent: AgentType; task: string; exitCriteria?: string },
-  dropX?: number,
-  dropY?: number
-): BuilderDoc {
-  const id = uniqueStepId(doc, preset.id);
-  const { x, y } =
-    dropX != null && dropY != null
-      ? { x: dropX, y: dropY }
-      : nextAutoPosition(doc);
-  const step: PipelineStep = { id, agent: preset.agent, task: preset.task };
-  if (preset.exitCriteria) step.exitCriteria = preset.exitCriteria;
-  return { ...doc, nodes: [...doc.nodes, { step, x, y }] };
 }
 
 /** Move a node to (x, y), clamped to the top-left padding so it can't drift

@@ -158,6 +158,12 @@ describe("/api/sessions/status — live cwd for the Files view", () => {
     expect(body.statuses[ID].cwd).toBe(resolved);
   });
 
+  it("carries no budget stage or parked flag (session budgets were removed)", async () => {
+    const body = await getBody(await GET());
+    expect(body.statuses[ID]).not.toHaveProperty("budgetStage");
+    expect(body.statuses[ID]).not.toHaveProperty("budgetParked");
+  });
+
   it("reports null when the pane path equals the stored working_directory", async () => {
     state.panePath = STORED;
     const body = await getBody(await GET());

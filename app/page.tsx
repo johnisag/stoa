@@ -57,8 +57,8 @@ import {
 } from "@/lib/panes";
 import { nextAttentionSession } from "@/lib/session-attention";
 import { toDisplayStatuses } from "@/lib/session-display-status";
-import { parseAppAction } from "@/lib/share-intake";
 import { parseDeepLink } from "@/lib/session-deep-link";
+import { setPendingTasksTarget } from "@/lib/tasks-intake";
 import { getActiveBackend, launchTmuxSession } from "@/lib/client/backend";
 import { useGlobalKeybindings } from "@/hooks/useGlobalKeybindings";
 import { ShortcutsHelp } from "@/components/ShortcutsHelp";
@@ -196,7 +196,7 @@ const NAV_KEYBINDINGS: Keybinding[] = [
   {
     chord: "mod+shift+l",
     action: "open-fleet-board",
-    description: "Open the Fleet Board",
+    description: "Open Runs",
   },
   {
     chord: "mod+shift+u",
@@ -216,7 +216,7 @@ const NAV_KEYBINDINGS: Keybinding[] = [
     // Vetted: not browser-reserved and not claimed by any other binding above.
     chord: "mod+shift+c",
     action: "open-ask-stoa",
-    description: "Open Ask Stoa",
+    description: "Open My Stoa",
   },
 ];
 
@@ -771,6 +771,14 @@ function HomeContent() {
       addViewTab(focusedPaneId, "fleet-board");
     } else if (parsed.action === "ask") {
       addViewTab(focusedPaneId, "ask");
+    } else if (parsed.action === "tasks") {
+      // The ids ride to the Tasks view through the one-shot intake (the view,
+      // from its own packet, takes and clears them).
+      setPendingTasksTarget({
+        scheduleId: parsed.scheduleId ?? null,
+        occurrenceId: parsed.occurrenceId ?? null,
+      });
+      addViewTab(focusedPaneId, "tasks");
     } else if (parsed.action === "live-wall") {
       addViewTab(focusedPaneId, "live-wall");
     } else if (parsed.action === "open-session") {
@@ -784,43 +792,6 @@ function HomeContent() {
     window.history.replaceState(null, "", window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Pane renderer
-  const renderPane = useCallback(
-    (paneId: string) => (
-      <Pane
-        key={paneId}
-        paneId={paneId}
-        sessions={sessions}
-        projects={projects}
-        onRegisterTerminal={registerTerminalRef}
-        onMenuClick={isMobile ? () => setSidebarOpen(true) : undefined}
-        onDispatchClick={() => addViewTab(paneId, "dispatch")}
-        onWorkflowsClick={() => addWorkflowsTab(paneId)}
-        onVerdictInboxClick={() => addViewTab(paneId, "verdict-inbox")}
-        onFleetBoardClick={() => addViewTab(paneId, "fleet-board")}
-        onAskStoaClick={() => addViewTab(paneId, "ask")}
-        onFleetManagementClick={() => addViewTab(paneId, "fleet-management")}
-        onLiveWallClick={() => addViewTab(paneId, "live-wall")}
-        onAgentMonitorClick={() => addViewTab(paneId, "agent-monitor")}
-        onInsightClick={() => addViewTab(paneId, "analytics")}
-        onActivityClick={() => addViewTab(paneId, "activity")}
-        onQuickSwitchClick={() => setShowQuickSwitcher(true)}
-        onSelectSession={(id) => handleSelectSession(id, paneId)}
-        onOpenSessionInNewTab={(id) => handleOpenSessionFromView(id, paneId)}
-      />
-    ),
-    [
-      sessions,
-      projects,
-      registerTerminalRef,
-      isMobile,
-      handleSelectSession,
-      handleOpenSessionFromView,
-      addViewTab,
-      addWorkflowsTab,
-    ]
-  );
 
   // New session in project handler
   const handleNewSessionInProject = useCallback((projectId: string) => {
@@ -902,6 +873,53 @@ function HomeContent() {
     [projects, fetchSessions]
   );
 
+  // Pane renderer
+  const renderPane = useCallback(
+    (paneId: string) => (
+      <Pane
+        key={paneId}
+        paneId={paneId}
+        sessions={sessions}
+        projects={projects}
+        onRegisterTerminal={registerTerminalRef}
+        sessionStatuses={sessionStatuses}
+        onNewSessionInProject={handleNewSessionInProject}
+        onOpenTerminal={handleOpenTerminal}
+        onStartDevServer={startDevServer}
+        onMenuClick={isMobile ? () => setSidebarOpen(true) : undefined}
+        onDispatchClick={() => addViewTab(paneId, "dispatch")}
+        onWorkflowsClick={() => addWorkflowsTab(paneId)}
+        onVerdictInboxClick={() => addViewTab(paneId, "verdict-inbox")}
+        onFleetBoardClick={() => addViewTab(paneId, "fleet-board")}
+        onAskStoaClick={() => addViewTab(paneId, "ask")}
+        onTasksClick={() => addViewTab(paneId, "tasks")}
+        onProjectsClick={() => addViewTab(paneId, "projects")}
+        onFleetManagementClick={() => addViewTab(paneId, "fleet-management")}
+        onLiveWallClick={() => addViewTab(paneId, "live-wall")}
+        onAgentMonitorClick={() => addViewTab(paneId, "agent-monitor")}
+        onInsightClick={() => addViewTab(paneId, "analytics")}
+        onActivityClick={() => addViewTab(paneId, "activity")}
+        onQuickSwitchClick={() => setShowQuickSwitcher(true)}
+        onSelectSession={(id) => handleSelectSession(id, paneId)}
+        onOpenSessionInNewTab={(id) => handleOpenSessionFromView(id, paneId)}
+      />
+    ),
+    [
+      sessions,
+      projects,
+      sessionStatuses,
+      registerTerminalRef,
+      isMobile,
+      handleSelectSession,
+      handleOpenSessionFromView,
+      handleNewSessionInProject,
+      handleOpenTerminal,
+      startDevServer,
+      addViewTab,
+      addWorkflowsTab,
+    ]
+  );
+
   // Active session and dev server project
   const activeSession = sessions.find(
     (s) => s.id === focusedActiveTab?.sessionId
@@ -941,6 +959,8 @@ function HomeContent() {
     onOpenAgentMonitor: () => addViewTab(focusedPaneId, "agent-monitor"),
     onOpenActivity: () => addViewTab(focusedPaneId, "activity"),
     onOpenAsk: () => addViewTab(focusedPaneId, "ask"),
+    onOpenTasks: () => addViewTab(focusedPaneId, "tasks"),
+    onOpenProjects: () => addViewTab(focusedPaneId, "projects"),
     onShowShortcuts: () => setShowHelp(true),
     onShowGuide: () => setShowGuide(true),
     onShowNotes: () => setShowNotes(true),
@@ -1001,7 +1021,7 @@ function HomeContent() {
       {/* Dispatch + Verdict Inbox are now first-class pane TABs (see addViewTab),
           not dialogs — opened from the nav / cross-links via onOpenDispatch /
           onOpenVerdictInbox. */}
-      {/* Fleet Board + Insight + Ask Stoa are now first-class pane TABs (see
+      {/* Fleet Board + Insight + My Stoa are now first-class pane TABs (see
           addViewTab), not dialogs — opened from the nav / cross-links. Every fleet
           view is a window now; no fleet dialogs remain. */}
       {/* "See changes" jump-to-diff: opened by the transient toast action when a

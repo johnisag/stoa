@@ -29,12 +29,10 @@ import {
   type NavHandlerProps,
 } from "./settings-menu";
 
-// Spend figure colour: quiet at rest, amber past a soft cap or with untracked
-// sessions, red past a hard cap.
+// Spend figure colour: quiet at rest, amber with untracked sessions.
 const TONE = {
   ok: "text-muted-foreground",
   warn: "text-status-waiting",
-  danger: "text-status-error",
 } as const;
 
 /**
@@ -193,7 +191,7 @@ export function SettingsMenu({
           ))}
           {groups.length > 0 && <DropdownMenuSeparator />}
           {spend && handlers.onShowAnalytics && (
-            // Opens Insight; its Cost tab holds the per-session breakdown, the budget and the curve (contract D14).
+            // Opens Insight; its Cost tab holds the per-session breakdown and the curve (contract D14).
             <DropdownMenuItem
               className="min-h-11 md:min-h-7 md:py-1"
               onSelect={defer(handlers.onShowAnalytics)}

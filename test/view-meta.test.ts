@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { LayoutGrid } from "lucide-react";
+import {
+  LayoutGrid,
+  Sparkles,
+  Columns3,
+  CalendarClock,
+  FolderKanban,
+} from "lucide-react";
 import { viewMeta } from "@/components/views/view-meta";
 import type { ViewKind } from "@/lib/panes";
 
@@ -8,6 +14,16 @@ describe("viewMeta", () => {
     expect(viewMeta("live-wall")).toEqual({
       label: "Live Wall",
       Icon: LayoutGrid,
+    });
+  });
+
+  it("labels the V3 primary destinations (MY Stoa keeps the 'ask' id)", () => {
+    expect(viewMeta("ask")).toEqual({ label: "My Stoa", Icon: Sparkles });
+    expect(viewMeta("fleet-board")).toEqual({ label: "Runs", Icon: Columns3 });
+    expect(viewMeta("tasks")).toEqual({ label: "Tasks", Icon: CalendarClock });
+    expect(viewMeta("projects")).toEqual({
+      label: "Projects",
+      Icon: FolderKanban,
     });
   });
 

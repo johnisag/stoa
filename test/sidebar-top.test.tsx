@@ -39,20 +39,27 @@ const PROJECT_ITEMS: [string, Handler][] = [
   ["Kill all sessions", "onKillAll"],
 ];
 
-// The four action rows, in order, with their props.
+// The destination rows, in the V3 §3.2 order, with their props.
 const ROWS: [string, Handler][] = [
-  ["New session", "onNewSession"],
+  ["New conversation", "onNewConversation"],
   ["Search", "onQuickSwitch"],
-  ["Ask Stoa", "onOpenAsk"],
+  ["My Stoa", "onOpenAsk"],
+  ["Tasks", "onOpenTasks"],
   ["Workflows", "onOpenWorkflows"],
+  ["Runs", "onOpenRuns"],
+  ["Projects", "onOpenProjects"],
 ];
 
 const HANDLERS: Handler[] = [
   "onCollapse",
-  "onNewSession",
+  "onNewConversation",
   "onQuickSwitch",
   "onOpenAsk",
+  "onOpenTasks",
   "onOpenWorkflows",
+  "onOpenRuns",
+  "onOpenProjects",
+  "onNewSession",
   "onNewProject",
   "onOpenProject",
   "onCloneFromGithub",
@@ -62,10 +69,14 @@ const HANDLERS: Handler[] = [
 function renderTop(overrides: Partial<SidebarTopProps> = {}) {
   const props: SidebarTopProps = {
     onCollapse: vi.fn(),
-    onNewSession: vi.fn(),
+    onNewConversation: vi.fn(),
     onQuickSwitch: vi.fn(),
     onOpenAsk: vi.fn(),
+    onOpenTasks: vi.fn(),
     onOpenWorkflows: vi.fn(),
+    onOpenRuns: vi.fn(),
+    onOpenProjects: vi.fn(),
+    onNewSession: vi.fn(),
     onNewProject: vi.fn(),
     onOpenProject: vi.fn(),
     onCloneFromGithub: vi.fn(),
@@ -125,7 +136,7 @@ describe("SidebarTop", () => {
     ).toBeNull();
   });
 
-  it("four rows in this order, one fixed height", () => {
+  it("seven destination rows in the V3 order, one fixed height", () => {
     renderTop();
     const rows = ROWS.map(([name]) => screen.getByRole("button", { name }));
     for (let i = 1; i < rows.length; i++) {
@@ -156,9 +167,13 @@ describe("SidebarTop", () => {
   it("a row without a handler is not rendered", () => {
     renderTop({
       onCollapse: undefined,
-      onNewSession: undefined,
+      onNewConversation: undefined,
       onOpenAsk: undefined,
+      onOpenTasks: undefined,
       onOpenWorkflows: undefined,
+      onOpenRuns: undefined,
+      onOpenProjects: undefined,
+      onNewSession: undefined,
     });
     const buttons = screen.getAllByRole("button");
     expect(buttons).toHaveLength(1);
@@ -176,6 +191,24 @@ describe("SidebarTop", () => {
     expect(hint!.textContent).toBe(formatChord("mod+k", isMacPlatform()));
     expect(classes(hint!)).toContain("hidden");
     expect(classes(hint!)).toContain("md:inline");
+  });
+
+  it("the Sessions section starts after the destinations and is led by New session", () => {
+    renderTop();
+    const label = screen.getByText("Sessions");
+    const projectsRow = screen.getByRole("button", { name: "Projects" });
+    const newSession = screen.getByRole("button", { name: "New session" });
+    expect(
+      projectsRow.compareDocumentPosition(label) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    expect(
+      label.compareDocumentPosition(newSession) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // The section header is quiet text, not a heading-sized tile (UI-003).
+    expect(classes(label)).toContain("text-xs");
+    expect(classes(label)).toContain("uppercase");
   });
 
   it("the projects menu lists four actions", () => {
@@ -264,7 +297,7 @@ describe("SidebarTop", () => {
     expect(classes(row)).toContain("group-hover:bg-sidebar-accent/60");
     expect(classes(row.parentElement!)).toContain("group");
     // The other rows share the class but sit in no group, so it never fires.
-    for (const name of ["Search", "Ask Stoa", "Workflows"]) {
+    for (const [name] of ROWS) {
       expect(screen.getByRole("button", { name }).closest(".group"), name).toBe(
         null
       );

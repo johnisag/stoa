@@ -2,18 +2,28 @@
  * lib/settings-file + lib/claude-settings — the per-session Claude Code
  * settings file (`claude --settings <file>`), and GET /api/claude-settings.
  *
- * Three things are locked here:
+ * Four things are locked here:
  *   (a) the NAME allowlist — a settings file is always a bare file name, so a
  *       chosen value can never address anything outside the Claude config dir;
- *   (b) the list/preview route — it serves whatever name the browser asks for,
+ *   (b) the file itself — a plain file directly inside the real config dir,
+ *       never a link, a folder, or a file that lives elsewhere (checked the
+ *       same way when it is listed, typed, and replayed at a launch);
+ *   (c) the list/preview route — it serves whatever name the browser asks for,
  *       so a traversal-shaped, foreign or missing name yields nothing;
- *   (c) the preview's secret masking — it reaches every authenticated browser,
+ *   (d) the preview's secret masking — it reaches every authenticated browser,
  *       so a credential must never survive it (hidden by key name AND by value
  *       shape), while ordinary config (base URL, model names, token COUNTS)
  *       stays readable so the preview is useful as an example.
  */
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "vitest";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "fs";
 import path from "path";
 import { NextRequest } from "next/server";
 import { homeDir, tmpDir } from "@/lib/platform";
@@ -28,8 +38,31 @@ import {
   maskSettingsSecrets,
   readMaskedSettingsFile,
   resolveSettingsFile,
+  settingsFileIsPresent,
 } from "@/lib/claude-settings";
 import { GET } from "@/app/api/claude-settings/route";
+
+// Creating a FILE symlink needs a privilege Windows may not grant (CI, an
+// ordinary shell); probe once so those cases skip there instead of failing.
+const CAN_LINK_FILE = (() => {
+  const probe = mkdtempSync(path.join(tmpDir(), "stoa-settings-probe-"));
+  try {
+    writeFileSync(path.join(probe, "target.json"), "{}");
+    symlinkSync(
+      path.join(probe, "target.json"),
+      path.join(probe, "link.json"),
+      "file"
+    );
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+// A directory link: a junction on Windows (no privilege needed), a symlink elsewhere.
+const DIR_LINK = process.platform === "win32" ? "junction" : "dir";
 
 // Fake credentials shaped like the real ones (never a real key). The lines a
 // realistic one sits on carry the secret scanner's own marker.
@@ -65,41 +98,58 @@ function masked(raw: string) {
 }
 
 describe("settings file name allowlist", () => {
-  it("accepts bare settings-*.json names in every naming style", () => {
+  it("accepts bare .json names that mention settings or config, in every naming style", () => {
     for (const name of [
-      "settings.json",
+      // The four naming styles the rule has to keep working.
+      "configs-kimi.json",
       "settings-kimi.json",
-      "settings-glm.json",
-      "settings_alibaba.json",
-      "Settings-GLM.JSON",
+      "kimi-settings.json",
       "mysettings.v2.json",
+      "settings.json",
+      "configs.json",
+      "Settings-GLM.JSON",
+      "settings_alibaba.json",
+      "kimi-config.v2.json",
+      // Exactly at the 64-character bound.
+      "config-" + "x".repeat(52) + ".json",
     ]) {
       expect(isValidSettingsFileName(name)).toBe(true);
     }
   });
 
   it("rejects anything that is not a bare settings file name", () => {
+    const backslash = String.fromCharCode(92);
     const slash = ["..", "etc", "settings.json"].join("/");
-    const backslash = ["..", "claude", "settings.json"].join(
-      String.fromCharCode(92)
-    );
+    const winPath = ["..", "claude", "settings.json"].join(backslash);
+    const winConfig = ["..", "claude", "configs-kimi.json"].join(backslash);
     for (const name of [
       "",
       "settings.json ",
       " settings.json",
       "../settings.json",
+      "../configs-kimi.json",
       slash,
-      backslash,
+      winPath,
+      winConfig,
       "/etc/settings.json",
+      ["C:", "claude", "configs-kimi.json"].join(backslash),
       "sub/settings.json",
       ".settings.json",
+      ".config.json",
       "-settings.json",
+      "-config.json",
+      // Other JSON stores are not settings files.
+      "providers.json",
+      "stats-cache.json",
       "kimi.json",
       "settings",
+      "config.json.txt",
       "settings.json.txt",
       "settings.jsonx",
       "settings.json" + String.fromCharCode(0),
       "settings-" + "x".repeat(70) + ".json",
+      // One character over the bound.
+      "config-" + "x".repeat(53) + ".json",
     ]) {
       expect(isValidSettingsFileName(name)).toBe(false);
     }
@@ -136,10 +186,16 @@ describe("resolveSettingsFile / listSettingsFiles (temp config dir)", () => {
     write("settings.json", JSON.stringify(KIMI_LIKE));
     write("settings-glm.json", "{}");
     write("settings-kimi.json", "{}");
+    // The other naming styles the rule accepts, each as a real file.
+    write("configs-kimi.json", "{}");
+    write("kimi-settings.json", "{}");
+    write("mysettings.v2.json", "{}");
     write("_settings_original.json", "{}");
     write("stats-cache.json", "{}");
+    write("providers.json", "{}");
     write("notes.txt", "secret");
     mkdirSync(path.join(dir, "settings-dir.json"));
+    mkdirSync(path.join(dir, "configs-dir.json"));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -147,13 +203,19 @@ describe("resolveSettingsFile / listSettingsFiles (temp config dir)", () => {
     expect(resolveSettingsFile("settings-kimi.json", dir)).toBe(
       path.resolve(dir, "settings-kimi.json")
     );
+    expect(resolveSettingsFile("configs-kimi.json", dir)).toBe(
+      path.resolve(dir, "configs-kimi.json")
+    );
   });
 
   it("yields null for a missing file, a foreign name, or a directory", () => {
     expect(resolveSettingsFile("settings-nope.json", dir)).toBeNull();
+    expect(resolveSettingsFile("configs-nope.json", dir)).toBeNull();
     expect(resolveSettingsFile("../notes.txt", dir)).toBeNull();
     expect(resolveSettingsFile("stats-cache.json", dir)).toBeNull();
+    expect(resolveSettingsFile("providers.json", dir)).toBeNull();
     expect(resolveSettingsFile("settings-dir.json", dir)).toBeNull();
+    expect(resolveSettingsFile("configs-dir.json", dir)).toBeNull();
     expect(
       resolveSettingsFile("settings-kimi.json", path.join(dir, "nope"))
     ).toBeNull();
@@ -163,12 +225,16 @@ describe("resolveSettingsFile / listSettingsFiles (temp config dir)", () => {
     // `stat` ignores case on Windows/macOS; the name must still be the one on
     // disk, so Linux and the rest agree on what is accepted.
     expect(resolveSettingsFile("SETTINGS-KIMI.JSON", dir)).toBeNull();
+    expect(resolveSettingsFile("CONFIGS-KIMI.JSON", dir)).toBeNull();
     expect(resolveSettingsFile("Settings.json", dir)).toBeNull();
   });
 
-  it("lists only settings files, the default first then alphabetically", () => {
+  it("lists every accepted naming style, the default first then alphabetically", () => {
     expect(listSettingsFiles(dir)).toEqual([
       "settings.json",
+      "configs-kimi.json",
+      "kimi-settings.json",
+      "mysettings.v2.json",
       "settings-glm.json",
       "settings-kimi.json",
     ]);
@@ -176,6 +242,140 @@ describe("resolveSettingsFile / listSettingsFiles (temp config dir)", () => {
 
   it("lists nothing for a missing config dir", () => {
     expect(listSettingsFiles(path.join(dir, "nope"))).toEqual([]);
+  });
+});
+
+describe("a settings file is a plain file inside the real config dir", () => {
+  let dir: string;
+  let outside: string;
+  const PLAIN = ["configs-kimi.json", "settings-kimi.json"];
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpDir(), "stoa-settings-real-"));
+    outside = mkdtempSync(path.join(tmpDir(), "stoa-settings-outside-"));
+    writeFileSync(path.join(dir, "settings-kimi.json"), "{}");
+    writeFileSync(path.join(dir, "configs-kimi.json"), "{}");
+    writeFileSync(path.join(outside, "configs-outside.json"), "{}");
+    writeFileSync(path.join(outside, "secret.txt"), "secret");
+  });
+  afterEach(() => {
+    for (const root of [dir, outside]) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a junction (a directory link) that is named like a settings file", () => {
+    symlinkSync(outside, path.join(dir, "configs-link.json"), DIR_LINK);
+
+    expect(resolveSettingsFile("configs-link.json", dir)).toBeNull();
+    expect(readMaskedSettingsFile("configs-link.json", dir)).toBeNull();
+    expect(listSettingsFiles(dir)).toEqual(PLAIN);
+  });
+
+  describe.skipIf(!CAN_LINK_FILE)("where a file symlink can be created", () => {
+    it("refuses a symlink to a file outside the config dir", () => {
+      symlinkSync(
+        path.join(outside, "configs-outside.json"),
+        path.join(dir, "configs-outside.json"),
+        "file"
+      );
+
+      expect(resolveSettingsFile("configs-outside.json", dir)).toBeNull();
+      expect(readMaskedSettingsFile("configs-outside.json", dir)).toBeNull();
+      expect(listSettingsFiles(dir)).toEqual(PLAIN);
+    });
+
+    it("refuses a symlink even when its target is a settings file inside the dir", () => {
+      symlinkSync(
+        path.join(dir, "settings-kimi.json"),
+        path.join(dir, "settings-alias.json"),
+        "file"
+      );
+
+      expect(resolveSettingsFile("settings-alias.json", dir)).toBeNull();
+      expect(readMaskedSettingsFile("settings-alias.json", dir)).toBeNull();
+      expect(listSettingsFiles(dir)).toEqual(PLAIN);
+    });
+  });
+
+  it("accepts a config dir reached through a link, and only the files really in it", () => {
+    const container = mkdtempSync(path.join(tmpDir(), "stoa-settings-alias-"));
+    const alias = path.join(container, "claude");
+    symlinkSync(dir, alias, DIR_LINK);
+    try {
+      const throughAlias = path.join(alias, "settings-kimi.json");
+      expect(resolveSettingsFile("settings-kimi.json", alias)).toBe(
+        throughAlias
+      );
+      expect(settingsFileIsPresent(throughAlias, alias)).toBe(true);
+      expect(
+        settingsFileIsPresent(path.join(dir, "settings-kimi.json"), alias)
+      ).toBe(true);
+      expect(
+        settingsFileIsPresent(path.join(outside, "configs-outside.json"), alias)
+      ).toBe(false);
+    } finally {
+      rmSync(container, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("settingsFileIsPresent — a session's stored path, checked again at launch", () => {
+  let dir: string;
+  let other: string;
+  const write = (name: string, content: string) =>
+    writeFileSync(path.join(dir, name), content, "utf8");
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpDir(), "stoa-settings-stored-"));
+    other = mkdtempSync(path.join(tmpDir(), "stoa-settings-other-"));
+    write("settings-kimi.json", "{}");
+    write("configs-kimi.json", "{}");
+    write("providers.json", "{}");
+    writeFileSync(path.join(other, "settings-other.json"), "{}");
+  });
+  afterEach(() => {
+    for (const root of [dir, other]) {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("is true while the config dir lists that exact name as a plain file", () => {
+    for (const name of ["settings-kimi.json", "configs-kimi.json"]) {
+      expect(settingsFileIsPresent(path.join(dir, name), dir)).toBe(true);
+    }
+  });
+
+  it("is false for a file outside the config dir, a relative path, or a name that is not a settings file", () => {
+    expect(
+      settingsFileIsPresent(path.join(other, "settings-other.json"), dir)
+    ).toBe(false);
+    expect(settingsFileIsPresent("settings-kimi.json", dir)).toBe(false);
+    expect(settingsFileIsPresent(path.join(dir, "providers.json"), dir)).toBe(
+      false
+    );
+  });
+
+  it("is false once the file is gone, a folder, or spelled differently on disk", () => {
+    expect(
+      settingsFileIsPresent(path.join(dir, "settings-gone.json"), dir)
+    ).toBe(false);
+    mkdirSync(path.join(dir, "configs-folder.json"));
+    expect(
+      settingsFileIsPresent(path.join(dir, "configs-folder.json"), dir)
+    ).toBe(false);
+    expect(
+      settingsFileIsPresent(path.join(dir, "SETTINGS-KIMI.JSON"), dir)
+    ).toBe(false);
+  });
+
+  it("is false once the file is replaced by a link", () => {
+    unlinkSync(path.join(dir, "configs-kimi.json"));
+    symlinkSync(other, path.join(dir, "configs-kimi.json"), DIR_LINK);
+
+    expect(
+      settingsFileIsPresent(path.join(dir, "configs-kimi.json"), dir)
+    ).toBe(false);
   });
 });
 
@@ -454,6 +654,16 @@ describe("readMaskedSettingsFile", () => {
     expect(out).not.toContain("FAKE");
   });
 
+  it("returns the masked JSON of a config-named file too", () => {
+    writeFileSync(
+      path.join(dir, "configs-kimi.json"),
+      JSON.stringify(KIMI_LIKE)
+    );
+    const out = readMaskedSettingsFile("configs-kimi.json", dir)!;
+    expect(out).toContain('"ANTHROPIC_API_KEY": "XXX"');
+    expect(out).not.toContain("FAKE");
+  });
+
   it("returns null for a missing, foreign, non-JSON or oversized file", () => {
     writeFileSync(path.join(dir, "settings-broken.json"), "{ not json");
     writeFileSync(
@@ -461,8 +671,10 @@ describe("readMaskedSettingsFile", () => {
       JSON.stringify({ pad: "x".repeat(300 * 1024) })
     );
     writeFileSync(path.join(dir, "notes.json"), "{}");
+    writeFileSync(path.join(dir, "providers.json"), "{}");
     expect(readMaskedSettingsFile("settings-nope.json", dir)).toBeNull();
     expect(readMaskedSettingsFile("notes.json", dir)).toBeNull();
+    expect(readMaskedSettingsFile("providers.json", dir)).toBeNull();
     expect(readMaskedSettingsFile("../notes.json", dir)).toBeNull();
     expect(readMaskedSettingsFile("settings-broken.json", dir)).toBeNull();
     expect(readMaskedSettingsFile("settings-huge.json", dir)).toBeNull();
@@ -482,8 +694,15 @@ describe("GET /api/claude-settings", () => {
       path.join(dir, "settings-kimi.json"),
       JSON.stringify(KIMI_LIKE)
     );
+    writeFileSync(
+      path.join(dir, "configs-kimi.json"),
+      JSON.stringify(KIMI_LIKE)
+    );
+    writeFileSync(path.join(dir, "kimi-settings.json"), "{}");
+    writeFileSync(path.join(dir, "mysettings.v2.json"), "{}");
     writeFileSync(path.join(dir, "settings.json"), '{"theme":"dark"}');
     writeFileSync(path.join(dir, "notes.json"), '{"private":true}');
+    writeFileSync(path.join(dir, "providers.json"), '{"private":true}');
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   afterAll(() => {
@@ -491,12 +710,27 @@ describe("GET /api/claude-settings", () => {
     else process.env.CLAUDE_CONFIG_DIR = originalDir;
   });
 
-  it("lists the settings files, default first", async () => {
+  it("lists the settings files, every accepted naming style, default first", async () => {
     const res = await get();
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
-      files: ["settings.json", "settings-kimi.json"],
-    });
+    const { files } = await res.json();
+    // Spelled out one by one: a short or empty listing must not slip through.
+    for (const name of [
+      "settings.json",
+      "configs-kimi.json",
+      "settings-kimi.json",
+      "kimi-settings.json",
+      "mysettings.v2.json",
+    ]) {
+      expect(files).toContain(name);
+    }
+    expect(files).toEqual([
+      "settings.json",
+      "configs-kimi.json",
+      "kimi-settings.json",
+      "mysettings.v2.json",
+      "settings-kimi.json",
+    ]);
   });
 
   it("previews a settings file with its secrets replaced by XXX", async () => {
@@ -511,9 +745,20 @@ describe("GET /api/claude-settings", () => {
     expect(data.content).not.toContain("FAKE");
   });
 
+  it("previews a config-named file the same way", async () => {
+    const res = await get("?file=configs-kimi.json");
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.name).toBe("configs-kimi.json");
+    expect(data.content).toContain('"ANTHROPIC_API_KEY": "XXX"');
+    expect(data.content).not.toContain("FAKE");
+  });
+
   it("answers 404 for a traversal-shaped, foreign or missing name", async () => {
     for (const query of [
       "?file=notes.json",
+      "?file=providers.json",
+      "?file=.settings.json",
       "?file=..%2Fnotes.json",
       "?file=settings-nope.json",
       "?file=",
@@ -523,4 +768,44 @@ describe("GET /api/claude-settings", () => {
       expect(await res.text()).not.toContain("private");
     }
   });
+
+  it("answers 404 for a name that is a junction, and never lists it", async () => {
+    const outside = mkdtempSync(path.join(tmpDir(), "stoa-settings-target-"));
+    writeFileSync(path.join(outside, "secret.json"), '{"private":true}');
+    symlinkSync(outside, path.join(dir, "configs-link.json"), DIR_LINK);
+    try {
+      const res = await get("?file=configs-link.json");
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain("private");
+      expect(await (await get()).json()).toEqual({
+        files: [
+          "settings.json",
+          "configs-kimi.json",
+          "kimi-settings.json",
+          "mysettings.v2.json",
+          "settings-kimi.json",
+        ],
+      });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!CAN_LINK_FILE)(
+    "answers 404 for a symlink to another JSON file, and never lists it",
+    async () => {
+      symlinkSync(
+        path.join(dir, "notes.json"),
+        path.join(dir, "settings-link.json"),
+        "file"
+      );
+
+      const res = await get("?file=settings-link.json");
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain("private");
+      const { files } = await (await get()).json();
+      expect(files).not.toContain("settings-link.json");
+      expect(files).toContain("settings-kimi.json");
+    }
+  );
 });

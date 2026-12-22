@@ -3,7 +3,6 @@
 import { toast } from "sonner";
 import {
   addNote,
-  addPresetStep,
   addStep,
   deleteNodes,
   duplicateNodes,
@@ -17,7 +16,6 @@ import {
   updateStep,
   type BuilderDoc,
 } from "@/lib/pipeline/builder-model";
-import type { WorkflowSnippet } from "@/lib/pipeline/snippets";
 import {
   useBuilderHistory,
   type BuilderHistory,
@@ -54,10 +52,6 @@ export interface WorkflowDoc extends BuilderHistory {
   commit: () => void;
   /** Rename a step id, guarding against collisions; re-selects the new id. */
   commitRename: (oldId: string, raw: string) => void;
-  /** Insert a snippet as a new step (auto-positioned) and select it. */
-  handleSnippetSelect: (snippetId: string) => void;
-  /** Insert a snippet as a new step at (x, y) and select it. */
-  handleSnippetDrop: (snippetId: string, x: number, y: number) => void;
   /** Re-snap the layout to the topological columns. */
   handleTidy: () => void;
 }
@@ -78,8 +72,7 @@ export interface WorkflowDoc extends BuilderHistory {
  */
 export function useWorkflowDoc(
   initialDoc: BuilderDoc,
-  selection: CanvasSelection,
-  snippets: readonly WorkflowSnippet[]
+  selection: CanvasSelection
 ): WorkflowDoc {
   const history = useBuilderHistory(initialDoc);
   const { doc, setDoc, undo, redo } = history;
@@ -206,26 +199,6 @@ export function useWorkflowDoc(
     setPrimaryId(newId);
   }
 
-  function handleSnippetSelect(snippetId: string) {
-    const snippet = snippets.find((s) => s.id === snippetId);
-    if (!snippet) return;
-    const next = addPresetStep(doc, snippet);
-    setDoc(next);
-    const id = next.nodes[next.nodes.length - 1].step.id;
-    setSelectedIds(new Set([id]));
-    setPrimaryId(id);
-  }
-
-  function handleSnippetDrop(snippetId: string, x: number, y: number) {
-    const snippet = snippets.find((s) => s.id === snippetId);
-    if (!snippet) return;
-    const next = addPresetStep(doc, snippet, x, y);
-    setDoc(next);
-    const id = next.nodes[next.nodes.length - 1].step.id;
-    setSelectedIds(new Set([id]));
-    setPrimaryId(id);
-  }
-
   function handleTidy() {
     if (doc.nodes.length === 0) return;
     setDoc((d) => relayout(d));
@@ -247,8 +220,6 @@ export function useWorkflowDoc(
     patchTransient,
     commit,
     commitRename,
-    handleSnippetSelect,
-    handleSnippetDrop,
     handleTidy,
   };
 }

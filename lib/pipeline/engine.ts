@@ -31,6 +31,18 @@ import type {
 /** Agents that can run a pipeline step (a worker session). `shell` is not one. */
 const SPAWNABLE_AGENTS = PROVIDER_IDS.filter((id) => id !== "shell");
 
+/** Canonical saved/run bounds (WF-025). Generation has the same 40-node
+ * ceiling; Agents independently caps concurrent workers, not graph size. */
+export const WORKFLOW_MAX_STEPS = 40;
+export const WORKFLOW_MAX_EDGES =
+  (WORKFLOW_MAX_STEPS * (WORKFLOW_MAX_STEPS - 1)) / 2;
+export const WORKFLOW_NAME_MAX_LENGTH = 120;
+export const WORKFLOW_STEP_ID_MAX_LENGTH = 120;
+export const WORKFLOW_STEP_NAME_MAX_LENGTH = 80;
+export const WORKFLOW_TASK_MAX_LENGTH = 6000;
+export const WORKFLOW_EXIT_CRITERIA_MAX_LENGTH = 2000;
+export const WORKFLOW_PATH_MAX_LENGTH = 4096;
+
 /**
  * Default file a step writes to expose its OUTPUT to downstream steps (relative
  * to the step's worktree). A step overrides it via `step.outputFile`. After the
@@ -103,6 +115,7 @@ const TERMINAL_STEP: ReadonlySet<StepStatus> = new Set<StepStatus>([
   "succeeded",
   "failed",
   "skipped",
+  "canceled",
 ]);
 
 export function isTerminalStep(status: StepStatus): boolean {
@@ -185,8 +198,8 @@ export function parsePipelineSpec(text: string): {
 /**
  * `dependsOn` as a clean string[] regardless of a malformed (non-array, or array
  * with non-string entries) value — keeps validateSpec/findCycle TOTAL on hostile
- * input. validateSpec runs on arbitrary parsed JSON (the Custom editor, a stored
- * doc), so a non-array dependsOn must surface as an error, not throw `.map`/`for…of`.
+ * input. validateSpec runs on arbitrary parsed JSON (a stored doc, a request
+ * body), so a non-array dependsOn must surface as an error, not throw `.map`/`for…of`.
  */
 function safeDependsOn(step: { dependsOn?: unknown }): string[] {
   return Array.isArray(step?.dependsOn)
@@ -210,17 +223,36 @@ export function validateSpec(spec: PipelineSpec): PipelineValidationResult {
   // as an error, not throw `.trim()`.
   if (typeof spec.name !== "string" || !spec.name.trim()) {
     err(null, "pipeline name is required");
+  } else if (spec.name.length > WORKFLOW_NAME_MAX_LENGTH) {
+    err(null, `pipeline name exceeds ${WORKFLOW_NAME_MAX_LENGTH} characters`);
   }
   if (
     typeof spec.workingDirectory !== "string" ||
     !spec.workingDirectory.trim()
   ) {
     err(null, "pipeline workingDirectory is required");
+  } else if (spec.workingDirectory.length > WORKFLOW_PATH_MAX_LENGTH) {
+    err(
+      null,
+      `pipeline workingDirectory exceeds ${WORKFLOW_PATH_MAX_LENGTH} characters`
+    );
   }
   if (!Array.isArray(spec.steps) || spec.steps.length === 0) {
     err(null, "pipeline must have at least one step");
     // Without steps the rest of the checks are meaningless.
     return { valid: errors.length === 0, errors };
+  }
+  if (spec.steps.length > WORKFLOW_MAX_STEPS) {
+    err(null, `pipeline has too many steps (max ${WORKFLOW_MAX_STEPS})`);
+    return { valid: false, errors };
+  }
+  const edgeCount = spec.steps.reduce(
+    (total, step) => total + safeDependsOn(step).length,
+    0
+  );
+  if (edgeCount > WORKFLOW_MAX_EDGES) {
+    err(null, `pipeline has too many dependencies (max ${WORKFLOW_MAX_EDGES})`);
+    return { valid: false, errors };
   }
 
   // Unique, non-empty ids.
@@ -228,14 +260,17 @@ export function validateSpec(spec: PipelineSpec): PipelineValidationResult {
   const dupes = new Set<string>();
   for (const step of spec.steps) {
     const rawId = step?.id;
-    const id = rawId?.trim();
-    if (!id) {
+    if (typeof rawId !== "string" || !rawId.trim()) {
       err(null, "every step must have a non-empty id");
       continue;
     }
+    const id = rawId.trim();
+    if (id.length > WORKFLOW_STEP_ID_MAX_LENGTH) {
+      err(id, `step id exceeds ${WORKFLOW_STEP_ID_MAX_LENGTH} characters`);
+    }
     // Leading/trailing whitespace in a raw id passes the empty check but breaks
     // dependsOn/output-ref lookup (those compare against the trimmed id).
-    if (typeof rawId === "string" && rawId !== id) {
+    if (rawId !== id) {
       err(
         id,
         `step id "${rawId}" must not have leading or trailing whitespace`
@@ -248,10 +283,35 @@ export function validateSpec(spec: PipelineSpec): PipelineValidationResult {
 
   // Per-step field checks.
   for (const step of spec.steps) {
-    const id = step?.id?.trim();
+    const id = typeof step?.id === "string" ? step.id.trim() : undefined;
     if (!id) continue; // already reported
-    if (!step.task || !step.task.trim()) {
+    if (typeof step.task !== "string" || !step.task.trim()) {
       err(id, `step "${id}" must have a non-empty task`);
+    } else if (step.task.length > WORKFLOW_TASK_MAX_LENGTH) {
+      err(
+        id,
+        `step "${id}" task exceeds ${WORKFLOW_TASK_MAX_LENGTH} characters`
+      );
+    }
+    if (
+      step.name != null &&
+      (typeof step.name !== "string" ||
+        step.name.length > WORKFLOW_STEP_NAME_MAX_LENGTH)
+    ) {
+      err(
+        id,
+        `step "${id}" name must be a string of at most ${WORKFLOW_STEP_NAME_MAX_LENGTH} characters`
+      );
+    }
+    if (
+      step.exitCriteria != null &&
+      (typeof step.exitCriteria !== "string" ||
+        step.exitCriteria.length > WORKFLOW_EXIT_CRITERIA_MAX_LENGTH)
+    ) {
+      err(
+        id,
+        `step "${id}" exitCriteria must be a string of at most ${WORKFLOW_EXIT_CRITERIA_MAX_LENGTH} characters`
+      );
     }
     if (
       !SPAWNABLE_AGENTS.includes(
@@ -269,7 +329,10 @@ export function validateSpec(spec: PipelineSpec): PipelineValidationResult {
     // HTTP/MCP is untrusted, so reject shell metacharacters here rather than
     // relying on every downstream consumer to quote. (The pty backend uses an
     // argv array and is already safe; this guards the POSIX/tmux path.)
-    if (step.model != null && !isSafeModel(step.model)) {
+    if (
+      step.model != null &&
+      (typeof step.model !== "string" || !isSafeModel(step.model))
+    ) {
       err(
         id,
         `step "${id}" has an invalid model "${step.model}" (allowed: letters, digits, and . _ - / :)`
@@ -287,7 +350,12 @@ export function validateSpec(spec: PipelineSpec): PipelineValidationResult {
     // outputFile is joined onto the worktree root and READ by the executor, so
     // an untrusted spec must not be able to escape the worktree. Reject absolute
     // paths and `..` traversal here (the read itself is also best-effort).
-    if (step.outputFile != null && !isSafeOutputFile(step.outputFile)) {
+    if (
+      step.outputFile != null &&
+      (typeof step.outputFile !== "string" ||
+        step.outputFile.length > WORKFLOW_PATH_MAX_LENGTH ||
+        !isSafeOutputFile(step.outputFile))
+    ) {
       err(
         id,
         `step "${id}" has an invalid outputFile "${step.outputFile}" (must be a worktree-relative path with no ".." or absolute prefix)`
@@ -333,7 +401,7 @@ export function validateSpec(spec: PipelineSpec): PipelineValidationResult {
   // is cycle-safe (visited set), so this is safe even before cycle detection.
   const depsById = new Map<string, string[]>();
   for (const step of spec.steps) {
-    const id = step?.id?.trim();
+    const id = typeof step?.id === "string" ? step.id.trim() : undefined;
     if (id)
       depsById.set(
         id,
@@ -341,8 +409,8 @@ export function validateSpec(spec: PipelineSpec): PipelineValidationResult {
       );
   }
   for (const step of spec.steps) {
-    const id = step?.id?.trim();
-    if (!id || !step.task) continue;
+    const id = typeof step?.id === "string" ? step.id.trim() : undefined;
+    if (!id || typeof step.task !== "string" || !step.task) continue;
     const refs = extractOutputRefs(step.task);
     if (refs.length === 0) continue;
     const closure = upstreamClosure(id, depsById);
@@ -612,7 +680,10 @@ function cascadeSkip(
 function recompute(run: PipelineRun, now: number): PipelineRun {
   const status = deriveRunStatus(run.steps);
   const terminal =
-    status === "succeeded" || status === "failed" || status === "partial";
+    status === "succeeded" ||
+    status === "failed" ||
+    status === "partial" ||
+    status === "canceled";
   return {
     ...run,
     status,
@@ -623,6 +694,7 @@ function recompute(run: PipelineRun, now: number): PipelineRun {
 /**
  * Run status from the multiset of step statuses:
  *  - any pending/running         -> running (or pending if nothing started yet)
+ *  - any canceled (all terminal) -> canceled (a cancellation wins the verdict)
  *  - all succeeded               -> succeeded
  *  - all terminal, none succeeded-> failed
  *  - all terminal, mixed         -> partial
@@ -642,10 +714,37 @@ export function deriveRunStatus(steps: Record<string, StepState>): RunStatus {
   }
 
   // All terminal now.
+  const anyCanceled = values.some((s) => s.status === "canceled");
+  if (anyCanceled) return "canceled";
   const succeeded = values.filter((s) => s.status === "succeeded").length;
   if (succeeded === values.length) return "succeeded";
   if (succeeded === 0) return "failed";
   return "partial";
+}
+
+/**
+ * Cancel a run in place: every NON-terminal step (pending or running) becomes
+ * `canceled` at `now` with `detail`; terminal steps keep their outcome. PURE —
+ * returns a new run. The result is always run-terminal, with `canceled` as the
+ * status (deriveRunStatus: any canceled step → run canceled). Used by the
+ * executor's abort seam and by direct settlement of an orphan non-terminal row.
+ */
+export function cancelRun(
+  run: PipelineRun,
+  now: number,
+  detail = "canceled by operator"
+): PipelineRun {
+  const steps: Record<string, StepState> = { ...run.steps };
+  for (const state of Object.values(run.steps)) {
+    if (isTerminalStep(state.status)) continue;
+    steps[state.id] = {
+      ...state,
+      status: "canceled",
+      endedAt: state.startedAt != null ? Math.max(now, state.startedAt) : now,
+      detail: state.detail ?? detail,
+    };
+  }
+  return recompute({ ...run, steps }, now);
 }
 
 /** True once the run can no longer change (every step terminal). */

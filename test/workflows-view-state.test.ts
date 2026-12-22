@@ -30,6 +30,10 @@ describe("workflows-view-state", () => {
     expect(workflowsViewKey("tab-123")).toBe("stoa-workflows-view:tab-123");
   });
 
+  it("defaults to the Build tab", () => {
+    expect(DEFAULT_WORKFLOWS_VIEW_STATE.tab).toBe("build");
+  });
+
   it("loads defaults when nothing is stored", () => {
     const store = fakeStorage();
     expect(loadWorkflowsViewState("tab-1", store)).toEqual(
@@ -49,33 +53,43 @@ describe("workflows-view-state", () => {
 
   it("round-trips a saved state", () => {
     const store = fakeStorage();
-    const state: WorkflowsViewState = {
-      tab: "runs",
-      pickedTemplate: "bug-hunt",
-      openRunId: "run-abc",
-    };
+    const state: WorkflowsViewState = { tab: "runs", openRunId: "run-abc" };
     saveWorkflowsViewState("tab-7", state, store);
     expect(loadWorkflowsViewState("tab-7", store)).toEqual(state);
   });
 
   it("isolates state per tab id", () => {
     const store = fakeStorage();
-    saveWorkflowsViewState(
-      "tab-A",
-      { tab: "build", pickedTemplate: null, openRunId: null },
-      store
-    );
-    saveWorkflowsViewState(
-      "tab-B",
-      { tab: "examples", pickedTemplate: null, openRunId: null },
-      store
-    );
+    saveWorkflowsViewState("tab-A", { tab: "build", openRunId: null }, store);
+    saveWorkflowsViewState("tab-B", { tab: "runs", openRunId: null }, store);
     expect(loadWorkflowsViewState("tab-A", store).tab).toBe("build");
-    expect(loadWorkflowsViewState("tab-B", store).tab).toBe("examples");
+    expect(loadWorkflowsViewState("tab-B", store).tab).toBe("runs");
   });
 
-  it("coerces an unknown tab to the default tab", () => {
-    expect(coerceWorkflowsViewState({ tab: "evil" }).tab).toBe("templates");
+  it("coerces an unknown tab to Build", () => {
+    expect(coerceWorkflowsViewState({ tab: "evil" }).tab).toBe("build");
+  });
+
+  it("coerces a removed tab id (templates / custom / examples) to Build", () => {
+    for (const removed of ["templates", "custom", "examples"]) {
+      expect(coerceWorkflowsViewState({ tab: removed }).tab).toBe("build");
+    }
+  });
+
+  it("loads a pre-removal blob without throwing: Build, no template, run kept", () => {
+    // What an older build persisted: a removed tab plus a picked template.
+    const store = fakeStorage();
+    store.setItem(
+      workflowsViewKey("tab-old"),
+      JSON.stringify({
+        tab: "templates",
+        pickedTemplate: "bug-hunt",
+        openRunId: "run-9",
+      })
+    );
+    const loaded = loadWorkflowsViewState("tab-old", store);
+    expect(loaded).toEqual({ tab: "build", openRunId: "run-9" });
+    expect("pickedTemplate" in loaded).toBe(false);
   });
 
   it("does not persist the transient help overlay (showHelp)", () => {
@@ -86,25 +100,16 @@ describe("workflows-view-state", () => {
       JSON.stringify({ tab: "runs", showHelp: true })
     );
     const loaded = loadWorkflowsViewState("tab-h", store);
-    expect(loaded).toEqual({
-      tab: "runs",
-      pickedTemplate: null,
-      openRunId: null,
-    });
+    expect(loaded).toEqual({ tab: "runs", openRunId: null });
     expect("showHelp" in loaded).toBe(false);
   });
 
   it("coerces wrong-typed fields to safe defaults", () => {
     const out = coerceWorkflowsViewState({
       tab: "runs",
-      pickedTemplate: 42,
       openRunId: { not: "a string" },
     });
-    expect(out).toEqual({
-      tab: "runs",
-      pickedTemplate: null,
-      openRunId: null,
-    });
+    expect(out).toEqual({ tab: "runs", openRunId: null });
   });
 
   it("treats non-object blobs as defaults", () => {
@@ -127,11 +132,7 @@ describe("workflows-view-state", () => {
 
   it("clears a tab's persisted state", () => {
     const store = fakeStorage();
-    saveWorkflowsViewState(
-      "tab-9",
-      { tab: "custom", pickedTemplate: null, openRunId: null },
-      store
-    );
+    saveWorkflowsViewState("tab-9", { tab: "runs", openRunId: null }, store);
     expect(store.map.size).toBe(1);
     clearWorkflowsViewState("tab-9", store);
     expect(store.map.size).toBe(0);

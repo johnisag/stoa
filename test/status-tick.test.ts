@@ -96,7 +96,6 @@ function makeCtx(
   const curr = over.curr ?? [];
   const deps: TickDeps = {
     backend: () => fb.backend,
-    isBudgetParked: () => false,
     peekPrompt: () => null,
     dequeuePrompt: vi.fn(),
     acknowledge: vi.fn(),
@@ -148,14 +147,6 @@ describe("queueActor", () => {
     expect(ctx.claimWrite("s1")).toBe(false); // it claimed the write
   });
 
-  it("skips a budget-parked session (no write, no guard)", () => {
-    const ctx = makeCtx({
-      deps: { peekPrompt: () => "x", isBudgetParked: () => true },
-    });
-    expect(queueActor.decide(ctx, status({ status: "idle" }))).toBeNull();
-    expect(ctx.maps.queueDispatched.size).toBe(0);
-  });
-
   it("HARD-gates a rate-limited session even though claimWrite never fired for it", () => {
     const ctx = makeCtx({ deps: { peekPrompt: () => "x" } });
     const s = status({
@@ -202,6 +193,40 @@ describe("queueActor", () => {
     const ctx = makeCtx({ maps, deps: { peekPrompt: () => null } });
     expect(queueActor.decide(ctx, status({ status: "idle" }))).toBeNull();
     expect(maps.queueDispatched.has("s1")).toBe(false);
+  });
+});
+
+describe("no budget-park gate (session budgets were removed)", () => {
+  // The gate used to be a per-actor dep. A caller that still injects the old
+  // flag must not be able to hold work back from queue, resume or channel.
+  const legacyParked = { isBudgetParked: () => true };
+  const msg = { id: "m1" } as never;
+
+  it("the queue still dispatches a queued prompt", () => {
+    const ctx = makeCtx({ deps: { peekPrompt: () => "x", ...legacyParked } });
+    expect(queueActor.decide(ctx, status({ status: "idle" }))).toMatchObject({
+      kind: "pasteText",
+      text: "x",
+    });
+  });
+
+  it("auto-resume still nudges a rate-limited session", () => {
+    const ctx = makeCtx({ deps: { log: vi.fn(), ...legacyParked } });
+    expect(
+      resumeActor.decide(
+        ctx,
+        status({ status: "idle", rateLimit: { reason: "limit", resetAt: 1 } })
+      )
+    ).toMatchObject({ kind: "sendEnter" });
+  });
+
+  it("channel delivery still pastes", () => {
+    const ctx = makeCtx({
+      deps: { nextUnreadMessage: () => msg, ...legacyParked },
+    });
+    expect(channelActor.decide(ctx, status({ status: "idle" }))).toMatchObject({
+      kind: "pasteText",
+    });
   });
 });
 

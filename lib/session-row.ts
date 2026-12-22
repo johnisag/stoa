@@ -1,8 +1,8 @@
 /**
  * Pure helpers for the one-line session row in the sidebar
  * (components/SessionCard.tsx). The row shows a status dot, the name and one
- * quiet detail. Everything else a session can report (verify, budget, rate
- * limit, shared checkout, PR, fork, mute) folds into one signal icon whose
+ * quiet detail. Everything else a session can report (verify, rate limit,
+ * shared checkout, PR, fork, mute) folds into one signal icon whose
  * lines are built here, most severe first; the same lines head the row's menu.
  */
 
@@ -21,8 +21,6 @@ export interface RowSignalInput {
   verifyOutput?: string | null;
   /** Not part of any line: the card adds the time to the verify line itself. */
   verifyRanAt?: string | null;
-  budgetStage?: string;
-  budgetParked?: boolean;
   rateLimited?: boolean;
   rateLimitResetAt?: number | null;
   conflictCount?: number;
@@ -37,7 +35,6 @@ export function rowSignals(input: RowSignalInput, now: number): RowSignal[] {
   const {
     verifyStatus,
     verifyOutput,
-    budgetStage,
     rateLimitResetAt,
     conflictCount,
     prNumber,
@@ -54,28 +51,12 @@ export function rowSignals(input: RowSignalInput, now: number): RowSignal[] {
       ...verifyDetail,
     });
   }
-  if (budgetStage === "cap") {
-    signals.push({
-      id: "budget",
-      tone: "danger",
-      text: input.budgetParked
-        ? "Budget cap hit, parked (no new work is fed; you can still type)"
-        : "Budget cap hit",
-    });
-  }
   if (verifyStatus === "error") {
     signals.push({
       id: "verify",
       tone: "warn",
       text: "Verify could not run",
       ...verifyDetail,
-    });
-  }
-  if (budgetStage === "warn80") {
-    signals.push({
-      id: "budget",
-      tone: "warn",
-      text: "At 80% of this session's budget",
     });
   }
   if (input.rateLimited) {

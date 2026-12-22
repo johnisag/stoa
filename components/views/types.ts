@@ -19,9 +19,6 @@ export interface SessionStatus {
   verifyStatus?: string | null;
   verifyRanAt?: string | null;
   verifyOutput?: string | null;
-  /** #21 budget badge: stage vs the session's budget cap + parked flag. */
-  budgetStage?: string;
-  budgetParked?: boolean;
   /**
    * The session's LIVE working directory as reported by the status poll (the
    * backend's pane path, sandbox-checked server-side). Null when unknown or
@@ -66,8 +63,12 @@ export interface ViewProps {
   onOpenAgentMonitor: () => void;
   /** Open Activity (the raw audit-event timeline) as a pane tab. */
   onOpenActivity: () => void;
-  /** Open Ask Stoa (the chatbox) as a pane tab (it's a window now, not a dialog). */
+  /** Open My Stoa as a pane tab (it's a window now, not a dialog). */
   onOpenAsk: () => void;
+  /** Open the Tasks view (scheduled tasks — the later V3 packet fills it in). */
+  onOpenTasks: () => void;
+  /** Open the Projects view (repository context and defaults) as a pane tab. */
+  onOpenProjects: () => void;
   onShowShortcuts: () => void;
   onShowGuide: () => void;
   /** Open the Notes / shared knowledge base dialog. */

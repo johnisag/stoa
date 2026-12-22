@@ -6,6 +6,7 @@ import type { SessionStatus } from "@/components/views/types";
 import { statusKeys } from "../sessions/keys";
 import { reconnectBaseDelay } from "./reconnect-delay";
 import { applyStatusDeltas, type StatusDelta } from "./apply-deltas";
+import { reconnectKeys, staleKeysFor } from "./event-invalidation";
 
 interface StatusResponse {
   statuses: Record<string, SessionStatus>;
@@ -17,6 +18,10 @@ interface StatusResponse {
  * transitions (and live preview lines) instantly. Purely additive: the poll
  * still runs as a backstop, so a dropped socket or missed frame self-heals, and
  * a closed socket reconnects after a short delay.
+ *
+ * The same socket carries the id-only invalidations for My Stoa conversations
+ * and scheduled tasks: those frames mark their queries stale and the polling
+ * hooks refetch them at once.
  */
 export function useStatusEventStream() {
   const queryClient = useQueryClient();
@@ -34,6 +39,13 @@ export function useStatusEventStream() {
       ws = new WebSocket(`${proto}//${window.location.host}/ws/events`);
 
       ws.onopen = () => {
+        // A reconnect (never the first connect) missed whatever was broadcast
+        // while the socket was down: refetch both id-invalidated surfaces.
+        if (attempt > 0) {
+          for (const key of reconnectKeys()) {
+            void queryClient.invalidateQueries({ queryKey: key });
+          }
+        }
         // Reset the backoff only after the socket STAYS open a few seconds — an
         // accept-then-immediately-close loop must not reset to the floor delay
         // each cycle (that's the reconnect storm the backoff exists to prevent).
@@ -45,7 +57,15 @@ export function useStatusEventStream() {
       ws.onmessage = (e) => {
         try {
           const msg = JSON.parse(e.data);
-          if (msg.type !== "status" || !Array.isArray(msg.deltas)) return;
+          if (msg.type !== "status" || !Array.isArray(msg.deltas)) {
+            const stale = staleKeysFor(msg);
+            if (stale) {
+              for (const key of stale) {
+                void queryClient.invalidateQueries({ queryKey: key });
+              }
+            }
+            return;
+          }
           queryClient.setQueryData<StatusResponse>(statusKeys.all, (old) => ({
             statuses: applyStatusDeltas(
               old?.statuses ?? {},

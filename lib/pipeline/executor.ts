@@ -11,7 +11,8 @@
  * Concurrency model: every step the engine reports ready is launched in
  * parallel (the DAG's edges are the only ordering constraint). A step's worker
  * runs until checkOutcome reports a terminal result; a failure cascades skips
- * to dependents (handled in the engine).
+ * to dependents (handled in the engine). An aborted RunOptions.signal settles
+ * the run `canceled` at the next poll boundary (see RunOptions.signal).
  */
 
 import type { PipelineSpec, PipelineStep, PipelineRun } from "./types";
@@ -21,6 +22,7 @@ import {
   applyStepStarted,
   applyStepOutcome,
   applyStepFailedToStart,
+  cancelRun,
   isRunComplete,
   validateSpec,
   interpolateTask,
@@ -93,6 +95,15 @@ export interface RunOptions {
    * Default 4. Extra ready steps queue until a slot frees.
    */
   maxParallelism?: number;
+  /**
+   * Cancel seam: aborting the signal settles the run `canceled` at the NEXT
+   * poll boundary (loop top, after a poll pass, or by interrupting the
+   * inter-poll sleep). Non-terminal steps become `canceled`, launched workers
+   * are reaped through the injected `terminate` dep (worktrees removed —
+   * nothing succeeded by cancellation), and the run is terminal exactly once.
+   * A signal that aborts after a natural terminal transition is a no-op.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -127,6 +138,7 @@ export async function runPipeline(
     ? 1
     : Math.max(1, options.maxParallelism ?? 4);
   const runId = options.runId ?? fallbackRunId();
+  const signal = options.signal ?? null;
 
   let run = initRun(spec, { id: runId, now: deps.now() });
   const emit = () => deps.onUpdate?.(run);
@@ -144,6 +156,14 @@ export async function runPipeline(
 
   try {
     while (!isRunComplete(run)) {
+      // Poll-boundary cancel check (loop top): a pending abort settles the run
+      // canceled before anything new launches. The final emit + reap below
+      // terminate the launched workers (worktrees removed — nothing succeeded).
+      if (signal?.aborted) {
+        run = cancelRun(run, deps.now());
+        emit();
+        break;
+      }
       const inFlight = Object.values(run.steps).filter(
         (s) => s.status === "running"
       ).length;
@@ -274,7 +294,15 @@ export async function runPipeline(
         emit();
         break;
       }
-      await deps.sleep(pollIntervalMs);
+      // Second poll-boundary check right before sleeping (a cancellation must
+      // not wait out a full poll interval), then an abortable sleep — an abort
+      // during the sleep resolves early and the next loop top settles it.
+      if (signal?.aborted) {
+        run = cancelRun(run, deps.now());
+        emit();
+        break;
+      }
+      await abortableSleep(deps.sleep, pollIntervalMs, signal);
     }
   } catch (err) {
     // Unexpected fault: drive the run to a terminal status so it never lingers
@@ -296,6 +324,35 @@ export async function runPipeline(
   // now; worktrees kept only for succeeded steps). Best-effort, never throws.
   await reapWorkers(run, deps);
   return run;
+}
+
+/**
+ * Sleep that a cancel signal can interrupt: resolves as soon as either the
+ * injected sleep elapses or the signal aborts, so a cancellation takes effect
+ * at the next loop top instead of after the full poll interval. No signal (or
+ * an already-aborted one at entry with nothing to wait for) degrades to the
+ * plain sleep / an immediate return.
+ */
+async function abortableSleep(
+  sleep: (ms: number) => Promise<void>,
+  ms: number,
+  signal: AbortSignal | null
+): Promise<void> {
+  if (!signal) {
+    await sleep(ms);
+    return;
+  }
+  if (signal.aborted) return;
+  let onAbort = () => {};
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = () => resolve();
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await Promise.race([sleep(ms), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 /**

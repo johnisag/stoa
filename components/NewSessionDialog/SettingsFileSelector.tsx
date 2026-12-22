@@ -113,7 +113,8 @@ export function SettingsFileSelector({
       </p>
       <p className="text-muted-foreground text-xs">
         To use Claude Code with another provider (Kimi, GLM, Alibaba, …), add a
-        settings file to ~/.claude and pick it here.
+        .json file to ~/.claude whose name contains “settings” or “config” and
+        pick it here.
       </p>
 
       {files && files.length > 0 && (
@@ -165,7 +166,8 @@ export function SettingsFileSelector({
 
       {files && !listed && !isDefault && (
         <p className="text-muted-foreground text-xs">
-          (no such settings file in ~/.claude)
+          (no such file in ~/.claude: a plain .json file whose name contains
+          “settings” or “config”, typed exactly — no path or link)
         </p>
       )}
     </div>

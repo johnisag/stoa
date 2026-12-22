@@ -15,6 +15,8 @@ import {
   TerminalSquare,
   History,
   Network,
+  CalendarClock,
+  FolderKanban,
 } from "lucide-react";
 import { FLEET_NAV, fleetNavEntry } from "@/components/nav/fleet-nav";
 
@@ -35,6 +37,8 @@ describe("FLEET_NAV", () => {
       "live-wall",
       "agent-monitor",
       "activity",
+      "tasks",
+      "projects",
       "ask-stoa",
       "notes",
       "commands",
@@ -56,6 +60,8 @@ describe("FLEET_NAV", () => {
     expect(icons["live-wall"]).toBe(LayoutGrid);
     expect(icons["agent-monitor"]).toBe(Gauge);
     expect(icons.activity).toBe(History);
+    expect(icons.tasks).toBe(CalendarClock);
+    expect(icons.projects).toBe(FolderKanban);
     expect(icons["ask-stoa"]).toBe(Sparkles);
     expect(icons.notes).toBe(NotebookPen);
     expect(icons.commands).toBe(TerminalSquare);
@@ -68,14 +74,12 @@ describe("FLEET_NAV", () => {
     const aria = Object.fromEntries(FLEET_NAV.map((e) => [e.id, e.ariaLabel]));
     expect(aria.insight).toBe("Insight (analytics over the audit ledger)");
     expect(aria.dispatch).toBe("Dispatch (GitHub issues to agents)");
-    expect(aria.workflows).toBe(
-      "Workflows (run an agent pipeline from a template)"
-    );
+    expect(aria.workflows).toBe("Workflows (build and run an agent pipeline)");
     expect(aria["verdict-inbox"]).toBe(
       "Verdict Inbox (the fleet review queue)"
     );
     expect(aria["fleet-board"]).toBe(
-      "Fleet Board (the fleet by lifecycle stage)"
+      "Runs (fleet and workflow execution, attention first)"
     );
     expect(aria["fleet-management"]).toBe(
       "Fleet Management (plan and maintain agent fleets)"
@@ -89,7 +93,9 @@ describe("FLEET_NAV", () => {
     expect(aria.activity).toBe(
       "Activity (the raw audit-event timeline — filterable, CSV/JSON export)"
     );
-    expect(aria["ask-stoa"]).toBe("Ask Stoa (chat about your fleet)");
+    expect(aria.tasks).toBe("Tasks (scheduled tasks and attention)");
+    expect(aria.projects).toBe("Projects (repository context and defaults)");
+    expect(aria["ask-stoa"]).toBe("My Stoa (the persistent assistant)");
     expect(aria.notes).toBe("Notes (shared knowledge base)");
     expect(aria.commands).toBe("Commands (author native slash commands)");
     expect(aria.notifications).toBe(
@@ -105,12 +111,14 @@ describe("FLEET_NAV", () => {
     expect(labels.dispatch).toBe("Dispatch");
     expect(labels.workflows).toBe("Workflows");
     expect(labels["verdict-inbox"]).toBe("Verdict Inbox");
-    expect(labels["fleet-board"]).toBe("Fleet Board");
+    expect(labels["fleet-board"]).toBe("Runs");
     expect(labels["fleet-management"]).toBe("Fleet Management");
     expect(labels["live-wall"]).toBe("Live Wall");
     expect(labels["agent-monitor"]).toBe("Agent Monitor");
     expect(labels.activity).toBe("Activity");
-    expect(labels["ask-stoa"]).toBe("Ask Stoa");
+    expect(labels.tasks).toBe("Tasks");
+    expect(labels.projects).toBe("Projects");
+    expect(labels["ask-stoa"]).toBe("My Stoa");
     expect(labels.notes).toBe("Notes");
     expect(labels.commands).toBe("Commands");
     expect(labels.notifications).toBe("Notifications");

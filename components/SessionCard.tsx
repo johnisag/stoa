@@ -103,10 +103,6 @@ interface SessionCardProps {
   verifyStatus?: string | null;
   verifyOutput?: string | null;
   verifyRanAt?: string | null;
-  /** #21 budget badge — stage vs the session's budget cap ("warn80"/"cap") and
-   * whether the tick parked it. Primitives for React.memo. */
-  budgetStage?: string;
-  budgetParked?: boolean;
   /** How many sessions (this one included, so always ≥2 when set) share this
    * session's working_directory — they edit the same files on the same branch and
    * can clobber each other. Undefined/0/1 = isolated (worktree or lone) = no badge.
@@ -171,8 +167,6 @@ function SessionCardComponent({
   verifyStatus,
   verifyOutput,
   verifyRanAt,
-  budgetStage,
-  budgetParked,
   conflictCount,
   groups = EMPTY_GROUPS,
   projects = EMPTY_PROJECTS,
@@ -227,8 +221,6 @@ function SessionCardComponent({
       verifyStatus,
       verifyOutput,
       verifyRanAt,
-      budgetStage,
-      budgetParked,
       rateLimited,
       rateLimitResetAt,
       conflictCount,
@@ -785,7 +777,7 @@ function SessionCardComponent({
           See lib/ports.ts and ideas.md for the planned feature. */}
 
       {/* The one signal, shown only when a line is danger or warn: verify,
-          budget, rate limit, shared checkout, PR, fork and mute fold into one
+          rate limit, shared checkout, PR, fork and mute fold into one
           icon; its tooltip lists them, most severe first. On phones and other
           touch screens it is not a target (tooltips never open on touch), so a
           tap falls through to the row; the menu lists the same lines. */}

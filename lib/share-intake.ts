@@ -4,7 +4,9 @@
  * Two inbound surfaces, one tiny grammar:
  *   - App shortcuts (long-press the installed icon) launch `/?action=<id>`;
  *   - The OS share sheet POSTs title/text/url to `/share` (see app/share/route.ts),
- *     which composes a prompt and 303-redirects to `/?action=new-session&prompt=…`.
+ *     which composes a prompt and 303-redirects to `/?action=new-session&prompt=…`;
+ *   - A scheduled-task push deep-links to its exact occurrence via
+ *     `/?action=tasks&schedule=<id>&run=<id>` (lib/schedule-notifications).
  * HomeContent reads the query once on mount, dispatches to the existing handlers
  * (New Session dialog / addViewTab), then strips the params so a reload can't
  * re-fire the action.
@@ -20,6 +22,7 @@ export const APP_ACTIONS = [
   "board",
   "ask",
   "live-wall",
+  "tasks",
 ] as const;
 export type AppAction = (typeof APP_ACTIONS)[number];
 
@@ -27,6 +30,13 @@ export interface ParsedAppAction {
   action: AppAction;
   /** Present only for new-session: the seeded initial prompt (shared text). */
   prompt?: string;
+  /**
+   * Present only for tasks: the occurrence's schedule and run ids from a push
+   * deep link. Each is validated (see safeDeepLinkId) and dropped when missing
+   * or unsafe, so a malformed id never becomes a selector.
+   */
+  scheduleId?: string;
+  occurrenceId?: string;
 }
 
 /**
@@ -35,6 +45,20 @@ export interface ParsedAppAction {
  * rejected (the head of a long article is still useful context).
  */
 export const MAX_SHARE_PROMPT_CHARS = 4000;
+
+/**
+ * A schedule/run id riding a deep link must be a plain selector value: 1–128
+ * chars of [A-Za-z0-9._-] and no ".." (traversal-ish). URLSearchParams has
+ * already decoded the value, so an encoded separator ("%2F") lands here decoded
+ * and fails the charset. Undefined when missing/unsafe — `/?action=tasks` alone
+ * still opens the Tasks view.
+ */
+function safeDeepLinkId(value: string | null): string | undefined {
+  if (!value || value.length > 128) return undefined;
+  if (!/^[A-Za-z0-9._-]+$/.test(value) || value.includes(".."))
+    return undefined;
+  return value;
+}
 
 /**
  * Parse `window.location.search` (or any query string) into an app action, or
@@ -53,6 +77,14 @@ export function parseAppAction(search: string): ParsedAppAction | null {
   const raw = params.get("action");
   if (!raw || !(APP_ACTIONS as readonly string[]).includes(raw)) return null;
   const action = raw as AppAction;
+  if (action === "tasks") {
+    const link: ParsedAppAction = { action };
+    const scheduleId = safeDeepLinkId(params.get("schedule"));
+    if (scheduleId) link.scheduleId = scheduleId;
+    const occurrenceId = safeDeepLinkId(params.get("run"));
+    if (occurrenceId) link.occurrenceId = occurrenceId;
+    return link;
+  }
   if (action !== "new-session") return { action };
   const prompt = (params.get("prompt") || "").trim();
   return prompt

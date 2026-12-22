@@ -8,7 +8,13 @@
  * value that is, or looks like, a secret becomes "XXX".
  */
 
-import { readdirSync, readFileSync, statSync } from "fs";
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "fs";
 import path from "path";
 import { homeDir } from "./platform";
 import {
@@ -28,13 +34,37 @@ export function claudeSettingsDir(
 }
 
 /**
- * True when `file` is a regular file right now. For a path a session has
- * stored: Claude Code exits at once on a missing `--settings` file, so a
- * launch checks this first and can say what is wrong.
+ * True when `file` is a plain settings file directly inside `dir`: a regular
+ * file that is not a symlink or junction (`lstat`, never the link-following
+ * `stat`), and whose real location is still the real `dir`.
  */
-export function settingsFileIsPresent(file: string): boolean {
+function isPlainFileIn(file: string, dir: string): boolean {
   try {
-    return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+    return (
+      lstatSync(file).isFile() &&
+      path.dirname(realpathSync.native(file)) === realpathSync.native(dir)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when `file` is a settings file a session may still launch with: the
+ * config dir lists that exact name again, and it is the same real file (never
+ * a link, a folder, or a file outside the config dir). Claude Code exits at
+ * once on a missing `--settings` file, so a launch checks this first and can
+ * say what is wrong.
+ */
+export function settingsFileIsPresent(
+  file: string,
+  dir: string = claudeSettingsDir()
+): boolean {
+  if (!path.isAbsolute(file)) return false;
+  const listed = resolveSettingsFile(path.basename(file), dir);
+  if (!listed) return false;
+  try {
+    return realpathSync.native(file) === realpathSync.native(listed);
   } catch {
     return false;
   }
@@ -42,7 +72,7 @@ export function settingsFileIsPresent(file: string): boolean {
 
 /**
  * Absolute path of an existing settings file inside `dir`, or null when the
- * name is not a valid settings file name or no regular file is there.
+ * name is not a valid settings file name or no plain file is there.
  */
 export function resolveSettingsFile(
   name: string,
@@ -59,7 +89,7 @@ export function resolveSettingsFile(
     return null;
   }
   const file = path.resolve(dir, name);
-  return entries.includes(name) && settingsFileIsPresent(file) ? file : null;
+  return entries.includes(name) && isPlainFileIn(file, dir) ? file : null;
 }
 
 /**

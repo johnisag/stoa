@@ -35,6 +35,8 @@ describe("lean shell contract", () => {
       onOpenAgentMonitor: noop,
       onOpenActivity: noop,
       onOpenAsk: noop,
+      onOpenTasks: noop,
+      onOpenProjects: noop,
       onShowNotes: noop,
       onShowCommands: noop,
       onShowSharing: noop,

@@ -127,8 +127,6 @@ const everyBadge = (): Partial<Props> => ({
   verifyStatus: "fail",
   verifyOutput: "1 test failed",
   verifyRanAt: "2026-12-11 11:59:00",
-  budgetStage: "cap",
-  budgetParked: true,
   rateLimited: true,
   rateLimitResetAt: Date.now() + 5 * 60_000,
   conflictCount: 3,

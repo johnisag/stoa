@@ -356,7 +356,7 @@ describe("computeSessionCosts (#1 — applies the fork baseline end-to-end)", ()
 });
 
 describe("computeSessionCosts (#22 — direct: short-circuits + bounded concurrency)", () => {
-  // This function feeds the budget-kill loop and the budget-park tick — its
+  // This function feeds the cost route, the cost sampler and analytics — its
   // contract is locked here: an entry for EVERY input session, supported:false
   // short-circuits that never touch the fs, best-effort zero on unreadable
   // transcripts, and transcript reads bounded at 12 concurrent.
@@ -597,7 +597,7 @@ describe("computeSessionCosts (#22 — direct: short-circuits + bounded concurre
     expect(costs["u"].supported).toBe(true);
   });
 
-  it("returns an entry for EVERY input session (callers key budget decisions on it)", async () => {
+  it("returns an entry for EVERY input session (callers key cost display on it)", async () => {
     vi.mocked(readClaudeTranscriptRaw).mockResolvedValue(null);
     const costs = await computeSessionCosts([
       cs({ id: "a" }),

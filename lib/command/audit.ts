@@ -24,6 +24,8 @@ export type CommandAuditType =
   | "command_failed"
   // Assisted workflow generator (generation-only — these never imply execution):
   // a design was produced, rejected by the validator, or the spawn/run failed.
+  // A canceled attempt is recorded as workflow_failed with reason "canceled"
+  // (SessionEventType in lib/db/types.ts is outside this packet's write set).
   | "workflow_proposed"
   | "workflow_rejected"
   | "workflow_failed";

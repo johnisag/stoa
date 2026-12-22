@@ -1,8 +1,8 @@
 /**
  * Centralized STOA_AUTO_* feature flags + a guarded-interval helper (#55).
  *
- * server.ts arms six guarded background timers (budget enforcement, budget-park,
- * dispatch reconciler, scheduler, cost sampler, auto-compact) plus the inline
+ * server.ts arms four guarded background timers (dispatch reconciler, scheduler,
+ * cost sampler, auto-compact) plus the inline
  * status ticker. Each guarded one used to re-derive its env-flag read AND
  * hand-roll the same two pieces of scaffolding: a re-entrancy busy-guard (skip a
  * tick whose predecessor's slow I/O is still running) and `.unref()` (so the
@@ -103,7 +103,7 @@ export function perTurnSnapshotsEnabled(): boolean {
  * (a rate-limited session can only resume itself if we keep capturing screens).
  * Mirrors the status ticker's own keep-running condition in server.ts — the
  * auto-* set that observes the rendered screen each tick. Does NOT include the
- * DB-only loops (cost sample / compact / budget), which run on their own timers.
+ * DB-only loops (cost sample / compact), which run on their own timers.
  */
 export function anyTickEnabled(f: AutoFeatures = getAutoFeatures()): boolean {
   return (
@@ -156,12 +156,10 @@ export interface GuardedIntervalOptions {
    *  which callers keep for their own logging). */
   tick: () => void | Promise<void>;
   /** Run one tick immediately (still busy-guarded), before the first interval —
-   *  the budget-park loop does this so a restart re-parks without a 30s gap. */
+   *  the Fleet merge tick does this for startup catch-up. */
   runAtStartup?: boolean;
   /** Call `.unref()` on the timer so it never holds the event loop open on its
-   *  own. Default true (every background loop wants this). A timer that must keep
-   *  the process alive (e.g. the always-armed budget enforcement) sets false to
-   *  match its hand-rolled `setInterval` that never unref'd. */
+   *  own. Default true (every background loop wants this). */
   unref?: boolean;
   /** Called if the tick throws/rejects. Defaults to a console.error. Callers that
    *  already wrap their tick body in try/catch can omit this. */
@@ -205,8 +203,7 @@ export function makeGuardedInterval(
   const timer = setInterval(run, opts.intervalMs);
   // Don't let the timer keep the process alive on its own (parity with every
   // server.ts timer's `.unref?.()`; optional-chained for non-Node hosts/tests).
-  // Opt out (unref:false) for a loop that must hold the loop open, as the inline
-  // budget-enforcement timer did.
+  // Opt out (unref:false) for a loop that must hold the event loop open.
   if (opts.unref !== false) timer.unref?.();
   if (opts.runAtStartup) void run();
   return {

@@ -193,12 +193,12 @@ export function VerdictInboxView({
               <span>
                 {fleetAttentionCount} Fleet run
                 {fleetAttentionCount === 1 ? " needs" : "s need"} attention in
-                Fleet Board.
+                Runs.
               </span>
             </span>
             {onOpenFleetBoard && (
               <Button variant="outline" size="sm" onClick={onOpenFleetBoard}>
-                Open Fleet Board
+                Open Runs
               </Button>
             )}
           </div>

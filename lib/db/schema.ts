@@ -1117,6 +1117,11 @@ export function createSchema(db: Database.Database): void {
     -- No FK on session_id (like channel_messages): the scheduler tick disables a
     -- schedule whose target session is gone (app-level lifecycle, keeping it
     -- visible/recoverable) rather than cascade-deleting it out from under the user.
+    -- Migration 90 adds the v2 definition columns: every legacy row reads as
+    -- send_prompt, version 1, missed policy skip. session_id/prompt stay NOT NULL
+    -- and hold '' for a target other than send_prompt; schedule_json is NULL for
+    -- a legacy recurrence; next_run_at keeps its last computed value while
+    -- paused (the API projects null when a task is not enabled).
     CREATE TABLE IF NOT EXISTS schedules (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL DEFAULT '',
@@ -1127,7 +1132,18 @@ export function createSchema(db: Database.Database): void {
       last_run_at TEXT,
       enabled INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      version INTEGER NOT NULL DEFAULT 1,
+      action_kind TEXT NOT NULL DEFAULT 'send_prompt',
+      target_json TEXT,
+      action_hash TEXT,
+      schedule_json TEXT,
+      timezone TEXT,
+      missed_policy TEXT NOT NULL DEFAULT 'skip',
+      last_occurrence_id TEXT,
+      last_error TEXT,
+      archived_at TEXT,
+      actor TEXT NOT NULL DEFAULT 'operator'
     );
     CREATE INDEX IF NOT EXISTS idx_schedules_due
       ON schedules (enabled, next_run_at);
@@ -1157,15 +1173,129 @@ export function createSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_session_costs_day
       ON session_costs (day);
 
-    -- Saved visual-builder workflows (spec + canvas positions, as JSON)
+    -- Saved visual-builder workflows (spec + canvas positions, as JSON).
+    -- revision: optimistic-concurrency counter (migration 88); Start pins the
+    -- revision it runs. execution_defaults_json: execution defaults (agent
+    -- count). source_manifest_json: nullable latest generation source manifest.
     CREATE TABLE IF NOT EXISTS saved_workflows (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       builder_doc TEXT NOT NULL DEFAULT '{}',
       history TEXT NOT NULL DEFAULT '[]',
+      revision INTEGER NOT NULL DEFAULT 1,
+      execution_defaults_json TEXT,
+      source_manifest_json TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    -- Durable workflow runs (migration 88): one row per execution, mirrored from
+    -- the executor. spec_json is the IMMUTABLE executable input; state_json is
+    -- the latest bounded snapshot (status + step states — never a spec copy);
+    -- status is the settled seven-state column. ended_at is written only with
+    -- the FIRST terminal status and never overwritten afterwards.
+    CREATE TABLE IF NOT EXISTS workflow_runs (
+      id TEXT PRIMARY KEY,
+      definition_id TEXT,
+      definition_revision INTEGER,
+      name TEXT NOT NULL,
+      spec_json TEXT NOT NULL,
+      state_json TEXT NOT NULL,
+      status TEXT NOT NULL,
+      idempotency_key TEXT UNIQUE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      ended_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_workflow_runs_status ON workflow_runs(status);
+    CREATE INDEX IF NOT EXISTS idx_workflow_runs_created ON workflow_runs(created_at DESC, id DESC);
+
+    -- Durable My Stoa conversations (migration 89). Messages are the assistant's
+    -- own history; what executed is evidenced by the canonical session/run/
+    -- command record linked through action_id. body is bounded JSON, never
+    -- credential-bearing settings content; search_text is its normalized plain
+    -- text. The service writes UTC ISO timestamps.
+    CREATE TABLE IF NOT EXISTS assistant_conversations (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+      default_provider TEXT NOT NULL,
+      default_model TEXT,
+      attachments_json TEXT NOT NULL DEFAULT '[]',
+      active_turn_id TEXT,
+      status TEXT NOT NULL DEFAULT 'active',
+      revision INTEGER NOT NULL DEFAULT 1,
+      archived_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      last_message_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_assistant_conversations_list
+      ON assistant_conversations (archived_at, last_message_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_assistant_conversations_status
+      ON assistant_conversations (status, last_message_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_assistant_conversations_project
+      ON assistant_conversations (project_id, last_message_at DESC);
+
+    CREATE TABLE IF NOT EXISTS assistant_messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL
+        REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL,
+      turn_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      body TEXT NOT NULL,
+      search_text TEXT NOT NULL DEFAULT '',
+      provider TEXT,
+      model TEXT,
+      idempotency_key TEXT,
+      action_id TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE (conversation_id, sequence)
+    );
+    CREATE INDEX IF NOT EXISTS idx_assistant_messages_turn
+      ON assistant_messages (conversation_id, turn_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_assistant_messages_idempotency
+      ON assistant_messages (conversation_id, idempotency_key)
+      WHERE idempotency_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_assistant_messages_sequence
+      ON assistant_messages (conversation_id, sequence DESC);
+
+    -- Scheduled-task occurrence ledger (migration 90; definition columns on
+    -- schedules are additive). One row per due instant: the immutable
+    -- definition it was created from, its dispatch lease, the canonical
+    -- execution links and a bounded safe diagnostic.
+    CREATE TABLE IF NOT EXISTS schedule_runs (
+      id TEXT PRIMARY KEY,
+      schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+      schedule_version INTEGER NOT NULL,
+      definition_snapshot TEXT NOT NULL,
+      scheduled_for TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      status TEXT NOT NULL,
+      dispatch_lease_json TEXT,
+      session_id TEXT,
+      run_id TEXT,
+      turn_id TEXT,
+      action_hash TEXT,
+      failure_code TEXT,
+      error_summary TEXT,
+      actor TEXT NOT NULL DEFAULT 'scheduler',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      started_at TEXT,
+      ended_at TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_runs_idempotency
+      ON schedule_runs (schedule_id, idempotency_key);
+    CREATE INDEX IF NOT EXISTS idx_schedule_runs_history
+      ON schedule_runs (schedule_id, created_at DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_schedule_runs_active
+      ON schedule_runs (schedule_id, status);
+    CREATE INDEX IF NOT EXISTS idx_schedule_runs_due
+      ON schedule_runs (schedule_id, scheduled_for DESC);
+    CREATE INDEX IF NOT EXISTS idx_schedule_runs_status_due
+      ON schedule_runs (status, scheduled_for);
 
     -- Best-of-N: run N parallel agent sessions on the same task in isolated
     -- worktrees, compare their diffs, and pick one winner. Loser sessions and

@@ -59,6 +59,23 @@ vi.mock("@/data/fleet-board/useFleetBoard", () => ({
   }),
 }));
 
+// The Runs view's "Workflow runs" section reads the same query the Workflows
+// view uses; these handoff tests don't exercise it, so keep it inert.
+vi.mock("@/data/pipelines/queries", () => ({
+  useListRuns: () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    refetch: vi.fn(),
+    hasNextPage: false,
+    fetchNextPage: vi.fn(),
+    isFetchingNextPage: false,
+  }),
+}));
+vi.mock("@/components/views/WorkflowsView/RunDetail", () => ({
+  RunDetail: () => null,
+}));
+
 vi.mock("@/data/fleet/queries", () => ({
   useFleetRunQuery: (runId: string, enabled: boolean) => {
     state.detailHook(runId, enabled);

@@ -19,7 +19,7 @@
 
 import path from "path";
 import { readFile } from "fs/promises";
-import { spawnWorker, killWorker } from "../orchestration";
+import { spawnWorker, terminateWorkflowWorker } from "../orchestration";
 import { statusDetector } from "../status-detector";
 import { getProvider } from "../providers";
 import { sessionKey } from "../providers/registry";
@@ -29,10 +29,13 @@ import type { PipelineStep, PipelineSpec } from "./types";
 import type { ExecutorDeps, StepOutcome, SpawnResult } from "./executor";
 
 /**
- * Build the real executor deps for a given conductor session. The conductor is
- * the Stoa session that owns the pipeline run (workers FK to it).
+ * Build the real executor deps for one workflow run (V3-05: server-owned —
+ * there is no conductor). Every worker is spawned with the run's exact
+ * `workflow_worker` ownership profile and terminated through
+ * terminateWorkflowWorker, which verifies that profile before touching the
+ * backend.
  */
-export function defaultExecutorDeps(conductorSessionId: string): ExecutorDeps {
+export function defaultExecutorDeps(runId: string): ExecutorDeps {
   // Tracks which step sessions we've observed actively running, so we only
   // accept `idle` as success AFTER work was seen (avoids the spawn-time
   // idle-at-prompt false positive). Scoped per deps instance = per run.
@@ -54,7 +57,7 @@ export function defaultExecutorDeps(conductorSessionId: string): ExecutorDeps {
       // step's output file from there.
       if (step.worktreePolicy === "shared" && sharedWorktreePath) {
         const session = await spawnWorker({
-          conductorSessionId,
+          workflowOwner: { runId, stepId: step.id },
           task: step.task,
           workingDirectory: sharedWorktreePath,
           agentType: step.agent,
@@ -64,7 +67,7 @@ export function defaultExecutorDeps(conductorSessionId: string): ExecutorDeps {
         return { sessionId: session.id, worktreePath: sharedWorktreePath };
       }
       const session = await spawnWorker({
-        conductorSessionId,
+        workflowOwner: { runId, stepId: step.id },
         task: step.task,
         workingDirectory: step.workingDirectory || spec.workingDirectory,
         agentType: step.agent,
@@ -159,11 +162,11 @@ export function defaultExecutorDeps(conductorSessionId: string): ExecutorDeps {
       const cleanupWorktree =
         sessionId === sharedWorktreeOwnerId ? false : opts.cleanupWorktree;
       try {
-        await killWorker(
-          sessionId,
+        await terminateWorkflowWorker(sessionId, {
+          runId,
           cleanupWorktree,
-          opts.succeeded ? "completed" : "failed"
-        );
+          finalStatus: opts.succeeded ? "completed" : "failed",
+        });
       } catch (err) {
         console.warn(
           `pipeline: failed to terminate worker ${sessionId} ` +

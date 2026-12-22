@@ -183,7 +183,7 @@ describe("runStartupCommands (#14b — safe argv exec)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// DB layer — CRUD + the CASCADE lock (mirrors playbooks-server.test.ts).
+// DB layer — CRUD + the CASCADE lock.
 // ---------------------------------------------------------------------------
 
 describe("project_startup_commands DB (#14b)", () => {

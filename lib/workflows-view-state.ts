@@ -2,36 +2,27 @@
 //
 // A workflows tab is a first-class pane tab (like a terminal session), so it
 // should survive a reload the way a session does: a session tab re-attaches to
-// its live backend, a workflows tab restores which sub-tab / picked template /
-// open run it was showing. This module is the pure, framework-free core (the
-// React glue lives in WorkflowsView); it is unit-tested directly.
+// its live backend, a workflows tab restores which sub-tab / open run it was
+// showing. This module is the pure, framework-free core (the React glue lives
+// in WorkflowsView); it is unit-tested directly.
 //
 // State is keyed by the stable pane TabData.id so each open workflows tab keeps
 // its own view independently (two panes can each show a different run).
 
-export type WorkflowsTab =
-  "templates" | "build" | "custom" | "examples" | "runs";
+export type WorkflowsTab = "build" | "runs";
 
 // NOTE: the transient help overlay (showHelp) is deliberately NOT persisted —
 // restoring a full-screen help panel on every reload is jarring, and help is a
 // momentary affordance, not a durable view. It stays local to the component.
 export interface WorkflowsViewState {
   tab: WorkflowsTab;
-  pickedTemplate: string | null;
   openRunId: string | null;
 }
 
-const VALID_TABS: readonly WorkflowsTab[] = [
-  "templates",
-  "build",
-  "custom",
-  "examples",
-  "runs",
-];
+const VALID_TABS: readonly WorkflowsTab[] = ["build", "runs"];
 
 export const DEFAULT_WORKFLOWS_VIEW_STATE: WorkflowsViewState = {
-  tab: "templates",
-  pickedTemplate: null,
+  tab: "build",
   openRunId: null,
 };
 
@@ -46,7 +37,8 @@ export function workflowsViewKey(tabId: string): string {
  * Coerce an arbitrary parsed blob into a known-good state. localStorage is
  * untrusted (an older schema, a hand-edit, or a different app version could
  * have written it), so every field is validated and anything unexpected falls
- * back to its default rather than flowing into the UI.
+ * back to its default rather than flowing into the UI. A tab id that no longer
+ * exists (templates, custom, examples) lands on Build.
  */
 export function coerceWorkflowsViewState(raw: unknown): WorkflowsViewState {
   if (!raw || typeof raw !== "object") {
@@ -57,8 +49,6 @@ export function coerceWorkflowsViewState(raw: unknown): WorkflowsViewState {
     tab: VALID_TABS.includes(o.tab as WorkflowsTab)
       ? (o.tab as WorkflowsTab)
       : DEFAULT_WORKFLOWS_VIEW_STATE.tab,
-    pickedTemplate:
-      typeof o.pickedTemplate === "string" ? o.pickedTemplate : null,
     openRunId: typeof o.openRunId === "string" ? o.openRunId : null,
   };
 }

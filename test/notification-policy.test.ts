@@ -8,6 +8,7 @@ import { describe, it, expect } from "vitest";
 import {
   isQuietTime,
   notificationTag,
+  scheduleNotificationTag,
   shouldRenotify,
   isSilentKind,
   decideNotify,
@@ -108,10 +109,33 @@ describe("notificationTag — stable per-session grouping", () => {
   });
 });
 
+describe("scheduleNotificationTag — stable per-OCCURRENCE grouping (V3-10)", () => {
+  it("is stable for a given occurrence (newer replaces older)", () => {
+    expect(scheduleNotificationTag("run-42")).toBe(
+      scheduleNotificationTag("run-42")
+    );
+  });
+
+  it("differs between occurrences (never collapses another task's banner)", () => {
+    expect(scheduleNotificationTag("run-42")).not.toBe(
+      scheduleNotificationTag("run-43")
+    );
+  });
+
+  it("is namespaced away from session tags and the diagnostic test tag", () => {
+    expect(scheduleNotificationTag("abc").startsWith("stoa-schedule-")).toBe(
+      true
+    );
+    expect(scheduleNotificationTag("abc")).not.toBe(notificationTag("abc"));
+    expect(scheduleNotificationTag("abc")).not.toBe("stoa-test");
+  });
+});
+
 describe("silent-vs-loud + renotify classification", () => {
-  it("only needs-you kinds (waiting/error) renotify; done is quiet on replace", () => {
+  it("only needs-you kinds (waiting/error/schedule) renotify; done is quiet on replace", () => {
     expect(shouldRenotify("waiting")).toBe(true);
     expect(shouldRenotify("error")).toBe(true);
+    expect(shouldRenotify("schedule")).toBe(true);
     expect(shouldRenotify("done")).toBe(false);
   });
 
@@ -119,6 +143,7 @@ describe("silent-vs-loud + renotify classification", () => {
     expect(isSilentKind("done")).toBe(true);
     expect(isSilentKind("waiting")).toBe(false);
     expect(isSilentKind("error")).toBe(false);
+    expect(isSilentKind("schedule")).toBe(false);
   });
 });
 
@@ -238,6 +263,53 @@ describe("decideNotify — the full DISPLAY decision + precedence", () => {
         policy,
       }).show
     ).toBe(true);
+  });
+
+  it("a SCHEDULE push mirrors waiting: loud + renotify when nothing gates it", () => {
+    expect(
+      decideNotify({
+        kind: "schedule",
+        sessionId: undefined,
+        nowMin: HM(12),
+        policy: base,
+      })
+    ).toEqual({ show: true, silent: false, renotify: true });
+  });
+
+  it("a SCHEDULE push is subject to the SAME quiet hours as waiting", () => {
+    const policy: NotificationPolicy = {
+      ...base,
+      quietHours: { enabled: true, startMin: HM(22), endMin: HM(7) },
+    };
+    // Inside the window → suppressed; outside → shown loud.
+    expect(
+      decideNotify({
+        kind: "schedule",
+        sessionId: undefined,
+        nowMin: HM(23, 30),
+        policy,
+      }).show
+    ).toBe(false);
+    expect(
+      decideNotify({
+        kind: "schedule",
+        sessionId: undefined,
+        nowMin: HM(12),
+        policy,
+      })
+    ).toEqual({ show: true, silent: false, renotify: true });
+  });
+
+  it("a SCHEDULE push is never muted by a per-session mute (it has no session)", () => {
+    const policy: NotificationPolicy = { ...base, mutedSessionIds: ["s1"] };
+    expect(
+      decideNotify({
+        kind: "schedule",
+        sessionId: undefined,
+        nowMin: HM(12),
+        policy,
+      })
+    ).toEqual({ show: true, silent: false, renotify: true });
   });
 });
 

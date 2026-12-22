@@ -23,7 +23,6 @@ import {
   isMac,
   isWindows,
 } from "@/lib/platform";
-import { getBudgetStage, isBudgetParked } from "@/lib/budget-park";
 import { isGenericSessionLaunchAllowed } from "@/lib/session-launch";
 import {
   clearCodexThreadVerification,
@@ -48,10 +47,6 @@ interface SessionStatusResponse {
   verifyStatus?: string | null;
   verifyRanAt?: string | null;
   verifyOutput?: string | null;
-  /** #21 budget badge: the session's stage vs its budget cap (ok/warn80/cap)
-   * and whether the tick has PARKED it (fail-closed, no new work fed). */
-  budgetStage?: string;
-  budgetParked?: boolean;
   /**
    * The session's LIVE working directory (the backend's pane path — tmux
    * follows the shell/agent around; the pty registry reports the spawn cwd),
@@ -436,8 +431,6 @@ export async function GET() {
         verifyStatus: v?.verify_status ?? null,
         verifyRanAt: v?.verify_ran_at ?? null,
         verifyOutput: v?.verify_output ? v.verify_output.slice(0, 400) : null,
-        budgetStage: getBudgetStage(id),
-        budgetParked: isBudgetParked(id),
         cwd: cwd ?? null,
       };
     }

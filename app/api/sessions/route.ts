@@ -10,7 +10,7 @@ import {
   isDefaultSettingsFile,
   isValidSettingsFileName,
 } from "@/lib/settings-file";
-import { resolveSettingsFile } from "@/lib/claude-settings";
+import { claudeSettingsDir, resolveSettingsFile } from "@/lib/claude-settings";
 import {
   createWorktree,
   getMainRepoPath,
@@ -34,7 +34,6 @@ import { expandHome, homeDir, isWindows } from "@/lib/platform";
 import { getLessonsBlockForCwd } from "@/lib/dispatch/lessons";
 import { composeLaunchPrompt } from "@/lib/prompt-compose";
 import { isGenericSessionLaunchAllowed } from "@/lib/session-launch";
-import { resolvePlaybookParts } from "@/lib/playbooks-server";
 import {
   parseJsonBody,
   resolveRealSandboxedPath,
@@ -45,13 +44,20 @@ import {
   SYSTEM_PROMPT_MAX_LENGTH,
 } from "@/lib/api-security";
 
+/** Keep the dormant rollback column in SQLite, never in the public API. */
+function serializeSession(session: Session): Session {
+  const output = { ...session } as Session & { budget_usd?: unknown };
+  delete output.budget_usd;
+  return output;
+}
+
 // GET /api/sessions - List all sessions and groups
 export async function GET() {
   try {
     const db = getDb();
-    const sessions = (queries.getAllSessions(db).all() as Session[]).filter(
-      isGenericSessionLaunchAllowed
-    );
+    const sessions = (queries.getAllSessions(db).all() as Session[])
+      .filter(isGenericSessionLaunchAllowed)
+      .map(serializeSession);
     const groups = queries.getAllGroups(db).all() as Group[];
 
     // Convert expanded from 0/1 to boolean
@@ -148,14 +154,14 @@ function resolveRequestedSettingsFile(
     return {
       ok: false,
       error:
-        "settingsFile must be a settings file name in ~/.claude (for example settings-kimi.json)",
+        "settingsFile must be a settings or config file name in the Claude config directory (for example settings-kimi.json or configs-kimi.json)",
     };
   }
   const filePath = resolveSettingsFile(name);
   if (!filePath) {
     return {
       ok: false,
-      error: `Settings file not found in ~/.claude: ${name}`,
+      error: `Settings file not found in ${claudeSettingsDir()}: ${name}`,
     };
   }
   return { ok: true, path: filePath };
@@ -332,14 +338,35 @@ export async function POST(request: NextRequest) {
     useTmux?: boolean;
     initialPrompt?: string;
     enableOrchestration?: boolean;
-    playbookId?: string;
-    budgetUsd?: number | null;
     settingsFile?: unknown;
   }>(request);
   if (!parsed.ok) return parsed.response;
+  // Refused before any side effect: a removed field is never silently accepted.
+  const body = parsed.data;
+  if (body && Object.prototype.hasOwnProperty.call(body, "budgetUsd")) {
+    return NextResponse.json(
+      {
+        error:
+          "budgetUsd was removed: sessions have no spend cap. Remove the field and retry",
+        code: "REMOVED_FIELD",
+        field: "budgetUsd",
+      },
+      { status: 400 }
+    );
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, "playbookId")) {
+    return NextResponse.json(
+      {
+        error:
+          "playbookId was removed: type the prompt directly or save a workflow. Remove the field and retry",
+        code: "REMOVED_FIELD",
+        field: "playbookId",
+      },
+      { status: 400 }
+    );
+  }
 
   try {
-    const body = parsed.data;
     const db = getDb();
 
     const {
@@ -370,11 +397,6 @@ export async function POST(request: NextRequest) {
       // Conductor: install the provider-native orchestration MCP wiring so this
       // session can spawn workers via the stoa MCP's spawn_worker tool.
       enableOrchestration = false,
-      // Playbook (#13): a selected recipe whose body seeds the prompt (the dialog
-      // inlines the body into initialPrompt instead; this is for API/Command callers).
-      playbookId = null,
-      // #21: a lifetime USD budget cap (80/100% alerts + opt-in park at cap).
-      budgetUsd = null,
       // A settings file name in ~/.claude to launch Claude Code with
       // (`--settings`); the default or absent value passes no flag.
       settingsFile: requestedSettingsFile = null,
@@ -702,17 +724,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // #21: a per-session budget cap. Fail-closed validation — only a finite
-    // positive number is stored; anything else means "no budget".
-    if (
-      budgetUsd != null &&
-      typeof budgetUsd === "number" &&
-      Number.isFinite(budgetUsd) &&
-      budgetUsd > 0
-    ) {
-      queries.setSessionBudget(db).run(budgetUsd, id);
-    }
-
     // If forking, copy messages from parent
     if (parentSessionId) {
       const parentMessages = queries
@@ -839,31 +850,17 @@ export async function POST(request: NextRequest) {
         (workspaceBranch ? ` · branch "${workspaceBranch}"` : "");
     }
 
-    // Playbooks + auto-recalled knowledge (#13). Pinned project playbooks auto-prepend
-    // (a stable per-project block); a selected recipe (playbookId) seeds the prompt.
-    const { pinnedKnowledge, playbook: playbookBody } = resolvePlaybookParts(
-      db,
-      projectId,
-      playbookId
-    );
-
     // Fleet memory (#9): append this repo's known pitfalls, but only when there's
     // already a prompt to ride along with (mirrors the prior behavior). Match the
     // REPO ROOT the user chose (workingDirectory), not the worktree cwd.
     const hasPromptContent =
-      !!leadInstruction ||
-      !!projectInitialPrompt ||
-      !!sessionInitialPrompt ||
-      !!pinnedKnowledge ||
-      !!playbookBody;
+      !!leadInstruction || !!projectInitialPrompt || !!sessionInitialPrompt;
     const lessons = hasPromptContent
       ? getLessonsBlockForCwd(workingDirectory)
       : "";
 
     const combinedPrompt = composeLaunchPrompt({
       leadInstruction,
-      pinnedKnowledge,
-      playbook: playbookBody,
       projectPrompt: projectInitialPrompt,
       sessionPrompt: sessionInitialPrompt,
       lessons,
@@ -875,7 +872,7 @@ export async function POST(request: NextRequest) {
       session: Session;
       setup?: SetupResult;
       initialPrompt?: string;
-    } = { session };
+    } = { session: serializeSession(session) };
     if (setupResult) {
       response.setup = setupResult;
     }

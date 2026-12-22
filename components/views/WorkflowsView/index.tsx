@@ -6,32 +6,35 @@ import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { fleetNavEntry, NavIconButton } from "@/components/nav/fleet-nav";
 import { useListRuns } from "@/data/pipelines/queries";
+import { useSavedWorkflows } from "@/data/saved-workflows/queries";
+import type { BuilderDoc } from "@/lib/pipeline/builder-model";
 import type { Session } from "@/lib/db";
-import { TemplatePicker } from "./TemplatePicker";
-import { ParamForm } from "./ParamForm";
-import { CustomSpecForm } from "./CustomSpecForm";
-import { ExamplesTab } from "./ExamplesTab";
 import { RunsList } from "./RunsList";
 import { RunDetail } from "./RunDetail";
 import { WorkflowsHelp } from "./WorkflowsHelp";
 import { WorkflowBuilder } from "./WorkflowBuilder";
+import { BuildHome } from "./BuildHome";
 import {
   loadWorkflowsViewState,
   saveWorkflowsViewState,
   type WorkflowsTab as Tab,
 } from "@/lib/workflows-view-state";
+import {
+  subscribePendingDesignerRequest,
+  takePendingDesignerRequest,
+  type PendingDesignerRequest,
+} from "@/lib/workflow-designer-intake";
 
 /**
- * Workflows control plane — now a pane tab rather than a dialog. Four tabs:
- * Templates (pick → fill params → start a run), Build (visual builder),
- * Custom (hand-author + validate a PipelineSpec), Examples (browse the pattern
- * catalog), and Runs (recent runs' live step states). Renders the
- * templates/examples from lib/pipeline over the existing /api/pipelines backend.
+ * Workflows control plane — a pane tab with exactly two tabs: Build (default)
+ * and Runs. Build's default content is the saved-workflow list plus "New
+ * workflow" (Blank canvas / From specifications); opening one shows the
+ * designer. Runs owns durable, server-owned runs' live step states. Both ride
+ * the /api/pipelines backend.
  */
 export function WorkflowsView({
   tabId,
   sessions,
-  activeSessionId,
   onOpenSession,
   onOpenSessionInNewTab,
   onOpenDispatch,
@@ -41,13 +44,14 @@ export function WorkflowsView({
 }: {
   /**
    * The pane tab id this view lives in. Used to persist the view (sub-tab,
-   * picked template, open run) per tab so it survives a reload — the way a
-   * session tab re-attaches to its backend. Optional for callers that don't
-   * have one (persistence is simply skipped).
+   * open run) per tab so it survives a reload — the way a session tab
+   * re-attaches to its backend. Optional for callers that don't have one
+   * (persistence is simply skipped).
    */
   tabId?: string;
+  /** All Stoa sessions — RunDetail joins worker ids against it to gate
+   * "Open session" (only interactive sessions are attachable). */
   sessions: Session[];
-  activeSessionId?: string;
   /**
    * Jump to a finished step's spawned worker by its Stoa session id. Optional —
    * threaded down to RunDetail; supplied from the pane (attach machinery).
@@ -71,46 +75,70 @@ export function WorkflowsView({
   // mount — the component is keyed by tab id, so a fresh mount per tab.
   const [restored] = useState(() => loadWorkflowsViewState(tabId));
   const [tab, setTab] = useState<Tab>(restored.tab);
-  const [pickedTemplate, setPickedTemplate] = useState<string | null>(
-    restored.pickedTemplate
-  );
   const [openRunId, setOpenRunId] = useState<string | null>(restored.openRunId);
+  // The designer vs the Build home — transient (a reload lands on the home;
+  // the canvas doc itself isn't persisted).
+  const [designerOpen, setDesignerOpen] = useState(false);
+  // The generate form is opened by Build home, the designer's top bar, or a
+  // My Stoa "prefill the specification-source form" handoff.
+  const [generateOpen, setGenerateOpen] = useState(false);
+  // A My Stoa handoff routed to the designer (consumed once by the builder).
+  const [intake, setIntake] = useState<PendingDesignerRequest | null>(null);
   // Transient — intentionally not persisted (see workflows-view-state.ts).
   const [showHelp, setShowHelp] = useState(false);
 
   // Persist the view whenever it changes so a reload lands back where we were.
   useEffect(() => {
-    saveWorkflowsViewState(tabId, { tab, pickedTemplate, openRunId });
-  }, [tabId, tab, pickedTemplate, openRunId]);
+    saveWorkflowsViewState(tabId, { tab, openRunId });
+  }, [tabId, tab, openRunId]);
 
-  // Drives the "Runs" tab's active-count badge (deduped with RunsList's query).
-  const { data: runs = [] } = useListRuns(true);
-  const active = runs.filter(
+  // WF-060/061: consume a pending designer handoff when the Build tab mounts,
+  // or while it is already open (subscription). One-shot read per arrival.
+  useEffect(() => {
+    const consume = () => {
+      const request = takePendingDesignerRequest();
+      if (!request) return;
+      setTab("build");
+      setShowHelp(false);
+      setDesignerOpen(true);
+      setIntake(request);
+    };
+    consume();
+    return subscribePendingDesignerRequest(consume);
+  }, []);
+
+  // Drives the "Runs" tab's active-count badge (deduped with RunsList's query;
+  // pages flattened — the badge counts every loaded run, not just the first page).
+  const { data: runsData } = useListRuns(true);
+  const active = (runsData?.pages.flatMap((p) => p.runs) ?? []).filter(
     (r) => r.status === "running" || r.status === "pending"
   ).length;
+  // The Build home's saved-workflow list (also feeds the builder's history).
+  const savedList = useSavedWorkflows(tab === "build");
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
-    { key: "templates", label: "Templates" },
     { key: "build", label: "Build" },
-    { key: "custom", label: "Custom" },
-    { key: "examples", label: "Examples" },
     { key: "runs", label: "Runs", count: active },
   ];
 
   // A freshly started run jumps straight to its detail on the Runs tab.
   function goToRun(id: string) {
     setOpenRunId(id);
-    setPickedTemplate(null);
     setShowHelp(false);
     setTab("runs");
   }
 
-  // "Run this" on an example pattern jumps to the Templates tab with that
-  // template picked, ready to fill its slots.
-  function runFromExample(templateId: string) {
-    setPickedTemplate(templateId);
-    setShowHelp(false);
-    setTab("templates");
+  // Open a saved workflow in the designer. Routed through the same one-shot
+  // intake channel so the builder's single consumer handles it (dirty-canvas
+  // confirm included); the row's own doc rides along so no extra fetch is
+  // needed when the list already has it.
+  function openSavedWorkflow(wf: { id: string; doc: BuilderDoc }) {
+    setDesignerOpen(true);
+    setIntake({
+      kind: "document",
+      doc: wf.doc,
+      savedWorkflowId: wf.id,
+    });
   }
 
   return (
@@ -154,16 +182,20 @@ export function WorkflowsView({
               tooltipSide="bottom"
             />
           )}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="How Workflows work"
-            title="How Workflows work"
-            aria-pressed={showHelp}
-            onClick={() => setShowHelp((v) => !v)}
-          >
-            <HelpCircle className="h-4 w-4" />
-          </Button>
+          {/* The designer's top bar owns the Build tab's help affordance (and
+              Build home has its own); the view-level one covers Runs. */}
+          {tab === "runs" && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="How Workflows work"
+              title="How Workflows work"
+              aria-pressed={showHelp}
+              onClick={() => setShowHelp((v) => !v)}
+            >
+              <HelpCircle className="h-4 w-4" />
+            </Button>
+          )}
           {onClose && (
             <Button
               variant="ghost"
@@ -187,42 +219,44 @@ export function WorkflowsView({
       >
         {showHelp ? (
           <WorkflowsHelp onClose={() => setShowHelp(false)} />
-        ) : tab === "templates" ? (
-          pickedTemplate ? (
-            <ParamForm
-              templateId={pickedTemplate}
+        ) : tab === "runs" ? (
+          openRunId ? (
+            <RunDetail
+              runId={openRunId}
+              open={true}
+              onBack={() => setOpenRunId(null)}
+              onOpenSession={onOpenSessionInNewTab ?? onOpenSession}
               sessions={sessions}
-              defaultConductorId={activeSessionId}
-              onBack={() => setPickedTemplate(null)}
-              onStarted={goToRun}
             />
           ) : (
-            <TemplatePicker onPick={setPickedTemplate} />
+            <RunsList open={true} onOpen={setOpenRunId} />
           )
-        ) : tab === "build" ? (
+        ) : designerOpen ? (
           <WorkflowBuilder
-            sessions={sessions}
-            defaultConductorId={activeSessionId}
             onStarted={goToRun}
-          />
-        ) : tab === "custom" ? (
-          <CustomSpecForm
-            sessions={sessions}
-            defaultConductorId={activeSessionId}
-            onStarted={goToRun}
-          />
-        ) : tab === "examples" ? (
-          <ExamplesTab onRunTemplate={runFromExample} />
-        ) : openRunId ? (
-          <RunDetail
-            runId={openRunId}
-            open={true}
-            onBack={() => setOpenRunId(null)}
-            onOpenSession={onOpenSessionInNewTab ?? onOpenSession}
-            sessions={sessions}
+            onBack={() => setDesignerOpen(false)}
+            onShowHelp={() => setShowHelp(true)}
+            intake={intake}
+            onIntakeConsumed={() => setIntake(null)}
+            generateOpen={generateOpen}
+            onGenerateOpenChange={setGenerateOpen}
           />
         ) : (
-          <RunsList open={true} onOpen={setOpenRunId} />
+          <BuildHome
+            savedList={savedList}
+            onOpenBlank={() => {
+              setDesignerOpen(true);
+              setIntake({ kind: "blank" });
+            }}
+            onOpenSpecs={() => {
+              // The form opens over a fresh canvas; applying its draft asks
+              // before replacing anything (WF-028), so no intake is needed.
+              setDesignerOpen(true);
+              setGenerateOpen(true);
+            }}
+            onOpenWorkflow={openSavedWorkflow}
+            onShowHelp={() => setShowHelp(true)}
+          />
         )}
       </div>
     </div>

@@ -25,23 +25,60 @@ import { validateSpec } from "@/lib/pipeline/engine";
 import { docFromSpec, type BuilderDoc } from "@/lib/pipeline/builder-model";
 import type { PipelineSpec, PipelineStep } from "@/lib/pipeline/types";
 import {
-  ROLE_TO_AGENT,
+  isClientId,
+  GENERATION_SUMMARY_MAX_CHARS,
+  type ExecutionProfile,
+} from "@/lib/pipeline/generation-contract";
+import {
+  AGENT_COUNT_MAX,
+  AGENT_COUNT_MIN,
+  parseAgentCount,
+  type WorkflowFieldError,
+} from "@/lib/pipeline/run-contract";
+import {
   isWorkflowRole,
   MAX_GENERATED_STEPS,
 } from "@/lib/command/workflow-roles";
+import {
+  SCHEDULE_ACTION_KINDS,
+  SCHEDULE_MISSED_POLICIES,
+  SCHEDULE_NAME_MAX_CHARS,
+  SCHEDULE_PROMPT_MAX_CHARS,
+  type ScheduleAction,
+} from "@/lib/schedule-contract";
+import {
+  isValidTimeZone,
+  validateScheduleRule,
+  type StoaSchedule,
+} from "@/lib/schedule-rules";
 
 /** The actions Command Stoa can perform. Phase 2 ships create_session; extended
  * with dispatch_issue (local task creation), open_view (client-side navigation),
- * list_sessions (read-only fleet query), and best_of_n (parallel N-way comparison).
- * Destructive shapes (delete/kill/run-command/keystrokes) are deliberately absent;
- * adding one means adding an entry here AND its validator below — nothing executes
- * that isn't on this list. */
+ * list_sessions (read-only fleet query), best_of_n (parallel N-way comparison),
+ * the V3 workflow actions (MY-004/WF-060…WF-063): save_workflow_draft and
+ * generate_workflow (draft-only, never a run), start_workflow (the ONLY new
+ * action that starts execution — via the confirmed startPipeline seam),
+ * inspect (read-only bounded summary), and the scheduled-task actions
+ * (MY-024): create (always stored paused) / edit / pause / resume (the
+ * version-bound enable) / run-now. Destructive shapes (delete/kill/
+ * run-command/keystrokes/archive) are deliberately absent; adding one means
+ * adding an entry here AND its validator below — nothing executes that isn't
+ * on this list. */
 export const COMMAND_ACTION_IDS = [
   "create_session",
   "dispatch_issue",
   "open_view",
   "list_sessions",
   "best_of_n",
+  "save_workflow_draft",
+  "generate_workflow",
+  "start_workflow",
+  "create_schedule",
+  "edit_schedule",
+  "pause_schedule",
+  "resume_schedule",
+  "run_schedule_now",
+  "inspect",
 ] as const;
 
 /** Agents a created session may run. A subset of PROVIDER_IDS — excludes "shell"
@@ -73,10 +110,6 @@ export interface CreateSessionParams {
   /** Optional seed prompt — sent as the first keystroke to the session after it
    * starts. Control bytes stripped, length-capped at INITIAL_PROMPT_MAX. */
   initialPrompt?: string;
-  /** Optional playbook (#13) recipe id — the route resolves + validates it (must be
-   * global or belong to this project) and seeds its body into the prompt. An opaque
-   * token; a bad/foreign id is simply ignored server-side. */
-  playbookId?: string;
 }
 
 /** Views the open_view action can navigate to (client-side navigation only). */
@@ -85,7 +118,8 @@ export type CommandView =
   | "dispatch"
   | "verdict-inbox"
   | "fleet-board"
-  | "fleet-management";
+  | "fleet-management"
+  | "tasks";
 
 export const COMMAND_VIEWS: readonly CommandView[] = [
   "analytics",
@@ -93,6 +127,7 @@ export const COMMAND_VIEWS: readonly CommandView[] = [
   "verdict-inbox",
   "fleet-board",
   "fleet-management",
+  "tasks",
 ];
 
 /** Validated params for dispatch_issue: create a local (GitHub-free) task
@@ -124,9 +159,132 @@ export interface BestOfNParams {
   conductorSessionId: string;
 }
 
-/** A compact session summary returned by the list_sessions action. Shared between
- * the server executor (lib/command/list-sessions.ts) and the client hook
- * (data/chat/useCommand.ts) so both sides stay in sync at the type level. */
+// ─── V3 workflow actions (MY-004, WF-060…WF-063) ─────────────────────────────
+
+/** One harness/model pair inside execution defaults. The validator keeps the
+ * SHAPE only (a bounded agent token + an optional bounded model string); the
+ * TRUSTED catalog gate is applied by the executors via resolveExecutionProfile /
+ * parseExecutionDefaultsInput — a model-chosen model is never selected as-is. */
+export interface WorkflowProfileInput {
+  agent: string;
+  model: string | null;
+}
+
+/** The execution defaults an assistant workflow action carries (the same fields
+ * as WorkflowExecutionDefaults, pre-trust-resolution). */
+export interface WorkflowDefaultsInput {
+  agentCount: number;
+  sameProfileForAll: boolean;
+  conductor: WorkflowProfileInput;
+  worker: WorkflowProfileInput;
+}
+
+/** Validated params for save_workflow_draft: create or revise a visual workflow
+ * DRAFT. `design` is the role-structured object validateWorkflowProposal accepts;
+ * it is validated against the resolved project's directory by the executor (the
+ * trusted worker profile + server-side working directory are applied there). A
+ * revision names the workflowId plus the expectedRevision it was confirmed on. */
+export interface SaveWorkflowDraftParams {
+  name: string;
+  design: Record<string, unknown>;
+  projectId: string;
+  executionDefaults: WorkflowDefaultsInput;
+  workflowId?: string;
+  expectedRevision?: number;
+}
+
+/** Validated params for generate_workflow: a GENERATION request (WF-020…027).
+ * The executor runs the generation-only service and returns a draft — never a
+ * run id, never a worker spawn. */
+export interface GenerateWorkflowParams {
+  projectId: string;
+  source: { kind: "file" | "folder"; path: string };
+  summary?: string;
+  agentCount: number;
+  sameProfileForAll: boolean;
+  conductor: WorkflowProfileInput;
+  worker: WorkflowProfileInput;
+  draftId: string;
+  generationId: string;
+}
+
+/** Validated params for start_workflow: start a SAVED workflow revision after
+ * its Start review (WF-050/051). The revision must still be current; the
+ * idempotency key makes a retried confirmation return the same run. */
+export interface StartWorkflowParams {
+  workflowId: string;
+  revision: number;
+  idempotencyKey?: string;
+}
+
+// ─── Scheduled-task actions (MY-020/MY-024) ──────────────────────────────────
+
+/** The missed-policy tokens a scheduled-task action may carry. */
+export type ScheduleMissedPolicyInput = "skip" | "catchup_once";
+
+/** Validated params for create_schedule: the v2 task definition WITHOUT
+ * `enabled` and WITHOUT `version`. The executor always stores the task PAUSED
+ * (actor "assistant_proposal") — enabling it later is the separate human
+ * confirmation via resume_schedule (MY-024). */
+export interface CreateScheduleParams {
+  name: string;
+  action: ScheduleAction;
+  /** Exactly one of a v2 rule or a legacy recurrence keyword. */
+  schedule?: StoaSchedule;
+  recurrence?: string;
+  /** Required by daily/weekly rules (an IANA zone name). */
+  timezone?: string;
+  missedPolicy?: ScheduleMissedPolicyInput;
+}
+
+/** The editable fields of an existing task. `enabled` and `version` are
+ * deliberately absent — a patch carrying either is rejected: an edit never
+ * changes the enabled state and never asserts the revision (MY-021). */
+export interface EditSchedulePatch {
+  name?: string;
+  action?: ScheduleAction;
+  schedule?: StoaSchedule | null;
+  recurrence?: string | null;
+  timezone?: string | null;
+  missedPolicy?: ScheduleMissedPolicyInput;
+}
+
+/** Validated params for edit_schedule, bound to the definition version it
+ * confirms (MY-021); a material change moves the task past that version. */
+export interface EditScheduleParams {
+  scheduleId: string;
+  expectedVersion: number;
+  patch: EditSchedulePatch;
+}
+
+/** The shared id+version binding of pause/resume: the action only lands on the
+ * exact definition version that was confirmed (MY-021/MY-024). */
+export interface ScheduleRefParams {
+  scheduleId: string;
+  expectedVersion: number;
+}
+
+/** Validated params for run_schedule_now: one manual occurrence at the bound
+ * version; the optional key makes a retried confirmation return the SAME
+ * occurrence. */
+export interface RunScheduleNowParams extends ScheduleRefParams {
+  idempotencyKey?: string;
+}
+
+/** Targets the read-only inspect action can summarize. */
+export const INSPECT_TARGETS = ["session", "run", "workflow"] as const;
+export type InspectTarget = (typeof INSPECT_TARGETS)[number];
+
+/** Validated params for inspect: a bounded, read-only summary of one existing
+ * session row / workflow run / saved workflow. Never a transcript. */
+export interface InspectParams {
+  target: InspectTarget;
+  id: string;
+}
+
+/** A compact session summary returned by the list_sessions action. Defined here
+ * (pure, no server deps) so the executor (lib/command/list-sessions.ts) and
+ * the execute route's reply stay in sync at the type level. */
 export interface SessionSummary {
   id: string;
   name: string;
@@ -141,7 +299,16 @@ export type CommandProposal =
   | { action: "dispatch_issue"; params: DispatchIssueParams }
   | { action: "open_view"; params: OpenViewParams }
   | { action: "list_sessions"; params: ListSessionsParams }
-  | { action: "best_of_n"; params: BestOfNParams };
+  | { action: "best_of_n"; params: BestOfNParams }
+  | { action: "save_workflow_draft"; params: SaveWorkflowDraftParams }
+  | { action: "generate_workflow"; params: GenerateWorkflowParams }
+  | { action: "start_workflow"; params: StartWorkflowParams }
+  | { action: "create_schedule"; params: CreateScheduleParams }
+  | { action: "edit_schedule"; params: EditScheduleParams }
+  | { action: "pause_schedule"; params: ScheduleRefParams }
+  | { action: "resume_schedule"; params: ScheduleRefParams }
+  | { action: "run_schedule_now"; params: RunScheduleNowParams }
+  | { action: "inspect"; params: InspectParams };
 
 export type ProposalValidation =
   { ok: true; proposal: CommandProposal } | { ok: false; reason: string };
@@ -227,15 +394,11 @@ export function validateCreateSessionParams(
 
   const name = sanitizeText(raw.name, NAME_MAX);
   const initialPrompt = sanitizeText(raw.initialPrompt, INITIAL_PROMPT_MAX);
-  // An opaque id token — the /api/sessions route resolves + project-scopes it, so we
-  // only strip control bytes + cap length here (never trust it as a body).
-  const playbookId = sanitizeText(raw.playbookId, NAME_MAX);
 
   const params: CreateSessionParams = { projectId, agentType };
   if (model) params.model = model;
   if (name) params.name = name;
   if (initialPrompt) params.initialPrompt = initialPrompt;
-  if (playbookId) params.playbookId = playbookId;
   return { ok: true, params };
 }
 
@@ -352,6 +515,623 @@ export function validateBestOfNParams(
   };
 }
 
+// ─── V3 workflow action validators (shape-level; trusted catalogs applied by
+// ─── the executors). Same posture as above: whitelist field-by-field, no
+// ─── spread of the raw object, ids capped, nothing resolved from the caller. ──
+
+const WORKFLOW_TOKEN_MAX = 128;
+const SOURCE_PATH_MAX = 1024;
+const PROFILE_MODEL_MAX = 200;
+
+/** Validate one harness/model pair. Keep the shape only: a non-empty bounded
+ * agent token and an optional bounded model string (absent/empty → null). */
+function validateWorkflowProfile(
+  raw: unknown,
+  label: string
+): { ok: true; profile: WorkflowProfileInput } | { ok: false; reason: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, reason: `the ${label} profile must be an object` };
+  }
+  const r = raw as Record<string, unknown>;
+  const agent = sanitizeText(r.agent, WORKFLOW_TOKEN_MAX) ?? "";
+  if (!agent) {
+    return { ok: false, reason: `the ${label} harness is required` };
+  }
+  const rawModel = typeof r.model === "string" ? r.model.trim() : "";
+  return {
+    ok: true,
+    profile: {
+      agent,
+      model: rawModel ? rawModel.slice(0, PROFILE_MODEL_MAX) : null,
+    },
+  };
+}
+
+/** Validate the execution defaults shared by the workflow draft/generation
+ * actions. agentCount must be an integer in the catalog range and the
+ * same-for-all flag an explicit boolean (mirrors the generation route). */
+export function validateWorkflowDefaults(
+  raw: unknown
+):
+  | { ok: true; defaults: WorkflowDefaultsInput }
+  | { ok: false; reason: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, reason: "the execution defaults must be an object" };
+  }
+  const r = raw as Record<string, unknown>;
+  const agentCount = parseAgentCount(r.agentCount);
+  if (agentCount === null) {
+    return {
+      ok: false,
+      reason: `agentCount must be an integer from ${AGENT_COUNT_MIN} to ${AGENT_COUNT_MAX}`,
+    };
+  }
+  if (typeof r.sameProfileForAll !== "boolean") {
+    return { ok: false, reason: "sameProfileForAll must be a boolean" };
+  }
+  const conductor = validateWorkflowProfile(r.conductor, "conductor");
+  if (!conductor.ok) return conductor;
+  const worker = validateWorkflowProfile(r.worker, "worker");
+  if (!worker.ok) return worker;
+  return {
+    ok: true,
+    defaults: {
+      agentCount,
+      sameProfileForAll: r.sameProfileForAll,
+      conductor: conductor.profile,
+      worker: worker.profile,
+    },
+  };
+}
+
+/**
+ * Validate params for a save_workflow_draft proposal. The design's DEEP
+ * validation (structure + trusted worker profile + server-side working
+ * directory) is the executor's job — it needs the resolved project. Here only
+ * the envelope is gated: a bounded name, a projectId, a design OBJECT, the
+ * execution defaults, and (for a revision) the workflowId + expectedRevision.
+ */
+export function validateSaveWorkflowDraftParams(raw: Record<string, unknown>):
+  | {
+      ok: true;
+      params: SaveWorkflowDraftParams;
+    }
+  | { ok: false; reason: string } {
+  const name = sanitizeText(raw.name, WORKFLOW_NAME_MAX);
+  if (!name) {
+    return { ok: false, reason: "a non-empty workflow name is required" };
+  }
+  const projectId =
+    typeof raw.projectId === "string" ? raw.projectId.trim() : "";
+  if (!projectId) {
+    return { ok: false, reason: "no project was specified" };
+  }
+  const design = raw.design;
+  if (!design || typeof design !== "object" || Array.isArray(design)) {
+    return { ok: false, reason: "the workflow design was not an object" };
+  }
+  const defaults = validateWorkflowDefaults(raw.executionDefaults);
+  if (!defaults.ok) return defaults;
+
+  const params: SaveWorkflowDraftParams = {
+    name,
+    design: design as Record<string, unknown>,
+    projectId,
+    executionDefaults: defaults.defaults,
+  };
+
+  if (raw.workflowId !== undefined) {
+    const workflowId = sanitizeText(raw.workflowId, WORKFLOW_TOKEN_MAX);
+    if (!workflowId) {
+      return { ok: false, reason: "workflowId must be a non-empty string" };
+    }
+    const expectedRevision = raw.expectedRevision;
+    if (
+      typeof expectedRevision !== "number" ||
+      !Number.isInteger(expectedRevision) ||
+      expectedRevision < 1
+    ) {
+      return {
+        ok: false,
+        reason: "a revision needs a positive integer expectedRevision",
+      };
+    }
+    params.workflowId = workflowId;
+    params.expectedRevision = expectedRevision;
+  }
+  return { ok: true, params };
+}
+
+/**
+ * Validate params for a generate_workflow proposal — the generation REQUEST
+ * (generation-only). draftId/generationId are client-minted UUID-safe tokens
+ * (isClientId); the source locator is re-validated by the sandboxed import.
+ */
+export function validateGenerateWorkflowParams(raw: Record<string, unknown>):
+  | {
+      ok: true;
+      params: GenerateWorkflowParams;
+    }
+  | { ok: false; reason: string } {
+  const projectId =
+    typeof raw.projectId === "string" ? raw.projectId.trim() : "";
+  if (!projectId) {
+    return { ok: false, reason: "no project was specified" };
+  }
+  if (!isClientId(raw.draftId) || !isClientId(raw.generationId)) {
+    return {
+      ok: false,
+      reason: "draftId and generationId are required (8-64 url-safe chars)",
+    };
+  }
+  const sourceRaw = raw.source;
+  if (!sourceRaw || typeof sourceRaw !== "object" || Array.isArray(sourceRaw)) {
+    return { ok: false, reason: "a specification source is required" };
+  }
+  const s = sourceRaw as Record<string, unknown>;
+  if (s.kind !== "file" && s.kind !== "folder") {
+    return {
+      ok: false,
+      reason: 'the source kind must be "file" or "folder"',
+    };
+  }
+  const path = sanitizeText(s.path, SOURCE_PATH_MAX);
+  if (!path) {
+    return { ok: false, reason: "the source path must be a non-empty string" };
+  }
+  const defaults = validateWorkflowDefaults({
+    agentCount: raw.agentCount,
+    sameProfileForAll: raw.sameProfileForAll,
+    conductor: raw.conductor,
+    worker: raw.worker,
+  });
+  if (!defaults.ok) return defaults;
+
+  const params: GenerateWorkflowParams = {
+    projectId,
+    source: { kind: s.kind, path },
+    agentCount: defaults.defaults.agentCount,
+    sameProfileForAll: defaults.defaults.sameProfileForAll,
+    conductor: defaults.defaults.conductor,
+    worker: defaults.defaults.worker,
+    draftId: raw.draftId,
+    generationId: raw.generationId,
+  };
+  const summary = sanitizeText(raw.summary, GENERATION_SUMMARY_MAX_CHARS);
+  if (summary) params.summary = summary;
+  return { ok: true, params };
+}
+
+/**
+ * Validate params for a start_workflow proposal. The workflow's existence and
+ * current revision are the executor's job (needs the DB); here the shape is
+ * gated: a bounded workflowId, a positive integer revision, and an optional
+ * bounded idempotency key.
+ */
+export function validateStartWorkflowParams(
+  raw: Record<string, unknown>
+): { ok: true; params: StartWorkflowParams } | { ok: false; reason: string } {
+  const workflowId = sanitizeText(raw.workflowId, WORKFLOW_TOKEN_MAX);
+  if (!workflowId) {
+    return { ok: false, reason: "no workflow was specified" };
+  }
+  const revision = raw.revision;
+  if (
+    typeof revision !== "number" ||
+    !Number.isInteger(revision) ||
+    revision < 1
+  ) {
+    return {
+      ok: false,
+      reason:
+        "revision must be a positive integer — start the revision you reviewed",
+    };
+  }
+  const params: StartWorkflowParams = { workflowId, revision };
+  const idempotencyKey = sanitizeText(raw.idempotencyKey, WORKFLOW_TOKEN_MAX);
+  if (idempotencyKey) params.idempotencyKey = idempotencyKey;
+  return { ok: true, params };
+}
+
+// ─── Scheduled-task action validators (shape-level; the authoritative
+// ─── definition validation stays in the schedule service, and target
+// ─── existence stays its preflight). Pure: the only clock read is the
+// ─── once-rule future check, the same one the service applies. ───────────────
+
+/** Reject a prompt over the definition cap — the service rejects it too, but a
+ * silent truncate here would confirm a prompt the user never read. */
+function validateSchedulePrompt(
+  raw: unknown
+): { ok: true; prompt: string } | { ok: false; reason: string } {
+  if (typeof raw !== "string") {
+    return { ok: false, reason: "action.prompt must be a string" };
+  }
+  if (raw.length > SCHEDULE_PROMPT_MAX_CHARS) {
+    return {
+      ok: false,
+      reason: `action.prompt exceeds ${SCHEDULE_PROMPT_MAX_CHARS} characters`,
+    };
+  }
+  const prompt = sanitizeText(raw, SCHEDULE_PROMPT_MAX_CHARS);
+  if (!prompt) {
+    return { ok: false, reason: "action.prompt is required" };
+  }
+  return { ok: true, prompt };
+}
+
+/** Validate one task's `action` payload: one of the four ScheduleAction kinds
+ * with bounded ids and sanitized free text. The create_session kind reuses
+ * validateCreateSessionParams, so agentType stays in the session catalog and a
+ * model is clamped to the STATIC catalog — the same gate the Command boundary
+ * and the schedule target handler apply. */
+export function validateScheduleTaskAction(
+  raw: unknown
+): { ok: true; action: ScheduleAction } | { ok: false; reason: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, reason: "the task action must be an object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  const kind = obj.kind;
+  if (
+    typeof kind !== "string" ||
+    !(SCHEDULE_ACTION_KINDS as readonly string[]).includes(kind)
+  ) {
+    return {
+      ok: false,
+      reason:
+        'action.kind must be one of "send_prompt", "assistant_turn", "create_session", "start_workflow"',
+    };
+  }
+  if (kind === "send_prompt") {
+    const sessionId = sanitizeText(obj.sessionId, WORKFLOW_TOKEN_MAX);
+    if (!sessionId) {
+      return { ok: false, reason: "action.sessionId is required" };
+    }
+    const prompt = validateSchedulePrompt(obj.prompt);
+    if (!prompt.ok) return prompt;
+    return {
+      ok: true,
+      action: { kind: "send_prompt", sessionId, prompt: prompt.prompt },
+    };
+  }
+  if (kind === "assistant_turn") {
+    const conversationId = sanitizeText(obj.conversationId, WORKFLOW_TOKEN_MAX);
+    if (!conversationId) {
+      return { ok: false, reason: "action.conversationId is required" };
+    }
+    const prompt = validateSchedulePrompt(obj.prompt);
+    if (!prompt.ok) return prompt;
+    return {
+      ok: true,
+      action: {
+        kind: "assistant_turn",
+        conversationId,
+        prompt: prompt.prompt,
+      },
+    };
+  }
+  if (kind === "create_session") {
+    const session = validateCreateSessionParams(obj);
+    if (!session.ok) {
+      return {
+        ok: false,
+        reason: `the task action is invalid: ${session.reason}`,
+      };
+    }
+    const prompt = validateSchedulePrompt(obj.prompt);
+    if (!prompt.ok) return prompt;
+    return {
+      ok: true,
+      action: {
+        kind: "create_session",
+        projectId: session.params.projectId,
+        agentType: session.params.agentType,
+        model: session.params.model ?? null,
+        name: session.params.name ?? "",
+        prompt: prompt.prompt,
+      },
+    };
+  }
+  // start_workflow
+  const workflowId = sanitizeText(obj.workflowId, WORKFLOW_TOKEN_MAX);
+  if (!workflowId) {
+    return { ok: false, reason: "action.workflowId is required" };
+  }
+  const revision = obj.revision;
+  if (revision === "follow_latest") {
+    return {
+      ok: true,
+      action: { kind: "start_workflow", workflowId, revision },
+    };
+  }
+  if (
+    typeof revision !== "number" ||
+    !Number.isInteger(revision) ||
+    revision < 1
+  ) {
+    return {
+      ok: false,
+      reason: 'action.revision must be a positive integer or "follow_latest"',
+    };
+  }
+  return { ok: true, action: { kind: "start_workflow", workflowId, revision } };
+}
+
+const LEGACY_RECURRENCES = ["hourly", "daily", "weekly"] as const;
+
+function isLegacyRecurrence(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    (LEGACY_RECURRENCES as readonly string[]).includes(value)
+  );
+}
+
+/** Validate a cadence for CREATE: exactly one of a v2 `schedule` rule or a
+ * legacy `recurrence` keyword, with the IANA zone the daily/weekly rules
+ * need. */
+function validateCreateCadence(raw: Record<string, unknown>):
+  | {
+      ok: true;
+      schedule?: StoaSchedule;
+      recurrence?: string;
+      timezone?: string;
+    }
+  | { ok: false; reason: string } {
+  const hasSchedule = raw.schedule !== undefined && raw.schedule !== null;
+  const hasRecurrence = raw.recurrence !== undefined && raw.recurrence !== null;
+  if (hasSchedule && hasRecurrence) {
+    return {
+      ok: false,
+      reason: "provide either schedule or recurrence, not both",
+    };
+  }
+  if (!hasSchedule && !hasRecurrence) {
+    return {
+      ok: false,
+      reason: "a task needs a schedule rule or a legacy recurrence",
+    };
+  }
+  if (hasSchedule) {
+    const rule = validateScheduleRule(raw.schedule, Date.now());
+    if (!rule.ok) return { ok: false, reason: rule.error };
+    if (rule.rule.kind === "daily" || rule.rule.kind === "weekly") {
+      if (!isValidTimeZone(raw.timezone)) {
+        return {
+          ok: false,
+          reason:
+            "timezone must be a valid IANA zone name for daily/weekly rules",
+        };
+      }
+      return { ok: true, schedule: rule.rule, timezone: raw.timezone };
+    }
+    return { ok: true, schedule: rule.rule };
+  }
+  if (!isLegacyRecurrence(raw.recurrence)) {
+    return {
+      ok: false,
+      reason: 'recurrence must be one of "hourly", "daily", "weekly"',
+    };
+  }
+  return { ok: true, recurrence: raw.recurrence };
+}
+
+function validateMissedPolicy(
+  raw: unknown
+):
+  | { ok: true; missedPolicy?: ScheduleMissedPolicyInput }
+  | { ok: false; reason: string } {
+  if (raw === undefined) return { ok: true };
+  if (
+    typeof raw === "string" &&
+    (SCHEDULE_MISSED_POLICIES as readonly string[]).includes(raw)
+  ) {
+    return { ok: true, missedPolicy: raw as ScheduleMissedPolicyInput };
+  }
+  return {
+    ok: false,
+    reason: 'missedPolicy must be "skip" or "catchup_once"',
+  };
+}
+
+/** A positive-integer definition version (the optimistic-concurrency binding). */
+function expectedVersion(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1
+    ? value
+    : null;
+}
+
+/**
+ * Validate params for a create_schedule proposal. Fail-closed on the MY-024
+ * invariant: an `enabled` key is REJECTED (an assistant-proposed task is
+ * always created paused; enabling it is the separate resume_schedule
+ * confirmation). Definition-level validity (rule + action semantics) is
+ * re-checked authoritatively by the service's own parser.
+ */
+export function validateCreateScheduleParams(
+  raw: Record<string, unknown>
+): { ok: true; params: CreateScheduleParams } | { ok: false; reason: string } {
+  if (Object.hasOwn(raw, "enabled")) {
+    return {
+      ok: false,
+      reason:
+        "a task I propose is always created paused — there is nothing to enable at creation",
+    };
+  }
+  const name = sanitizeText(raw.name, SCHEDULE_NAME_MAX_CHARS);
+  if (!name) {
+    return { ok: false, reason: "a non-empty task name is required" };
+  }
+  const action = validateScheduleTaskAction(raw.action);
+  if (!action.ok) return action;
+  const cadence = validateCreateCadence(raw);
+  if (!cadence.ok) return cadence;
+  const policy = validateMissedPolicy(raw.missedPolicy);
+  if (!policy.ok) return policy;
+
+  const params: CreateScheduleParams = { name, action: action.action };
+  if (cadence.schedule) params.schedule = cadence.schedule;
+  if (cadence.recurrence) params.recurrence = cadence.recurrence;
+  if (cadence.timezone) params.timezone = cadence.timezone;
+  if (policy.missedPolicy) params.missedPolicy = policy.missedPolicy;
+  return { ok: true, params };
+}
+
+/**
+ * Validate params for an edit_schedule proposal. The patch is whitelisted
+ * field-by-field (`enabled`/`version` keys are rejected); the cadence pair is
+ * checked loosely — a patch may replace only one side and let the other fall
+ * back to the stored value, so exactly-one is the service's merge decision.
+ */
+export function validateEditScheduleParams(
+  raw: Record<string, unknown>
+): { ok: true; params: EditScheduleParams } | { ok: false; reason: string } {
+  const scheduleId = sanitizeText(raw.scheduleId, WORKFLOW_TOKEN_MAX);
+  if (!scheduleId) {
+    return { ok: false, reason: "no scheduled task was specified" };
+  }
+  const version = expectedVersion(raw.expectedVersion);
+  if (version === null) {
+    return {
+      ok: false,
+      reason:
+        "expectedVersion must be a positive integer — bind the edit to the version you reviewed",
+    };
+  }
+  const patchRaw = raw.patch;
+  if (!patchRaw || typeof patchRaw !== "object" || Array.isArray(patchRaw)) {
+    return { ok: false, reason: "the edit needs a patch object" };
+  }
+  const p = patchRaw as Record<string, unknown>;
+  if (Object.hasOwn(p, "enabled") || Object.hasOwn(p, "version")) {
+    return {
+      ok: false,
+      reason:
+        "the patch cannot set enabled or version — use resume_schedule to enable a task",
+    };
+  }
+
+  const patch: EditSchedulePatch = {};
+  if (p.name !== undefined) {
+    const name = sanitizeText(p.name, SCHEDULE_NAME_MAX_CHARS);
+    if (!name) {
+      return { ok: false, reason: "patch.name must be a non-empty string" };
+    }
+    patch.name = name;
+  }
+  if (p.action !== undefined) {
+    const action = validateScheduleTaskAction(p.action);
+    if (!action.ok) return action;
+    patch.action = action.action;
+  }
+  if (Object.hasOwn(p, "schedule")) {
+    if (p.schedule === null) {
+      patch.schedule = null;
+    } else {
+      const rule = validateScheduleRule(p.schedule, Date.now());
+      if (!rule.ok) return { ok: false, reason: rule.error };
+      patch.schedule = rule.rule;
+    }
+  }
+  if (Object.hasOwn(p, "recurrence")) {
+    if (p.recurrence === null) {
+      patch.recurrence = null;
+    } else if (isLegacyRecurrence(p.recurrence)) {
+      patch.recurrence = p.recurrence;
+    } else {
+      return {
+        ok: false,
+        reason: 'patch.recurrence must be one of "hourly", "daily", "weekly"',
+      };
+    }
+  }
+  if (Object.hasOwn(p, "timezone")) {
+    if (p.timezone === null) {
+      patch.timezone = null;
+    } else if (isValidTimeZone(p.timezone)) {
+      patch.timezone = p.timezone;
+    } else {
+      return {
+        ok: false,
+        reason: "patch.timezone must be a valid IANA zone name",
+      };
+    }
+  }
+  if (p.missedPolicy !== undefined) {
+    const policy = validateMissedPolicy(p.missedPolicy);
+    if (!policy.ok) return policy;
+    patch.missedPolicy = policy.missedPolicy;
+  }
+  if (Object.keys(patch).length === 0) {
+    return {
+      ok: false,
+      reason: "the patch is empty — name at least one change",
+    };
+  }
+  return { ok: true, params: { scheduleId, expectedVersion: version, patch } };
+}
+
+/**
+ * Validate the shared pause/resume params: a bounded task id plus the
+ * positive-integer version the confirmation is bound to.
+ */
+export function validateScheduleRefParams(
+  raw: Record<string, unknown>
+): { ok: true; params: ScheduleRefParams } | { ok: false; reason: string } {
+  const scheduleId = sanitizeText(raw.scheduleId, WORKFLOW_TOKEN_MAX);
+  if (!scheduleId) {
+    return { ok: false, reason: "no scheduled task was specified" };
+  }
+  const version = expectedVersion(raw.expectedVersion);
+  if (version === null) {
+    return {
+      ok: false,
+      reason:
+        "expectedVersion must be a positive integer — bind the action to the version you reviewed",
+    };
+  }
+  return { ok: true, params: { scheduleId, expectedVersion: version } };
+}
+
+/**
+ * Validate params for run_schedule_now: the id+version binding plus an
+ * optional bounded idempotency key (a retried confirmation returns the same
+ * occurrence).
+ */
+export function validateRunScheduleNowParams(
+  raw: Record<string, unknown>
+): { ok: true; params: RunScheduleNowParams } | { ok: false; reason: string } {
+  const ref = validateScheduleRefParams(raw);
+  if (!ref.ok) return ref;
+  const params: RunScheduleNowParams = ref.params;
+  const idempotencyKey = sanitizeText(raw.idempotencyKey, WORKFLOW_TOKEN_MAX);
+  if (idempotencyKey) params.idempotencyKey = idempotencyKey;
+  return { ok: true, params };
+}
+
+/**
+ * Validate params for the read-only inspect action. The target must be one of
+ * the known INSPECT_TARGETS (fail-closed) and the id a bounded non-empty string.
+ */
+export function validateInspectParams(
+  raw: Record<string, unknown>
+): { ok: true; params: InspectParams } | { ok: false; reason: string } {
+  const target = raw.target;
+  if (
+    typeof target !== "string" ||
+    !(INSPECT_TARGETS as readonly string[]).includes(target)
+  ) {
+    return {
+      ok: false,
+      reason: `"${String(target)}" is not an inspectable target (choose one of: ${INSPECT_TARGETS.join(", ")})`,
+    };
+  }
+  const id = sanitizeText(raw.id, WORKFLOW_TOKEN_MAX);
+  if (!id) {
+    return { ok: false, reason: "no id was specified" };
+  }
+  return { ok: true, params: { target: target as InspectTarget, id } };
+}
+
 /**
  * Validate an arbitrary (agent- or client-supplied) value as a command proposal.
  * Fail-closed: the action must be exactly an allowlisted id, and its params must
@@ -417,6 +1197,78 @@ export function validateProposal(raw: unknown): ProposalValidation {
       return {
         ok: true,
         proposal: { action: "best_of_n", params: res.params },
+      };
+    }
+    case "save_workflow_draft": {
+      const res = validateSaveWorkflowDraftParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "save_workflow_draft", params: res.params },
+      };
+    }
+    case "generate_workflow": {
+      const res = validateGenerateWorkflowParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "generate_workflow", params: res.params },
+      };
+    }
+    case "start_workflow": {
+      const res = validateStartWorkflowParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "start_workflow", params: res.params },
+      };
+    }
+    case "create_schedule": {
+      const res = validateCreateScheduleParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "create_schedule", params: res.params },
+      };
+    }
+    case "edit_schedule": {
+      const res = validateEditScheduleParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "edit_schedule", params: res.params },
+      };
+    }
+    case "pause_schedule": {
+      const res = validateScheduleRefParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "pause_schedule", params: res.params },
+      };
+    }
+    case "resume_schedule": {
+      const res = validateScheduleRefParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "resume_schedule", params: res.params },
+      };
+    }
+    case "run_schedule_now": {
+      const res = validateRunScheduleNowParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "run_schedule_now", params: res.params },
+      };
+    }
+    case "inspect": {
+      const res = validateInspectParams(paramsRaw);
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        proposal: { action: "inspect", params: res.params },
       };
     }
     default:
@@ -627,73 +1479,149 @@ export function describePlan(
 const TASK_MAX = 6000;
 const EXIT_CRITERIA_MAX = 2000;
 const WORKFLOW_NAME_MAX = 120;
+const STEP_ID_MAX = 120;
+
+/** A bounded quote of a hostile field value for an error message. */
+function boundValue(value: unknown): string {
+  return String(value).slice(0, 80);
+}
+
+/** At most this many per-step field errors are returned for an invalid
+ * generation output (the 422 body stays bounded). */
+export const MAX_GENERATION_FIELD_ERRORS = 20;
+
+export interface WorkflowProposalOptions {
+  projectId: string;
+  projectDir: string;
+  /** Required exact node count (WF-029); the 40-node ceiling still applies. */
+  agentCount: number;
+  /** The TRUSTED worker profile applied to every node after structure passes
+   * (WF-014) — the design's role text never selects the executable agent. */
+  workerProfile: ExecutionProfile;
+}
 
 /** A generated workflow design: either a laid-out BuilderDoc ready to load into
- * the canvas, or a reason it was rejected (which degrades to a plain answer). */
+ * the canvas, or the reason + bounded per-step fields it was rejected with. */
 export type WorkflowValidation =
-  { ok: true; doc: BuilderDoc } | { ok: false; reason: string };
+  | { ok: true; doc: BuilderDoc }
+  | { ok: false; reason: string; fields: WorkflowFieldError[] };
 
 /**
  * Validate an LLM-generated workflow design into a laid-out BuilderDoc. This is
- * the generator's fail-closed gate — the exact twin of validateProposal for the
- * "assisted design workflow" feature. It NEVER executes anything: it produces a
+ * the generator's fail-closed gate. It NEVER executes anything: it produces a
  * draft document the user reviews and (separately, explicitly) chooses to run.
+ *
+ * Validation is two-step (WF-025/WF-027/WF-014):
+ *  1. STRUCTURAL — object shape, EXACTLY `agentCount` nodes (≤ 40), unique ids,
+ *     valid backward dependencies, no cycles/self-dependencies, bounded text,
+ *     output references confined to the dependency closure, safe output paths.
+ *     Failures come back as bounded field errors (stepId + message).
+ *  2. TRUSTED PROFILES — every node's agent/model comes from `workerProfile`;
+ *     any agent/model/workingDirectory/worktreePolicy the model emitted is
+ *     DROPPED (whitelisted field-by-field), so the design's role text is a
+ *     structural hint that never selects the executable agent.
  *
  * Posture (mirrors parseBuilderDoc + validateCreateSessionParams):
  *  - each step's fields are whitelisted one-by-one — the raw object is never
  *    spread, so junk/hostile fields can't ride into the doc;
- *  - the agent comes ONLY from the role map; an unknown role fails the whole
- *    design closed (no silent coercion); any LLM-supplied agent / model /
- *    workingDirectory / worktreePolicy is DROPPED (the server owns those);
  *  - the working directory is set SERVER-SIDE from the resolved project (the
  *    agent never supplies a path);
  *  - the assembled spec must pass the SAME validateSpec gate hand-built specs
- *    pass (unique ids, acyclic, output-refs in the dependency closure, ...), so a
- *    near-miss DAG is rejected here rather than producing a broken canvas.
+ *    pass, so a near-miss DAG is rejected here rather than producing a broken
+ *    canvas.
  */
 export function validateWorkflowProposal(
   raw: unknown,
-  opts: { projectId: string; projectDir: string }
+  opts: WorkflowProposalOptions
 ): WorkflowValidation {
+  const invalid = (reason: string, fields: WorkflowFieldError[] = []) =>
+    ({
+      ok: false,
+      reason,
+      fields: fields.slice(0, MAX_GENERATION_FIELD_ERRORS),
+    }) as WorkflowValidation;
+
   if (!raw || typeof raw !== "object") {
-    return { ok: false, reason: "the workflow design was not an object" };
+    return invalid("the workflow design was not an object");
   }
   const specRaw = (raw as Record<string, unknown>).spec;
   if (!specRaw || typeof specRaw !== "object") {
-    return { ok: false, reason: "the design has no spec object" };
+    return invalid("the design has no spec object");
   }
   const s = specRaw as Record<string, unknown>;
   if (!Array.isArray(s.steps) || s.steps.length === 0) {
-    return { ok: false, reason: "the design has no steps" };
+    return invalid("the design has no steps");
   }
   if (s.steps.length > MAX_GENERATED_STEPS) {
-    return {
-      ok: false,
-      reason: `the design has too many steps (${s.steps.length} > ${MAX_GENERATED_STEPS})`,
-    };
+    return invalid(
+      `the design has too many steps (${s.steps.length} > ${MAX_GENERATED_STEPS})`,
+      [
+        {
+          stepId: null,
+          message: `too many steps: ${s.steps.length} > ${MAX_GENERATED_STEPS}`,
+        },
+      ]
+    );
+  }
+  if (s.steps.length !== opts.agentCount) {
+    const message = `expected exactly ${opts.agentCount} steps, got ${s.steps.length}`;
+    return invalid(
+      `the design must have exactly ${opts.agentCount} steps (got ${s.steps.length})`,
+      [{ stepId: null, message }]
+    );
   }
 
   const name = sanitizeText(s.name, WORKFLOW_NAME_MAX) ?? "Generated workflow";
 
+  const fields: WorkflowFieldError[] = [];
   const steps: PipelineStep[] = [];
   for (const stepRaw of s.steps) {
     if (!stepRaw || typeof stepRaw !== "object") {
-      return { ok: false, reason: "a step was not an object" };
+      fields.push({ stepId: null, message: "a step was not an object" });
+      continue;
     }
     const r = stepRaw as Record<string, unknown>;
-    // role is the fail-closed gate: an unknown role rejects the whole design
-    // rather than coercing to a default agent.
+    // role stays the structural vocabulary gate — a hint only. The executable
+    // agent comes from the trusted worker profile below, not from the role.
     if (!isWorkflowRole(r.role)) {
-      return { ok: false, reason: `unknown role "${String(r.role)}"` };
+      fields.push({
+        stepId:
+          typeof r.id === "string"
+            ? r.id.trim().slice(0, STEP_ID_MAX) || null
+            : null,
+        message: `unknown role "${boundValue(r.role)}"`,
+      });
+      continue;
     }
     const id = typeof r.id === "string" ? r.id.trim() : "";
     if (!id) {
-      return { ok: false, reason: "a step is missing its id" };
+      fields.push({ stepId: null, message: "a step is missing its id" });
+      continue;
+    }
+    if (id.length > STEP_ID_MAX) {
+      fields.push({
+        stepId: id.slice(0, STEP_ID_MAX),
+        message: `step id exceeds ${STEP_ID_MAX} characters`,
+      });
+      continue;
+    }
+    const task = sanitizeText(r.task, TASK_MAX);
+    if (!task) {
+      fields.push({
+        stepId: id,
+        message: `step "${id}" must have a non-empty task`,
+      });
+      continue;
     }
     const step: PipelineStep = {
       id,
-      agent: ROLE_TO_AGENT[r.role],
-      task: sanitizeText(r.task, TASK_MAX) ?? "",
+      // Trusted worker profile (WF-014) — any LLM-supplied agent/model was
+      // never read, so nothing hostile can ride into a launch. The profile came
+      // from the trusted catalogs (resolveExecutionProfile), so its agent is a
+      // real provider id, not raw LLM text.
+      agent: opts.workerProfile.agent as PipelineStep["agent"],
+      task,
+      ...(opts.workerProfile.model ? { model: opts.workerProfile.model } : {}),
     };
     const stepName = sanitizeText(r.name, NAME_MAX);
     if (stepName) step.name = stepName;
@@ -712,6 +1640,9 @@ export function validateWorkflowProposal(
     if (exit) step.exitCriteria = exit;
     steps.push(step);
   }
+  if (fields.length > 0) {
+    return invalid("the design has invalid steps", fields);
+  }
 
   const spec: PipelineSpec = {
     name,
@@ -720,11 +1651,7 @@ export function validateWorkflowProposal(
   };
   const validation = validateSpec(spec);
   if (!validation.valid) {
-    const first = validation.errors[0];
-    return {
-      ok: false,
-      reason: first ? first.message : "the design failed validation",
-    };
+    return invalid("the design failed graph validation", validation.errors);
   }
   // Lay it out and stamp the resolved project so the canvas opens grounded.
   return { ok: true, doc: { ...docFromSpec(spec), projectId: opts.projectId } };
@@ -771,6 +1698,50 @@ export function describeProposal(
     const truncated = task.length > 60 ? `${task.slice(0, 60)}...` : task;
     const inProject = contextName ? ` in ${contextName}` : "";
     return `Run ${n} parallel sessions on: "${truncated}"${inProject} and compare their results.`;
+  }
+  if (proposal.action === "save_workflow_draft") {
+    const p = proposal.params;
+    const inProject = contextName ? ` in ${contextName}` : "";
+    return p.workflowId !== undefined
+      ? `Revise the saved workflow draft "${p.name}" to revision ${p.expectedRevision}${inProject}.`
+      : `Save a new workflow draft "${p.name}"${inProject}. Nothing runs until you start it.`;
+  }
+  if (proposal.action === "generate_workflow") {
+    const p = proposal.params;
+    const inProject = contextName ? ` in ${contextName}` : "";
+    return `Generate a workflow design from ${p.source.path}${inProject}. Nothing runs until you review and start it.`;
+  }
+  if (proposal.action === "start_workflow") {
+    const at = contextName ? ` "${contextName}"` : "";
+    const key = proposal.params.idempotencyKey
+      ? " (a retried start returns the same run)"
+      : "";
+    return `Start the saved workflow${at} at revision ${proposal.params.revision}${key}. Its agents will run.`;
+  }
+  if (proposal.action === "create_schedule") {
+    return `Create the scheduled task "${proposal.params.name}" — it stays paused until you review and enable it.`;
+  }
+  if (
+    proposal.action === "edit_schedule" ||
+    proposal.action === "pause_schedule" ||
+    proposal.action === "resume_schedule" ||
+    proposal.action === "run_schedule_now"
+  ) {
+    const at = ` "${contextName || proposal.params.scheduleId}"`;
+    if (proposal.action === "edit_schedule") {
+      return `Edit the scheduled task${at} (bound to its version ${proposal.params.expectedVersion}).`;
+    }
+    if (proposal.action === "pause_schedule") {
+      return `Pause the scheduled task${at}.`;
+    }
+    if (proposal.action === "resume_schedule") {
+      return `Enable the scheduled task${at} at version ${proposal.params.expectedVersion} — it will run unattended on its schedule.`;
+    }
+    return `Run the scheduled task${at} once now.`;
+  }
+  if (proposal.action === "inspect") {
+    const p = proposal.params;
+    return `Look up the ${p.target} "${p.id}" (read-only).`;
   }
   return "Run action.";
 }

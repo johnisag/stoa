@@ -3,6 +3,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import path, { resolve } from "node:path";
@@ -102,6 +103,17 @@ function request(initialPrompt?: unknown): Request {
 
 const context = { params: Promise.resolve({ id: ID }) };
 
+// A launch re-checks the session's settings file against the Claude config
+// dir: point that one at the fixture, never at the real ~/.claude.
+function useConfigDir(dir: string): () => void {
+  const previous = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  return () => {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previous;
+  };
+}
+
 describe("server-owned interactive tmux launch", () => {
   beforeEach(() => {
     state.backendType = "tmux";
@@ -191,38 +203,44 @@ describe("server-owned interactive tmux launch", () => {
     );
   });
 
-  it("launches with the session's settings file, quoted safely when the path has spaces", async () => {
-    const dir = mkdtempSync(path.join(tmpDir(), "stoa launch settings "));
-    const file = path.join(dir, "settings-kimi.json");
-    writeFileSync(file, "{}");
-    state.session = session({ settings_file: file });
-    state.sessions = [state.session];
+  it.each(["settings-kimi.json", "configs-kimi.json"])(
+    "launches with the session's settings file (%s), quoted safely when the path has spaces",
+    async (name) => {
+      const dir = mkdtempSync(path.join(tmpDir(), "stoa launch settings "));
+      const file = path.join(dir, name);
+      writeFileSync(file, "{}");
+      state.session = session({ settings_file: file });
+      state.sessions = [state.session];
+      const restoreConfigDir = useConfigDir(dir);
 
-    try {
-      const response = await POST(request() as never, context);
+      try {
+        const response = await POST(request() as never, context);
 
-      expect(response.status).toBe(200);
-      const command = state.wrapWithBanner.mock.calls[0][0];
-      // The banner script tokenizes this string and shell-escapes each token.
-      const tokens = tokenizeCommand(command);
-      expect(tokens.indexOf("--settings")).toBeGreaterThan(0);
-      expect(tokens[tokens.indexOf("--settings") + 1]).toBe(file);
-      // The file decides the model: no --model outranks it.
-      expect(tokens).not.toContain("--model");
-      const script = generateInitScript(command);
-      expect(script).toContain(`--settings ${shellEscape(file)}`);
-      expect(state.create.mock.calls[0][0].args).toEqual(
-        expect.arrayContaining(["--settings", file])
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+        expect(response.status).toBe(200);
+        const command = state.wrapWithBanner.mock.calls[0][0];
+        // The banner script tokenizes this string and shell-escapes each token.
+        const tokens = tokenizeCommand(command);
+        expect(tokens.indexOf("--settings")).toBeGreaterThan(0);
+        expect(tokens[tokens.indexOf("--settings") + 1]).toBe(file);
+        // The file decides the model: no --model outranks it.
+        expect(tokens).not.toContain("--model");
+        const script = generateInitScript(command);
+        expect(script).toContain(`--settings ${shellEscape(file)}`);
+        expect(state.create.mock.calls[0][0].args).toEqual(
+          expect.arrayContaining(["--settings", file])
+        );
+      } finally {
+        restoreConfigDir();
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
-  });
+  );
 
   it("refuses to launch a session whose settings file is gone or replaced by a folder", async () => {
     const dir = mkdtempSync(path.join(tmpDir(), "stoa-launch-gone-"));
     const folder = path.join(dir, "settings-kimi.json");
     mkdirSync(folder);
+    const restoreConfigDir = useConfigDir(dir);
     try {
       for (const file of [
         path.join(dir, "nope", "settings-kimi.json"),
@@ -240,7 +258,42 @@ describe("server-owned interactive tmux launch", () => {
       }
       expect(state.create).not.toHaveBeenCalled();
     } finally {
+      restoreConfigDir();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to launch when the stored file is a link or lives outside the config dir", async () => {
+    const dir = mkdtempSync(path.join(tmpDir(), "stoa-launch-foreign-"));
+    const elsewhere = mkdtempSync(
+      path.join(tmpDir(), "stoa-launch-elsewhere-")
+    );
+    const outside = path.join(elsewhere, "configs-kimi.json");
+    const link = path.join(dir, "configs-kimi.json");
+    writeFileSync(outside, "{}");
+    symlinkSync(
+      elsewhere,
+      link,
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    const restoreConfigDir = useConfigDir(dir);
+    try {
+      for (const file of [outside, link]) {
+        state.session = session({ settings_file: file });
+        state.sessions = [state.session];
+
+        const response = await POST(request() as never, context);
+
+        expect(response.status).toBe(409);
+        expect(await response.json()).toEqual({
+          error: `Settings file not found: ${file}`,
+        });
+      }
+      expect(state.create).not.toHaveBeenCalled();
+    } finally {
+      restoreConfigDir();
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
     }
   });
 

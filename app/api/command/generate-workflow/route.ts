@@ -1,167 +1,235 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ASK_PROVIDERS, runAsk, type AskProvider } from "@/lib/ask";
-import { isAskModel } from "@/lib/ask-provider";
-import { getAllProjects } from "@/lib/projects";
+import { requireAdmin } from "@/lib/api-security";
 import {
-  buildGenerateWorkflowPrompt,
-  parseAgentReply,
-} from "@/lib/command/plan";
-import { validateWorkflowProposal } from "@/lib/command/actions";
+  isClientId,
+  GENERATION_SUMMARY_MAX_CHARS,
+  type GenerateWorkflowRequest,
+} from "@/lib/pipeline/generation-contract";
+import {
+  SAME_FOR_ALL_AGENTS,
+  resolveExecutionProfile,
+} from "@/lib/pipeline/generation-profiles";
+import {
+  AGENT_COUNT_MAX,
+  AGENT_COUNT_MIN,
+  parseAgentCount,
+} from "@/lib/pipeline/run-contract";
+import { SpecImportError } from "@/lib/pipeline/spec-manifest";
+import { generateWorkflow } from "@/lib/command/generate-workflow";
 import { auditCommand } from "@/lib/command/audit";
 
-// A role-fleet design is a bigger generation than a one-line answer, so allow more
-// wall-clock than the 60s Ask default. runAsk tree-kills the child on timeout, so a
-// hung/interactive model degrades to a clean 502 → answer, never a wedged request.
-const GENERATE_TIMEOUT_MS = 120_000;
-
 /**
- * POST /api/command/generate-workflow — the "assisted design workflow" brain.
+ * POST /api/command/generate-workflow — the V3 "generate from specifications"
+ * conductor (generation-only, WF-020…WF-027). The body is a
+ * GenerateWorkflowRequest (see lib/pipeline/generation-contract.ts): one draft
+ * id, one generation id, the registered project, one source choice (file or
+ * folder), an optional summary, an agent count 1..40 and the trusted
+ * conductor/worker execution profiles.
  *
- * Runs the user's goal through the selected agent, which DESIGNS a role-fleet
- * workflow as a single strict-JSON object. NOTHING is executed here: the design is
- * validated by the SAME fail-closed gate hand-built specs pass
- * (validateWorkflowProposal → validateSpec) and returned as a laid-out DRAFT
- * BuilderDoc for the visual canvas. The user reviews/edits it and SEPARATELY
- * chooses whether to run it. A prose reply, an invalid design, or a spawn failure
- * all degrade to a plain answer / error — never a broken or auto-running canvas.
- *
- * Body:  { summary: string, projectId: string,
- *          provider?: "claude" | "codex" | "hermes", // default "claude"
- *          model?: string }                 // a trusted Ask model token
- * Reply: { kind: "answer", text }
- *      |  { kind: "workflow", doc, project: { id, name } }
+ * NOTHING is executed here: the service imports + bounds the specification
+ * sandbox-side, runs the conductor one-shot, validates the structured reply
+ * (structure first, trusted profiles second) and returns a laid-out draft
+ * BuilderDoc. The user reviews/edits it in the canvas and SEPARATELY starts a
+ * run. Errors are `{ error, code, ... }`; a rejected source carries its own
+ * SpecImportErrorCode plus `path`, and no error body ever contains
+ * specification contents.
  */
 export async function POST(request: NextRequest) {
+  const denied = requireAdmin(request);
+  if (denied) return denied;
+
+  let body: Record<string, unknown>;
   try {
-    const body = await request.json().catch(() => ({}));
-    const {
-      summary: rawSummary,
-      projectId: rawProjectId,
-      provider: rawProvider,
-      model: rawModel,
-    } = body as {
-      summary?: unknown;
-      projectId?: unknown;
-      provider?: unknown;
-      model?: unknown;
-    };
-
-    const summary = typeof rawSummary === "string" ? rawSummary.trim() : "";
-    if (!summary) {
-      return NextResponse.json(
-        { error: "A non-empty summary is required" },
-        { status: 400 }
-      );
+    const parsed: unknown = await request.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("not an object");
     }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return NextResponse.json(
+      {
+        error: "the request body must be a JSON object",
+        code: "INVALID_REQUEST",
+      },
+      { status: 400 }
+    );
+  }
 
-    if (
-      rawProvider !== undefined &&
-      !ASK_PROVIDERS.includes(rawProvider as AskProvider)
-    ) {
-      return NextResponse.json(
-        {
-          error: `Unknown provider — choose one of: ${ASK_PROVIDERS.join(", ")}`,
-        },
-        { status: 400 }
-      );
-    }
-    const provider: AskProvider =
-      rawProvider === undefined ? "claude" : (rawProvider as AskProvider);
+  // Client-minted ids are UUID-safe tokens only — anything else is a bad id.
+  if (!isClientId(body.draftId) || !isClientId(body.generationId)) {
+    return NextResponse.json(
+      {
+        error: "draftId and generationId are required (8-64 url-safe chars)",
+        code: "INVALID_REQUEST",
+      },
+      { status: 400 }
+    );
+  }
+  const projectId =
+    typeof body.projectId === "string" ? body.projectId.trim() : "";
+  if (!projectId) {
+    return NextResponse.json(
+      { error: "projectId is required", code: "INVALID_REQUEST" },
+      { status: 400 }
+    );
+  }
+  const agentCount = parseAgentCount(body.agentCount);
+  if (agentCount === null) {
+    return NextResponse.json(
+      {
+        error: `agentCount must be an integer from ${AGENT_COUNT_MIN} to ${AGENT_COUNT_MAX}`,
+        code: "INVALID_REQUEST",
+      },
+      { status: 400 }
+    );
+  }
+  const summary = typeof body.summary === "string" ? body.summary.trim() : "";
+  if (summary.length > GENERATION_SUMMARY_MAX_CHARS) {
+    return NextResponse.json(
+      {
+        error: `summary is limited to ${GENERATION_SUMMARY_MAX_CHARS} characters`,
+        code: "INVALID_REQUEST",
+      },
+      { status: 400 }
+    );
+  }
+  if (typeof body.sameProfileForAll !== "boolean") {
+    return NextResponse.json(
+      { error: "sameProfileForAll must be a boolean", code: "INVALID_REQUEST" },
+      { status: 400 }
+    );
+  }
+  const sameProfileForAll = body.sameProfileForAll;
+  const conductor = resolveExecutionProfile(body.conductor, "conductor");
+  if (!conductor.ok) {
+    return NextResponse.json(
+      { error: conductor.error, code: "INVALID_REQUEST" },
+      { status: 400 }
+    );
+  }
+  const worker = resolveExecutionProfile(body.worker, "worker");
+  if (!worker.ok) {
+    return NextResponse.json(
+      { error: worker.error, code: "INVALID_REQUEST" },
+      { status: 400 }
+    );
+  }
+  // WF-014: same-for-all offers only harnesses valid for BOTH the generator and
+  // an unattended worker launch — anything else is refused, not swapped.
+  if (
+    sameProfileForAll &&
+    (!(SAME_FOR_ALL_AGENTS as readonly string[]).includes(
+      conductor.profile.agent
+    ) ||
+      !(SAME_FOR_ALL_AGENTS as readonly string[]).includes(
+        worker.profile.agent
+      ))
+  ) {
+    return NextResponse.json(
+      {
+        error: `same-for-all accepts only: ${SAME_FOR_ALL_AGENTS.join(", ")}`,
+        code: "INVALID_REQUEST",
+      },
+      { status: 400 }
+    );
+  }
 
-    // Model: honored only if it's a token from the provider's static catalog
-    // (never free text) — same guard as /api/ask, keeps an arbitrary string out of
-    // the argv model flag.
-    const model = isAskModel(provider, rawModel) ? rawModel : undefined;
+  // The source locator is validated by the sandboxed import itself; any
+  // rejection surfaces as a 422 with the SpecImportErrorCode + display path.
+  const generateRequest: GenerateWorkflowRequest = {
+    draftId: body.draftId,
+    generationId: body.generationId,
+    projectId,
+    source: body.source as GenerateWorkflowRequest["source"],
+    summary: summary || null,
+    agentCount,
+    sameProfileForAll,
+    conductor: conductor.profile,
+    worker: worker.profile,
+  };
 
-    // Resolve the project SERVER-SIDE — the agent never supplies a path. A
-    // missing/unknown project degrades to a helpful answer (the UI picks one).
-    const projectId =
-      typeof rawProjectId === "string" ? rawProjectId.trim() : "";
-    const project = projectId
-      ? getAllProjects().find((p) => p.id === projectId)
-      : undefined;
-    if (!project) {
-      return NextResponse.json({
-        kind: "answer",
-        text: "Tell me which project to design the workflow for, and I'll lay it out.",
-      });
-    }
-
-    // No fleet context here: a workflow DESIGN is grounded by the goal + project +
-    // role list, not by what the fleet is doing right now — and gatherStoaContext()
-    // does a live capture of every terminal (latency, zero design signal). Skip it.
-    const prompt = buildGenerateWorkflowPrompt({
-      summary,
-      projectName: project.name,
-      projectDir: project.working_directory,
+  try {
+    const result = await generateWorkflow(generateRequest, {
+      signal: request.signal,
     });
-
-    let reply: string;
-    try {
-      reply = await runAsk(provider, prompt, {
-        model,
-        timeoutMs: GENERATE_TIMEOUT_MS,
-      });
-    } catch (err) {
-      console.error(`[generate-workflow] ${provider} designer failed:`, err);
-      auditCommand("workflow_failed", {
-        stage: "generate",
-        reason: err instanceof Error ? err.message : "spawn failed",
-      });
-      return NextResponse.json(
-        { error: `Couldn't reach the ${provider} agent` },
-        { status: 502 }
-      );
+    if (!result.ok) {
+      switch (result.code) {
+        case "GENERATION_IN_FLIGHT":
+          return NextResponse.json(
+            {
+              error: result.message,
+              code: result.code,
+              activeGenerationId: result.activeGenerationId,
+            },
+            { status: 409 }
+          );
+        case "GENERATION_CANCELED":
+          // Recorded under workflow_failed with a canceled reason (the ledger's
+          // event-type union is outside this packet's write set).
+          auditCommand("workflow_failed", {
+            stage: "generate",
+            reason: "canceled",
+            draftId: generateRequest.draftId,
+            generationId: generateRequest.generationId,
+          });
+          return NextResponse.json(
+            { error: result.message, code: result.code },
+            { status: 409 }
+          );
+        case "GENERATION_FAILED":
+          auditCommand("workflow_failed", {
+            stage: "generate",
+            reason: result.message,
+          });
+          return NextResponse.json(
+            { error: result.message, code: result.code },
+            { status: 502 }
+          );
+        default:
+          auditCommand("workflow_rejected", {
+            stage: "generate",
+            reason: result.message,
+            fields: result.fields?.length ?? 0,
+          });
+          return NextResponse.json(
+            {
+              error: result.message,
+              code: result.code,
+              fields: result.fields ?? [],
+            },
+            { status: 422 }
+          );
+      }
     }
-
-    const parsed = parseAgentReply(reply);
-    if (parsed.kind !== "workflow") {
-      // Not a design: surface the agent's prose (kind "answer") so a clarifying
-      // question reaches the user. The only other case is a stray create_session-
-      // shaped "proposal" in a design context — treat it as a failed design.
-      const text =
-        parsed.kind === "answer"
-          ? parsed.text
-          : "I couldn't turn that into a workflow — try describing the goal in more detail.";
-      return NextResponse.json({ kind: "answer", text });
-    }
-
-    // Validate the design against the fail-closed gate, with the working directory
-    // set from the resolved project. Any failure degrades to an answer naming the
-    // first problem (never a broken or runnable canvas).
-    const validated = validateWorkflowProposal(parsed.data, {
-      projectId: project.id,
-      projectDir: project.working_directory,
-    });
-    if (!validated.ok) {
-      auditCommand("workflow_rejected", {
-        stage: "generate",
-        reason: validated.reason,
-      });
-      return NextResponse.json({
-        kind: "answer",
-        text: `I designed a workflow but it didn't pass validation (${validated.reason}). Add a bit more detail to the goal and I'll regenerate.`,
-      });
-    }
-
     auditCommand("workflow_proposed", {
-      project: { id: project.id, name: project.name },
-      steps: validated.doc.nodes.length,
+      stage: "generate",
+      draftId: generateRequest.draftId,
+      generationId: generateRequest.generationId,
+      steps: result.response.doc.nodes.length,
+      agentCount,
+      files: result.response.manifest.files.length,
+      digest: result.response.manifest.digest,
+      conductor: conductor.profile.agent,
+      worker: worker.profile.agent,
+      durationMs: result.durationMs,
     });
-    return NextResponse.json({
-      kind: "workflow",
-      doc: validated.doc,
-      project: { id: project.id, name: project.name },
-    });
+    return NextResponse.json(result.response);
   } catch (error) {
-    // Unexpected throw — audit it so the ledger has no blind spot, then 500.
+    if (error instanceof SpecImportError) {
+      // The message names the rule and the fix; never file contents.
+      return NextResponse.json(
+        { error: error.message, code: error.code, path: error.path },
+        { status: 422 }
+      );
+    }
     console.error("Error generating workflow:", error);
     auditCommand("workflow_failed", {
       stage: "generate",
-      error: error instanceof Error ? error.message : "Unknown error",
+      error:
+        error instanceof Error ? error.message.slice(0, 200) : "Unknown error",
     });
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Unknown error" },
+      { error: "Generation failed unexpectedly", code: "GENERATION_FAILED" },
       { status: 500 }
     );
   }

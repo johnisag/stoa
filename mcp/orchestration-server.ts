@@ -435,19 +435,19 @@ export function createOrchestrationServer(): Server {
       {
         name: "run_pipeline",
         description:
-          "Run a declarative multi-step agent pipeline (a DAG). Each step runs a task on a chosen agent and may depend on other steps; independent steps run in parallel (bounded), a failed step skips its dependents. NOTE: dependsOn controls ORDERING only — it does NOT pass a prior step's output into a dependent step, so encode any needed context in each step's task text. Returns a runId to poll with get_pipeline.",
+          "Run a declarative multi-step agent pipeline (a DAG). Each step runs a task on a chosen agent and may depend on other steps; independent steps run in parallel (bounded), a failed step skips its dependents. A step can read an upstream dependency's output by putting a {{steps.<id>.output}} placeholder in its task text (the placeholder is replaced with that step's captured output file contents before launch). Returns a runId to poll with get_pipeline.",
         inputSchema: {
           type: "object" as const,
           properties: {
             conductorId: {
               type: "string",
               description:
-                "Your session ID (the conductor). Required unless CONDUCTOR_SESSION_ID env var is set.",
+                "Optional: your session ID (the conductor). Runs work without it; supply it only to attribute the run to your session.",
             },
             spec: {
               type: "object",
               description:
-                "The pipeline spec: { name, workingDirectory, steps: [{ id, agent, task, dependsOn?, model?, workingDirectory? }] }. dependsOn is a list of step ids that must succeed first (omit/empty = a root step that runs immediately).",
+                "The pipeline spec: { name, workingDirectory, steps: [{ id, agent, task, dependsOn?, model?, workingDirectory? }] }. dependsOn is a list of step ids that must succeed first (omit/empty = a root step that runs immediately). A step's task may reference an upstream dependency's output via {{steps.<id>.output}}.",
               properties: {
                 name: { type: "string" },
                 workingDirectory: {
@@ -648,13 +648,14 @@ export function createOrchestrationServer(): Server {
       {
         name: "schedule_create",
         description:
-          'Schedule a prompt to be sent into a session on a cadence — for a nightly run, a periodic check-in, or a deferred follow-up ("re-run the tests in 1 hour"). At the due time the prompt is enqueued into the target session and delivered the moment it next goes idle. Defaults to YOUR OWN session unless you pass sessionId. Returns the schedule id (cancel with schedule_delete).',
+          'Schedule work on a cadence — a prompt into a session ("re-run the tests in 1 hour", the default shape), or an assistant turn / session creation / saved-workflow start via `action`. At the due time the server dispatches through the canonical service. A prompt schedule defaults to YOUR OWN session unless you pass sessionId. Advanced `action` tasks are created paused as proposals; a human must enable them in Tasks. Returns the schedule id (cancel with schedule_delete).',
         inputSchema: {
           type: "object" as const,
           properties: {
             prompt: {
               type: "string",
-              description: "The prompt text to send when the schedule fires.",
+              description:
+                "The prompt text to send when the schedule fires (required for the default send_prompt shape).",
             },
             recurrence: {
               type: "string",
@@ -670,20 +671,40 @@ export function createOrchestrationServer(): Server {
             sessionId: {
               type: "string",
               description:
-                "The session to send the prompt to. Defaults to your own session.",
+                "The session to send the prompt to (send_prompt shape). Defaults to your own session.",
             },
             name: {
               type: "string",
               description: "Optional short label for the schedule.",
             },
+            action: {
+              type: "object",
+              description:
+                "Advanced: dispatch something other than a prompt. One of { kind: 'assistant_turn', conversationId, prompt }, { kind: 'create_session', projectId, agentType?, model?, name?, prompt }, or { kind: 'start_workflow', workflowId, revision } (revision is a pinned integer or the literal 'follow_latest'). When present, prompt/sessionId defaults do not apply.",
+            },
+            schedule: {
+              type: "object",
+              description:
+                "Advanced v2 rule replacing `recurrence`: { kind: 'once', runAt } | { kind: 'interval', everyMinutes, anchorAt } | { kind: 'daily', hour, minute } | { kind: 'weekly', weekdays, hour, minute }.",
+            },
+            timezone: {
+              type: "string",
+              description:
+                "IANA zone name, required by daily/weekly `schedule` rules (e.g. 'America/New_York').",
+            },
+            missedPolicy: {
+              type: "string",
+              enum: ["skip", "catchup_once"],
+              description:
+                "After downtime: 'skip' (default) jumps to the next future instant; 'catchup_once' dispatches the latest missed instant when it is no more than 15 minutes old.",
+            },
           },
-          required: ["prompt"],
         },
       },
       {
         name: "schedule_list",
         description:
-          "List the scheduled prompts (id, target session, cadence, next run time, enabled). Use schedule_delete to cancel one.",
+          "List the scheduled tasks (id, target, cadence, next run time, enabled, action kind). Use schedule_delete to cancel one.",
         inputSchema: { type: "object" as const, properties: {} },
       },
       {

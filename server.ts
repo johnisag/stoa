@@ -34,15 +34,6 @@ import {
 import { sendPushToAll, hasPushSubscriptions } from "./lib/push";
 import { sessionVerifyTick } from "./lib/session-verify";
 import {
-  decideBudgetActions,
-  applyBudgetDecision,
-  currentBudgetStages,
-  currentParked,
-  pruneBudgetState,
-  budgetParkEnabled,
-  isBudgetParked,
-} from "./lib/budget-park";
-import {
   actionsForKind,
   canApproveFromPrompt,
 } from "./lib/notification-actions";
@@ -56,7 +47,7 @@ import {
   enqueuePrompt,
   listQueue,
 } from "./lib/prompt-queue";
-import { dueSchedules, fireSchedule } from "./lib/scheduler";
+import { startScheduler } from "./lib/schedule-lifecycle";
 import { RESUME_MAX_PER_DAY, RESUME_FALLBACK_MS } from "./lib/rate-limit";
 import { utcDay } from "./lib/utc-day";
 // nextAutoAnswerAction stays: the push fan-out reuses it to suppress a "needs you"
@@ -124,14 +115,10 @@ import { reconcileFleetMerges } from "./lib/fleet/merge-runtime";
 import { reconcileFleetLifecycle } from "./lib/fleet/lifecycle";
 import { reconcileManagedFleetSupervisors } from "./lib/fleet/supervisor-runtime";
 import { evictStale as evictStaleWarmPool } from "./lib/dispatch/warm-pool";
-import {
-  getBudgetConfig,
-  budgetEnabled,
-  detectBudgetBreaches,
-  snapshotBudgetLevels,
-  type BudgetLevel,
-} from "./lib/budget";
 import { backendKeyForSession } from "./lib/providers/registry";
+import { reconcileWorkflowRunsAtStartup } from "./lib/pipeline/start";
+import { registerEventBroadcaster } from "./lib/server-events";
+import { reconcileAssistantTurnsAtStartup } from "./lib/assistant/service";
 import {
   makeGuardedInterval,
   startRecoverableFleetRuntime,
@@ -595,6 +582,7 @@ app.prepare().then(() => {
       if (ws.readyState === WebSocket.OPEN) ws.send(data);
     }
   };
+  registerEventBroadcaster(broadcastEvent);
 
   eventsWss.on("connection", (ws: WebSocket) => {
     eventClients.add(ws);
@@ -761,7 +749,6 @@ app.prepare().then(() => {
         },
         deps: {
           backend: getSessionBackend,
-          isBudgetParked,
           peekPrompt,
           dequeuePrompt: (id) => {
             dequeuePrompt(id);
@@ -916,169 +903,6 @@ app.prepare().then(() => {
     }
   }, 2500);
 
-  // ── budget enforcement (opt-in via STOA_BUDGET_SOFT_USD / _HARD_USD) ──
-  // OFF by default → no interval, zero overhead. When armed: every 30s estimate
-  // each session's cost and, on a NEW crossing, Web Push (soft) or push-then-KILL
-  // (hard). The kill stops the pty (the burn) but leaves the DB row so the board
-  // shows it was budget-stopped and it can be relaunched. Push is dispatched
-  // before the kill so it's never a silent surprise. Decision logic is pure + tested.
-  const budgetCfg = getBudgetConfig();
-  if (budgetEnabled(budgetCfg)) {
-    console.log(
-      `> Budget caps on (USD/session): soft=${budgetCfg.softUsd ?? "—"} hard=${budgetCfg.hardUsd ?? "—"}`
-    );
-    if (
-      budgetCfg.softUsd !== null &&
-      budgetCfg.hardUsd !== null &&
-      budgetCfg.softUsd >= budgetCfg.hardUsd
-    ) {
-      console.warn(
-        `> Budget: soft ($${budgetCfg.softUsd}) >= hard ($${budgetCfg.hardUsd}) — sessions jump straight to the hard kill with no soft warning.`
-      );
-    }
-    let lastBudgetLevels = new Map<string, BudgetLevel>();
-    // Always-armed while a cap is configured: keep the event loop open (no unref)
-    // as the original inline setInterval did. The busy-guard (transcript reads can
-    // run slow) now lives in makeGuardedInterval.
-    makeGuardedInterval({
-      intervalMs: 30000,
-      unref: false,
-      onError: (err) => console.error("budget tick failed:", err),
-      tick: async () => {
-        const sessions = (
-          queries.getAllSessions(getDb()).all() as Session[]
-        ).filter(isGenericSessionLaunchAllowed);
-        const costs = await computeSessionCosts(sessions);
-        const lite = Object.entries(costs).map(([id, c]) => ({
-          id,
-          costUsd: c.costUsd,
-        }));
-        const { notify, kill } = detectBudgetBreaches(
-          lastBudgetLevels,
-          lite,
-          budgetCfg
-        );
-        const nextLevels = snapshotBudgetLevels(lite, budgetCfg);
-
-        for (const b of notify) {
-          const name = sanitizeNotificationText(costs[b.id]?.name ?? b.id, {
-            fallback: b.id,
-          });
-          const body =
-            b.level === "hard"
-              ? `${name} hit the $${budgetCfg.hardUsd} cap - stopping it`
-              : `${name} crossed $${budgetCfg.softUsd} (now $${b.costUsd.toFixed(2)})`;
-          // Fire-and-forget: never await push I/O inside the tick, or a slow/hung
-          // endpoint would hold the tick's busy-guard and delay the kill below.
-          void sendPushToAll({
-            title: "Stoa budget",
-            body,
-            tag: `budget-${b.id}-${b.level}`,
-            url: "/",
-            // #52: carry the session so a muted session's budget push is suppressed
-            // too; needs-you kind so the SW shows it loud (subject to quiet hours).
-            sessionId: b.id,
-            kind: "error",
-          }).catch((err) => console.error("budget push failed:", err));
-        }
-        // Kill breached sessions CONCURRENTLY — a slow daemon kill must not
-        // serialize behind each other and delay stopping the other sessions'
-        // burn. Each kill catches independently; a failure keeps that session at
-        // its prior level so the next tick retries it.
-        await Promise.all(
-          kill.map(async (id) => {
-            const s = sessions.find((x) => x.id === id);
-            if (!s) return;
-            try {
-              await getSessionBackend().kill(backendKeyForSession(s));
-            } catch (err) {
-              console.error("budget kill failed:", err);
-              nextLevels.set(id, lastBudgetLevels.get(id) ?? "soft");
-            }
-          })
-        );
-        lastBudgetLevels = nextLevels;
-      },
-    });
-  }
-
-  // ── #21 per-session budgets (always armed; near-free when none configured) ──
-  // A session with budget_usd set gets ONE push at 80% and ONE at 100% of its
-  // cap (edge-triggered), and — with STOA_BUDGET_PARK=1 — is PARKED at the cap:
-  // the prompt queue / auto-resume / channel delivery stop feeding it work
-  // (fail-closed), but nothing is killed and the user can still type. Distinct
-  // from the global STOA_BUDGET_* enforcement above (that kill is final).
-  {
-    // Always armed (near-free when no session has a budget). The busy-guard +
-    // .unref() + the run-once-at-startup are all handled by makeGuardedInterval;
-    // the tick body is unchanged (an early `return` on the empty case still
-    // resets the guard via the helper's finally).
-    makeGuardedInterval({
-      intervalMs: 30000,
-      // Run once at startup: the park/stage state is in-memory, so a restart
-      // would otherwise leave a capped session unparked (and its badge blank)
-      // for a full 30s window before the first tick re-parks it.
-      runAtStartup: true,
-      onError: (err) => console.error("session budget tick failed:", err),
-      tick: async () => {
-        const sessions = (
-          queries.getAllSessions(getDb()).all() as Session[]
-        ).filter(isGenericSessionLaunchAllowed);
-        pruneBudgetState(new Set(sessions.map((s) => s.id)));
-        const budgeted = sessions.filter(
-          (s) => s.budget_usd != null && s.budget_usd > 0
-        );
-        // Skip transcript reads when unused — but carried park/stage state must
-        // still flow through decide (a parked session whose budget was CLEARED
-        // is only unparked by its now-"ok" stage), so only bail when both the
-        // budgets and the state are empty.
-        if (
-          budgeted.length === 0 &&
-          currentParked().size === 0 &&
-          currentBudgetStages().size === 0
-        ) {
-          return;
-        }
-        const costs =
-          budgeted.length > 0 ? await computeSessionCosts(budgeted) : {};
-        const decision = decideBudgetActions({
-          sessions, // the WHOLE fleet: a cleared budget unparks via "ok"
-          costs,
-          prevStages: currentBudgetStages(),
-          parked: currentParked(),
-          parkEnabled: budgetParkEnabled(),
-        });
-        for (const a of decision.alert80) {
-          const name = sanitizeNotificationText(a.name, { fallback: a.id });
-          void sendPushToAll({
-            title: "Stoa budget",
-            body: `${name} is at 80% of its $${a.budgetUsd} budget (now $${a.costUsd.toFixed(2)})`,
-            tag: `budget-${a.id}-80`,
-            url: "/",
-            sessionId: a.id, // #52 mute/quiet gate
-            kind: "error",
-          }).catch((err) => console.error("budget push failed:", err));
-        }
-        for (const a of decision.alert100) {
-          const name = sanitizeNotificationText(a.name, { fallback: a.id });
-          const parkedNote =
-            budgetParkEnabled() && decision.park.includes(a.id)
-              ? " — parked (no new work will be fed)"
-              : "";
-          void sendPushToAll({
-            title: "Stoa budget",
-            body: `${name} hit its $${a.budgetUsd} budget (now $${a.costUsd.toFixed(2)})${parkedNote}`,
-            tag: `budget-${a.id}-100`,
-            url: "/",
-            sessionId: a.id, // #52 mute/quiet gate
-            kind: "error",
-          }).catch((err) => console.error("budget push failed:", err));
-        }
-        applyBudgetDecision(decision);
-      },
-    });
-  }
-
   // ── dispatch reconciler (GitHub issue → agent fleet) ──
   // Always armed but cheap when idle: the tick early-returns per repo and only
   // does real work for ENABLED repos (auto-dispatch) or in-flight rows (PR
@@ -1091,53 +915,6 @@ app.prepare().then(() => {
     intervalMs: 60000,
     tick: () => {
       void reconcileTick();
-    },
-  });
-
-  // ── scheduler (fire a prompt into a session on a cadence) ──
-  // Always armed but cheap when idle: one indexed "due schedules" query that
-  // returns nothing unless the user (or an agent) created a schedule whose time
-  // has come — so a fresh install with no schedules behaves identically (the
-  // schedule itself is the opt-in, like a Dispatch recurring task). When a
-  // schedule is due we ENQUEUE its prompt into the target session's prompt queue;
-  // the status ticker above then delivers it at the next idle turn boundary — the
-  // SAME safe path a typed-ahead prompt uses, so the scheduler adds no new
-  // injection surface. Fully synchronous (DB + in-memory queue), so a sync tick
-  // can't re-enter; the try/catch keeps one bad row from killing the interval.
-  // Fully synchronous (DB + in-memory queue), so the busy-guard never latches;
-  // the tick keeps its own top-level + per-row try/catch (one bad row must not
-  // abort the rest), so no onError is needed here.
-  makeGuardedInterval({
-    intervalMs: 30000,
-    tick: () => {
-      const now = Date.now();
-      let due;
-      try {
-        due = dueSchedules(now);
-      } catch (err) {
-        console.error("scheduler tick: due query failed:", err);
-        return;
-      }
-      for (const row of due) {
-        // Per-row try/catch: one bad row (e.g. a transient DB write error) must
-        // not abort the rest, and a failed fire leaves the row "due" to retry.
-        try {
-          // Coalesce a still-pending duplicate: don't pile a recurring schedule's
-          // prompt onto a session that hasn't drained the last one yet.
-          const outcome = fireSchedule(row, now, enqueuePrompt, (id, p) =>
-            listQueue(id).includes(p)
-          );
-          console.log(
-            outcome === "session-gone"
-              ? `scheduler: target session ${row.session_id} gone — disabled schedule ${row.id}`
-              : outcome === "skipped-queued"
-                ? `scheduler: prompt already queued for session ${row.session_id} — skipped duplicate (schedule ${row.id})`
-                : `scheduler: enqueued scheduled prompt for session ${row.session_id} (schedule ${row.id})`
-          );
-        } catch (err) {
-          console.error(`scheduler: schedule ${row.id} failed:`, err);
-        }
-      }
     },
   });
 
@@ -1230,7 +1007,7 @@ app.prepare().then(() => {
           });
           if (pre === "expire") {
             compactReinject.delete(s.id);
-          } else if (pre === "inject" && !isBudgetParked(s.id)) {
+          } else if (pre === "inject") {
             const detail = await statusDetector
               .getStatusDetail(key)
               .catch(() => null);
@@ -1621,6 +1398,31 @@ app.prepare().then(() => {
       }
       process.exit(1);
     });
+    // WF-055: mark every non-terminal persisted workflow run `interrupted`
+    // BEFORE the HTTP server listens, so Start is never enabled against a run
+    // whose executor died with the previous process. Already-launched workers
+    // of those runs are stopped in the background (worktrees kept).
+    await reconcileWorkflowRunsAtStartup();
+    // MY-017: a one-shot assistant turn killed by the restart has an unknown
+    // outcome — settle it as interrupted before the server accepts traffic, and
+    // never relaunch its provider call.
+    await reconcileAssistantTurnsAtStartup();
+    // ── scheduler (scheduled tasks v2: durable occurrences + recovery) ──
+    // Armed AFTER the canonical reconcilers above, so a catch-up dispatch
+    // never precedes them and recovery reads settled run and turn states.
+    // Always armed but cheap when idle: one indexed due query that returns
+    // nothing unless a task's time has come. Exactly ONE server-owned timer:
+    // startup recovery runs before the first tick, every dispatch commits its
+    // occurrence transaction before any side effect, and a due prompt is still
+    // ENQUEUED into the target session's queue (delivered at the next idle turn
+    // boundary, the same safe path a typed-ahead prompt uses).
+    const scheduler = startScheduler({
+      enqueuePrompt: (sessionId, prompt) => {
+        enqueuePrompt(sessionId, prompt);
+      },
+      isQueued: (sessionId, prompt) => listQueue(sessionId).includes(prompt),
+    });
+    server.once("close", () => scheduler.stop());
     server.listen(port, hostname, () => {
       console.log(`> Stoa ready on http://${hostname}:${port}`);
       if (AUTH_ENABLED) {

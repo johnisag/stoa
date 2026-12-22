@@ -1,6 +1,15 @@
 "use client";
 
-import { PanelLeft, Plus, Search, Sparkles, Workflow } from "lucide-react";
+import {
+  CalendarClock,
+  Columns3,
+  FolderKanban,
+  MessageSquarePlus,
+  PanelLeft,
+  Search,
+  Sparkles,
+  Workflow,
+} from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
@@ -24,7 +33,6 @@ interface SidebarRailProps extends NavHandlerProps {
   activeSessionId?: string;
   onSelect: (id: string) => void;
   onExpand: () => void;
-  onNewSession: () => void;
 }
 
 /** One 32 px rail icon button with its name (and chord, when it has one) in a tooltip. */
@@ -69,9 +77,10 @@ function RailButton({
 
 /**
  * Collapsed-sidebar rail (48 px), shown in place of the full session list:
- * Expand, the pinned actions (New session, Search, Ask Stoa, Workflows), one
- * status dot per (non-worker) session, and Settings & tools at the bottom, so
- * every pinned action stays one click away (contract D4).
+ * Expand, the pinned primary destinations (V3 §3.2 — the same rows the expanded
+ * sidebar shows, minus the sessions section), one status dot per (non-worker)
+ * session, and Settings & tools at the bottom, so every destination stays one
+ * click away (contract D4).
  */
 export function SidebarRail({
   sessions,
@@ -80,14 +89,19 @@ export function SidebarRail({
   activeSessionId,
   onSelect,
   onExpand,
-  onNewSession,
   ...nav
 }: SidebarRailProps) {
   const order = getSwitchableSessionOrder(sessions, projects);
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  // Shown only when wired, like every nav surface.
+  // Shown only when wired, like every nav surface. Both New conversation and
+  // My Stoa open the assistant today; the row distinction is for the later
+  // conversation model.
   const actions = [
-    { label: "New session", icon: Plus, onClick: onNewSession },
+    {
+      label: "New conversation",
+      icon: MessageSquarePlus,
+      onClick: nav.onShowChat,
+    },
     {
       label: "Search",
       icon: Search,
@@ -95,16 +109,31 @@ export function SidebarRail({
       chord: "mod+k",
     },
     {
-      label: "Ask Stoa",
+      label: "My Stoa",
       icon: Sparkles,
       onClick: nav.onShowChat,
       chord: "mod+shift+c",
+    },
+    {
+      label: "Tasks",
+      icon: CalendarClock,
+      onClick: nav.onShowTasks,
     },
     {
       label: "Workflows",
       icon: Workflow,
       onClick: nav.onShowWorkflows,
       chord: "mod+shift+z",
+    },
+    {
+      label: "Runs",
+      icon: Columns3,
+      onClick: nav.onShowFleetBoard,
+    },
+    {
+      label: "Projects",
+      icon: FolderKanban,
+      onClick: nav.onShowProjects,
     },
   ];
 

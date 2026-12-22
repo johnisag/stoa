@@ -3,7 +3,6 @@ import {
   BarChart3,
   Bell,
   Bot,
-  Columns3,
   Compass,
   Gauge,
   GitBranch,
@@ -16,9 +15,7 @@ import {
   NotebookPen,
   Palette,
   Rocket,
-  Sparkles,
   TerminalSquare,
-  Workflow,
 } from "lucide-react";
 
 /**
@@ -41,6 +38,8 @@ export const NAV_HANDLER_KEYS = [
   "onShowAgentMonitor",
   "onShowActivity",
   "onShowChat",
+  "onShowTasks",
+  "onShowProjects",
   "onShowNotes",
   "onShowCommands",
   "onShowSharing",
@@ -74,7 +73,9 @@ export interface SettingsMenuGroup {
   items: readonly SettingsMenuItem[];
 }
 
-/** The 19 items, in menu order. */
+/** The 16 items, in menu order. V3 §3.1: the primary destinations (My Stoa,
+ *  Tasks, Workflows, Runs, Projects) are sidebar rows, NOT menu items — a
+ *  destination must not appear in both navigations. */
 export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
   {
     label: "Fleet",
@@ -94,26 +95,11 @@ export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
         chord: "mod+shift+x",
       },
       {
-        id: "workflows",
-        label: "Workflows",
-        icon: Workflow,
-        handler: "onShowWorkflows",
-        chord: "mod+shift+z",
-      },
-      {
         id: "verdict-inbox",
         label: "Verdict Inbox",
         icon: Inbox,
         handler: "onShowVerdictInbox",
         chord: "mod+shift+y",
-        showsReviewCount: true,
-      },
-      {
-        id: "fleet-board",
-        label: "Fleet Board",
-        icon: Columns3,
-        handler: "onShowFleetBoard",
-        chord: "mod+shift+l",
         showsReviewCount: true,
       },
       {
@@ -146,13 +132,6 @@ export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
   {
     label: "Workspace",
     items: [
-      {
-        id: "ask-stoa",
-        label: "Ask Stoa",
-        icon: Sparkles,
-        handler: "onShowChat",
-        chord: "mod+shift+c",
-      },
       {
         id: "notes",
         label: "Notes",
@@ -206,8 +185,16 @@ export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
 export const SETTINGS_MENU_ITEMS: readonly SettingsMenuItem[] =
   SETTINGS_MENU.flatMap((group) => group.items);
 
-/** FLEET_NAV ids that are deliberately not menu items (Search is its own sidebar row). */
-export const NOT_IN_MENU: readonly string[] = ["quick-switch"];
+/** FLEET_NAV ids that are deliberately not menu items: the search row, plus
+ *  the primary destinations (V3 §3.1), which are sidebar rows. */
+export const NOT_IN_MENU: readonly string[] = [
+  "quick-switch",
+  "workflows",
+  "fleet-board",
+  "ask-stoa",
+  "tasks",
+  "projects",
+];
 
 /**
  * Drops every item that cannot run: a handler item whose handler is missing, a
@@ -234,19 +221,17 @@ export function visibleSettingsMenu(
 export interface SpendData {
   totalUsd: number;
   sessions: Record<string, { trackable?: boolean; supported?: boolean }>;
-  /** Budget level per cap: "ok" | "soft" | "hard". */
-  levels?: Record<string, string>;
 }
 
 /**
  * The menu's spend line, by the rule the sidebar cost badge used: null without
  * data, or with nothing spent and nothing untracked. A session is untracked when
  * its agent has a cost reader but the session's usage source cannot be read.
- * Amber past a soft cap or with untracked sessions, red past a hard cap.
+ * Amber with untracked sessions.
  */
 export function spendLine(
   data: SpendData | undefined
-): { text: string; tone: "ok" | "warn" | "danger"; untracked: number } | null {
+): { text: string; tone: "ok" | "warn"; untracked: number } | null {
   if (!data) return null;
   const untracked = Object.values(data.sessions).filter(
     (s) => s.trackable && !s.supported
@@ -256,12 +241,7 @@ export function spendLine(
     data.totalUsd > 0 && data.totalUsd < 0.01
       ? "<$0.01"
       : `$${data.totalUsd.toFixed(2)}`;
-  const levels = Object.values(data.levels ?? {});
-  const tone = levels.includes("hard")
-    ? "danger"
-    : levels.includes("soft") || untracked > 0
-      ? "warn"
-      : "ok";
+  const tone = untracked > 0 ? "warn" : "ok";
   return {
     text: untracked > 0 ? `${amount} · ${untracked} untracked` : amount,
     tone,

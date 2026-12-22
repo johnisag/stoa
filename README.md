@@ -4,7 +4,7 @@
 
 Point it at a repo, pick an agent, and Stoa spawns a live terminal session you can watch, steer, and reconnect to from anywhere on your network. It runs **natively on Windows, macOS, and Linux** — no WSL or tmux required on Windows — and your sessions keep running after you close the tab.
 
-The in-app **Guide** (compass icon in the sidebar) gives a plain-English tour of every feature.
+The in-app **Guide** (in **Settings & tools**) gives a plain-English tour of every feature.
 
 ## Features
 
@@ -13,9 +13,38 @@ The in-app **Guide** (compass icon in the sidebar) gives a plain-English tour of
 - **Multi-repo workspace** — open many repos as one session with worktrees and a session-scoped Git panel.
 - **Fork & search** — branch any conversation; find sessions by what the agent actually said (Claude transcripts today).
 - **Fleet coordination** — shared memory, notes, and direct inter-agent messages across sessions.
-- **Automation** — visual workflow builder, GitHub dispatch, scheduler, custom slash commands, Ask / Command Stoa, and Best-of-N runs.
-- **Unattended ops** — self-healing watchdog, rate-limit auto-resume, spend tracking with budget caps, and an offline prompt queue.
+- **My Stoa** — a persistent assistant with saved conversations that answers questions and proposes actions (sessions, workflow drafts, scheduled tasks) for your confirmation.
+- **Tasks** — durable scheduled work — prompts, assistant turns, session creation, workflow starts — with an occurrence history and a missed-run policy.
+- **Workflows** — visual DAG builder with generation from a specification file or folder, plus durable server-owned runs.
+- **Automation** — GitHub dispatch, custom slash commands, and Best-of-N runs.
+- **Unattended ops** — self-healing watchdog, rate-limit auto-resume, spend tracking, and an offline prompt queue.
 - **Cross-platform** — native pty backend on Windows, tmux on macOS/Linux; `STOA_BACKEND=tmux|pty` overrides.
+
+## My Stoa, Tasks, and Workflows
+
+The sidebar leads with **My Stoa**, **Tasks**, and **Workflows**, then **Runs** (live fleet work and workflow runs) and **Projects**; your sessions stay grouped by project below them. Everything else — Insight, Dispatch, Verdict Inbox, Fleet Management, Live Wall, Agent Monitor, Activity, Notes, Commands, Sharing, and app settings — lives in the single **Settings & tools** menu. Sessions have no per-session spend cap: cost and pricing stay as plain observability, and session-create requests that still send the removed `budgetUsd` or `playbookId` fields are refused with `400 REMOVED_FIELD`.
+
+### My Stoa
+
+My Stoa is the built-in assistant: one conversation surface for asking questions and handing over work. Conversations and messages are stored in the SQLite database and survive restarts; a conversation does not need a project. Each turn is a single one-shot call to an installed agent CLI — Claude Code, Codex, Hermes, or Prime Agent — so those are the only harnesses that can answer.
+
+My Stoa can propose actions: create a session, create a dispatch task, open a view, list sessions, run a Best-of-N comparison, save or generate a workflow draft (a draft always opens in the designer — nothing runs), start a saved workflow revision, run a read-only inspect, and create, edit, pause, resume, or run scheduled tasks. A proposal renders as a confirmation card with a server-built preview — the target, working directory, harness and model, the pinned revision it is bound to, and what happens if it runs unattended. You edit the card's fields and confirm; execution goes only through the single-use, digest-bound command path, so nothing runs from a chat reply alone. A task My Stoa creates always starts paused — enabling it is its own confirmation.
+
+Attach context to a turn explicitly: a project, a session, a workflow run, a saved workflow, a specification file or folder, a note, or a memory. A request typed into the Search palette (Ctrl/Cmd-K) opens My Stoa with the composer prefilled — nothing is sent from the palette.
+
+### Tasks
+
+Tasks schedule work against your fleet. A task pairs a target — send a prompt to a session, run a turn in a My Stoa conversation, create a session, or start a workflow at a pinned revision (or always its latest) — with a rule: once, every N minutes, daily, or weekly in an IANA timezone. The older hourly/daily/weekly recurrences still work. Every fire is an immutable occurrence with a status: **delivered** means a prompt reached the session's queue (not that the agent finished), **completed** means an assistant turn finished, **succeeded** means the workflow run itself succeeded. While a previous occurrence is still in flight, the next one is skipped and recorded.
+
+Tasks fire only while the Stoa server process is running on the machine (a 30-second tick). If the server was down across a due time, startup applies the task's missed-run policy: **skip** records the occurrence as missed and jumps to the next future time; **catch-up once** re-runs the latest missed time if it is less than 15 minutes old and coalesces anything older into one missed record. Work in flight when the server stopped is marked interrupted, never silently re-run.
+
+From the Tasks view you enable, pause, or run a task now, cancel a single occurrence, archive a task (the default removal — hidden, history kept), or delete it (history removed too).
+
+### Workflows
+
+The Workflows view has two sections: **Build** and **Runs**. Build starts from a blank canvas or **From specifications** — one `specs.md`-style file or one folder, an agent count, and an execution profile — and **Generate** returns a validated, editable draft on the visual canvas. Generation never executes anything; **Start** is a separate review-and-confirm step.
+
+Runs are durable records owned by the server — no conductor session is involved. They survive restarts, can be canceled, and a run that was in flight when the server stopped is marked interrupted on startup, not resumed.
 
 ## Installation
 
@@ -87,9 +116,9 @@ Sessions survive browser disconnects everywhere. The underlying process also sur
 
 **Resume**/**Fork** reflect what Stoa manages per session. **Fork** branches a conversation: Claude does it natively (`--fork-session`, full history); other agents use a scrollback fallback — a fresh session seeded with the parent's recent transcript. **Auto-approve** is the flag Stoa passes when you enable "skip permissions". Codex native resume/fork is not currently supported.
 
-**Settings file (Claude Code).** New Session's _Settings file_ field starts a Claude Code session with `claude --settings <file>`. It defaults to `settings.json`, which adds no flag — leave it there if you use the default settings and an Anthropic subscription. To run Claude Code against another provider (Kimi, GLM, Alibaba, …), keep that provider's settings in a file under `~/.claude` whose name contains "settings" and ends in ".json" (for example `settings-kimi.json`), then pick or type it in the field. The listed files are clickable and open a preview with every API key replaced by `XXX`. A file other than the default also decides the model, exactly as when you run `claude --settings <file>` yourself, so the Model picker steps aside for it — switch with `/model` inside the session.
+**Settings file (Claude Code).** New Session's _Settings file_ field starts a Claude Code session with `claude --settings <file>`. It defaults to `settings.json`, which adds no flag — leave it there if you use the default settings and an Anthropic subscription. To run Claude Code against another provider (Kimi, GLM, Alibaba, …), keep that provider's settings in a file under `~/.claude` whose name contains "settings" or "config" and ends in ".json" (for example `settings-kimi.json` or `configs-kimi.json`), then pick it or type its exact name in the field. The name is a bare file name — no path, and no symlink or junction — and a name that does not match is refused, never swapped for another file. The listed files are clickable and open a preview with every API key replaced by `XXX`. A file other than the default also decides the model, exactly as when you run `claude --settings <file>` yourself, so the Model picker steps aside for it — switch with `/model` inside the session.
 
-A session keeps its file when it is resumed or forked, and the file has to still exist on the machine Stoa runs on each time the session starts. Whatever else the file says applies too: one that sets `bypassPermissions` skips the permission prompts even with Auto-approve off. The file covers that session's own Claude Code only: Fleet workers, Dispatch sessions and the one-off summary that Summarize writes run on the default settings (the fresh session Summarize creates keeps the file), and a session that runs in a container cannot see the file.
+A session keeps its file when it is resumed or forked, and every start checks that it is still the same plain file in that folder on the machine Stoa runs on — if it is gone or replaced, the launch stops with an error instead of silently using the default settings. Whatever else the file says applies too: one that sets `bypassPermissions` skips the permission prompts even with Auto-approve off. The file covers that session's own Claude Code only: Fleet workers, Dispatch sessions and the one-off summary that Summarize writes run on the default settings (the fresh session Summarize creates keeps the file), and a session that runs in a container cannot see the file.
 
 ## CLI Commands
 
@@ -137,7 +166,7 @@ Use [Tailscale](https://tailscale.com):
 - [AGENTS.md](AGENTS.md) — architecture, contributor principles, and the documentation gate
 - [docs/setup/README.md](docs/setup/README.md) — detailed setup notes
 - [docs/api.md](docs/api.md) — session coordination HTTP API
-- [docs/v3/README.md](docs/v3/README.md) — **proposed** Stoa V3 product, architecture, and implementation specifications
+- [docs/v3/README.md](docs/v3/README.md) — current Stoa V3 product, architecture, and behavior specifications
 
 ## License
 

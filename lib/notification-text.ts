@@ -19,6 +19,8 @@
  * ranges, not all non-ASCII, so an international session name still shows.
  */
 
+import type { ScheduleAttentionStatus } from "./push-types";
+
 const ESC = 0x1b;
 const BEL = 0x07;
 
@@ -111,4 +113,35 @@ export function sanitizeNotificationText(
   // pair and leave a lone surrogate (tofu) at the boundary.
   const cp = Array.from(cleaned);
   return cp.length > maxLen ? cp.slice(0, maxLen).join("").trim() : cleaned;
+}
+
+/**
+ * The exact occurrence-status labels for scheduled-task push copy (assistant
+ * spec §8): needs approval / failed / interrupted / missed. The UI uses the
+ * same words, so the banner and the task list can't drift apart.
+ */
+export const SCHEDULE_STATUS_LABELS: Record<ScheduleAttentionStatus, string> = {
+  waiting_approval: "needs approval",
+  failed: "failed",
+  interrupted: "interrupted",
+  missed: "missed",
+};
+
+/**
+ * Scheduled-task push copy (V3-10): the task's name and its precise status,
+ * nothing else — the prompt body and any path never enter here. The name is
+ * untrusted (user/assistant-set), so it goes through the same sanitizer as
+ * session names; the title matches every other Stoa push.
+ */
+export function buildScheduleNotificationText(input: {
+  scheduleName: string;
+  status: ScheduleAttentionStatus;
+}): { title: string; body: string } {
+  const name = sanitizeNotificationText(input.scheduleName, {
+    fallback: "Scheduled task",
+  });
+  return {
+    title: "Stoa",
+    body: `${name} ${SCHEDULE_STATUS_LABELS[input.status]}`,
+  };
 }

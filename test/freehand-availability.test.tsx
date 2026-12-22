@@ -98,8 +98,6 @@ function makeForm(agentType: AgentType, initialPrompt = "") {
     useTmux: true,
     initialPrompt,
     setInitialPrompt: vi.fn(),
-    budgetUsd: "",
-    setBudgetUsd: vi.fn(),
     useWorktree: false,
     setUseWorktree: vi.fn(),
     worktreeMode: "new",

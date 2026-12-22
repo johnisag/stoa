@@ -1,9 +1,14 @@
 # Stoa V3 architecture
 
-**Status:** Proposed. Baseline: `ae514ad`. This document maps the product contracts
-to the current codebase and defines migration and trust boundaries.
+**Status:** Implemented. Last verified: 2026-12-22. Research baseline: `ae514ad`.
+This document maps the product contracts to the current codebase and defines data,
+migration, and trust boundaries.
 
-## 1. Current system facts that constrain V3
+## 1. Pre-V3 baseline facts (historical)
+
+This dated `ae514ad` snapshot records the constraints that shaped V3; it is not a
+description of the current feature state. The contracts below are the implemented
+architecture.
 
 | Area               | Current implementation                                                                                              | V3 consequence                                                                               |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -24,7 +29,7 @@ Two current components are named `ChatView`: `components/ChatView.tsx` (session
 transcript) and `components/views/ChatView/` (Ask). The assistant view is named
 **MyStoaView** in V3 so imports cannot accidentally couple the two.
 
-## 2. Target ownership map
+## 2. Ownership map
 
 ```text
 MyStoaView / command palette / Tasks view / Workflow designer
@@ -184,7 +189,7 @@ not silently change to archive without a contract test.
 
 ### 4.4 Session-budget and Playbook storage
 
-For the first V3 removal release:
+For the V3 removal release:
 
 - retain dormant `sessions.budget_usd` and the `playbooks` table for rollback/data
   preservation;
@@ -239,9 +244,10 @@ service backs the designer and My Stoa proposal card.
 ### 5.3 Schedule APIs
 
 Extend existing `/api/schedules` CRUD, add occurrence list/run-now/cancel routes from
-the subsystem spec, and keep MCP `schedule_*` on the same service. Agent-created
-schedules are paused unless the existing human-confirmation contract explicitly
-authorizes enablement. Unknown action kinds or hash mismatches disable and notify.
+the subsystem spec, and keep MCP `schedule_*` on the same service. Assistant-proposed
+and v2 MCP `action` schedules are paused until a human enables them in Tasks. The
+legacy MCP prompt body keeps its existing enabled behavior byte-for-byte. Unknown
+action kinds or hash mismatches disable and notify.
 
 No manual `/recover` endpoint is needed in V3: startup recovery is automatic, and an
 operator resolves attention through occurrence/target inspection rather than issuing
@@ -296,8 +302,9 @@ Generation never reaches step 4.
   remain explicitly outside the capability as documented in CFG-006.
 - Scheduled action hashes cover prompt, target, profile, and version. Tampering,
   deleted targets, or unknown actions disable and notify rather than retry forever.
-- Assistant-proposed scheduled tasks and workflows start paused/unexecuted. The one-
-  shot assistant receives no general orchestration MCP grant.
+- Assistant-proposed scheduled tasks and generated workflows start paused/unexecuted;
+  v2 MCP `action` tasks also start paused. The one-shot assistant receives no general
+  orchestration MCP grant.
 - Prompt/specification bodies are excluded from default logs. API errors contain
   bounded codes/summaries, not provider settings or source contents.
 - Scheduled push actions never introduce blind approval keystrokes. Existing opt-in
@@ -348,5 +355,5 @@ page data explicitly; they do not silently truncate a source, message, run, or e
   remains.
 - Legacy `budgetUsd`/`playbookId` create fields return `400 REMOVED_FIELD`; playbook
   routes are gone and budget status fields disappear.
-- Dormant budget/playbook storage is never read or executed after the removal PR.
+- Dormant budget/playbook storage never influences behavior or appears in API output.
 - Fleet/Dispatch run-level budget and unattended-consent tests remain green unchanged.

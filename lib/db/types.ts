@@ -62,9 +62,6 @@ export interface Session {
   verify_status?: string | null;
   verify_output?: string | null;
   verify_ran_at?: string | null;
-  /** #21 (migration 49): a lifetime USD budget cap for this session (80/100%
-   * alerts + opt-in fail-closed park at the cap). NULL = no budget. */
-  budget_usd?: number | null;
   /** (migration 87) Absolute path passed via the provider's settings flag
    *  (`claude --settings <file>`) at every launch — fresh, resume, fork.
    *  NULL = the provider's default settings (no flag). Optional so existing
@@ -98,14 +95,37 @@ export interface Project {
 }
 
 /** A saved visual-builder workflow. `builder_doc` is the JSON-serialized BuilderDoc
- * (spec + canvas positions) — parsed by the service layer into a typed doc. */
+ * (spec + canvas positions) — parsed by the service layer into a typed doc.
+ * `revision` is the optimistic-concurrency counter (migration 88); legacy rows
+ * pre-revision read as 1 via the column default. */
 export interface SavedWorkflowRow {
   id: string;
   name: string;
   builder_doc: string;
   history: string;
+  /** Optional so pre-migration fixtures/rows without the column still type. */
+  revision?: number;
+  execution_defaults_json?: string | null;
+  source_manifest_json?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** One durable workflow run (workflow_runs, migration 88). `spec_json` is the
+ * immutable executable input; `state_json` the latest bounded executor
+ * snapshot; `status` the settled seven-state column. */
+export interface WorkflowRunRow {
+  id: string;
+  definition_id: string | null;
+  definition_revision: number | null;
+  name: string;
+  spec_json: string;
+  state_json: string;
+  status: string;
+  idempotency_key: string | null;
+  created_at: string;
+  updated_at: string;
+  ended_at: string | null;
 }
 
 /** A row in the fleet-wide agent-accessible key→value memory (agent_memory). */
@@ -152,6 +172,83 @@ export interface ScheduleRow {
   enabled: number;
   created_at: string;
   updated_at: string;
+  /** Migration 90 (additive): every legacy row reads with these defaults. */
+  version: number;
+  action_kind: string;
+  target_json: string | null;
+  action_hash: string | null;
+  schedule_json: string | null;
+  timezone: string | null;
+  missed_policy: string;
+  last_occurrence_id: string | null;
+  last_error: string | null;
+  archived_at: string | null;
+  actor: string;
+  /** Joined from schedule_runs on last_occurrence_id by task-read queries. */
+  last_occurrence_status?: string | null;
+}
+
+/** One scheduled-task occurrence (schedule_runs, migration 90): the immutable
+ * definition it was created from, its dispatch lease, the canonical execution
+ * links and a bounded safe diagnostic. Timestamps are UTC ISO strings. */
+export interface ScheduleRunRow {
+  id: string;
+  schedule_id: string;
+  schedule_version: number;
+  definition_snapshot: string;
+  scheduled_for: string;
+  idempotency_key: string;
+  status: string;
+  dispatch_lease_json: string | null;
+  session_id: string | null;
+  run_id: string | null;
+  turn_id: string | null;
+  action_hash: string | null;
+  failure_code: string | null;
+  error_summary: string | null;
+  actor: string;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+/** A durable My Stoa conversation (assistant_conversations, migration 89).
+ * status is active | generating | needs_approval | error | archived;
+ * attachments_json is the explicit context list. Timestamps are UTC ISO. */
+export interface AssistantConversationRow {
+  id: string;
+  title: string;
+  project_id: string | null;
+  default_provider: string;
+  default_model: string | null;
+  attachments_json: string;
+  active_turn_id: string | null;
+  status: string;
+  revision: number;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+  last_message_at: string | null;
+}
+
+/** One My Stoa message (assistant_messages, migration 89). role is user |
+ * assistant | system | action; kind is text | proposal | plan | action_result |
+ * approval | error; body is bounded JSON and search_text its normalized plain
+ * text. */
+export interface AssistantMessageRow {
+  id: string;
+  conversation_id: string;
+  sequence: number;
+  turn_id: string;
+  role: string;
+  kind: string;
+  body: string;
+  search_text: string;
+  provider: string | null;
+  model: string | null;
+  idempotency_key: string | null;
+  action_id: string | null;
+  created_at: string;
 }
 
 /** A 1:1 inter-agent channel message (channel_messages). `pair_key` is the

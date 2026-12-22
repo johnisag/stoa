@@ -13,7 +13,6 @@ import { renderHook, act } from "@testing-library/react";
 import { useWorkflowDoc } from "@/hooks/useWorkflowDoc";
 import { useCanvasSelection } from "@/hooks/useCanvasSelection";
 import { docFromSpec, type BuilderDoc } from "@/lib/pipeline/builder-model";
-import { WORKFLOW_SNIPPETS } from "@/lib/pipeline/snippets";
 import type { PipelineSpec } from "@/lib/pipeline/types";
 
 const EMPTY: BuilderDoc = docFromSpec({
@@ -25,7 +24,7 @@ const EMPTY: BuilderDoc = docFromSpec({
 function setup(initial: BuilderDoc = EMPTY) {
   return renderHook(() => {
     const selection = useCanvasSelection();
-    const doc = useWorkflowDoc(initial, selection, WORKFLOW_SNIPPETS);
+    const doc = useWorkflowDoc(initial, selection);
     return { selection, doc };
   });
 }
@@ -153,5 +152,22 @@ describe("useWorkflowDoc", () => {
     expect(result.current.doc.doc.nodes[0].step.id).toBe("renamed");
     expect(result.current.selection.primaryId).toBe("renamed");
     expect([...result.current.selection.selectedIds]).toEqual(["renamed"]);
+  });
+
+  it("handleAdd appends an EMPTY step: no role, prompt, or dependencies", () => {
+    const { result } = setup();
+    act(() => result.current.doc.handleAdd());
+    expect(result.current.doc.doc.nodes[0].step).toEqual({
+      id: "step",
+      agent: "claude",
+      task: "",
+    });
+  });
+
+  it("exposes no snippet handlers (prewired snippets are removed)", () => {
+    const { result } = setup();
+    for (const removed of ["handleSnippetSelect", "handleSnippetDrop"]) {
+      expect(removed in result.current.doc).toBe(false);
+    }
   });
 });

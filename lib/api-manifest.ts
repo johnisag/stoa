@@ -32,8 +32,7 @@ export const PUBLIC_API_ENDPOINTS: ApiEndpointDoc[] = [
   {
     path: "/api/sessions/cost",
     method: "GET",
-    description:
-      "Estimated token cost per session + fleet total + budget levels.",
+    description: "Estimated token cost per session + fleet total.",
     authRequired: true,
   },
   {

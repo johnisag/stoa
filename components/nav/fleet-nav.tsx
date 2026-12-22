@@ -16,6 +16,8 @@ import {
   History,
   KeyRound,
   Network,
+  CalendarClock,
+  FolderKanban,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -64,7 +66,7 @@ export const FLEET_NAV: readonly FleetNavEntry[] = [
     id: "workflows",
     label: "Workflows",
     icon: Workflow,
-    ariaLabel: "Workflows (run an agent pipeline from a template)",
+    ariaLabel: "Workflows (build and run an agent pipeline)",
   },
   {
     id: "verdict-inbox",
@@ -74,9 +76,9 @@ export const FLEET_NAV: readonly FleetNavEntry[] = [
   },
   {
     id: "fleet-board",
-    label: "Fleet Board",
+    label: "Runs",
     icon: Columns3,
-    ariaLabel: "Fleet Board (the fleet by lifecycle stage)",
+    ariaLabel: "Runs (fleet and workflow execution, attention first)",
   },
   {
     id: "fleet-management",
@@ -105,10 +107,22 @@ export const FLEET_NAV: readonly FleetNavEntry[] = [
       "Activity (the raw audit-event timeline — filterable, CSV/JSON export)",
   },
   {
+    id: "tasks",
+    label: "Tasks",
+    icon: CalendarClock,
+    ariaLabel: "Tasks (scheduled tasks and attention)",
+  },
+  {
+    id: "projects",
+    label: "Projects",
+    icon: FolderKanban,
+    ariaLabel: "Projects (repository context and defaults)",
+  },
+  {
     id: "ask-stoa",
-    label: "Ask Stoa",
+    label: "My Stoa",
     icon: Sparkles,
-    ariaLabel: "Ask Stoa (chat about your fleet)",
+    ariaLabel: "My Stoa (the persistent assistant)",
     tooltipHint: "⌘⇧C",
   },
   {
@@ -221,7 +235,12 @@ export function NavIconButton({
         size={showLabel ? "sm" : "icon-sm"}
         aria-label={ariaLabel}
         onClick={onClick}
-        className="relative"
+        // UI-007: a 44 px phone hit area, back to the 32 px desktop icon row.
+        className={
+          showLabel
+            ? "relative h-11 md:h-8"
+            : "relative h-11 w-11 md:h-8 md:w-8"
+        }
       >
         <Icon className="h-4 w-4" />
         {showLabel && <span className="ml-1.5">{entry.label}</span>}

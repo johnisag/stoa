@@ -80,7 +80,13 @@ export const channelsQueries = {
     ),
 
   getSchedule: (db: Database.Database) =>
-    getStmt(db, `SELECT * FROM schedules WHERE id = ?`),
+    getStmt(
+      db,
+      `SELECT s.*, latest.status AS last_occurrence_status
+       FROM schedules s
+       LEFT JOIN schedule_runs latest ON latest.id = s.last_occurrence_id
+       WHERE s.id = ?`
+    ),
 
   listSchedules: (db: Database.Database) =>
     getStmt(

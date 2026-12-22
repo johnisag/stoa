@@ -7,9 +7,6 @@ export interface SessionStatus {
   verifyStatus?: string | null;
   verifyOutput?: string | null;
   verifyRanAt?: string | null;
-  /** #21 budget badge: stage vs budget cap + parked flag. */
-  budgetStage?: string;
-  budgetParked?: boolean;
 }
 
 export interface SessionListProps {
@@ -36,7 +33,7 @@ export interface SessionListProps {
   onNewSession?: () => void;
   /** Open the Ctrl/Cmd+K palette. */
   onQuickSwitch?: () => void;
-  /** Open Ask Stoa. */
+  /** Open My Stoa. */
   onOpenAsk?: () => void;
   /** Open Workflows. */
   onOpenWorkflows?: () => void;

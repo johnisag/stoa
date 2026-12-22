@@ -3,14 +3,14 @@
 /**
  * Cost panel — a lens inside the Insight view that turns the live cost API into
  * an actionable dashboard. Shows fleet totals, per-session and per-model
- * breakdowns, budget status, and a durable spend sparkline from the history API.
+ * breakdowns, and a durable spend sparkline from the history API.
  *
  * All data is read from existing hooks; this component is presentational + small
  * pure aggregators that are unit-tested.
  */
 
 import { useMemo, useState } from "react";
-import { DollarSign, AlertTriangle } from "lucide-react";
+import { DollarSign } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { StatCard, Sparkline } from "./primitives";
 import { useSessionCosts } from "@/hooks/useSessionCosts";
@@ -87,8 +87,6 @@ export function CostPanel({ windowDays }: { windowDays: number }) {
 
   const sessions = data?.sessions ?? {};
   const totalUsd = Number.isFinite(data?.totalUsd) ? (data?.totalUsd ?? 0) : 0;
-  const budget = data?.budget;
-  const levels = data?.levels ?? {};
 
   const byModel = useMemo(() => aggregateByModel(sessions), [sessions]);
   const byProvider = useMemo(() => aggregateByProvider(sessions), [sessions]);
@@ -130,8 +128,6 @@ export function CostPanel({ windowDays }: { windowDays: number }) {
   const untrackedCount = Object.values(sessions).filter(
     (s) => s.trackable && !s.supported
   ).length;
-  const anyHard = Object.values(levels).some((l) => l === "hard");
-  const anySoft = Object.values(levels).some((l) => l === "soft");
 
   if (isLoading) return <Centered>Loading cost data…</Centered>;
   if (isError)
@@ -147,11 +143,10 @@ export function CostPanel({ windowDays }: { windowDays: number }) {
   return (
     <div className="flex flex-col gap-4">
       {/* Header stats */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard
           label="Live fleet spend"
           value={formatCost(totalUsd)}
-          tone={anyHard ? "bad" : anySoft ? "warn" : "default"}
           hint={
             untrackedCount > 0
               ? `${untrackedCount} untracked session${untrackedCount === 1 ? "" : "s"}`
@@ -181,36 +176,7 @@ export function CostPanel({ windowDays }: { windowDays: number }) {
               : "No tracked sessions"
           }
         />
-        <StatCard
-          label="Budget cap"
-          value={budget?.hardUsd != null ? formatCost(budget.hardUsd) : "—"}
-          tone={anyHard ? "bad" : anySoft ? "warn" : "default"}
-          hint={
-            budget?.softUsd != null
-              ? `Soft warning at ${formatCost(budget.softUsd)}`
-              : "No cap configured"
-          }
-        />
       </div>
-
-      {/* Budget alert banner */}
-      {anyHard && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-400">
-          <AlertTriangle className="h-4 w-4 flex-shrink-0" />
-          <span>
-            One or more sessions exceeded the hard budget cap. Review the
-            session list below.
-          </span>
-        </div>
-      )}
-      {!anyHard && anySoft && (
-        <div className="flex items-center gap-2 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-sm text-yellow-400">
-          <AlertTriangle className="h-4 w-4 flex-shrink-0" />
-          <span>
-            One or more sessions crossed the soft budget warning threshold.
-          </span>
-        </div>
-      )}
 
       {/* Spend trend */}
       <div className="bg-card rounded-lg border p-4">
@@ -332,12 +298,6 @@ export function CostPanel({ windowDays }: { windowDays: number }) {
                 className="hover:bg-muted/50 flex items-center justify-between gap-3 px-3 py-2 text-sm"
               >
                 <span className="min-w-0 flex-1 truncate" title={s.name || id}>
-                  {levels[id] === "hard" && (
-                    <AlertTriangle className="mr-1 inline h-3.5 w-3.5 text-red-400" />
-                  )}
-                  {levels[id] === "soft" && (
-                    <AlertTriangle className="mr-1 inline h-3.5 w-3.5 text-yellow-400" />
-                  )}
                   {s.name || `Unnamed (${id.slice(0, 8)})`}
                 </span>
                 <span className="text-muted-foreground text-xs">

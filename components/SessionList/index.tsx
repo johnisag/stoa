@@ -40,6 +40,16 @@ import type { SessionListProps } from "./SessionList.types";
 
 export type { SessionListProps } from "./SessionList.types";
 
+/** The primary-destination rows (V3 §3.2) SidebarTop renders above the sessions
+ * section. Declared beside the component (not in SessionList.types.ts) so the
+ * shell change stays local to this packet. */
+interface DestinationProps {
+  onNewConversation?: () => void;
+  onOpenTasks?: () => void;
+  onOpenRuns?: () => void;
+  onOpenProjects?: () => void;
+}
+
 export function SessionList({
   activeSessionId,
   sessionStatuses,
@@ -55,7 +65,11 @@ export function SessionList({
   onQuickSwitch,
   onOpenAsk,
   onOpenWorkflows,
-}: SessionListProps) {
+  onNewConversation,
+  onOpenTasks,
+  onOpenRuns,
+  onOpenProjects,
+}: SessionListProps & DestinationProps) {
   // Fetch data directly with loading states
   const {
     data: sessionsData,
@@ -156,14 +170,18 @@ export function SessionList({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Sidebar top: wordmark, collapse, pinned actions, projects menu */}
+      {/* Sidebar top: wordmark, collapse, primary destinations, sessions menu */}
       <SidebarTop
         onCollapse={onCollapse}
         collapseLabel={collapseLabel}
         onNewSession={onNewSession}
         onQuickSwitch={onQuickSwitch}
         onOpenAsk={onOpenAsk}
+        onNewConversation={onNewConversation}
+        onOpenTasks={onOpenTasks}
         onOpenWorkflows={onOpenWorkflows}
+        onOpenRuns={onOpenRuns}
+        onOpenProjects={onOpenProjects}
         onNewProject={() => {
           setNewProjectMode("new");
           setShowNewProjectDialog(true);

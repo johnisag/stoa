@@ -87,7 +87,12 @@ self.addEventListener("push", (event) => {
         icon: "/icon.svg",
         actions: payload.actions ?? [],
         // sessionId rides along so notificationclick can route the action back.
-        data: { url: payload.url || "/", sessionId: payload.sessionId },
+        // A schedule push stores the deep link ONLY — no session binding and no
+        // buttons are ever attached, so /respond stays unreachable from it.
+        data:
+          payload.kind === "schedule"
+            ? { url: payload.url || "/" }
+            : { url: payload.url || "/", sessionId: payload.sessionId },
       });
     })()
   );

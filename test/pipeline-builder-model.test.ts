@@ -13,7 +13,6 @@ import {
   nextAutoPosition,
   dedupeStepIds,
   addStep,
-  addPresetStep,
   addNote,
   moveNote,
   updateNote,
@@ -167,44 +166,6 @@ describe("addStep", () => {
   });
 });
 
-describe("addPresetStep", () => {
-  it("appends a step from a preset at the next auto slot, copying agent/task/exitCriteria", () => {
-    const doc = addPresetStep(docFromSpec(spec([])), {
-      id: "review",
-      agent: "hermes",
-      task: "Review the change",
-      exitCriteria: "No findings remain",
-    });
-    expect(ids(doc)).toEqual(["review"]);
-    expect(doc.nodes[0]).toMatchObject(nextAutoPosition(docFromSpec(spec([]))));
-    expect(doc.nodes[0].step).toMatchObject({
-      id: "review",
-      agent: "hermes",
-      task: "Review the change",
-      exitCriteria: "No findings remain",
-    });
-  });
-
-  it("derives a unique id from the preset id on collision", () => {
-    let doc = addPresetStep(docFromSpec(spec([])), {
-      id: "research",
-      agent: "claude",
-      task: "t",
-    });
-    doc = addPresetStep(doc, { id: "research", agent: "claude", task: "t" });
-    expect(ids(doc)).toEqual(["research", "research-2"]);
-  });
-
-  it("omits exitCriteria when the preset has none", () => {
-    const doc = addPresetStep(docFromSpec(spec([])), {
-      id: "implement",
-      agent: "claude",
-      task: "t",
-    });
-    expect(doc.nodes[0].step.exitCriteria).toBeUndefined();
-  });
-});
-
 describe("moveNode", () => {
   it("moves only the target node and clamps negatives to 0", () => {
     const doc = moveNode(
@@ -333,14 +294,12 @@ describe("docFromImportedJson", () => {
     expect(docFromImportedJson(serializeBuilderDoc(d))).toEqual(d);
   });
 
-  it("imports a bare PipelineSpec JSON (positions seeded from layout)", () => {
+  it("returns null for a bare PipelineSpec JSON — there is no free-text spec import", () => {
     const s = spec([step({ id: "a" }), step({ id: "b", dependsOn: ["a"] })]);
-    const imported = docFromImportedJson(JSON.stringify(s));
-    expect(imported?.nodes.map((n) => n.step.id)).toEqual(["a", "b"]);
-    expect(imported?.nodes[1]).toMatchObject({ x: CANVAS.PAD + CANVAS.COL_W });
+    expect(docFromImportedJson(JSON.stringify(s))).toBeNull();
   });
 
-  it("returns null for JSON that is neither a doc nor a spec", () => {
+  it("returns null for JSON that isn't an exported doc", () => {
     expect(docFromImportedJson("not json")).toBeNull();
     expect(docFromImportedJson(JSON.stringify({ foo: 1 }))).toBeNull();
   });

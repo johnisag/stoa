@@ -10,8 +10,7 @@
  * positive would inject a keystroke into a healthy session, so we'd rather miss.
  *
  * Detection + surfacing the "rate-limited, resets in N" state is always-on. The
- * unattended RESUME (injecting input) is opt-in via STOA_AUTO_RESUME=1, mirroring
- * the budget caps' off-by-default posture (see lib/budget.ts).
+ * unattended RESUME (injecting input) is opt-in via STOA_AUTO_RESUME=1.
  */
 
 /** A detected rate-limited state on the rendered screen. */

@@ -14,9 +14,9 @@
  * timeout that KILLS the child so a hung/interactive process can't wedge the
  * request.
  *
- * The route (app/api/ask/route.ts) owns the HTTP surface; this file owns the
- * argv construction (pure), the context gathering (DB + live capture), the prompt
- * text (pure), and the spawn.
+ * The HTTP surface (app/api/command/** and app/api/assistant/**) owns request
+ * handling; this file owns the argv construction (pure), the context gathering
+ * (DB + live capture), and the spawn.
  */
 
 import { spawn, type ChildProcess } from "child_process";
@@ -153,46 +153,6 @@ export function buildAskArgs(
   }
 }
 
-/** Inputs to the grounded prompt: the serialized context, the prior turns, and
- * the new question. */
-export interface AskPromptInput {
-  context: string;
-  history?: AskHistoryTurn[];
-  question: string;
-}
-
-const ASK_PREAMBLE = [
-  "You are Stoa's built-in assistant. Answer the user's question about their",
-  "Stoa fleet using ONLY the CONTEXT below. Be concise and concrete. If the",
-  "context doesn't contain the answer, say so plainly. Do not run commands or",
-  "use tools — answer from the context.",
-].join(" ");
-
-/**
- * Assemble the single prompt handed to the agent: an instruction preamble, the
- * serialized CONTEXT, the prior history turns (if any), then the user's QUESTION.
- * Pure → unit-tested. The history is rendered as plain "User:/Assistant:" turns
- * (sanitized) so a stray control byte can't ride back into the prompt.
- */
-export function buildAskPrompt({
-  context,
-  history,
-  question,
-}: AskPromptInput): string {
-  const parts: string[] = [ASK_PREAMBLE, "", "=== CONTEXT ===", context];
-
-  if (history && history.length > 0) {
-    parts.push("", "=== CONVERSATION SO FAR ===");
-    for (const turn of history) {
-      const label = turn.role === "assistant" ? "Assistant" : "User";
-      parts.push(`${label}: ${sanitizeDigest(turn.content)}`);
-    }
-  }
-
-  parts.push("", "=== QUESTION ===", sanitizeDigest(question));
-  return parts.join("\n");
-}
-
 /**
  * Gather a COMPACT, read-only snapshot of the fleet for grounding. Reuses the
  * existing rollups so nothing here is bespoke:
@@ -277,9 +237,29 @@ export interface RunAskOptions {
   timeoutMs?: number;
   /** Process seam for deterministic stream-failure tests. */
   spawnChild?: typeof spawn;
+  /** Cancellation boundary: aborting it prevents the spawn, or kills the
+   * child tree, and rejects with an AskCanceledError. */
+  signal?: AbortSignal;
+}
+
+/** runAsk was canceled through its `signal`. `launched` is false only when the
+ * provider process was never spawned. */
+export class AskCanceledError extends Error {
+  readonly launched: boolean;
+
+  constructor(launched: boolean) {
+    super(launched ? "Ask canceled" : "Ask canceled before launch");
+    this.name = "AskCanceledError";
+    this.launched = launched;
+  }
 }
 
 const DEFAULT_ASK_TIMEOUT_MS = 60_000;
+// A reply larger than this can never be a usable answer/proposal — cap it so a
+// runaway agent cannot grow the server's memory without bound.
+const ASK_MAX_OUTPUT_BYTES = 1_048_576;
+// stderr is only quoted in the failure log; keep its tail, not all of it.
+const ASK_MAX_STDERR_CHARS = 65_536;
 
 /** Kill a spawned ask child — its whole tree on Windows, else child.kill(). */
 function killChildTree(child: ChildProcess): void {
@@ -317,11 +297,17 @@ export function runAsk(
     model,
     timeoutMs = DEFAULT_ASK_TIMEOUT_MS,
     spawnChild = spawn,
+    signal,
   }: RunAskOptions = {}
 ): Promise<string> {
   const { binary, args, input, shell } = buildAskArgs(provider, prompt, model);
 
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new AskCanceledError(false));
+      return;
+    }
+
     const child = spawnChild(binary, args, {
       stdio: ["pipe", "pipe", "pipe"],
       shell,
@@ -332,35 +318,40 @@ export function runAsk(
     let stderr = "";
     let settled = false;
 
+    // Hard timeout: kill the child so a hung or unexpectedly-interactive agent
+    // can't hold the HTTP request open forever.
+    const timer = setTimeout(() => {
+      fail(new Error(`Ask timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
     const fail = (error: Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       killChildTree(child);
       reject(error);
     };
 
-    // Hard timeout: kill the child so a hung or unexpectedly-interactive agent
-    // can't hold the HTTP request open forever.
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      killChildTree(child);
-      reject(new Error(`Ask timed out after ${timeoutMs}ms`));
-    }, timeoutMs);
+    const onAbort = () => fail(new AskCanceledError(true));
+    signal?.addEventListener("abort", onAbort, { once: true });
 
     child.stdout.on("data", (data) => {
       stdout += data.toString();
+      if (Buffer.byteLength(stdout, "utf8") > ASK_MAX_OUTPUT_BYTES) {
+        fail(new Error(`Ask output exceeded ${ASK_MAX_OUTPUT_BYTES} bytes`));
+      }
     });
 
     child.stderr.on("data", (data) => {
-      stderr += data.toString();
+      stderr = (stderr + data.toString()).slice(-ASK_MAX_STDERR_CHARS);
     });
 
     child.on("close", (code) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       if (code === 0) {
         resolve(sanitizeDigest(stdout));
       } else {
