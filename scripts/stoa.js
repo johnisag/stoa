@@ -1174,7 +1174,19 @@ async function cmdDoctor() {
         }
   );
 
-  const agents = ["claude", "codex", "hermes", "kilo", "kimi"];
+  // Every provider CLI in lib/providers/registry.ts (Prime Agent's binary is
+  // `prime-agent`, not its id).
+  const agents = [
+    "claude",
+    "codex",
+    "hermes",
+    "kilo",
+    "kimi",
+    "prime-agent",
+    "opencode",
+    "freehand",
+    "qwen",
+  ];
   const foundAgents = agents.filter((a) => resolveCommand(a));
   results.push(
     foundAgents.length
@@ -1183,7 +1195,7 @@ async function cmdDoctor() {
           name: "Agent CLIs",
           status: "warn",
           detail: "none found",
-          hint: "Install at least one: Claude Code, Codex, Hermes, Kilo, or Kimi.",
+          hint: "Install at least one: Claude Code, Codex, Hermes, Kilo Code, Kimi Code, Prime Agent, OpenCode, FreeHand, or Qwen Code.",
         }
   );
 

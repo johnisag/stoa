@@ -171,7 +171,13 @@ const FREEHAND = agent({
   id: "freehand",
   name: "FreeHand",
   cli: "freehand",
-  canUpdate: false,
+  version: "0.1.6",
+});
+const QWEN = agent({
+  id: "qwen",
+  name: "Qwen Code",
+  cli: "qwen",
+  version: "0.31.0",
 });
 const HERMES = agent({
   id: "hermes",
@@ -533,7 +539,7 @@ describe("AgentsDialog", () => {
   });
 
   it("lists installed agents with binary and version, and names the missing ones", async () => {
-    fakeServer(payload([CLAUDE, CODEX, FREEHAND, HERMES]));
+    fakeServer(payload([CLAUDE, CODEX, FREEHAND, QWEN, HERMES]));
     renderDialog();
     await showList();
 
@@ -545,13 +551,18 @@ describe("AgentsDialog", () => {
       screen.getByText("Not found on Stoa's PATH: Hermes Agent.")
     ).toBeTruthy();
 
+    // FreeHand and Qwen Code have their own updaters now, so both rows get an
+    // Update button — the panel's old "no known updater" line is gone.
     const freehand = row("FreeHand");
     expect(
-      within(freehand).queryByRole("button", { name: "Update FreeHand" })
-    ).toBeNull();
-    expect(
-      within(freehand).getByText("No known updater; update it outside Stoa.")
+      within(freehand).getByRole("button", { name: "Update FreeHand" })
     ).toBeTruthy();
+    const qwen = row("Qwen Code");
+    expect(within(qwen).getByText("qwen")).toBeTruthy();
+    expect(
+      within(qwen).getByRole("button", { name: "Update Qwen Code" })
+    ).toBeTruthy();
+    expect(screen.queryByText(/No known updater/)).toBeNull();
   });
 
   it("explains a row that cannot update now", async () => {
@@ -881,7 +892,7 @@ describe("AgentsDialog", () => {
     await showList();
     fireEvent.click(screen.getByRole("button", { name: "Update all" }));
     expect(statusText()).toBe(
-      "Updating Claude Code (1 of 4)… This can take a few minutes."
+      "Updating Claude Code (1 of 5)… This can take a few minutes."
     );
 
     const replies = [
@@ -908,6 +919,15 @@ describe("AgentsDialog", () => {
           error: "exit 0xC0000005",
         })
       ),
+      answer(
+        200,
+        result({
+          agent: "freehand",
+          status: "unchanged",
+          before: "0.1.6",
+          after: "0.1.6",
+        })
+      ),
     ];
     for (let i = 0; i < replies.length; i++) {
       // Exactly one request in flight: the next one is sent only after this reply.
@@ -921,11 +941,12 @@ describe("AgentsDialog", () => {
       "codex",
       "kimi",
       "prime",
+      "freehand",
     ]);
 
     await waitFor(() =>
       expect(statusText()).toBe(
-        "Update all finished. Updated: Claude Code. Skipped (in use): Kimi Code. Failed: Codex. Does not start: Prime Agent."
+        "Update all finished. Updated: Claude Code. No new version: FreeHand. Skipped (in use): Kimi Code. Failed: Codex. Does not start: Prime Agent."
       )
     );
     expect(
@@ -947,8 +968,11 @@ describe("AgentsDialog", () => {
         "In use by api-fix. Stop that session, press Refresh, then Update."
       )
     ).toBeTruthy();
+    expect(
+      within(row("FreeHand")).getByText("No new version: still 0.1.6.")
+    ).toBeTruthy();
     await waitFor(() => expect(server.gets()).toBe(2));
-    expect(server.posts).toHaveLength(4);
+    expect(server.posts).toHaveLength(5);
   });
 
   it.each([

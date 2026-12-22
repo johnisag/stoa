@@ -28,6 +28,7 @@ export const AGENT_BADGE: Record<string, string> = {
   kimi: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
   opencode: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
   freehand: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
+  qwen: "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400",
 };
 
 export const STATUS_META: Record<

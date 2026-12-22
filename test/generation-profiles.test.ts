@@ -104,6 +104,26 @@ describe("worker profile", () => {
     ).toEqual({ agent: "prime", model: "kimi-coding/k3.1-pro" });
   });
 
+  it("accepts qwen as a worker with a free-text model (blank keeps its own config)", () => {
+    expect(
+      resolve({ agent: "qwen", model: "qwen3-coder-plus" }, "worker")
+    ).toEqual({ agent: "qwen", model: "qwen3-coder-plus" });
+    expect(resolve({ agent: "qwen" }, "worker")).toEqual({
+      agent: "qwen",
+      model: null,
+    });
+    // A foreign static model is refused (qwen has no static catalog).
+    expect(resolve({ agent: "qwen", model: "opus" }, "worker")).toMatch(
+      /^REFUSED: /
+    );
+  });
+
+  it("accepts a FreeHand connection-prefixed model with a [1m] gateway suffix", () => {
+    expect(
+      resolve({ agent: "freehand", model: "glm:glm-5.4[1m]" }, "worker")
+    ).toEqual({ agent: "freehand", model: "glm:glm-5.4[1m]" });
+  });
+
   it("refuses the shell and a foreign static model on a dynamic harness", () => {
     expect(resolve({ agent: "shell" }, "worker")).toMatch(/^REFUSED: /);
     // "opus" belongs to Claude's static catalog, not to Hermes.

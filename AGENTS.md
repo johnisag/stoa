@@ -4,7 +4,8 @@ Guidance for any AI agent (or human) working in this repo. Read before changing
 code. Keep changes surgical and match surrounding style.
 
 Stoa is a mobile-first web UI for running AI coding agents (Claude Code, Codex,
-Hermes, Kilo Code, Kimi Code) in real terminals. It runs **natively on Windows,
+Hermes, Kilo Code, Kimi Code, Prime Agent, OpenCode, FreeHand, Qwen Code) in
+real terminals. It runs **natively on Windows,
 macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have.
 
 ## Workflow & verification gate

@@ -108,9 +108,14 @@ You need at least one AI coding CLI installed. Stoa can launch any of these:
 | Prime Agent | PrimeIntellect | `prime-agent` | —                                          |
 | OpenCode    | Anomaly        | `opencode`    | —                                          |
 | FreeHand    | Microsoft      | `freehand`    | —                                          |
+| Qwen Code   | Alibaba        | `qwen`        | `npm install -g @qwen-code/qwen-code`      |
 
-For the agents marked `—`, follow the agent's own install instructions. FreeHand has
-no native Windows build; it runs on macOS, Linux, and WSL2.
+For the agents marked `—`, follow the agent's own install instructions. FreeHand
+publishes macOS/Linux packages; native Windows support is a Preview that
+currently builds from source (run `install.ps1` from a source checkout in
+PowerShell; Git for Windows/Git Bash is required at runtime) — the published
+PyPI 0.1.6 release does not include Windows support. Qwen Code runs natively on
+Windows, macOS, and Linux (Node.js 22+).
 
 On macOS and Linux, when the installer finds no AI CLI it offers to install Claude
 Code or Codex.
@@ -134,6 +139,25 @@ Code or Codex.
 project's `postinstall` writes files _outside_ `node_modules` that a copy wouldn't
 reproduce. Restores are fail-open — any miss or copy error silently falls back to a
 normal install, so this can only speed a launch up, never break one.
+
+### FreeHand connections
+
+A blank FreeHand model in Stoa uses FreeHand's active connection. Use
+`kimi:<model>` (for example `kimi:k3.1-pro[1m]`) or `glm:<model>` (for example
+`glm:glm-5.4[1m]`) to select the built-in Anthropic-compatible Kimi or GLM
+connection. Existing unqualified `glm-*` models retain the original Z.AI
+OpenAI-compatible coding connection.
+
+Save each key in FreeHand's credential store (the commands prompt for the key;
+do not put it in Stoa):
+
+```sh
+freehand login --key-env KIMI_API_KEY
+freehand login --key-env GLM_API_KEY
+```
+
+FreeHand uses a saved key when the corresponding environment variable is unset.
+Claude Code settings files are not FreeHand configuration files.
 
 ### Claude Code settings files
 

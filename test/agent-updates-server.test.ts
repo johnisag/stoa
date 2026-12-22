@@ -121,7 +121,7 @@ describe("listAgents", () => {
         version: null,
         starts: null,
         versionError: null,
-        canUpdate: agent.id !== "freehand",
+        canUpdate: true,
         liveSessions: [],
       });
     }
@@ -256,19 +256,58 @@ describe("listAgents", () => {
 });
 
 describe("updateAgent", () => {
-  it("refuses an agent with no updater", async () => {
-    const { run, calls } = fakeRun(() => ok(""));
-    await expect(
-      updateAgent(
-        "freehand",
-        deps({ run, resolve: () => "/usr/local/bin/freehand" })
-      )
-    ).resolves.toEqual({
-      kind: "refused",
-      status: 400,
-      error: "FreeHand has no updater that Stoa knows of",
+  it("runs FreeHand's updater, now that the CLI has one", async () => {
+    const { run, calls } = scripted(
+      [ok("0.1.6"), ok("0.1.6")],
+      ok("Already up to date")
+    );
+    const outcome = await updateAgent(
+      "freehand",
+      deps({ run, resolve: () => "/usr/local/bin/freehand" })
+    );
+    expect(calls.map((call) => [call.args, call.timeoutMs])).toEqual([
+      [["--version"], 15000],
+      [["update"], 600000],
+      [["--version"], 15000],
+    ]);
+    expect(outcome).toEqual({
+      kind: "done",
+      result: {
+        agent: "freehand",
+        status: "unchanged",
+        before: "0.1.6",
+        after: "0.1.6",
+        exitCode: 0,
+        output: "Already up to date",
+      },
     });
-    expect(calls).toHaveLength(0);
+  });
+
+  it("runs Qwen Code's updater", async () => {
+    const { run, calls } = scripted(
+      [ok("0.30.0"), ok("0.31.0")],
+      ok("installed 0.31.0")
+    );
+    const outcome = await updateAgent(
+      "qwen",
+      deps({ run, resolve: () => "/usr/local/bin/qwen" })
+    );
+    expect(calls.map((call) => [call.args, call.timeoutMs])).toEqual([
+      [["--version"], 15000],
+      [["update"], 600000],
+      [["--version"], 15000],
+    ]);
+    expect(outcome).toEqual({
+      kind: "done",
+      result: {
+        agent: "qwen",
+        status: "updated",
+        before: "0.30.0",
+        after: "0.31.0",
+        exitCode: 0,
+        output: "installed 0.31.0",
+      },
+    });
   });
 
   it("refuses an agent that is not installed", async () => {

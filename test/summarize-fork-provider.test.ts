@@ -205,6 +205,47 @@ describe("F-A — buildForkSpawn (fork spawns the original provider, not claude)
     // default (empty → no -m flag). --yolo is still passed.
     expect(spawn.args).toEqual(["--yolo"]);
   });
+
+  it("spawns a FreeHand fork on its active connection, dropping a routed model", () => {
+    const { command, spawn } = buildForkSpawn({
+      agentType: "freehand",
+      model: "kimi:k3.1-pro[1m]",
+      autoApprove: false,
+      isRoot: false,
+    });
+    // Summarize clamps free-text models to the static catalog. FreeHand has no
+    // static catalog or Stoa default, so its fork uses the active connection.
+    expect(spawn.binary).toBe("freehand");
+    expect(spawn.args).toEqual([]);
+    expect(command).toBe("freehand");
+  });
+
+  it("spawns the QWEN CLI for a qwen fork, dropping a free-text model to the default", () => {
+    const { command, spawn } = buildForkSpawn({
+      agentType: "qwen",
+      model: "evil; rm -rf ~",
+      autoApprove: false,
+      isRoot: false,
+    });
+    expect(spawn.binary).toBe("qwen");
+    // Qwen has no static catalog, so a free-text model is dropped to the agent
+    // default (empty → no -m flag).
+    expect(spawn.args).toEqual([]);
+    expect(command).toBe("qwen");
+    expect(command).not.toContain("rm -rf");
+  });
+
+  it("passes --yolo for a qwen fork when auto-approve is on (model still dropped)", () => {
+    const { spawn } = buildForkSpawn({
+      agentType: "qwen",
+      model: "qwen3-coder-plus",
+      autoApprove: true,
+      isRoot: false,
+    });
+    // Qwen has no static catalog, so the free-text model is dropped to the agent
+    // default (empty → no -m flag). --yolo is still passed.
+    expect(spawn.args).toEqual(["--yolo"]);
+  });
 });
 
 describe("forkAutoApprove: a bypass never moves to a different agent", () => {

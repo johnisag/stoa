@@ -11,6 +11,14 @@ describe("Fleet unattended provider eligibility", () => {
     expect(isFleetUnattendedProvider("codex")).toBe(true);
     expect(isFleetUnattendedProvider("hermes")).toBe(true);
     expect(isFleetUnattendedProvider("kimi")).toBe(true);
+    // --yolo + -m + an interactive launch prompt: Qwen can run unattended on
+    // the persisted model.
+    expect(getProviderDefinition("qwen").autoApproveFlag).toBe("--yolo");
+    expect(getProviderDefinition("qwen").modelFlag).toBe("-m");
+    expect(getProviderDefinition("qwen").initialPromptFlag).toBe(
+      "--prompt-interactive"
+    );
+    expect(isFleetUnattendedProvider("qwen")).toBe(true);
     expect(isFleetUnattendedProvider("kilo")).toBe(false);
     expect(isFleetUnattendedProvider("prime")).toBe(false);
     // Main TUI has --auto but no model flag: Fleet couldn't launch the model it
@@ -34,7 +42,8 @@ describe("Fleet unattended provider eligibility", () => {
         "freehand",
         "prime",
         "claude",
+        "qwen",
       ])
-    ).toEqual(["codex", "claude"]);
+    ).toEqual(["codex", "claude", "qwen"]);
   });
 });

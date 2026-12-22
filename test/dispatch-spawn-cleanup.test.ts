@@ -35,9 +35,11 @@ vi.mock("@/lib/providers", () => ({
   shellQuoteArg: (s: string) => s,
 }));
 
-vi.mock("@/lib/providers/registry", () => ({
-  sessionKey: () => "claude-sess-key",
-}));
+vi.mock("@/lib/providers/registry", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/providers/registry")>();
+  return { ...actual, sessionKey: () => "claude-sess-key" };
+});
 
 vi.mock("@/lib/banner", () => ({
   wrapWithBanner: (s: string) => s,

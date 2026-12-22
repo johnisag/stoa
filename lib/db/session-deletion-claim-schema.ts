@@ -1,4 +1,12 @@
 import type Database from "better-sqlite3";
+import { PROVIDER_IDS } from "../providers/registry";
+
+// The claim fence reconstructs a null-tmux_name session's backend key as
+// `{agent_type}-{id}` (mirroring backendKeyForSession's registry fallback).
+// Build the provider IN-list from the registry — the single source — so a new
+// provider is never silently reconstructed as `claude-{id}` and fenced under
+// the wrong key. Provider ids are fixed lowercase ASCII, safe to inline.
+const PROVIDER_ID_SQL_LIST = `(${PROVIDER_IDS.map((id) => `'${id}'`).join(", ")})`;
 
 function hasTable(db: Database.Database, table: string): boolean {
   return Boolean(
@@ -79,9 +87,7 @@ function installSessionDeletionClaimSchema(db: Database.Database): void {
         AND backend_key = CASE
           WHEN NEW.tmux_name IS NOT NULL AND NEW.tmux_name <> ''
             THEN NEW.tmux_name
-          WHEN NEW.agent_type IN (
-            'claude', 'codex', 'hermes', 'kilo', 'kimi', 'shell'
-          )
+          WHEN NEW.agent_type IN ${PROVIDER_ID_SQL_LIST}
             THEN NEW.agent_type || '-' || NEW.id
           ELSE 'claude-' || NEW.id
         END
@@ -115,9 +121,7 @@ function installSessionDeletionClaimSchema(db: Database.Database): void {
       CASE
         WHEN OLD.tmux_name IS NOT NULL AND OLD.tmux_name <> ''
           THEN OLD.tmux_name
-        WHEN OLD.agent_type IN (
-          'claude', 'codex', 'hermes', 'kilo', 'kimi', 'shell'
-        )
+        WHEN OLD.agent_type IN ${PROVIDER_ID_SQL_LIST}
           THEN OLD.agent_type || '-' || OLD.id
         ELSE 'claude-' || OLD.id
       END
@@ -125,9 +129,7 @@ function installSessionDeletionClaimSchema(db: Database.Database): void {
       CASE
         WHEN NEW.tmux_name IS NOT NULL AND NEW.tmux_name <> ''
           THEN NEW.tmux_name
-        WHEN NEW.agent_type IN (
-          'claude', 'codex', 'hermes', 'kilo', 'kimi', 'shell'
-        )
+        WHEN NEW.agent_type IN ${PROVIDER_ID_SQL_LIST}
           THEN NEW.agent_type || '-' || NEW.id
         ELSE 'claude-' || NEW.id
       END
@@ -137,9 +139,7 @@ function installSessionDeletionClaimSchema(db: Database.Database): void {
           AND backend_key = CASE
             WHEN NEW.tmux_name IS NOT NULL AND NEW.tmux_name <> ''
               THEN NEW.tmux_name
-            WHEN NEW.agent_type IN (
-              'claude', 'codex', 'hermes', 'kilo', 'kimi', 'shell'
-            )
+            WHEN NEW.agent_type IN ${PROVIDER_ID_SQL_LIST}
               THEN NEW.agent_type || '-' || NEW.id
             ELSE 'claude-' || NEW.id
           END
@@ -244,7 +244,7 @@ function installSessionDeletionClaimSchema(db: Database.Database): void {
       UPDATE session_deletion_claim_members
       SET backend_key = CASE
         WHEN tmux_name IS NOT NULL AND tmux_name <> '' THEN tmux_name
-        WHEN agent_type IN ('claude', 'codex', 'hermes', 'kilo', 'kimi', 'shell')
+        WHEN agent_type IN ${PROVIDER_ID_SQL_LIST}
           THEN agent_type || '-' || session_id
         ELSE 'claude-' || session_id
       END

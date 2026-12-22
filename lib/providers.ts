@@ -622,12 +622,83 @@ export const opencodeProvider: AgentProvider = {
 };
 
 /**
- * FreeHand (Microsoft) — minimal agent harness (macOS/Linux/WSL2 only, no
- * native Windows build). Runs against Z.AI's OpenAI-compatible chat endpoint
- * (key from GLM_API_KEY) with a free-text model slug (default `glm-5.4`). The
- * interactive TUI has no launch-prompt flag (`-p` is headless one-shot), so
- * prompt inputs are gated via `supportsInitialPrompt: false`. Fresh-launch-only
- * until session-id capture is wired.
+ * FreeHand connection routing — the ONE place the model token selects the
+ * launch connection, shared by both spawn paths (buildAgentArgs / pty and
+ * freehandProvider.buildFlags / tmux) so they can never drift.
+ *
+ *   "kimi:<model>" → anthropic endpoint at api.kimi.ai, key env KIMI_API_KEY
+ *   "glm:<model>"  → anthropic endpoint at api.z.ai, key env GLM_API_KEY
+ *   unqualified "glm-*" (legacy sessions) → the exact pre-prefix openai-chat
+ *     Z.AI coding endpoint (GLM_API_KEY)
+ *   blank / any other unqualified model → NO connection args: FreeHand launches
+ *     against its own active connection (auth.json).
+ *
+ * In every case the prefix is STRIPPED from the model token passed to
+ * FreeHand (`kimi:k3.1-pro[1m]` launches `-m k3.1-pro[1m]`). Keys resolve from
+ * FreeHand's own auth.json when the env var is absent; Stoa never reads or
+ * stores API keys.
+ */
+const FREEHAND_PREFIX_ARGS: Record<string, readonly string[]> = {
+  "kimi:": [
+    "--provider",
+    "anthropic",
+    "--api-base",
+    "https://api.kimi.ai/coding/",
+    "--api-key-env",
+    "KIMI_API_KEY",
+  ],
+  "glm:": [
+    "--provider",
+    "anthropic",
+    "--api-base",
+    "https://api.z.ai/api/anthropic",
+    "--api-key-env",
+    "GLM_API_KEY",
+  ],
+};
+
+/** The exact connection args pre-prefix legacy `glm-*` sessions launched with. */
+const FREEHAND_LEGACY_GLM_ARGS: readonly string[] = [
+  "--provider",
+  "openai-chat",
+  "--api-base",
+  "https://api.z.ai/api/coding/paas/v4",
+  "--api-key-env",
+  "GLM_API_KEY",
+];
+
+interface FreehandLaunch {
+  /** Connection args before any model flag; [] = FreeHand's own config. */
+  connectionArgs: readonly string[];
+  /** The model token with any routing prefix stripped ("" when none). */
+  model: string;
+}
+
+function resolveFreehandLaunch(
+  model: string | null | undefined
+): FreehandLaunch {
+  const m = typeof model === "string" ? model.trim() : "";
+  for (const [prefix, args] of Object.entries(FREEHAND_PREFIX_ARGS)) {
+    if (m.startsWith(prefix)) {
+      return { connectionArgs: args, model: m.slice(prefix.length) };
+    }
+  }
+  // Legacy unqualified glm-* models keep their exact pre-prefix launch.
+  if (m.startsWith("glm-")) {
+    return { connectionArgs: FREEHAND_LEGACY_GLM_ARGS, model: m };
+  }
+  return { connectionArgs: [], model: m };
+}
+
+/**
+ * FreeHand (Microsoft) — minimal agent harness (native Windows Preview and
+ * all platforms). Free-text model slug with connection routing on the model
+ * token (kimi:/glm: prefixes, legacy unqualified glm-*) — see
+ * resolveFreehandLaunch; the default model is blank (FreeHand's own active
+ * connection). The interactive TUI has no launch-prompt flag (`-p` is a
+ * headless one-shot), so prompt inputs are gated via
+ * `supportsInitialPrompt: false`. Fresh-launch-only until session-id capture
+ * is wired.
  */
 export const freehandProvider: AgentProvider = {
   id: "freehand",
@@ -641,7 +712,70 @@ export const freehandProvider: AgentProvider = {
 
   buildFlags(options: BuildFlagsOptions): string[] {
     const def = getProviderDefinition("freehand");
-    const flags = def.defaultArgs ? [...def.defaultArgs] : [];
+    const launch = resolveFreehandLaunch(options.model);
+    const flags = [...launch.connectionArgs];
+    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
+      flags.push(def.autoApproveFlag);
+    }
+    if (options.sessionId && def.resumeFlag && def.supportsResume) {
+      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
+    }
+    if (launch.model && def.modelFlag) {
+      // Shell-quoted — FreeHand models are FREE-TEXT (custom slugs incl.
+      // gateway suffixes like [1m]), so an unquoted value would be shell
+      // injection into the tmux launch on the POSIX backend.
+      flags.push(`${def.modelFlag} ${shellQuoteArg(launch.model)}`);
+    }
+    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
+      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
+      flags.push(
+        def.initialPromptFlag === ""
+          ? `'${prompt}'`
+          : `${def.initialPromptFlag} '${prompt}'`
+      );
+    }
+    return flags;
+  },
+
+  waitingPatterns: [
+    /\[Y\/n\]/i,
+    /\[y\/N\]/i,
+    /Allow\?/i,
+    /Approve\?/i,
+    /Continue\?/i,
+    /Press Enter/i,
+    /Do you want to/i,
+  ],
+  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
+  idlePatterns: [],
+  readyPatterns: [],
+  trustPromptPatterns: [],
+};
+
+/**
+ * Qwen Code (Alibaba) — coding agent CLI (npm @qwen-code/qwen-code). Bare
+ * `qwen` launches the interactive TUI; self-authenticates (sign-in via the
+ * TUI, config in ~/.qwen) and runs natively on Windows/macOS/Linux. Free-text
+ * dynamic models (custom endpoints), no Stoa-owned default — an empty model
+ * leaves Qwen on its own config. `--yolo` auto-approves; an initial prompt is
+ * seeded via `-i/--prompt-interactive` (executes the prompt then stays
+ * interactive). Mirrors the OpenCode shape: the resume branch is gated on
+ * supportsResume (false until session-id capture is wired), and the model
+ * token is shell-quoted on the tmux path.
+ */
+export const qwenProvider: AgentProvider = {
+  id: "qwen",
+  name: "Qwen Code",
+  description: "Alibaba's coding agent CLI",
+  command: "qwen",
+  configDir: "~/.qwen",
+
+  supportsResume: false,
+  supportsFork: false,
+
+  buildFlags(options: BuildFlagsOptions): string[] {
+    const def = getProviderDefinition("qwen");
+    const flags: string[] = [];
     if (shouldBypassPrompts(options) && def.autoApproveFlag) {
       flags.push(def.autoApproveFlag);
     }
@@ -649,6 +783,8 @@ export const freehandProvider: AgentProvider = {
       flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
     }
     if (shouldPassModel(def, options)) {
+      // Shell-quoted — Qwen models are FREE-TEXT (custom endpoints), so an
+      // unquoted value would be shell injection into the tmux launch.
       flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
     }
     if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
@@ -673,6 +809,9 @@ export const freehandProvider: AgentProvider = {
   ],
   runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
   idlePatterns: [],
+
+  // Ready/trust cues are TODO from a live `qwen` spawn; --yolo means no trust
+  // prompt to accept. Falls back to sending after the timeout until filled.
   readyPatterns: [],
   trustPromptPatterns: [],
 };
@@ -712,6 +851,7 @@ export const providers: Record<AgentType, AgentProvider> = {
   prime: primeProvider,
   opencode: opencodeProvider,
   freehand: freehandProvider,
+  qwen: qwenProvider,
   shell: shellProvider,
 };
 
@@ -748,7 +888,18 @@ export function buildAgentArgs(
   const def = getProviderDefinition(agentType);
   const args: string[] = [];
 
-  if (def.defaultArgs) args.push(...def.defaultArgs);
+  // FreeHand routes its connection (provider/base/key-env) from the model
+  // token via resolveFreehandLaunch — the same helper buildFlags uses — and
+  // the prefix is stripped from the --model value. No Stoa default connection.
+  const freehand =
+    agentType === "freehand" ? resolveFreehandLaunch(options.model) : null;
+  if (freehand) {
+    args.push(...freehand.connectionArgs);
+  } else if (def.defaultArgs) {
+    args.push(...def.defaultArgs);
+  }
+
+  const model = freehand ? freehand.model : options.model;
 
   if (shouldBypassPrompts(options) && def.autoApproveFlag) {
     args.push(def.autoApproveFlag);
@@ -756,7 +907,12 @@ export function buildAgentArgs(
   if (options.settingsFile && def.settingsFlag) {
     args.push(def.settingsFlag, options.settingsFile);
   }
-  if (shouldPassModel(def, options)) {
+  if (freehand) {
+    // Prefix already stripped by resolveFreehandLaunch; blank omits --model.
+    if (model && def.modelFlag) {
+      args.push(def.modelFlag, model);
+    }
+  } else if (shouldPassModel(def, options)) {
     args.push(def.modelFlag!, options.model!);
   }
   if (options.sessionId && def.resumeFlag && def.supportsResume) {

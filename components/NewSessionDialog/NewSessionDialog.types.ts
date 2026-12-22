@@ -141,6 +141,11 @@ export const AGENT_OPTIONS: {
     label: "FreeHand",
     description: "FreeHand — Microsoft's minimal agent harness",
   },
+  {
+    value: "qwen",
+    label: "Qwen Code",
+    description: "Qwen Code — Alibaba's coding agent CLI",
+  },
 ];
 
 // Props for main dialog

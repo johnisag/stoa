@@ -99,7 +99,7 @@ Sessions survive browser disconnects everywhere. The underlying process also sur
 - Node.js 24+
 - tmux (macOS/Linux only; Windows uses native pty)
 - [ripgrep](https://github.com/BurntSushi/ripgrep) (for code search; auto-installed by the installer, or run `stoa update`)
-- At least one agent CLI: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), Hermes, [Kilo Code](https://github.com/Kilo-Org/kilocode), [Kimi Code](https://github.com/MoonshotAI/kimi-code), Prime Agent, OpenCode, or FreeHand
+- At least one agent CLI: [Claude Code](https://github.com/anthropics/claude-code), [Codex](https://github.com/openai/codex), Hermes, [Kilo Code](https://github.com/Kilo-Org/kilocode), [Kimi Code](https://github.com/MoonshotAI/kimi-code), Prime Agent, OpenCode, FreeHand, or Qwen Code
 
 ## Supported Agents
 
@@ -113,8 +113,11 @@ Sessions survive browser disconnects everywhere. The underlying process also sur
 | Prime Agent | ❌     | ✅ scrollback | —                                            |
 | OpenCode    | ❌     | ✅ scrollback | `--auto`                                     |
 | FreeHand    | ❌     | ✅ scrollback | —                                            |
+| Qwen Code   | ❌     | ✅ scrollback | `--yolo`                                     |
 
 **Resume**/**Fork** reflect what Stoa manages per session. **Fork** branches a conversation: Claude does it natively (`--fork-session`, full history); other agents use a scrollback fallback — a fresh session seeded with the parent's recent transcript. **Auto-approve** is the flag Stoa passes when you enable "skip permissions". Codex native resume/fork is not currently supported.
+
+**FreeHand connections.** A blank model uses FreeHand's active connection. Prefix a model with `kimi:` or `glm:` to select Stoa's built-in Anthropic-compatible connections instead, such as `kimi:k3.1-pro[1m]` or `glm:glm-5.4[1m]`; Stoa strips the prefix before launching FreeHand. Existing unqualified `glm-*` models keep the original Z.AI OpenAI-compatible coding connection. Save credentials once with `freehand login --key-env KIMI_API_KEY` and `freehand login --key-env GLM_API_KEY`; FreeHand resolves them from its own credential store when those environment variables are unset. Stoa never stores these keys or puts them in argv. FreeHand does not read Claude Code settings files.
 
 **Settings file (Claude Code).** New Session's _Settings file_ field starts a Claude Code session with `claude --settings <file>`. It defaults to `settings.json`, which adds no flag — leave it there if you use the default settings and an Anthropic subscription. To run Claude Code against another provider (Kimi, GLM, Alibaba, …), keep that provider's settings in a file under `~/.claude` whose name contains "settings" or "config" and ends in ".json" (for example `settings-kimi.json` or `configs-kimi.json`), then pick it or type its exact name in the field. The name is a bare file name — no path, and no symlink or junction — and a name that does not match is refused, never swapped for another file. The listed files are clickable and open a preview with every API key replaced by `XXX`. A file other than the default also decides the model, exactly as when you run `claude --settings <file>` yourself, so the Model picker steps aside for it — switch with `/model` inside the session.
 

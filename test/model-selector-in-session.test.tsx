@@ -53,4 +53,15 @@ describe("ModelSelector for an agent that picks its model in-session", () => {
     expect(screen.getByRole("textbox")).toBeTruthy();
     expect(screen.queryByText(IN_SESSION_MODEL_NOTE)).toBeNull();
   });
+
+  it("shows FreeHand's Kimi/GLM prefixes and active-connection default", () => {
+    render(<ModelSelector agentType="freehand" value="" onChange={() => {}} />);
+    expect(screen.getByRole("textbox")).toHaveProperty(
+      "placeholder",
+      "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+    );
+    expect(
+      screen.getByText(/Keys come from FreeHand's credential store/)
+    ).toBeTruthy();
+  });
 });

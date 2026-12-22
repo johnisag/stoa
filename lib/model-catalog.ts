@@ -54,7 +54,10 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
   // Kimi K3.1 Pro (1M context) via Prime's kimi-coding login. Users can type any
   // provider/model pattern: anthropic/claude-sonnet-4-5, zai/glm-5.4, etc.
   prime: "kimi-coding/k3.1-pro",
-  freehand: "glm-5.4",
+  // FreeHand's default is BLANK (no entry): an empty model delegates to
+  // FreeHand's own active connection — connection routing rides on the model
+  // token (kimi:/glm: prefixes, legacy unqualified glm-*); see
+  // resolveFreehandLaunch in lib/providers.ts.
 };
 
 // Agents whose models are dynamic/provider-specific (no fixed catalog). For
@@ -67,6 +70,9 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
 // shows a free-text field and any foreign static model is dropped to the default.
 // OpenCode stays listed although it picks its model in-session (see
 // picksModelInSession): it keeps getModelOptions() from falling back to Claude's.
+// Qwen Code joins with NO Stoa-owned default: its models are arbitrary/custom
+// (custom endpoints in ~/.qwen), so an empty model delegates to Qwen's own
+// config and no -m flag is passed.
 const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "hermes",
   "kilo",
@@ -74,6 +80,7 @@ const FREE_TEXT_MODEL_AGENTS = new Set<AgentType>([
   "prime",
   "opencode",
   "freehand",
+  "qwen",
 ]);
 
 export function isFreeTextModelAgent(agentType: AgentType): boolean {
@@ -130,15 +137,18 @@ export function getDefaultModelForAgent(agentType: AgentType): string {
 }
 
 /**
- * A model id is "shell-safe": only letters, digits, and `. _ - / :` (enough for a
- * provider-qualified name like `anthropic/claude-opus-4.8`). The single source of
- * truth for "could this model string break out of the POSIX tmux `-m <model>`
- * launch?" — a FREE-TEXT agent (Hermes) forwards its model verbatim, so anything
- * outside this set (`;`, `|`, `$`, backticks, quotes, spaces…) is rejected at the
+ * A model id is "shell-safe": only letters, digits, and `. _ - / : [ ]`, with
+ * no trailing colon (enough for a provider-qualified name like `anthropic/claude-opus-4.8` and a gateway
+ * suffixed id like `glm-5.4[1m]`). The single source of truth for "could this
+ * model string break out of the POSIX tmux `-m <model>` launch?" — a FREE-TEXT
+ * agent (Hermes, FreeHand) forwards its model verbatim, so anything outside
+ * this set (`;`, `|`, `$`, backticks, quotes, spaces…) is rejected at the
  * write boundary as defense-in-depth, on top of the downstream shell-quoting.
+ * Brackets stay OUTSIDE shellQuoteArg's bare-word class, so a bracketed id is
+ * double-quoted on the tmux path.
  */
 export function isSafeModel(model: string): boolean {
-  return /^[A-Za-z0-9._/:-]+$/.test(model);
+  return !model.endsWith(":") && /^[A-Za-z0-9._/:[\]-]+$/.test(model);
 }
 
 export function isSupportedModelForAgent(

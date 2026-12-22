@@ -21,7 +21,8 @@ export const AGENT_UPDATERS: Record<AgentId, readonly string[] | null> = {
   kimi: ["upgrade"],
   prime: ["update"], // runs as prime-agent, the registry's cli
   opencode: ["upgrade"], // no --method, as for kilo
-  freehand: null, // no updater known: the panel shows its version only
+  freehand: ["update"], // verified on FreeHand 0.1.6 (`freehand update`)
+  qwen: ["update"], // verified on Qwen Code 0.31.0 (`qwen update`)
 };
 
 export interface AgentInfo {

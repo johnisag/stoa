@@ -7,6 +7,7 @@ import {
   Folder,
   FileJson,
   HelpCircle,
+  KeyRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -74,6 +75,31 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
   }
 }`}
         </pre>
+      </section>
+
+      <section className="space-y-1.5">
+        <h3 className="flex items-center gap-2 text-base font-semibold">
+          <KeyRound className="h-4 w-4" aria-hidden="true" /> FreeHand
+          connections
+        </h3>
+        <p className="text-muted-foreground">
+          Leave Model blank to use FreeHand&apos;s active connection. To select
+          one of Stoa&apos;s built-in Anthropic-compatible gateways instead,
+          prefix the model with <code className="text-foreground">kimi:</code>{" "}
+          or <code className="text-foreground">glm:</code>, for example{" "}
+          <code className="text-foreground">kimi:k3.1-pro[1m]</code> or{" "}
+          <code className="text-foreground">glm:glm-5.4[1m]</code>. Save each
+          key once in FreeHand&apos;s own credential store with{" "}
+          <code className="text-foreground">
+            freehand login --key-env KIMI_API_KEY
+          </code>{" "}
+          or{" "}
+          <code className="text-foreground">
+            freehand login --key-env GLM_API_KEY
+          </code>
+          . Stoa never puts those keys in its database or launch command. Claude
+          Code settings files are not read by FreeHand.
+        </p>
       </section>
 
       <section className="space-y-1.5">

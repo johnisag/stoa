@@ -46,6 +46,7 @@ export const AGENT_BADGE: Record<string, string> = {
   claude: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
   codex: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
   hermes: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+  qwen: "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400",
   shell: "bg-slate-500/15 text-slate-600 dark:text-slate-400",
 };
 

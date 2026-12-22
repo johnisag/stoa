@@ -36,7 +36,8 @@ describe("AGENT_UPDATERS", () => {
       kimi: ["upgrade"],
       prime: ["update"],
       opencode: ["upgrade"],
-      freehand: null,
+      freehand: ["update"], // verified on FreeHand 0.1.6
+      qwen: ["update"], // verified on Qwen Code 0.31.0
     });
   });
 
