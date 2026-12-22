@@ -415,13 +415,17 @@ describe("folder imports", () => {
 
   it("stops scanning at the 20000-entry cap", async () => {
     await withSandbox(async (s) => {
+      const projectReal = await fsp.realpath(s.project);
       const deps = fakeFs({
         readdir: async () =>
           Array.from({ length: 20001 }, (_, i) => `entry-${i}.bin`),
         // The source locator stays real (a directory); only the walk entries
-        // are faked, since they never exist on disk.
+        // are faked, since they never exist on disk. Accept both its caller
+        // spelling and canonical realpath (macOS /var, Windows 8.3 aliases).
         lstat: async (p) =>
-          p === s.project ? await fsp.lstat(p) : fakeStat(1),
+          p === s.project || p === projectReal
+            ? await fsp.lstat(p)
+            : fakeStat(1),
       });
       const error = await expectCode(
         () =>
@@ -580,8 +584,10 @@ describe("read integrity", () => {
     "rejects a directory swapped to a link at walk stat %i",
     async (swapAt) => {
       await withSandbox(async (s) => {
-        const native = path.join(s.project, "specs", "nested");
         write(s.project, "specs/nested/specs.md", "abcd");
+        const native = await fsp.realpath(
+          path.join(s.project, "specs", "nested")
+        );
         let directoryStats = 0;
         let reads = 0;
         const deps = fakeFs({
@@ -622,8 +628,10 @@ describe("read integrity", () => {
 
   it("rejects a file swapped to a link after the folder walk", async () => {
     await withSandbox(async (s) => {
-      const native = path.join(s.project, "specs", "specs.md");
       write(s.project, "specs/specs.md", "abcd");
+      const native = await fsp.realpath(
+        path.join(s.project, "specs", "specs.md")
+      );
       let fileStats = 0;
       let reads = 0;
       const deps = fakeFs({

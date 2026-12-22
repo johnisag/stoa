@@ -366,7 +366,10 @@ export async function readSpecificationSource(
   }
 
   const locator = path.resolve(input.source.path);
-  const display = displayPath(projectReal, locator);
+  // Keep the caller's locator for locator-specific errors. The manifest uses
+  // sourceReal below so /var→/private/var and Windows 8.3 aliases cannot turn
+  // a project-relative display path into ../../…
+  const locatorDisplay = displayPath(path.resolve(input.projectRoot), locator);
   let sourceReal: string;
   try {
     sourceReal = await deps.realpath(locator);
@@ -374,36 +377,37 @@ export async function readSpecificationSource(
     if (isMissingPath(error)) {
       throw new SpecImportError(
         "SPEC_NOT_FOUND",
-        `The specification source "${display}" does not exist.`,
-        display
+        `The specification source "${locatorDisplay}" does not exist.`,
+        locatorDisplay
       );
     }
     throw new SpecImportError(
       "SPEC_UNREADABLE",
-      `The specification source "${display}" could not be resolved.`,
-      display
+      `The specification source "${locatorDisplay}" could not be resolved.`,
+      locatorDisplay
     );
   }
 
   if (!isInsideProject(projectReal, sourceReal)) {
     throw new SpecImportError(
       "SPEC_OUTSIDE_PROJECT",
-      `The specification source "${display}" resolves outside the project; choose a file or folder inside it.`,
-      display
+      `The specification source "${locatorDisplay}" resolves outside the project; choose a file or folder inside it.`,
+      locatorDisplay
     );
   }
 
   // lstat the locator itself: a link is rejected before anything follows it,
   // even when its target happens to stay inside the project.
-  const located = await lstatOr(locator, display, deps);
+  const located = await lstatOr(locator, locatorDisplay, deps);
   if (located.isSymbolicLink()) {
     throw new SpecImportError(
       "SPEC_LINK_REJECTED",
-      `"${display}" is a link (symlink or junction); links are never followed during an import.`,
-      display
+      `"${locatorDisplay}" is a link (symlink or junction); links are never followed during an import.`,
+      locatorDisplay
     );
   }
 
+  const display = displayPath(projectReal, sourceReal);
   const selected: CollectedFile[] = [];
   let ignoredCount = 0;
 
