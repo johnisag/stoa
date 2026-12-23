@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { CodexModelInput } from "@/components/CodexModelInput";
 import type { AgentType } from "@/lib/providers";
 import {
+  FREEHAND_MODEL_PLACEHOLDER,
   getModelOptions,
   IN_SESSION_MODEL_NOTE,
   isFreeTextModelAgent,
@@ -67,14 +68,14 @@ export function ModelSelector({
               onChange={(e) => onChange(e.target.value)}
               placeholder={
                 agentType === "freehand"
-                  ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                  ? FREEHAND_MODEL_PLACEHOLDER
                   : "e.g. kimi-k3 or provider/model — blank for the trusted default"
               }
             />
           )}
           {agentType === "freehand" && (
             <p className="text-muted-foreground text-xs">
-              Prefix with kimi: or glm: for those gateways; blank uses
+              Prefix with kimi:, glm: or ali: for those gateways; blank uses
               FreeHand&apos;s active connection. Keys come from FreeHand&apos;s
               credential store.
             </p>

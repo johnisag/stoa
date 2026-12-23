@@ -10,7 +10,10 @@ import {
   ModelSelector,
   SETTINGS_FILE_MODEL_NOTE,
 } from "@/components/NewSessionDialog/ModelSelector";
-import { IN_SESSION_MODEL_NOTE } from "@/lib/model-catalog";
+import {
+  FREEHAND_MODEL_PLACEHOLDER,
+  IN_SESSION_MODEL_NOTE,
+} from "@/lib/model-catalog";
 
 afterEach(() => {
   cleanup();
@@ -57,12 +60,14 @@ describe("ModelSelector for an agent that picks its model in-session", () => {
     expect(screen.queryByText(IN_SESSION_MODEL_NOTE)).toBeNull();
   });
 
-  it("shows FreeHand's Kimi/GLM prefixes and active-connection default", () => {
+  it("shows FreeHand's Kimi/GLM/Alibaba prefixes and active-connection default", () => {
     render(<ModelSelector agentType="freehand" value="" onChange={() => {}} />);
+    // Locked to the SHARED constant: every dialog must offer the same examples.
     expect(screen.getByRole("textbox")).toHaveProperty(
       "placeholder",
-      "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+      FREEHAND_MODEL_PLACEHOLDER
     );
+    expect(FREEHAND_MODEL_PLACEHOLDER).toContain("ali:auto");
     expect(
       screen.getByText(/Keys come from FreeHand's credential store/)
     ).toBeTruthy();

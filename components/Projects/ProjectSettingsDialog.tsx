@@ -42,6 +42,7 @@ import { CodexModelInput } from "@/components/CodexModelInput";
 import {
   getDefaultModelForAgent,
   getModelOptions,
+  FREEHAND_MODEL_PLACEHOLDER,
   IN_SESSION_MODEL_NOTE,
   isSupportedModelForAgent,
   isFreeTextModelAgent,
@@ -641,7 +642,7 @@ export function ProjectSettingsDialog({
                     onChange={(e) => setDefaultModel(e.target.value)}
                     placeholder={
                       agentType === "freehand"
-                        ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                        ? FREEHAND_MODEL_PLACEHOLDER
                         : "e.g. kimi-k3 or provider/model — blank for the trusted default"
                     }
                   />

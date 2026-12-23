@@ -66,9 +66,16 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
   prime: "kimi-coding/k3.1-pro",
   // FreeHand's default is BLANK (no entry): an empty model delegates to
   // FreeHand's own active connection — connection routing rides on the model
-  // token (kimi:/glm: prefixes, legacy unqualified glm-*); see
+  // token (kimi:/glm:/ali: prefixes, legacy unqualified glm-*); see
   // resolveFreehandLaunch in lib/providers.ts.
 };
+
+/**
+ * The model-field hint for FreeHand: its routing prefixes, shared by every
+ * dialog that offers a FreeHand model so the examples can't drift.
+ */
+export const FREEHAND_MODEL_PLACEHOLDER =
+  "kimi:k3.1-pro[1m], glm:glm-5.4[1m] or ali:auto — blank for active connection";
 
 // Agents whose models are dynamic/provider-specific (no fixed catalog). For
 // these the UI offers a FREE-TEXT model field instead of a dropdown, and any
