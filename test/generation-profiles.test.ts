@@ -122,6 +122,14 @@ describe("worker profile", () => {
     expect(
       resolve({ agent: "freehand", model: "glm:glm-5.4[1m]" }, "worker")
     ).toEqual({ agent: "freehand", model: "glm:glm-5.4[1m]" });
+    // The Alibaba route survives the same contract check: "auto" is not a
+    // foreign static model, so a Fleet/workflow role can hold it verbatim.
+    expect(resolve({ agent: "freehand", model: "ali:auto" }, "worker")).toEqual(
+      {
+        agent: "freehand",
+        model: "ali:auto",
+      }
+    );
   });
 
   it("refuses the shell and a foreign static model on a dynamic harness", () => {

@@ -630,6 +630,8 @@ export const opencodeProvider: AgentProvider = {
  *
  *   "kimi:<model>" → anthropic endpoint at api.kimi.ai, key env KIMI_API_KEY
  *   "glm:<model>"  → anthropic endpoint at api.z.ai, key env GLM_API_KEY
+ *   "ali:<model>"  → anthropic endpoint at the Alibaba token-plan gateway,
+ *     key env ALI_API_KEY ("ali:auto" lets the gateway pick the model)
  *   unqualified "glm-*" (legacy sessions) → the exact pre-prefix openai-chat
  *     Z.AI coding endpoint (GLM_API_KEY)
  *   blank / any other unqualified model → NO connection args: FreeHand launches
@@ -656,6 +658,14 @@ const FREEHAND_PREFIX_ARGS: Record<string, readonly string[]> = {
     "https://api.z.ai/api/anthropic",
     "--api-key-env",
     "GLM_API_KEY",
+  ],
+  "ali:": [
+    "--provider",
+    "anthropic",
+    "--api-base",
+    "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+    "--api-key-env",
+    "ALI_API_KEY",
   ],
 };
 
@@ -695,7 +705,7 @@ function resolveFreehandLaunch(
 /**
  * FreeHand (Microsoft) — minimal agent harness (native Windows Preview and
  * all platforms). Free-text model slug with connection routing on the model
- * token (kimi:/glm: prefixes, legacy unqualified glm-*) — see
+ * token (kimi:/glm:/ali: prefixes, legacy unqualified glm-*) — see
  * resolveFreehandLaunch; the default model is blank (FreeHand's own active
  * connection). The interactive TUI has no launch-prompt flag (`-p` is a
  * headless one-shot), so prompt inputs are gated via

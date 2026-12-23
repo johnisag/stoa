@@ -601,6 +601,29 @@ describe("FreeHand provider wiring", () => {
     ]);
   });
 
+  it("routes ali:<model> to the Alibaba anthropic endpoint, prefix stripped, on BOTH paths", () => {
+    const connection = [
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+      "--api-key-env",
+      "ALI_API_KEY",
+    ];
+    expect(buildAgentArgs("freehand", { model: "ali:auto" }).args).toEqual([
+      ...connection,
+      "--model",
+      "auto",
+    ]);
+    expect(getProvider("freehand").buildFlags({ model: "ali:auto" })).toEqual([
+      ...connection,
+      // The tmux path joins flag+value into ONE shell token, and "auto" is in
+      // shellQuoteArg's bare-word class, so it needs no quoting (unlike the
+      // bracketed kimi/glm slugs above).
+      "--model auto",
+    ]);
+  });
+
   it("keeps a legacy unqualified glm-* launch BYTE-COMPATIBLE with the old defaultArgs", () => {
     const { binary, args } = buildAgentArgs("freehand", {
       autoApprove: true,

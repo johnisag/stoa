@@ -81,7 +81,7 @@ describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection d
     }
   });
 
-  it("accepts gateway suffixes and routing prefixes ([1m], kimi:, glm:)", () => {
+  it("accepts gateway suffixes and routing prefixes ([1m], kimi:, glm:, ali:)", () => {
     // Exact gateway ids like glm-5.4[1m] and connection prefixes like
     // kimi:k3.1-pro[1m] must be storable — they are inert inside the
     // downstream shell-quoting (brackets are NOT in shellQuoteArg's bare-word
@@ -90,6 +90,7 @@ describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection d
       "glm-5.4[1m]",
       "kimi:k3.1-pro[1m]",
       "glm:glm-5.4[1m]",
+      "ali:auto",
       "k3.1-pro[1m]",
     ]) {
       expect(isSafeModel(m)).toBe(true);
@@ -112,6 +113,7 @@ describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection d
       "kimi:x$(id)",
       "kimi:",
       "glm:",
+      "ali:",
     ]) {
       expect(isSafeModel(m)).toBe(false);
     }

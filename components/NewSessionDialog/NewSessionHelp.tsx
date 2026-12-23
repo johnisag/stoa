@@ -83,20 +83,21 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
         <p className="text-muted-foreground">
           Leave Model blank to use FreeHand&apos;s active connection. To select
           one of Stoa&apos;s built-in Anthropic-compatible gateways instead,
-          prefix the model with <code className="text-foreground">kimi:</code>{" "}
-          or <code className="text-foreground">glm:</code>, for example{" "}
-          <code className="text-foreground">kimi:k3.1-pro[1m]</code> or{" "}
-          <code className="text-foreground">glm:glm-5.4[1m]</code>. Save each
-          key once in FreeHand&apos;s own credential store with{" "}
+          prefix the model with <code className="text-foreground">kimi:</code>,{" "}
+          <code className="text-foreground">glm:</code> or{" "}
+          <code className="text-foreground">ali:</code>, for example{" "}
+          <code className="text-foreground">kimi:k3.1-pro[1m]</code>,{" "}
+          <code className="text-foreground">glm:glm-5.4[1m]</code> or{" "}
+          <code className="text-foreground">ali:auto</code> — the Alibaba
+          gateway chooses the model per request. Save each key once in
+          FreeHand&apos;s own credential store, e.g.{" "}
           <code className="text-foreground">
-            freehand login --key-env KIMI_API_KEY
+            freehand login --key-env ALI_API_KEY
           </code>{" "}
-          or{" "}
-          <code className="text-foreground">
-            freehand login --key-env GLM_API_KEY
-          </code>
-          . Stoa never puts those keys in its database or launch command. Claude
-          Code settings files are not read by FreeHand.
+          (likewise <code className="text-foreground">KIMI_API_KEY</code>,{" "}
+          <code className="text-foreground">GLM_API_KEY</code>). Stoa never puts
+          those keys in its database or launch command. Claude Code settings
+          files are not read by FreeHand.
         </p>
       </section>
 

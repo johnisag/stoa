@@ -250,7 +250,7 @@ describe("buildAgentArgs — per-session settings file (claude --settings, pty p
   });
 });
 
-describe("buildAgentArgs — FreeHand connection routing (kimi:/glm: prefixes + legacy glm-*)", () => {
+describe("buildAgentArgs — FreeHand connection routing (kimi:/glm:/ali: prefixes + legacy glm-*)", () => {
   const LEGACY = [
     "--provider",
     "openai-chat",
@@ -295,6 +295,19 @@ describe("buildAgentArgs — FreeHand connection routing (kimi:/glm: prefixes + 
       "GLM_API_KEY",
       "--model",
       "glm-5.4[1m]",
+    ]);
+  });
+
+  it("ali:<model> routes to the Alibaba token-plan endpoint, prefix stripped from -m", () => {
+    expect(buildAgentArgs("freehand", { model: "ali:auto" }).args).toEqual([
+      "--provider",
+      "anthropic",
+      "--api-base",
+      "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+      "--api-key-env",
+      "ALI_API_KEY",
+      "--model",
+      "auto",
     ]);
   });
 

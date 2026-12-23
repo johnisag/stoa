@@ -143,10 +143,12 @@ normal install, so this can only speed a launch up, never break one.
 ### FreeHand connections
 
 A blank FreeHand model in Stoa uses FreeHand's active connection. Use
-`kimi:<model>` (for example `kimi:k3.1-pro[1m]`) or `glm:<model>` (for example
-`glm:glm-5.4[1m]`) to select the built-in Anthropic-compatible Kimi or GLM
-connection. Existing unqualified `glm-*` models retain the original Z.AI
-OpenAI-compatible coding connection.
+`kimi:<model>` (for example `kimi:k3.1-pro[1m]`), `glm:<model>` (for example
+`glm:glm-5.4[1m]`) or `ali:<model>` (for example `ali:auto`) to select the
+built-in Anthropic-compatible Kimi, GLM or Alibaba token-plan connection;
+`ali:auto` lets that gateway choose the model per request. Existing
+unqualified `glm-*` models retain the original Z.AI OpenAI-compatible coding
+connection.
 
 Save each key in FreeHand's credential store (the commands prompt for the key;
 do not put it in Stoa):
@@ -154,6 +156,7 @@ do not put it in Stoa):
 ```sh
 freehand login --key-env KIMI_API_KEY
 freehand login --key-env GLM_API_KEY
+freehand login --key-env ALI_API_KEY
 ```
 
 FreeHand uses a saved key when the corresponding environment variable is unset.

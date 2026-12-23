@@ -333,6 +333,9 @@ export const PROVIDERS: ProviderDefinition[] = [
     //        https://api.kimi.ai/coding/ --api-key-env KIMI_API_KEY, -m <model>
     //      "glm:<model>"  → --provider anthropic --api-base
     //        https://api.z.ai/api/anthropic --api-key-env GLM_API_KEY, -m <model>
+    //      "ali:<model>"  → --provider anthropic --api-base
+    //        https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic
+    //        --api-key-env ALI_API_KEY, -m <model> ("ali:auto" = gateway picks)
     //      unqualified "glm-*" (legacy sessions) → the exact pre-prefix args
     //        (--provider openai-chat --api-base
     //        https://api.z.ai/api/coding/paas/v4 --api-key-env GLM_API_KEY).

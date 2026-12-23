@@ -19,6 +19,7 @@ import {
 import { Link, GitBranch, FolderPlus, Check } from "lucide-react";
 import type { AgentType } from "@/lib/providers";
 import {
+  FREEHAND_MODEL_PLACEHOLDER,
   getModelOptions,
   IN_SESSION_MODEL_NOTE,
   isFreeTextModelAgent,
@@ -162,7 +163,7 @@ export function NewProjectDialog({
                   onChange={(e) => form.setDefaultModel(e.target.value)}
                   placeholder={
                     form.agentType === "freehand"
-                      ? "kimi:k3.1-pro[1m] or glm:glm-5.4[1m] — blank for active connection"
+                      ? FREEHAND_MODEL_PLACEHOLDER
                       : "e.g. kimi-k3 or provider/model — blank for the trusted default"
                   }
                 />
