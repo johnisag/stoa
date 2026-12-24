@@ -42,6 +42,8 @@ const state = vi.hoisted(() => ({
   projectsRefetch: vi.fn(async () => undefined),
   mergeStatus: null as FleetMergeStatusDto | null,
   cancellationPreview: null as FleetDestructiveActionPreview | null,
+  cancellationRefetch: vi.fn(),
+  cancelError: null as Error | null,
   cleanupPreview: null as {
     runId: string;
     archived: boolean;
@@ -114,11 +116,13 @@ vi.mock("@/data/fleet/queries", () => ({
     data: state.cleanupPreview,
     error: null,
     isLoading: false,
+    refetch: vi.fn(),
   }),
   useFleetCancellationPreview: () => ({
     data: state.cancellationPreview,
     error: null,
     isLoading: false,
+    refetch: state.cancellationRefetch,
   }),
   useFleetMergeStatus: () => ({ data: state.mergeStatus, error: null }),
   useFleetSupervisorSnapshot: () => ({
@@ -219,6 +223,7 @@ vi.mock("@/data/fleet/queries", () => ({
   useCancelFleetRun: () => ({
     ...mutation(),
     mutateAsync: state.cancelMutation,
+    error: state.cancelError,
   }),
   useCompleteFleetWorker: mutation,
   useImportFleetRun: mutation,
@@ -835,6 +840,8 @@ describe("FleetManagementView status drilldowns", () => {
     state.runs = null;
     state.approvalPreview = approvalPreviewFixture();
     state.cancellationPreview = destructivePreviewFixture();
+    state.cancelError = null;
+    state.cancellationRefetch.mockClear();
     state.cleanupPreview = null;
     state.mergeStatus = null;
     state.planReviewComplete = true;
@@ -1268,6 +1275,42 @@ describe("FleetManagementView status drilldowns", () => {
         previewDigest: "a".repeat(64),
       })
     );
+  });
+
+  it("shows a refused cancel-and-clean error in the dialog, refetches the preview and clears confirmation", async () => {
+    state.cancelMutation.mockRejectedValueOnce(
+      new Error("destructive targets changed")
+    );
+    state.cancelError = new Error("destructive targets changed");
+
+    render(<FleetManagementView />);
+    await screen.findByRole("heading", { name: "Autonomous delivery" });
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Cancel and clean owned worktrees",
+      })
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    const input = within(dialog).getByLabelText(
+      "Type Fleet run ID to confirm destructive action"
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "run-1" } });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Cancel and clean" })
+    );
+
+    await waitFor(() => {
+      expect(state.cancellationRefetch).toHaveBeenCalled();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+      expect(input.value).toBe("");
+      expect(
+        within(screen.getByRole("dialog")).getByText(
+          "destructive targets changed"
+        )
+      ).toBeTruthy();
+    });
   });
 
   it("shows the exact archived cleanup preview before deleting worktrees", async () => {
