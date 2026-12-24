@@ -107,6 +107,14 @@ describe("pane UI wiring", () => {
     expect(pane).not.toContain("handleAttachToWorker");
   });
 
+  it("switches a detached pty tab to a scratch shell", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash(
+        'else if (tabId) { handle?.attachSession({ key: sessionKey({ kind: "shell", id: tabId })'
+      )
+    );
+  });
+
   it("binds each pane's session handlers to that pane, not the focused one", () => {
     expect(source("app", "page.tsx")).toContain(
       squash(
