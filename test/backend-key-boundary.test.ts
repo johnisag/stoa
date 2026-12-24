@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   deletionFenced: vi.fn<(sessionId: string) => boolean>(),
   backendKeyFenced: vi.fn<(backendKey: string) => boolean>(),
   failNextRun: false,
+  stoaWorktree: false,
 }));
 
 const fakeDb = {
@@ -61,7 +62,7 @@ vi.mock("@/lib/session-deletion", () => ({
 vi.mock("@/lib/projects", () => ({ getProject: () => null }));
 vi.mock("@/lib/worktrees", () => ({
   deleteWorktree: vi.fn(),
-  isStoaWorktree: () => false,
+  isStoaWorktree: () => state.stoaWorktree,
   getMainRepoPath: vi.fn(),
 }));
 vi.mock("@/lib/multi-repo-worktree", () => ({ removeWorkspace: vi.fn() }));
@@ -71,6 +72,7 @@ vi.mock("@/lib/git", () => ({
   generateBranchName: vi.fn(() => "renamed"),
   getCurrentBranch: vi.fn(),
   renameBranch: vi.fn(),
+  remoteBranchExists: vi.fn(),
 }));
 vi.mock("@/lib/async-operations", () => ({ runInBackground: vi.fn() }));
 vi.mock("@/lib/mcp-config", () => ({ removeConductorMarker: vi.fn() }));
@@ -80,6 +82,12 @@ vi.mock("@/lib/channels", () => ({
 }));
 vi.mock("@/lib/scheduler", () => ({ deleteSchedulesForSession: vi.fn() }));
 
+import {
+  generateBranchName,
+  getCurrentBranch,
+  remoteBranchExists,
+  renameBranch,
+} from "@/lib/git";
 import { PATCH as patchSession } from "@/app/api/sessions/[id]/route";
 import {
   backendKeyOwners,
@@ -145,6 +153,11 @@ describe("backend-key ownership boundary", () => {
     });
     state.deletionFenced.mockReset().mockReturnValue(false);
     state.backendKeyFenced.mockReset().mockReturnValue(false);
+    state.stoaWorktree = false;
+    vi.mocked(generateBranchName).mockReset().mockReturnValue("renamed");
+    vi.mocked(getCurrentBranch).mockReset();
+    vi.mocked(renameBranch).mockReset();
+    vi.mocked(remoteBranchExists).mockReset();
   });
 
   it("uses the canonical fallback for unknown-provider internal rows", () => {
@@ -258,5 +271,72 @@ describe("backend-key ownership boundary", () => {
     expect(state.kill).toHaveBeenCalledWith(VISIBLE_KEY);
     expect(state.liveKeys.has("visible-renamed")).toBe(false);
     expect(state.liveKeys.has(VISIBLE_KEY)).toBe(false);
+  });
+
+  describe("worktree branch rename on session PATCH", () => {
+    function arrangeWorktree(currentBranch: string) {
+      const row = state.sessions[0];
+      row.worktree_path = "/wt/feat";
+      row.branch_name = currentBranch;
+      state.stoaWorktree = true;
+      vi.mocked(getCurrentBranch).mockResolvedValue(currentBranch);
+      vi.mocked(generateBranchName).mockReturnValue("feature/new");
+    }
+
+    function patchName(name: string) {
+      return patchSession(
+        request(`http://localhost/api/sessions/${VISIBLE_ID}`, {
+          name,
+        }) as never,
+        { params: Promise.resolve({ id: VISIBLE_ID }) }
+      );
+    }
+
+    function updateStatement() {
+      const update = state.sql.find((entry) =>
+        entry.query.startsWith("UPDATE sessions SET")
+      );
+      expect(update).toBeDefined();
+      return update!;
+    }
+
+    it("keeps a pushed branch and its branch_name when renaming the session", async () => {
+      arrangeWorktree("feature/old");
+      vi.mocked(remoteBranchExists).mockResolvedValue(true);
+
+      const response = await patchName("Login v2");
+
+      expect(response.status).toBe(200);
+      expect(renameBranch).not.toHaveBeenCalled();
+      expect(updateStatement().query).not.toContain("branch_name = ?");
+    });
+
+    it("renames an unpushed feature branch and updates branch_name", async () => {
+      arrangeWorktree("feature/old");
+      vi.mocked(remoteBranchExists).mockResolvedValue(false);
+
+      const response = await patchName("Login v2");
+
+      expect(response.status).toBe(200);
+      expect(renameBranch).toHaveBeenCalledWith(
+        "/wt/feat",
+        "feature/old",
+        "feature/new"
+      );
+      const update = updateStatement();
+      expect(update.query).toContain("branch_name = ?");
+      expect(update.args).toContain("feature/new");
+    });
+
+    it("never renames a non-feature branch the worktree was switched to", async () => {
+      arrangeWorktree("fix/other");
+
+      const response = await patchName("Login v2");
+
+      expect(response.status).toBe(200);
+      expect(renameBranch).not.toHaveBeenCalled();
+      expect(remoteBranchExists).not.toHaveBeenCalled();
+      expect(updateStatement().query).not.toContain("branch_name = ?");
+    });
   });
 });
