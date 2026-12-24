@@ -4150,6 +4150,97 @@ describe("Fleet exact-SHA merge runtime", () => {
     expect(fake.remoteRefHead("main")).toBe(INTEGRATED);
   });
 
+  it("backs off a failed GitHub PR creation without claiming external completion", async () => {
+    seed(db);
+    const now = Date.parse("2026-08-01T12:00:00.000Z");
+    const fake = fakeRuntime({ github: true, now: () => new Date(now) });
+    await requestFleetMerge(RUN_ID, "github_pr", "admin", {
+      db,
+      ...fake.overrides,
+    });
+    for (let tick = 0; tick < 8; tick++) {
+      await reconcileFleetMerges({ db, ...fake.overrides }, RUN_ID);
+      if (await authorizeLandingIfReady(db, "github_pr", fake.overrides)) {
+        break;
+      }
+    }
+    await reconcileFleetMerges({ db, ...fake.overrides }, RUN_ID);
+    expect(
+      db
+        .prepare(
+          `SELECT state FROM fleet_merge_operations WHERE operation_type = 'github_push'`
+        )
+        .get()
+    ).toEqual({ state: "completed" });
+
+    let ghCalls = 0;
+    const gh = async (): Promise<{ stdout: string; stderr: string }> => {
+      ghCalls++;
+      throw new Error("gh: not logged in");
+    };
+    await reconcileFleetMerges({ db, ...fake.overrides, gh }, RUN_ID);
+
+    const operation = db
+      .prepare(
+        `SELECT state, lease_expires_at
+         FROM fleet_merge_operations WHERE operation_type = 'github_pr'`
+      )
+      .get() as { state: string; lease_expires_at: string | null };
+    expect(operation.state).toBe("waiting");
+    expect(Date.parse(operation.lease_expires_at ?? "")).toBeGreaterThan(now);
+    expect(getFleetMergeStatus(RUN_ID, db)?.integration.error).toContain(
+      "not logged in"
+    );
+    expect(ghCalls).toBeGreaterThan(0);
+
+    const callsAfterFailure = ghCalls;
+    await reconcileFleetMerges({ db, ...fake.overrides, gh }, RUN_ID);
+    expect(ghCalls).toBe(callsAfterFailure);
+  });
+
+  it("backs off a rejected GitHub integration push without claiming external completion", async () => {
+    seed(db);
+    const now = Date.parse("2026-08-01T12:00:00.000Z");
+    const fake = fakeRuntime({ github: true, now: () => new Date(now) });
+    await requestFleetMerge(RUN_ID, "github_pr", "admin", {
+      db,
+      ...fake.overrides,
+    });
+    for (let tick = 0; tick < 8; tick++) {
+      await reconcileFleetMerges({ db, ...fake.overrides }, RUN_ID);
+      if (await authorizeLandingIfReady(db, "github_pr", fake.overrides)) {
+        break;
+      }
+    }
+
+    let pushCalls = 0;
+    const git: typeof fake.overrides.git = async (cwd, args) => {
+      if (args[0] === "push") {
+        pushCalls++;
+        throw new Error("push rejected by remote");
+      }
+      return fake.overrides.git(cwd, args);
+    };
+    await reconcileFleetMerges({ db, ...fake.overrides, git }, RUN_ID);
+
+    const operation = db
+      .prepare(
+        `SELECT state, lease_expires_at
+         FROM fleet_merge_operations WHERE operation_type = 'github_push'`
+      )
+      .get() as { state: string; lease_expires_at: string | null };
+    expect(operation.state).toBe("waiting");
+    expect(Date.parse(operation.lease_expires_at ?? "")).toBeGreaterThan(now);
+    expect(getFleetMergeStatus(RUN_ID, db)?.integration.error).toContain(
+      "push rejected"
+    );
+    expect(pushCalls).toBeGreaterThan(0);
+
+    const pushesAfterFailure = pushCalls;
+    await reconcileFleetMerges({ db, ...fake.overrides, git }, RUN_ID);
+    expect(pushCalls).toBe(pushesAfterFailure);
+  });
+
   it("rechecks the pinned GitHub base immediately before merge", async () => {
     seed(db);
     const fake = fakeRuntime({ github: true });
