@@ -994,6 +994,16 @@ function leaseOne(
       return null;
 
     const admissionNowIso = now().toISOString();
+    db.prepare(
+      `UPDATE fleet_tasks SET status = 'ready', failure_code = NULL, ended_at = NULL, updated_at = ?
+         WHERE fleet_run_id = ? AND status = 'blocked' AND failure_code = 'dependency_failed'
+           AND NOT EXISTS (
+             SELECT 1 FROM fleet_task_dependencies d
+             LEFT JOIN fleet_tasks upstream ON upstream.id = d.depends_on_task_id
+             WHERE d.task_id = fleet_tasks.id AND d.dependency_type = 'blocks'
+               AND (upstream.id IS NULL OR upstream.status IN ('failed', 'canceled', 'blocked'))
+           )`
+    ).run(admissionNowIso, runId);
     const candidates = db
       .prepare(
         `SELECT * FROM fleet_tasks WHERE fleet_run_id = ? AND status = 'ready'

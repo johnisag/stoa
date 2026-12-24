@@ -1450,6 +1450,43 @@ describe("fleet scheduler", () => {
     ).toEqual({ status: "blocked", failure_code: "dependency_failed" });
   });
 
+  it("unblocks a dependency_failed dependent once the upstream is merged", async () => {
+    const runId = addRun();
+    const upstreamId = addTask(runId, "lib/a.ts", 1);
+    const downstreamId = addTask(runId, "lib/b.ts", 2);
+    db.prepare(
+      `INSERT INTO fleet_task_dependencies
+       (id, fleet_run_id, task_id, depends_on_task_id, dependency_type)
+       VALUES ('dependency-recovery', ?, ?, ?, 'blocks')`
+    ).run(runId, downstreamId, upstreamId);
+    const deps = schedulerDeps();
+    db.prepare(
+      `UPDATE fleet_tasks SET status = 'blocked', failure_code = 'verification_failed' WHERE id = ?`
+    ).run(upstreamId);
+
+    expect(await reconcileFleetRun(runId, deps)).toBe(0);
+    expect(
+      db
+        .prepare(`SELECT status, failure_code FROM fleet_tasks WHERE id = ?`)
+        .get(downstreamId)
+    ).toEqual({ status: "blocked", failure_code: "dependency_failed" });
+
+    db.prepare(
+      `UPDATE fleet_tasks SET status = 'merged', failure_code = NULL WHERE id = ?`
+    ).run(upstreamId);
+    db.prepare(`UPDATE fleet_tasks SET base_sha = ? WHERE id = ?`).run(
+      RUN_BASE_SHA,
+      downstreamId
+    );
+
+    expect(await reconcileFleetRun(runId, deps)).toBe(1);
+    expect(
+      db
+        .prepare(`SELECT status, failure_code FROM fleet_tasks WHERE id = ?`)
+        .get(downstreamId)
+    ).toEqual({ status: "running", failure_code: null });
+  });
+
   it("deduplicates concurrent ticks with a per-run lock", async () => {
     const runId = addRun();
     addTask(runId, "lib/a.ts", 1);
