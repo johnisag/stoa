@@ -468,9 +468,10 @@ function recordAutomationFailure(
   try {
     const changed = db
       .prepare(
-        `UPDATE fleet_runs SET automation_last_error = ?, updated_at = ? WHERE id = ?`
+        `UPDATE fleet_runs SET automation_last_error = ?, updated_at = ?
+         WHERE id = ? AND COALESCE(automation_last_error, '') <> ?`
       )
-      .run(message, now, run.id);
+      .run(message, now, run.id, message);
     if (changed.changes !== 1) {
       if (ownsTransaction) db.exec("COMMIT");
       return;
