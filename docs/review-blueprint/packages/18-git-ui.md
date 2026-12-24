@@ -5,48 +5,24 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 6 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1217 lines
+- **Tasks:** 5 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1197 lines
 
 ## Task index
 
-| ID          | Type      | Severity | Title                                                                                                                                | Lines removed |
-| ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `git-ui-B2` | bug       | high     | Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"] |            20 |
-| `git-ui-B3` | bug       | high     | Commit & Push never shows the push result: the form hides itself as soon as the commit lands                                         |             8 |
-| `git-ui-B4` | bug       | medium   | The refresh button on the History tab does not reload the commits                                                                    |             4 |
-| `git-ui-B5` | bug       | medium   | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                               |             0 |
-| `git-ui-B6` | bug       | medium   | Git drawer treats a failed stage, unstage or discard as done                                                                         |             0 |
-| `git-ui-B7` | bug       | medium   | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                    |             0 |
-| `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                                        |           480 |
-| `git-ui-D2` | dead-code | high     | PRCreationModal can never open: nothing sets showPRModal to true                                                                     |           295 |
-| `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                                              |           195 |
-| `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                                   |           145 |
-| `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule                               |            70 |
+| ID          | Type      | Severity | Title                                                                                                             | Lines removed |
+| ----------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
+| `git-ui-B3` | bug       | high     | Commit & Push never shows the push result: the form hides itself as soon as the commit lands                      |             8 |
+| `git-ui-B4` | bug       | medium   | The refresh button on the History tab does not reload the commits                                                 |             4 |
+| `git-ui-B5` | bug       | medium   | A failed Create PR, Stage all or Unstage all shows nothing to the user                                            |             0 |
+| `git-ui-B6` | bug       | medium   | Git drawer treats a failed stage, unstage or discard as done                                                      |             0 |
+| `git-ui-B7` | bug       | medium   | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to |             0 |
+| `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                     |           480 |
+| `git-ui-D2` | dead-code | high     | PRCreationModal can never open: nothing sets showPRModal to true                                                  |           295 |
+| `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                           |           195 |
+| `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                |           145 |
+| `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule            |            70 |
 
 ## Bug fixes
-
-### `git-ui-B2` · Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"]
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/Worktrees/WorktreesButton.tsx`, `data/worktrees/queries.ts`, `test/workflow-build-home.test.tsx`
-- **Find:** in `components/Worktrees/WorktreesButton.tsx`, the line `interface WorktreeRow {`
-- **Symbol:** `WorktreesDialog`
-
-**Problem.** data/worktrees/keys.ts has `all: ["worktrees"] as const`. data/worktrees/queries.ts:17-30 caches an ARRAY under it (`return data.worktrees || [];`). WorktreesButton.tsx:104-112 has its own copy of the same query that caches an OBJECT under the same key: `useQuery({ queryKey: ["worktrees"], queryFn: async (): Promise<{ worktrees: WorktreeRow[] }> => { ... return res.json(); }, enabled: open })`, then `data?.worktrees ?? []`. Consumer of the array: WorkflowBuilder.tsx:177 `const { data: worktrees = [] } = useWorktrees();`, used at 928-936 as `availableWorktrees(doc, worktrees, ...).map(...)`; builder-helpers.ts:52-54 returns `worktrees` as is, or calls `worktrees.filter(...)`. That JSX is a child of a collapsed CollapsibleSection with no condition, so it runs on every builder render. `rg 'ErrorBoundary|componentDidCatch|getDerivedStateFromError'` over app, components and lib finds nothing, and there is no app/error.tsx. LocalDialogHost (components/nav/local-dialogs.tsx) always mounts the dialog, so its observer keeps the entry alive. `WorktreeRow` (14-25) is field-identical to `StoaWorktree`.
-
-**Failure scenario.** 1) Open Settings & tools (or Ctrl/Cmd+K) > Worktrees, then open a workflow in the builder: the cached value is `{ worktrees: [...] }`, so `.map`/`.filter is not a function` is thrown during render and, with no error boundary, the whole app goes blank. 2) With the builder already open, opening the Worktrees dialog after the 10 s stale time swaps the cached shape and crashes the open builder, losing unsaved edits. In the other order (builder first), the dialog shows "No worktrees yet" until its refetch.
-
-**Change.**
-
-Keep one query. In data/worktrees/queries.ts change the hook to `export function useWorktrees({ enabled = true }: { enabled?: boolean } = {})` and pass `enabled` to useQuery. In WorktreesButton.tsx: delete `interface WorktreeRow` and use `StoaWorktree` from "@/data/worktrees/queries"; replace the inline useQuery and the `const worktrees = data?.worktrees ?? []` line with `const { data: worktrees = [], isLoading, isError } = useWorktrees({ enabled: open });`; invalidate `worktreesKeys.all` (from "@/data/worktrees/keys") at line 126; drop the unused `useQuery` import. Keep the local `baseName` (it tolerates trailing separators).
-
-**Regression test.** In test/workflow-build-home.test.tsx (its baseFetch already returns `{ worktrees: [] }` for /api/worktrees and createWrapper supplies QueryClient + ConfirmProvider): render `<WorktreesDialog open onOpenChange={() => {}} />` and `<WorkflowsView tabId="t1" sessions={[]} />` inside ONE wrapper, wait for the dialog's fetch, then open "Ship the fleet" and assert the region "Workflow builder" renders. It throws before the fix.
-
-**Verify.** `npm run test:unit -- test/workflow-build-home.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** Low. The dialog now shares the 10 s staleTime, so reopening it within 10 s shows cached rows; the reclaim mutation still invalidates and refetches.
-
-**Commit.** `fix(git-ui): Opening the Worktrees dialog can crash the workflow builder: two different shapes are cach`
 
 ### `git-ui-B3` · Commit & Push never shows the push result: the form hides itself as soon as the commit lands
 
