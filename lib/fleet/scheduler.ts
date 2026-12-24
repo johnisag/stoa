@@ -1433,6 +1433,14 @@ async function launchLease(
           }
           return "cleanup";
         }
+        const liveRun = queries.getFleetRun(deps.db).get(lease.run.id) as
+          FleetRunRow | undefined;
+        if (
+          liveRun?.status === "paused" &&
+          liveRun.pause_mode === "pause-and-interrupt"
+        ) {
+          return queueLaunchCleanup("run_interrupted_during_launch");
+        }
         deps.db
           .prepare(
             `UPDATE fleet_runtime_leases SET lease_expires_at = NULL
@@ -1622,6 +1630,16 @@ async function launchLease(
                AND resource_type <> 'git_operation'`
             )
             .run(lease.workerId);
+          if (!canceled) {
+            const nowIso = deps.now().toISOString();
+            deps.db
+              .prepare(
+                `UPDATE fleet_tasks SET status = 'needs_inspection', failure_code = 'recovery_late_spawn',
+                 worktree_path = COALESCE(worktree_path, ?), ended_at = ?, updated_at = ?
+                 WHERE id = ? AND status <> 'canceled'`
+              )
+              .run(result.worktreePath, nowIso, nowIso, lease.task.id);
+          }
           queries.createFleetEvent(deps.db).run(
             lease.run.id,
             canceled ? "cancel_cleanup_pending" : "spawn_cleanup_pending",
