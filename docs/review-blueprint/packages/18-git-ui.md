@@ -5,13 +5,12 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 7 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1777 lines
+- **Tasks:** 6 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1217 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                                                | Lines removed |
 | ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `git-ui-B1` | bug       | high     | Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog with the existing DiffView                |           560 |
 | `git-ui-B2` | bug       | high     | Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"] |            20 |
 | `git-ui-B3` | bug       | high     | Commit & Push never shows the push result: the form hides itself as soon as the commit lands                                         |             8 |
 | `git-ui-B4` | bug       | medium   | The refresh button on the History tab does not reload the commits                                                                    |             4 |
@@ -25,36 +24,6 @@
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule                               |            70 |
 
 ## Bug fixes
-
-### `git-ui-B1` · Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog with the existing DiffView
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/GitDrawer/index.tsx`, `components/GitDrawer/FileEditDialog.tsx`, `app/api/git/file-content/route.ts`, `package.json`, `package-lock.json`, `test/use-escape-to-close.test.tsx`, `test/content-bearing-route-security.test.ts`
-- **Find:** in `components/GitDrawer/index.tsx`, the line `import dynamic from "next/dynamic";`
-- **Symbol:** `GitDrawer.handleFileClick / FileEditDialog`
-
-**Problem.** `if (onOpenFile && file.status !== "deleted") { onOpenFile(file); return; } setSelectedFile(file);` Pane is the only renderer of GitDrawer and always passes `onOpenFile={handleGitFileOpen}` (components/Pane/index.tsx:1048-1060), so FileEditDialog opens only for DELETED files. The dialog first loads the file from disk: `fetch(`/api/files/content?path=${encodeURIComponent(filePath)}`)` (146), then `if (!mod.ok || modData.error) { setError(...); return; }`. For a missing file `resolveRealSandboxedPath` fails its realpath and returns `{ allowed: false }`, so the route answers 403 "Path is outside the allowed workspace".
-The dialog (459 lines) is the only user of `@monaco-editor/react` and `monaco-editor`: `rg monaco` finds only package.json, FileEditDialog and a comment in GitDrawer. Its loader fetches the editor from cdn.jsdelivr.net at runtime (node_modules/@monaco-editor/loader config). It is also the only client of GET /api/git/file-content (rg: the route, this dialog, one test). In package-lock.json only monaco-editor depends on dompurify, so the `overrides.dompurify` entry exists only for it. The mobile GitPanel already shows deleted files correctly with GET /api/git/status?file=... plus DiffView.
-
-**Failure scenario.** On desktop, an agent deletes src/old.ts. Open the Git drawer and click that row. A full-screen dialog shows the red error "Path is outside the allowed workspace" above an empty editor, every time. Expected: the removed content is shown.
-
-**Change.**
-
-In components/GitDrawer/index.tsx:
-
-1. Delete the `next/dynamic` import, the `FileEditDialog` dynamic import (48-60), the `selectedFile` state (170-172) and the FileEditDialog JSX (509-526). Make `onOpenFile` a required prop.
-2. Add `import { DiffView } from "@/components/DiffViewer/DiffModal";` and `const [deletedDiff, setDeletedDiff] = useState<{ path: string; diff: string } | null>(null);`.
-3. New async handleFileClick: if `file.status !== "deleted"`, call `onOpenFile(file)` and return. Otherwise build `new URLSearchParams({ path: "repoPath" in file && file.repoPath ? file.repoPath : primaryRepoPath, file: file.path, staged: String(file.staged) })`, fetch `/api/git/status?${params}`, throw if `!res.ok`, then `setDeletedDiff({ path: file.path, diff: (await res.json()).diff })`. In the catch call `toast.error("Failed to load the diff")`.
-4. Render, next to the discard dialog, `<Dialog open={!!deletedDiff} onOpenChange={(o) => !o && setDeletedDiff(null)}><DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl"><DialogHeader><DialogTitle>Deleted file</DialogTitle><DialogDescription>{deletedDiff?.path}</DialogDescription></DialogHeader>{deletedDiff && <DiffView diff={deletedDiff.diff} fileName={deletedDiff.path} />}</DialogContent></Dialog>` (Dialog parts are already imported).
-   Then delete components/GitDrawer/FileEditDialog.tsx and app/api/git/file-content/route.ts. Run `npm uninstall @monaco-editor/react monaco-editor` and remove the `dompurify` line from `overrides`. In test/use-escape-to-close.test.tsx delete the FileEditDialog row (123-126). In test/content-bearing-route-security.test.ts delete the getGitFileContent import and its two assertions.
-
-**Regression test.** Add test/git-drawer-deleted-file.test.tsx (jsdom). Mock "@/data/git/queries" so useGitStatus returns one unstaged file `{path:"gone.ts",status:"deleted",staged:false}`. Stub fetch to return `{diff}` with a `-const gone = 1;` line. Click the row, then assert the fetch URL starts with /api/git/status and contains file=gone.ts, that "const gone = 1;" is rendered, and that /api/files/content was never requested.
-
-**Verify.** `npm run test:unit -- test/use-escape-to-close.test.tsx test/content-bearing-route-security.test.ts` · `npx tsc --noEmit`
-
-**Risk.** One side path is lost: after opening a deleted file, the dialog's sidebar let you switch to another changed file and edit it in Monaco. Those files already open in the pane's own editor with one click from the drawer. If that must stay, the small alternative is to skip the /api/files/content request in FileEditDialog when `file.status === "deleted"` and use empty content. MarkdownRenderer and HtmlRenderer stay (FileEditor and Notes use them). Check: tsc, build, and `rg monaco` returns only font names.
-
-**Commit.** `fix(git-ui): Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog`
 
 ### `git-ui-B2` · Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"]
 

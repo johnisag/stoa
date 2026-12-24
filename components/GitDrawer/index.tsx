@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/dialog";
 import { FileChanges } from "@/components/GitPanel/FileChanges";
 import { CommitForm } from "@/components/GitPanel/CommitForm";
-import dynamic from "next/dynamic";
+import { DiffView } from "@/components/DiffViewer/DiffModal";
 import { cn } from "@/lib/utils";
 import { baseName } from "@/lib/path-display";
 import { prBadgeTone, PR_TONE_STYLES } from "@/lib/pr-badge";
@@ -45,20 +45,6 @@ import { toast } from "sonner";
 import type { MultiRepoGitFile } from "@/lib/multi-repo-git";
 import type { ProjectRepository } from "@/lib/db";
 
-// Monaco is heavy (~half the eager JS). Load the diff viewer only when a file is
-// actually opened, keeping it out of cold start.
-const FileEditDialog = dynamic(
-  () => import("./FileEditDialog").then((m) => m.FileEditDialog),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-        <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
-      </div>
-    ),
-  }
-);
-
 interface GitDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -68,7 +54,7 @@ interface GitDrawerProps {
   /** Explicit repo paths to aggregate (a multi-repo workspace session's worktrees)
    * — drives the multi-status query so it shows THOSE, not the project's repos. */
   repoPaths?: string[];
-  onOpenFile?: (file: GitFile | MultiRepoGitFile) => void;
+  onOpenFile: (file: GitFile | MultiRepoGitFile) => void;
 }
 
 export function GitDrawer({
@@ -167,9 +153,10 @@ export function GitDrawer({
   const unstageMutation = useUnstageFiles(primaryRepoPath);
 
   // Local UI state
-  const [selectedFile, setSelectedFile] = useState<
-    GitFile | MultiRepoGitFile | null
-  >(null);
+  const [deletedDiff, setDeletedDiff] = useState<{
+    path: string;
+    diff: string;
+  } | null>(null);
   const [discardFile, setDiscardFile] = useState<
     GitFile | MultiRepoGitFile | null
   >(null);
@@ -178,15 +165,25 @@ export function GitDrawer({
   // Animation
   const { isAnimatingIn, isClosing } = useDrawerAnimation(open);
 
-  // Prefer the pane's full editor; keep the dialog fallback for deleted files
-  // and standalone drawer usage.
-  const handleFileClick = (file: GitFile | MultiRepoGitFile) => {
-    if (onOpenFile && file.status !== "deleted") {
+  const handleFileClick = async (file: GitFile | MultiRepoGitFile) => {
+    if (file.status !== "deleted") {
       onOpenFile(file);
       return;
     }
 
-    setSelectedFile(file);
+    try {
+      const params = new URLSearchParams({
+        path:
+          "repoPath" in file && file.repoPath ? file.repoPath : primaryRepoPath,
+        file: file.path,
+        staged: String(file.staged),
+      });
+      const res = await fetch(`/api/git/status?${params}`);
+      if (!res.ok) throw new Error("Failed to load diff");
+      setDeletedDiff({ path: file.path, diff: (await res.json()).diff });
+    } catch {
+      toast.error("Failed to load the diff");
+    }
   };
 
   const handleStage = async (file: GitFile | MultiRepoGitFile) => {
@@ -506,24 +503,20 @@ export function GitDrawer({
         )}
       </div>
 
-      {/* File Edit Dialog */}
-      {selectedFile && (
-        <FileEditDialog
-          open={!!selectedFile}
-          onOpenChange={(open) => !open && setSelectedFile(null)}
-          workingDirectory={workingDirectory}
-          file={selectedFile}
-          allFiles={[...stagedFiles, ...unstagedFiles]}
-          onFileSelect={setSelectedFile}
-          onStage={handleStage}
-          onUnstage={handleUnstage}
-          onSave={() =>
-            queryClient.invalidateQueries({
-              queryKey: gitKeys.status(workingDirectory),
-            })
-          }
-        />
-      )}
+      <Dialog
+        open={!!deletedDiff}
+        onOpenChange={(o) => !o && setDeletedDiff(null)}
+      >
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>Deleted file</DialogTitle>
+            <DialogDescription>{deletedDiff?.path}</DialogDescription>
+          </DialogHeader>
+          {deletedDiff && (
+            <DiffView diff={deletedDiff.diff} fileName={deletedDiff.path} />
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Discard Confirmation Modal */}
       <Dialog

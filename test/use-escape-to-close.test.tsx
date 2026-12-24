@@ -121,10 +121,6 @@ describe("hand-rolled overlays use it", () => {
       "useEscapeToClose(true,onClose);",
     ],
     [
-      ["components", "GitDrawer", "FileEditDialog.tsx"],
-      "useEscapeToClose(open,()=>voidhandleClose());",
-    ],
-    [
       ["components", "PromptQueueModal.tsx"],
       "useEscapeToClose(true,()=>showHistory?setShowHistory(false):onClose());",
     ],
