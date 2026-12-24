@@ -1,6 +1,13 @@
-import { describe, it, expect } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { cleanup, renderHook, waitFor } from "@testing-library/react";
 
-import { toTildePath } from "@/components/DirectoryPicker";
+import { toTildePath, useHomePath } from "@/hooks/useHomePath";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 // Regression test for B013: DirectoryPicker converted an absolute path back to
 // "~"-relative form with a bare `selectedPath.startsWith(homePath)` — no path
@@ -55,5 +62,22 @@ describe("toTildePath only rewrites the home dir or paths strictly inside it", (
 
   it("leaves an unrelated path untouched", () => {
     expect(toTildePath("/var/www", "/home/john")).toBe("/var/www");
+  });
+});
+
+describe("useHomePath toTildePath", () => {
+  it("does NOT mangle a sibling folder of home (live hook)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        json: () => Promise.resolve({ path: "/home/john" }),
+      })
+    );
+    const { result } = renderHook(() => useHomePath());
+    await waitFor(() => expect(result.current.homePath).toBe("/home/john"));
+
+    expect(result.current.toTildePath("/home/johnson/app")).toBe(
+      "/home/johnson/app"
+    );
   });
 });
