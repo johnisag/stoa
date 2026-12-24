@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **114 tasks in 21 packages**: 79 bug fixes
-(0 critical, 33 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **113 tasks in 21 packages**: 78 bug fixes
+(0 critical, 32 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5611 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -137,9 +137,9 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      7 |         4 |        1 |               1185 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      6 |         2 |        1 |                420 |
-| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      6 |         0 |        3 |                375 |
+| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      5 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      4 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **79** |    **15** |   **20** |           **5611** |
+|     | **Total**                                                                                                             | **78** |    **15** |   **20** |           **5611** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`app-shell-B1`](packages/21-app-shell.md)                     | Launch deep links never work: ?session= always says "Session not found", and ?action=board/live-wall/tasks is overwritten by the saved panes                       | high       |
 | high     | [`app-shell-B2`](packages/21-app-shell.md)                     | Unsaved edits in the Files view are discarded silently when the pane switches tab or session                                                                       | high       |
 | high     | [`dispatch-core-B2`](packages/11-dispatch-core.md)             | Fixers never count as finished: a fixer is 'done' only when its session disappears, but the agents are interactive and never exit                                  | high       |
 | high     | [`dispatch-core-B3`](packages/11-dispatch-core.md)             | Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy              | high       |

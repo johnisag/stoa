@@ -114,4 +114,12 @@ describe("pane UI wiring", () => {
       )
     );
   });
+
+  it("handles launch deep links once the first session list is in", () => {
+    const page = source("app", "page.tsx");
+    expect(page).toContain(
+      squash("if (!sessionsLoaded || appActionHandledRef.current) return;")
+    );
+    expect(page).toContain(squash("}, [sessionsLoaded]);"));
+  });
 });
