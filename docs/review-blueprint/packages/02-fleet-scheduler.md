@@ -5,7 +5,7 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 7 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −309 lines
+- **Tasks:** 6 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −303 lines
 
 ## Task index
 

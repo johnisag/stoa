@@ -5,7 +5,7 @@
 
 - **Package key:** `fleet-merge`
 - **Scope:** Fleet: merge runtime, readiness and merge contract.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −97 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −96 lines
 
 ## Task index
 
