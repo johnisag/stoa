@@ -2459,8 +2459,10 @@ async function cleanupOrphanedRuntimeRows(
            t.id IS NULL OR t.status <> 'reviewing' OR
            t.current_attempt <> tr.attempt OR t.head_sha <> tr.head_sha OR
            t.verification_id <> tr.verification_id OR
-           r.id IS NULL OR r.status NOT IN ('running','reviewing','merging') OR
-           r.desired_state <> 'running'
+           r.id IS NULL OR
+           r.status NOT IN ('running','reviewing','merging','paused') OR
+           r.desired_state NOT IN ('running','paused') OR
+           (r.status = 'paused' AND tr.state = 'cleanup_pending')
          )
        ORDER BY tr.updated_at ASC LIMIT ?`
     )
@@ -2497,8 +2499,9 @@ async function cleanupOrphanedRuntimeRows(
          AND (
            t.id IS NULL OR t.status <> 'fixing' OR t.active_fix_id <> f.id OR
            t.current_attempt <> f.attempt OR t.head_sha <> f.old_head_sha OR
-           r.id IS NULL OR r.status NOT IN ('running','reviewing','merging') OR
-           r.desired_state <> 'running'
+           r.id IS NULL OR
+           r.status NOT IN ('running','reviewing','merging','paused') OR
+           r.desired_state NOT IN ('running','paused')
          )
        ORDER BY f.updated_at ASC LIMIT ?`
     )
@@ -2557,6 +2560,7 @@ export async function reconcileFleetTaskReviews(
           `SELECT fix.* FROM fleet_task_fixes fix
            JOIN fleet_runs run ON run.id = fix.fleet_run_id
            WHERE fix.state IN ('pending','spawning','running','cleanup_pending')
+             AND (run.status <> 'paused' OR fix.state = 'cleanup_pending')
              AND (fix.state <> 'pending' OR (
                run.status IN ('running','reviewing','merging')
                AND run.desired_state = 'running'
