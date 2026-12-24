@@ -5,13 +5,12 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
 
 ## Task index
 
 | ID             | Type     | Severity | Title                                                                                                                                    | Lines removed |
 | -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-B4` | bug      | medium   | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                         |             0 |
 | `app-shell-B5` | bug      | medium   | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane |             0 |
 | `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent                      |             0 |
 | `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                                           |           155 |
@@ -19,32 +18,6 @@
 | `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                                                    |            80 |
 
 ## Bug fixes
-
-### `app-shell-B4` · Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/Pane/index.tsx`, `components/mobile/SwipeSidebar.tsx`, `test/pane-ui-wiring.test.ts`
-- **Find:** in `components/Pane/index.tsx`, the line `const touchStartX = useRef<number | null>(null);`
-- **Symbol:** `Pane (handleTouchStart / handleTouchEnd)`
-
-**Problem.** `touchStartX.current = e.touches[0].clientX;` and on touchend `const diff = e.changedTouches[0].clientX - touchStartX.current; ... if (Math.abs(diff) <= SWIPE_THRESHOLD) return; ... onSelectSession?.(switchOrder[nextIndex]);`. No vertical distance is recorded and no left-edge check exists. SwipeSidebar listens on `document` for the same touch: it opens on a start with `touch.clientX < EDGE_ZONE` (20) that travels more than 50 px, and it ignores mostly vertical drags with `if (Math.abs(dy) >= Math.abs(diff))` (SwipeSidebar.tsx:57, 78, 103). The terminal's own touch scroll does not stop touchend, and useTerminalGestures only swallows an active long-press drag or pinch, so a normal scroll reaches this handler. No test mentions these handlers (rg `handleTouchStart|SWIPE_THRESHOLD` test: none).
-
-**Failure scenario.** Phone, second session of the list on screen. Swipe 150 px right from the left edge to open the sidebar: the sidebar opens and the pane also attaches the previous session. Or scroll the terminal 400 px down while the thumb drifts 130 px sideways: the pane jumps to another session.
-
-**Change.**
-
-1. In components/mobile/SwipeSidebar.tsx line 14 change `const EDGE_ZONE = 20;` to `export const EDGE_ZONE = 20;`.
-2. In Pane import it (`import { EDGE_ZONE } from "@/components/mobile/SwipeSidebar";`), replace `touchStartX` with `const touchStart = useRef<{ x: number; y: number } | null>(null);`.
-3. handleTouchStart: after the viewMode check, `const { clientX: x, clientY: y } = e.touches[0]; touchStart.current = x < EDGE_ZONE ? null : { x, y };`.
-4. handleTouchEnd: `const start = touchStart.current; if (viewMode !== "terminal" || !start) return; touchStart.current = null; const dx = e.changedTouches[0].clientX - start.x; const dy = e.changedTouches[0].clientY - start.y; if (Math.abs(dx) <= SWIPE_THRESHOLD || Math.abs(dy) >= Math.abs(dx)) return;` and use `dx` instead of `diff` below. Nothing else changes.
-
-**Regression test.** test/pane-ui-wiring.test.ts: assert components/Pane/index.tsx contains squash("touchStart.current = x < EDGE_ZONE ? null : { x, y };") and squash("if (Math.abs(dx) <= SWIPE_THRESHOLD || Math.abs(dy) >= Math.abs(dx)) return;"). Fails today.
-
-**Verify.** `npm run test:unit -- test/pane-ui-wiring.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. A session swipe that starts in the leftmost 20 px no longer switches session; that zone already belongs to the sidebar.
-
-**Commit.** `fix(app-shell): Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches s`
 
 ### `app-shell-B5` · Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane
 

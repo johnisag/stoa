@@ -136,4 +136,16 @@ describe("pane UI wiring", () => {
       squash("<ShellDrawer key={session.working_directory}")
     );
   });
+
+  it("ignores edge swipes and mostly vertical scrolls for session switching", () => {
+    const pane = source("components", "Pane", "index.tsx");
+    expect(pane).toContain(
+      squash("touchStart.current = x < EDGE_ZONE ? null : { x, y };")
+    );
+    expect(pane).toContain(
+      squash(
+        "if (Math.abs(dx) <= SWIPE_THRESHOLD || Math.abs(dy) >= Math.abs(dx)) return;"
+      )
+    );
+  });
 });
