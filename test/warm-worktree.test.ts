@@ -30,6 +30,7 @@ let _branchExistsResult = false;
 let _addWorktreeShouldFail = false;
 let _setupWorktreeShouldFail = false;
 let _runGitShouldFail = false;
+let _runGitCalls: Array<{ path: string; args: string[] }> = [];
 
 vi.mock("@/lib/db", async () => {
   const actual = await vi.importActual<typeof import("@/lib/db")>("@/lib/db");
@@ -41,7 +42,8 @@ vi.mock("@/lib/git", async () => {
   return {
     ...actual,
     branchExists: () => Promise.resolve(_branchExistsResult),
-    runGit: (_path: string, args: string[]) => {
+    runGit: (path: string, args: string[]) => {
+      _runGitCalls.push({ path, args });
       if (_runGitShouldFail) return Promise.reject(new Error("git error"));
       return Promise.resolve({ stdout: args.join(" "), stderr: "" });
     },
@@ -130,6 +132,7 @@ beforeEach(() => {
   _addWorktreeShouldFail = false;
   _setupWorktreeShouldFail = false;
   _runGitShouldFail = false;
+  _runGitCalls = [];
 });
 
 afterAll(() => {
@@ -226,16 +229,40 @@ describe("warm-pool: claimWarm()", () => {
 
   it("returns worktreePath + new branchName on successful claim", async () => {
     insertReadyWarm();
-    const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
+    const result = await claimWarm(
+      "repo-1",
+      "~/my-repo",
+      "feature/issue-42",
+      "main"
+    );
 
     expect(result).not.toBeNull();
     expect(result!.worktreePath).toBe("/wt/ready");
     expect(result!.branchName).toBe("feature/issue-42");
   });
 
+  it("resets the claimed worktree to the latest base ref after the rename", async () => {
+    insertReadyWarm();
+    const result = await claimWarm(
+      "repo-1",
+      "~/my-repo",
+      "feature/issue-42",
+      "main"
+    );
+
+    expect(result).not.toBeNull();
+    expect(_runGitCalls).toEqual([
+      {
+        path: "~/my-repo",
+        args: ["branch", "-m", "warm/12345678", "feature/issue-42"],
+      },
+      { path: "/wt/ready", args: ["reset", "--hard", "origin/main"] },
+    ]);
+  });
+
   it("deletes the DB row after claiming", async () => {
     insertReadyWarm();
-    await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
+    await claimWarm("repo-1", "~/my-repo", "feature/issue-42", "main");
 
     const rows = _db
       .prepare("SELECT * FROM warm_worktrees WHERE id = 'ww-1'")
@@ -244,21 +271,36 @@ describe("warm-pool: claimWarm()", () => {
   });
 
   it("returns null when no ready entry exists", async () => {
-    const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
+    const result = await claimWarm(
+      "repo-1",
+      "~/my-repo",
+      "feature/issue-42",
+      "main"
+    );
     expect(result).toBeNull();
   });
 
   it("returns null when target branch already exists", async () => {
     insertReadyWarm();
     _branchExistsResult = true;
-    const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
+    const result = await claimWarm(
+      "repo-1",
+      "~/my-repo",
+      "feature/issue-42",
+      "main"
+    );
     expect(result).toBeNull();
   });
 
   it("returns null and cleans up when branch rename fails", async () => {
     insertReadyWarm();
     _runGitShouldFail = true;
-    const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
+    const result = await claimWarm(
+      "repo-1",
+      "~/my-repo",
+      "feature/issue-42",
+      "main"
+    );
 
     expect(result).toBeNull();
     // Row should already be gone (claimed by the RETURNING DELETE)

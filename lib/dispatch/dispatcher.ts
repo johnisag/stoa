@@ -125,7 +125,12 @@ export async function dispatchOne(
       featureName += `-${randomUUID().slice(0, 8)}`;
     const realBranchName = generateBranchName(featureName);
 
-    const warm = await claimWarm(repo.id, sourcePath, realBranchName);
+    const warm = await claimWarm(
+      repo.id,
+      sourcePath,
+      realBranchName,
+      repo.base_branch
+    );
     let worktreePath: string;
     let branchName: string;
 
