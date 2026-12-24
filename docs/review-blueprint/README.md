@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **116 tasks in 21 packages**: 81 bug fixes
-(0 critical, 34 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **115 tasks in 21 packages**: 80 bug fixes
+(0 critical, 34 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5611 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -135,11 +135,11 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      7 |         1 |        0 |                515 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      2 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      7 |         4 |        1 |               1185 |
-| 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      1 |         1 |        0 |                406 |
+| 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      7 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      6 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      4 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **81** |    **15** |   **20** |           **5611** |
+|     | **Total**                                                                                                             | **80** |    **15** |   **20** |           **5611** |
 
 ## Bug fixes by severity
 
@@ -192,7 +192,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`dispatch-ui-B4`](packages/12-dispatch-ui.md)                 | Dispatch "x ago" labels are wrong by the viewer's UTC offset                                                                                                       | high       |
 | medium   | [`dispatch-ui-B5`](packages/12-dispatch-ui.md)                 | A worker that fails to start is reported as "Dispatched"                                                                                                           | high       |
 | medium   | [`dispatch-ui-B6`](packages/12-dispatch-ui.md)                 | Approving a plan again after a mid-way failure files duplicate GitHub issues                                                                                       | high       |
-| medium   | [`files-notes-B1`](packages/19-files-notes.md)                 | Folder picker mangles sibling home folders (/home/johnson becomes ~son): the live toTildePath lacks the B013 fix, which only exists in an unused component         | high       |
 | medium   | [`fleet-api-B2`](packages/09-fleet-api.md)                     | Superseded worker attempts and stale rendered status keep a run flagged "Needs you"                                                                                | high       |
 | medium   | [`fleet-api-B3`](packages/09-fleet-api.md)                     | "Plan automatically" ignores the run's own planner task cap                                                                                                        | high       |
 | medium   | [`fleet-core-B3`](packages/04-fleet-core.md)                   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                                                            | high       |

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FileNode } from "@/lib/file-utils";
+import { toTildePath } from "@/hooks/useHomePath";
 
 interface DirectoryPickerProps {
   open: boolean;
@@ -382,23 +383,6 @@ function DirectoryTree({
       })}
     </div>
   );
-}
-
-// Convert an absolute path back to "~"-relative form when it is the home
-// directory itself or strictly inside it. The boundary check (path === home,
-// or path starts with home + separator) prevents sibling prefixes like
-// "/home/johnson" from being mangled to "~son" when home is "/home/john".
-// Client-safe: separator is derived from the home path, not lib/platform.
-export function toTildePath(path: string, homePath: string | null): string {
-  if (!homePath) return path;
-  // Trailing separators on home would defeat the boundary test; strip them.
-  const home = homePath.replace(/[\\/]+$/, "");
-  if (path === home) return "~";
-  const sep = home.includes("\\") ? "\\" : "/";
-  if (path.startsWith(home + sep)) {
-    return "~" + path.slice(home.length);
-  }
-  return path;
 }
 
 // Helper to update node children in tree
