@@ -35,6 +35,7 @@ import {
   reconcileFleetAutomation,
 } from "@/lib/fleet/automation";
 import { DEFAULT_FLEET_AUTOMATION_POLICY } from "@/lib/fleet/automation-policy";
+import { getFleetSupervisorSnapshot } from "@/lib/fleet/supervisor";
 import {
   hashFleetAutomationPolicy,
   hashFleetExecutionContract,
@@ -834,5 +835,21 @@ describe("reconcileFleetAutomation", () => {
         )
         .get(runId)
     ).toEqual({ status: "authorized" });
+  });
+
+  it("reports the plan gate complete before approval when tasks use the run's default checkout", async () => {
+    const runId = createPlannedAutomationRun(false);
+    await reconcileFleetAutomation(40, {
+      db: db(),
+      resolveBaseSha: async () => BASE_SHA,
+      reconcilePlanReviews: vi.fn(async () => undefined),
+    });
+    insertExactCleanReviews(runId);
+    expect(getFleetSupervisorSnapshot(runId, db())?.gates.planReview).toEqual({
+      required: 4,
+      exactCleanLenses: 4,
+      independentReviewers: 4,
+      complete: true,
+    });
   });
 });
