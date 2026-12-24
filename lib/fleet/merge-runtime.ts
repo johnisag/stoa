@@ -3038,19 +3038,11 @@ async function ensureGitHubPush(
           }
         }
       } catch {
-        if (pushAttempted) {
-          leaveExternallyCompletedOperationRecoverable(
-            deps,
-            run,
-            claimed,
-            error
-          );
-          return false;
-        }
+        // Outcome unknown: the retry below re-reads the branch before pushing.
       }
     }
     if (pushAttempted) {
-      leaveExternallyCompletedOperationRecoverable(deps, run, claimed, error);
+      leaveLandingOperationRetryable(deps, run, claimed, error, "merging");
       return false;
     }
     finishOperation(deps, claimed, {
@@ -3408,7 +3400,7 @@ async function ensureGitHubPr(
       }
     }
     if (createAttempted && !recovered) {
-      leaveExternallyCompletedOperationRecoverable(deps, run, claimed, error);
+      leaveLandingOperationRetryable(deps, run, claimed, error, "merging");
       return false;
     }
     finishOperation(deps, claimed, {
