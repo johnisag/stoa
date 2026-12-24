@@ -458,14 +458,19 @@ export async function POST(request: NextRequest) {
     //     own repository by Git, and re-homing it here would fuse two independent
     //     ownership rules into one change;
     //   • never a shell session (Open Terminal files under a project already);
-    //   • only a folder that really exists, and never one inside Stoa's own tree
-    //     (`isRegistrableFolder` refuses `~/.stoa`, where every worktree lives,
-    //     and the home folder, whose project would be a home-wide sandbox);
-    //   • the request must still pass the project-bound sandbox check below, so
-    //     registration can never widen what a session may reach — if it does not,
-    //     the original 403 stands.
-    // Filing is all this changes: an auto-registered row is brand new, so it has
-    // no defaults, no prompt and no commands to inherit.
+    //   • only a folder that really exists, and never one inside Stoa's own tree:
+    //     `isRegistrableFolder` refuses `~/.stoa` (where every worktree lives), the
+    //     home folder, whose project would be a home-wide sandbox, and volume
+    //     roots — judged on the folder's REAL path too, so a link or junction that
+    //     lands inside Stoa's tree is refused rather than registered;
+    //   • the adopted row's own root is what the session is then judged against, so
+    //     a refused request leaves no half-state behind and the session's stored cwd
+    //     is the same canonical path the project names.
+    // Filing is all this changes: an auto-registered row is brand new, so it has no
+    // defaults, no prompt and no commands to inherit. Registering a folder the
+    // caller named is not a widening of reach — an admin can already create any
+    // project through POST /api/projects; what it must not do is authorize a
+    // folder the caller did not name, which is why identity is checked canonically.
     let effectiveProject = scopedProject;
     let effectiveProjectId = projectId;
     if (
@@ -475,14 +480,18 @@ export async function POST(request: NextRequest) {
       existsSync(cwdCheck.resolved) &&
       isRegistrableFolder(cwdCheck.resolved)
     ) {
+      const requested =
+        typeof requestedModel === "string" ? requestedModel.trim() : "";
       const auto = ensureProjectForDirectory({
         directory: cwdCheck.resolved,
         agentType,
-        defaultModel:
-          typeof requestedModel === "string" ? requestedModel.trim() : null,
+        // Only a shell-safe model may land on the row: an unsafe one is refused
+        // by the write-boundary check below, and must surface as that 400 rather
+        // than as an InvalidModelError from createProject.
+        defaultModel: requested && isSafeModel(requested) ? requested : null,
       });
       if (auto) {
-        const bound = await resolveProjectPath(cwdInput, auto);
+        const bound = await resolveProjectPath(auto.working_directory, auto);
         if (bound.allowed) {
           effectiveProject = auto;
           effectiveProjectId = auto.id;

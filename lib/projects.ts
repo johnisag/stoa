@@ -31,7 +31,6 @@ import {
   resolveBinary,
   stoaHomeDir,
 } from "./platform";
-import { findProjectForDirectory } from "./project-folder";
 import { normalizeCheckout } from "./worktree-conflict";
 
 const execFileAsync = promisify(execFile);
@@ -231,6 +230,49 @@ export function projectFolderKey(dir: string): string {
 }
 
 /**
+ * The folder a path REALLY is: `~` expanded, symlinks/junctions followed. Falls
+ * back to the expanded input when it cannot be resolved (a folder that doesn't
+ * exist yet), so callers can still refuse it. Preserves native case and
+ * separators — this is what gets stored and shown; comparisons use
+ * `canonicalFolderId` below.
+ */
+function canonicalPath(dir: string): string {
+  const expanded = expandHome(dir);
+  try {
+    return fs.realpathSync(expanded);
+  } catch {
+    return expanded;
+  }
+}
+
+/**
+ * A folder's comparison identity: canonical path, then lexical normalization
+ * (separators, trailing slash, and case on Windows).
+ *
+ * The sandbox authorizes by REALPATH (`resolveRealSandboxedWritePath`
+ * canonicalizes before it compares), so a purely lexical key cannot decide "same
+ * folder": macOS exposes `/var` through `/private/var`, a checkout may be a
+ * symlink, and Windows uses junctions. Each alias would otherwise mint its own
+ * project row for one directory — the exact duplicate this feature exists to
+ * prevent.
+ */
+function canonicalFolderId(dir: string): string {
+  return projectFolderKey(canonicalPath(dir));
+}
+
+/** The refusal rules, applied to one already-normalized folder id. */
+function idIsRefused(id: string): boolean {
+  if (!id) return true;
+  // A volume root ("/", "C:") would make the project's workspace the entire
+  // filesystem, so no folder beneath it could ever be refused. The drive form is
+  // only a root on Windows — on POSIX a bare "C:" is an ordinary directory name.
+  if (id === "/" || (isWindows && /^[a-z]:$/i.test(id))) return true;
+  if (id === projectFolderKey(homeDir())) return true;
+  const stoa = projectFolderKey(stoaHomeDir());
+  return id === stoa || id.startsWith(stoa + "/");
+}
+
+/**
  * Folders that must never become projects.
  *
  * The home folder would make a project-bound session's sandbox home-wide, and
@@ -238,17 +280,15 @@ export function projectFolderKey(dir: string): string {
  * and above all `worktrees`, where every Fleet / Dispatch / worker session lives.
  * Registering those would mint a junk project per session and turn the sidebar
  * into scratch noise, so such folders stay project-less exactly as today.
+ *
+ * Judged on BOTH spellings: `~/link -> ~/.stoa/worktrees/x` is harmless by its
+ * lexical name and dangerous by its real one, so an alias that lands inside
+ * Stoa's tree is refused too.
  */
 export function isRegistrableFolder(dir: string): boolean {
-  const key = projectFolderKey(dir);
-  if (!key) return false;
-  // A volume root ("/", "C:") would make the project's workspace the entire
-  // filesystem, so no folder beneath it could ever be refused. The drive form is
-  // only a root on Windows — on POSIX a bare "C:" is an ordinary directory name.
-  if (key === "/" || (isWindows && /^[a-z]:$/i.test(key))) return false;
-  if (key === projectFolderKey(homeDir())) return false;
-  const stoa = projectFolderKey(stoaHomeDir());
-  return key !== stoa && !key.startsWith(stoa + "/");
+  return (
+    !idIsRefused(projectFolderKey(dir)) && !idIsRefused(canonicalFolderId(dir))
+  );
 }
 
 export interface EnsureProjectOptions {
@@ -273,36 +313,49 @@ export interface EnsureProjectOptions {
  * one IMMEDIATE transaction, and an existing row keeps the name and defaults the
  * user gave it — a later session never rewrites a curated project.
  *
- * An existing project is matched by the DEEPEST folder that contains `directory`,
- * not by string equality, reusing `findProjectForDirectory` — the very rule the
- * New Session dialog applies to derive a project from a typed path. An
- * exact-match lookup would file `repo/packages/ui` as its own new project while
- * the dialog still showed it under `repo`, and that client/server disagreement is
- * the exact bug class this feature exists to remove.
+ * An existing project is matched by the DEEPEST folder that CONTAINS `directory`
+ * (so `repo/packages/ui` belongs to `repo` rather than growing a shadow row), and
+ * the comparison is canonical on both sides, which is what collapses `/var/…` and
+ * `/private/var/…` into one folder. The stored root is the canonical path, so a
+ * row always names the directory the sandbox will authorize.
+ *
+ * Returns null (and writes nothing) for a folder that cannot be registered:
+ * refused identity, or a path that does not exist.
  */
 export function ensureProjectForDirectory(
   opts: EnsureProjectOptions
 ): Project | null {
-  if (!isRegistrableFolder(opts.directory)) return null;
+  const path_ = canonicalPath(opts.directory);
+  const id = projectFolderKey(path_);
+  if (idIsRefused(id) || !fs.existsSync(path_)) return null;
   const d = getDb();
   const tx = d.transaction((): Project | null => {
-    const existing = findProjectForDirectory(
-      opts.directory,
-      queries.getAllProjects(d).all() as Project[],
-      homeDir()
-    );
-    if (existing) {
+    const rows = queries.getAllProjects(d).all() as Project[];
+    let best: Project | null = null;
+    let bestLen = -1;
+    for (const project of rows) {
+      if (project.is_uncategorized) continue;
+      const root = canonicalFolderId(project.working_directory);
+      if (
+        root &&
+        (id === root || id.startsWith(root + "/")) &&
+        root.length > bestLen
+      ) {
+        best = project;
+        bestLen = root.length;
+      }
+    }
+    if (best) {
       return {
-        ...existing,
-        expanded: Boolean(existing.expanded),
-        is_uncategorized: Boolean(existing.is_uncategorized),
+        ...best,
+        expanded: Boolean(best.expanded),
+        is_uncategorized: Boolean(best.is_uncategorized),
       };
     }
-    const name =
-      (opts.name ?? "").trim() || baseName(opts.directory) || opts.directory;
+    const name = (opts.name ?? "").trim() || baseName(path_) || path_;
     const created = createProject({
       name,
-      workingDirectory: opts.directory,
+      workingDirectory: path_,
       agentType: opts.agentType,
       defaultModel: opts.defaultModel ?? undefined,
     });

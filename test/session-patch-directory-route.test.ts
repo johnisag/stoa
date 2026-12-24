@@ -22,7 +22,7 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
@@ -31,7 +31,26 @@ import { tmpDir } from "@/lib/platform";
 
 const holder = vi.hoisted(() => ({
   db: null as unknown as Database.Database,
+  home: "",
 }));
+
+// Pin the home folder beside the fixtures. The OS temp dir is inside the real
+// home on Windows and outside it on Linux/macOS, so without this the
+// "outside the home folder" cases mean different things on each runner — and the
+// re-filing path (which only runs when the current root refuses) would be tested
+// on one OS and skipped on another.
+vi.mock("@/lib/platform", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/platform")>();
+  return {
+    ...actual,
+    homeDir: () => holder.home,
+    expandHome: (p: string) =>
+      p === "~" || p.startsWith("~/") || p.startsWith("~\\")
+        ? holder.home + p.slice(1)
+        : p,
+    stoaHomeDir: () => path.join(holder.home, ".stoa"),
+  };
+});
 
 vi.mock("@/lib/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/db")>();
@@ -113,12 +132,15 @@ afterAll(() => holder.db.close());
 beforeEach(() => {
   holder.db.exec("DELETE FROM sessions; DELETE FROM projects;");
   fixtureRoot = mkdtempSync(path.join(tmpDir(), "stoa-session-patch-"));
+  // A home BESIDE the fixtures: every other folder below is outside it, so
+  // "outside the home folder" is the same fact on Windows and POSIX runners.
+  holder.home = path.join(fixtureRoot, "home");
   projectRoot = path.join(fixtureRoot, "project");
   insideProject = path.join(projectRoot, "inside");
   targetRoot = path.join(fixtureRoot, "target");
   insideTarget = path.join(targetRoot, "inside");
   foreignRoot = path.join(fixtureRoot, "foreign");
-  for (const dir of [insideProject, insideTarget, foreignRoot]) {
+  for (const dir of [holder.home, insideProject, insideTarget, foreignRoot]) {
     mkdirSync(dir, { recursive: true });
   }
   const createProject = queries.createProject(holder.db);
@@ -151,7 +173,9 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     const response = await patch("bound", { workingDirectory: foreignRoot });
     expect(response.status).toBe(200);
     const session = await sessionRow(response);
-    expect(session.working_directory).toBe(path.resolve(foreignRoot));
+    // The registrar stores the canonical folder (realpath), which is what the
+    // sandbox authorizes against — on macOS the temp dir itself is a link.
+    expect(session.working_directory).toBe(realpathSync(foreignRoot));
     // …under the project for the folder it landed in, not the one it left: the
     // project-to-path invariant is preserved by re-deriving it, not by refusing.
     expect(session.project_id).not.toBe("proj1");
@@ -159,7 +183,16 @@ describe("PATCH /api/sessions/[id] working directory", () => {
       .prepare("SELECT name, working_directory FROM projects WHERE id = ?")
       .get(session.project_id) as { name: string; working_directory: string };
     expect(row.name).toBe("foreign");
-    expect(row.working_directory).toBe(path.resolve(foreignRoot));
+    expect(row.working_directory).toBe(realpathSync(foreignRoot));
+  });
+
+  it("re-files a session that had no project at all", async () => {
+    addSession("loose", fixtureRoot, null);
+    const response = await patch("loose", { workingDirectory: foreignRoot });
+    expect(response.status).toBe(200);
+    const session = await sessionRow(response);
+    expect(session.project_id).toBeTruthy();
+    expect(session.working_directory).toBe(realpathSync(foreignRoot));
   });
 
   it("reuses the project that already owns the destination folder", async () => {
@@ -237,7 +270,7 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     ["no project", null],
     ["the Uncategorized placeholder", "uncategorized"],
   ] as const)(
-    "tells a session with %s that it is confined to the home folder",
+    "refuses a volume root for a session with %s (a root can never be a project)",
     async (_label, projectId) => {
       addSession("loose", fixtureRoot, projectId);
       const response = await patch("loose", {

@@ -44,7 +44,18 @@ vi.mock("@/lib/db", async (importOriginal) => {
 // registered root keep the two cases apart on every OS.
 vi.mock("@/lib/platform", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/platform")>();
-  return { ...actual, homeDir: () => holder.home };
+  // stoaHomeDir and expandHome must be overridden alongside homeDir: a spread
+  // copy keeps the module's internal homeDir closure, so isRegistrableFolder
+  // would otherwise test the REAL ~/.stoa instead of the fixture's.
+  return {
+    ...actual,
+    homeDir: () => holder.home,
+    expandHome: (p: string) =>
+      p === "~" || p.startsWith("~/") || p.startsWith("~\\")
+        ? holder.home + p.slice(1)
+        : p,
+    stoaHomeDir: () => path.join(holder.home, ".stoa"),
+  };
 });
 
 vi.mock("@/lib/api-security", async (importOriginal) => {

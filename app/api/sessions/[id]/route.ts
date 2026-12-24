@@ -364,8 +364,11 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         const candidate = ensureProjectForDirectory({
           directory: requestedRoot,
         });
+        // Judged against the row's own canonical root (the registrar resolved
+        // symlinks/junctions), matching what gets stored — comparing the caller's
+        // alias lexically would refuse a move that is genuinely inside the folder.
         const retry = candidate
-          ? await resolveRealSandboxedPath(body.workingDirectory, [
+          ? await resolveRealSandboxedPath(candidate.working_directory, [
               expandHome(candidate.working_directory),
             ])
           : null;
