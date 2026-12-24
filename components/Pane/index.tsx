@@ -410,15 +410,22 @@ export const Pane = memo(function Pane({
   );
 
   const handleDetach = useCallback(() => {
+    const tabId = activeTab?.id;
+    const handle = tabId ? terminalRefs.current.get(tabId) : null;
     void getActiveBackend().then((backend) => {
-      // tmux: send Ctrl+B d to detach the live session. Native pty is
-      // attach-driven, so injecting that keystroke would corrupt the session.
-      if (backend === "tmux" && terminalRef) {
-        terminalRef.sendInput("\x02d"); // Ctrl+B d to detach
+      if (backend === "tmux") {
+        // tmux: send Ctrl+B d to detach the live session. Native pty is
+        // attach-driven, so injecting that keystroke would corrupt the session.
+        handle?.sendInput("\x02d"); // Ctrl+B d to detach
+      } else if (tabId) {
+        handle?.attachSession({
+          key: sessionKey({ kind: "shell", id: tabId }),
+          spawn: { binary: "", args: [], cwd: "~" },
+        });
       }
       detachSession(paneId);
     });
-  }, [detachSession, paneId, terminalRef]);
+  }, [activeTab?.id, detachSession, paneId]);
 
   const handleOpenFleetRun = useCallback(
     (runId: string, taskId?: string) => {

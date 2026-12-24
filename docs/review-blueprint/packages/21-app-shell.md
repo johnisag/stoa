@@ -5,41 +5,17 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 1 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
 
 ## Task index
 
-| ID             | Type     | Severity | Title                                                                                                               | Lines removed |
-| -------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent |             0 |
-| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                      |           155 |
-| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                           |           140 |
-| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                               |            80 |
+| ID             | Type     | Severity | Title                                                                                     | Lines removed |
+| -------------- | -------- | -------- | ----------------------------------------------------------------------------------------- | ------------: |
+| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers            |           155 |
+| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user |           140 |
+| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once     |            80 |
 
 ## Bug fixes
-
-### `app-shell-B6` · Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/Pane/index.tsx`, `test/pane-ui-wiring.test.ts`
-- **Find:** in `components/Pane/index.tsx`, the line `const handleDetach = useCallback(() => {`
-- **Symbol:** `Pane.handleDetach`
-
-**Problem.** `if (backend === "tmux" && terminalRef) { terminalRef.sendInput("\x02d"); } detachSession(paneId);`. On pty only the tab record is cleared (PaneContext.tsx:257-276 sets sessionId and attachedTmux to null). The Terminal stays mounted (`key={tab.id}`) with its socket open, and the server drops a subscription only on a new attach or on socket close: lib/session-backend/pty/attach-session.ts:84-94 (`this.handle?.detach()` inside `attach`) and server.ts `ws.on("close", () => session.detach())`. The menu item is offered whenever `attachedTmux` is set (DesktopTabBar.tsx:464), which page.tsx also records on pty. A blank tab on pty gets a scratch shell instead (Pane 464-477). The client clears the screen when the key changes (useTerminalConnection.ts:147-156 `if (prev?.key !== payload.key) { ... term?.reset();`). test/desktop-tab-bar.test.tsx only checks that the item calls onDetach.
-
-**Failure scenario.** On Windows (or with STOA_BACKEND=pty) attach a session, then Pane actions > Detach from tmux. The tab title changes to New Tab and the Session group disappears, but the terminal still shows the agent, and anything typed, meant for a shell, is sent to the agent.
-
-**Change.**
-
-On pty, give the tab the same scratch shell a blank tab gets. Replace the callback with: `const handleDetach = useCallback(() => { const tabId = activeTab?.id; const handle = tabId ? terminalRefs.current.get(tabId) : null; void getActiveBackend().then((backend) => { if (backend === "tmux") { handle?.sendInput("\x02d"); } else if (tabId) { handle?.attachSession({ key: sessionKey({ kind: "shell", id: tabId }), spawn: { binary: "", args: [], cwd: "~" } }); } detachSession(paneId); }); }, [activeTab?.id, detachSession, paneId]);`. Keep the existing comment about not sending the keystroke to a pty. `sessionKey` is already imported. The tmux branch sends exactly the same keys as today.
-
-**Regression test.** test/pane-ui-wiring.test.ts: assert components/Pane/index.tsx contains squash('else if (tabId) { handle?.attachSession({ key: sessionKey({ kind: "shell", id: tabId })'). Fails today.
-
-**Verify.** `npm run test:unit -- test/pane-ui-wiring.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Uses the key and spawn the blank-tab path already uses, so a reconnect lands in the same shell. The agent keeps running, as on tmux.
-
-**Commit.** `fix(app-shell): Detach does not detach on the native pty backend (Windows default): the tab says New Tab b`
 
 ## Simplifications
 
