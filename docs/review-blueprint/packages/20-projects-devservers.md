@@ -5,13 +5,12 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 7 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −530 lines
+- **Tasks:** 6 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −530 lines
 
 ## Task index
 
 | ID                       | Type      | Severity | Title                                                                                                                                                | Lines removed |
 | ------------------------ | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `projects-devservers-B1` | bug       | high     | Dev servers are identified by port: Stop/Start/Remove can kill a browser or another project's server, while the real server can survive              |            50 |
 | `projects-devservers-B2` | bug       | high     | Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011                                                                            |             0 |
 | `projects-devservers-B3` | bug       | high     | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written |             0 |
 | `projects-devservers-B4` | bug       | medium   | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                                 |            60 |
@@ -23,75 +22,6 @@
 | `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                                   |            60 |
 
 ## Bug fixes
-
-### `projects-devservers-B1` · Dev servers are identified by port: Stop/Start/Remove can kill a browser or another project's server, while the real server can survive
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/dev-servers.ts`, `lib/db/queries/infra.ts`, `lib/listening-ports.ts`, `test/dev-server-lifecycle.test.ts (new)` (new)
-- **Find:** in `lib/dev-servers.ts`, the line `async function isPortInUse(port: number): Promise<boolean> {`
-- **Symbol:** `stopServer / checkNodeStatus / getPidOnPort`
-
-**Problem.** 1) `getPidOnPort` (93-122) runs `execFileAsync("lsof", ["-i", `:${port}`, "-t"])` and uses the FIRST line. Without a LISTEN filter, lsof also lists every CLIENT of the port, lowest pid first. Measured on macOS with a client (pid 11083) connected to a server (pid 11085): `lsof -i :39417 -t` printed 11083, then 11085, so Stoa would signal the client. 2) `stopServer` (435-446) then runs unconditionally: `for (const port of ports) { const pid = await getPidOnPort(port); if (pid) { try { process.kill(pid, "SIGTERM");`. This also runs for a row that is already stopped, because `restartServer` (457) and `removeServer` (484) call stopServer first, and the card's Start button is `onRestartDevServer` (ProjectsSection.tsx:518-522). 3) `checkNodeStatus` (131-143) adopts whoever holds the port: `queries.updateDevServerPid(db).run(pid, "running", server.id); return "running";`. Port collisions are normal: `detectNodeServer` (547) records `let port = 3000; // default` for every script without an explicit port. 4) The real server is missed: only `server.pid` is signalled, which is npm (POSIX) or cmd.exe (Windows). Measured with the same spawn options (detached, shell:false) and the script `node -e 0 && node srv.js`: after SIGTERM to the npm pid the listener was still alive; after `process.kill(-pid, ...)` it was gone. For Windows, lib/platform.ts:123-135 already documents that killing only the wrapper orphans its descendants and exports `killTreeArgs` for that. ask, claude-oneshot, the pty session and verification use it; dev servers do not.
-No test covers stopServer or getServerStatus. The dev-server tests only cover buildServerEnv and resolveDevServerSpawn.
-
-**Failure scenario.** (a) Project A has a stopped `npm run dev` card (port 3000). Project B's dev server runs on 3000 with a browser tab open. The user clicks Start or Remove on A's card -> stopServer(A) looks up port 3000 and SIGTERMs the browser's network process or B's server. It should touch nothing. (b) While B holds the port, A's card can flip to Running on the next poll; Stop then kills B. (c) A Vite project is recorded with the default port 3000 but really listens on 5173. On Windows, and on POSIX with a compound script, Stop kills only the wrapper: the card says Stopped while the server keeps running. The whole tree should die.
-
-**Change.**
-
-Track a node dev server only by the process Stoa started; delete the port-to-pid logic.
-
-lib/dev-servers.ts:
-
-- In the ./platform import, remove `isPortInUse as portInUse` and add `killTreeArgs`.
-- Delete lines 87-122 (`isPortInUse` wrapper and `getPidOnPort`).
-- Replace checkNodeStatus (124-146) with:
-
-```ts
-// Check Node.js server status. Only the process Stoa started counts: another
-// process on the same port is not this server.
-async function checkNodeStatus(server: DevServer): Promise<DevServerStatus> {
-  // A stopped row's old pid may belong to another process by now.
-  if (server.status === "stopped" || !server.pid) return "stopped";
-  return (await isPidRunning(server.pid)) ? "running" : "stopped";
-}
-```
-
-- Add above stopServer:
-
-```ts
-// npm, its shell and the real server are separate processes: killing only the
-// recorded pid leaves the server running, so kill the whole tree.
-async function killServerTree(pid: number): Promise<void> {
-  const argv = killTreeArgs(pid, isWindows);
-  if (argv) {
-    await execFileAsync(argv[0], argv.slice(1), { windowsHide: true }).catch(
-      () => {} // already gone
-    );
-    return;
-  }
-  // Spawned detached, so the pid leads its own process group.
-  try {
-    process.kill(-pid, "SIGTERM");
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    // The whole group is gone
-  }
-}
-```
-
-- In stopServer, replace `if (!server) return;` with `if (!server || server.status === "stopped" || server.status === "failed") return;` (such a row owns no process). Replace the whole `else { if (server.pid) {...} // Also check ports ... }` block (420-447) with `else if (server.pid) { await killServerTree(server.pid); }`. Keep the docker branch and the final updateDevServerStatus("stopped").
-
-lib/db/queries/infra.ts: delete `updateDevServerPid` (31-35); its only caller is gone.
-lib/listening-ports.ts: reword the header comment (3-4 and 9-11), which refers to getPidOnPort in lib/dev-servers.ts.
-
-**Regression test.** New test/dev-server-lifecycle.test.ts in the unit project (no node-pty). Copy the in-memory DB swap from test/startup-commands-routes.test.ts and use a temp dir as the project folder. (1) startServer({ type: "node", command: `node "<abs path of test/fixtures/verification-descendant.cjs>" run "<pidFile>"`, workingDirectory: dir }), wait for pidFile, call stopServer(id), then poll up to 3 s until `process.kill(descendantPid, 0)` throws. It fails today because the descendant survives. (2) Spawn a separate `node -e` listener on a free port, insert a dev_servers row with status 'running', pid null, ports [port], call stopServer(id), and assert the listener is still alive. (3) A row with status 'stopped' and the same ports must stay 'stopped' in getAllServers(). Clean up with removeServer(id) (log file) and kill the listener.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Lost on purpose: a launcher that exits while its server keeps running in the background now shows Stopped instead of being adopted by port. On macOS that adoption already fails for wildcard listeners, because the 127.0.0.1 probe reports them as free. One-time effect: a row still 'running' with a pid adopted before the update may not lead a process group, so Stop marks it stopped without killing it. `process.kill(-pid)` runs only on the POSIX branch (precedent: lib/verification/runner.ts:457). Check with the new test on all three OSes; test/bugfix-b002.test.ts and test/dev-server-spawn.test.ts must stay green.
-
-**Commit.** `fix(projects-devservers): Dev servers are identified by port: Stop/Start/Remove can kill a browser or another projec`
 
 ### `projects-devservers-B2` · Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011
 
