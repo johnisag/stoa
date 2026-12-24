@@ -163,6 +163,11 @@ function addSession(over: Partial<Record<string, unknown>> = {}): string {
   return id;
 }
 
+// test/setup.ts pins DB_PATH to a per-worker temp file. Clearing it here (as this
+// file's env reset does) would leave anything spawned after it resolving the
+// canonical ~/.stoa/stoa.db, so the pin is restored rather than deleted.
+const HARNESS_DB_PATH = process.env.DB_PATH;
+
 beforeEach(() => {
   backendCreate.mockClear();
   backendKill.mockClear();
@@ -185,7 +190,8 @@ beforeEach(() => {
   delete process.env.STOA_MCP_TOKEN;
   delete process.env.CONDUCTOR_SESSION_ID;
   delete process.env.MCP_SESSION_ID;
-  delete process.env.DB_PATH;
+  if (HARNESS_DB_PATH) process.env.DB_PATH = HARNESS_DB_PATH;
+  else delete process.env.DB_PATH;
   delete process.env.CUSTOM_MCP_SECRET;
   delete process.env.ANTHROPIC_API_KEY;
   db().prepare("DELETE FROM sessions").run();
