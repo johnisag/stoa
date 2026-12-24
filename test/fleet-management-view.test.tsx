@@ -22,6 +22,7 @@ import type { FleetMergeStatusDto } from "@/data/fleet/queries";
 
 const state = vi.hoisted(() => ({
   detail: null as FleetRunDetailDto | null,
+  detailError: null as Error | null,
   runs: null as FleetRunDto[] | null,
   approvalPreview: null as FleetApprovalControlPreviewDto | null,
   outputHook: vi.fn(),
@@ -102,8 +103,8 @@ vi.mock("@/data/fleet/queries", () => ({
   useFleetRunQuery: () => ({
     data: state.detail,
     isLoading: false,
-    isError: false,
-    error: null,
+    isError: state.detailError !== null,
+    error: state.detailError,
     refetch: vi.fn(),
   }),
   useFleetAnalyticsQuery: () => ({
@@ -837,6 +838,7 @@ describe("FleetManagementView status drilldowns", () => {
       value: vi.fn(),
     });
     state.detail = detailFixture();
+    state.detailError = null;
     state.runs = null;
     state.approvalPreview = approvalPreviewFixture();
     state.cancellationPreview = destructivePreviewFixture();
@@ -2366,6 +2368,23 @@ describe("FleetManagementView status drilldowns", () => {
     view.rerender(<FleetManagementView />);
     await waitFor(() => expect(concurrency.value).toBe("7"));
     expect(usd.value).toBe("30");
+  });
+
+  it("keeps unsaved plan edits when a background poll fails", async () => {
+    state.detail!.run.status = "draft";
+    const view = render(<FleetManagementView />);
+    const plan = (await screen.findByLabelText(
+      "Fleet plan input"
+    )) as HTMLTextAreaElement;
+    fireEvent.change(plan, { target: { value: "Operator draft edit" } });
+    expect(plan.value).toBe("Operator draft edit");
+
+    state.detailError = new Error("offline");
+    view.rerender(<FleetManagementView />);
+
+    expect(
+      (screen.getByLabelText("Fleet plan input") as HTMLTextAreaElement).value
+    ).toBe("Operator draft edit");
   });
 
   it("explains that active planner sessions are intentionally hidden", async () => {
