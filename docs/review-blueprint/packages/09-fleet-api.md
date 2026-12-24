@@ -4,13 +4,12 @@
 
 - **Package key:** `fleet-api`
 - **Scope:** The Fleet HTTP routes in `app/api/fleet/`, the client hooks in `data/fleet/` and `data/fleet-board/`, the Fleet SQL and schema helpers in `lib/db/`, and the Fleet board and nav components.
-- **Tasks:** 3 bug fixes · 1 dead-code removals · 3 simplifications · ≈ −303 lines
+- **Tasks:** 2 bug fixes · 1 dead-code removals · 3 simplifications · ≈ −303 lines
 
 ## Task index
 
 | ID             | Type      | Severity | Title                                                                               | Lines removed |
 | -------------- | --------- | -------- | ----------------------------------------------------------------------------------- | ------------: |
-| `fleet-api-B1` | bug       | medium   | Merge, authorize and retry POSTs hold the request open until verification ends      |             0 |
 | `fleet-api-B2` | bug       | medium   | Superseded worker attempts and stale rendered status keep a run flagged "Needs you" |             0 |
 | `fleet-api-B3` | bug       | medium   | "Plan automatically" ignores the run's own planner task cap                         |             0 |
 | `fleet-api-D1` | dead-code | medium   | NavIconButton label mode, footer variant, count badge and tooltip hint              |           115 |
@@ -19,51 +18,6 @@
 | `fleet-api-S3` | simplify  | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions      |            50 |
 
 ## Bug fixes
-
-### `fleet-api-B1` · Merge, authorize and retry POSTs hold the request open until verification ends
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `app/api/fleet/runs/[id]/merge/route.ts`, `app/api/fleet/runs/[id]/merge/authorize/route.ts`, `app/api/fleet/runs/[id]/merge/retry/route.ts`, `test/fleet-merge-authorize-route.test.ts`, `test/fleet-merge-retry-route.test.ts`, `test/fleet-recovery-routes.test.ts`
-- **Find:** in `app/api/fleet/runs/[id]/merge/route.ts`, the line `await reconcileFleetMerges({}, id);`
-- **Find:** in `app/api/fleet/runs/[id]/merge/authorize/route.ts`, the line `await reconcileFleetMerges({}, id);`
-- **Find:** in `app/api/fleet/runs/[id]/merge/retry/route.ts`, the line `await reconcileFleetMerges({}, id);`
-
-**Problem.** The three routes record a durable request and then run `await reconcileFleetMerges({}, id);` before they answer 202. One reconcile step does the git merge and awaits the repository's verify command, which may run for up to 10 minutes by default. The wait is not needed: `server.ts` already runs `reconcileFleetMerges()` every 5 seconds as its merge tick.
-
-**Failure scenario.** The operator clicks "Stage for local fast-forward", "Retry final verification" or "Authorize GitHub landing" in a repository whose verify command takes some minutes. The POST stays pending that long. A phone browser or a tunnel used by `stoa share` cuts the silent request, and the UI shows "Failed to request Fleet merge" although the server recorded the request and keeps merging. Expected: 202 as soon as the request is recorded; the UI polls the merge status every 5 seconds.
-
-**Change.**
-
-1. In each of the three route files replace the one line `await reconcileFleetMerges({}, id);` with the block below.
-2. Leave the `return NextResponse.json(getFleetMergeStatus(id), { status: 202 });` line after it unchanged. Do not delete the reconcile call: tests assert it, and it lets this run start while the merge tick is busy with another run.
-
-```ts
-// Start the merge now, but do not hold the request: verification can run for
-// minutes. The server's merge tick continues it and the client polls.
-void reconcileFleetMerges({}, id).catch((error) =>
-  console.error("[fleet] merge reconcile failed:", error)
-);
-```
-
-**Regression test.** In `test/fleet-merge-authorize-route.test.ts` and in `test/fleet-merge-retry-route.test.ts` add a test "answers 202 without waiting for the landing to finish":
-
-```ts
-it("answers 202 without waiting for the landing to finish", async () => {
-  state.reconcile.mockImplementationOnce(() => new Promise<number>(() => {}));
-  const response = await POST(request(exact), {
-    params: Promise.resolve({ id: "run-1" }),
-  });
-  expect(response.status).toBe(202);
-});
-```
-
-In `test/fleet-recovery-routes.test.ts` add a test "answers 202 without waiting for the merge to finish". Start it with `mocks.requestFleetMerge.mockResolvedValueOnce({ requested: true });`, `mocks.reconcileFleetMerges.mockReturnValueOnce(new Promise(() => {}));` and `mocks.getFleetMergeStatus.mockReturnValueOnce({ readiness: {} });`, send the same request as the test "does not dispatch merge reconciliation after recovery refusal", and expect status 202. All three tests time out before the change.
-
-**Verify.** `npm run test:unit -- test/fleet-merge-authorize-route.test.ts test/fleet-merge-retry-route.test.ts test/fleet-recovery-routes.test.ts`
-
-**Risk.** The JSON in the 202 now shows the state right after the request, not after one merge step; the client caches it and then polls. The in-process lock and the database claim in `lib/fleet/merge-runtime.ts` already stop two reconcilers from doing the same work; do not change that file.
-
-**Commit.** `fix(fleet): answer merge requests before verification finishes`
 
 ### `fleet-api-B2` · Superseded worker attempts and stale rendered status keep a run flagged "Needs you"
 

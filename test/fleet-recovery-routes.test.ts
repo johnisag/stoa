@@ -76,4 +76,27 @@ describe("Fleet recovery route boundary", () => {
     expect(response.status).toBe(503);
     expect(mocks.reconcileFleetMerges).not.toHaveBeenCalled();
   });
+
+  it("answers 202 without waiting for the merge to finish", async () => {
+    mocks.requestFleetMerge.mockResolvedValueOnce({ requested: true });
+    mocks.reconcileFleetMerges.mockReturnValueOnce(new Promise(() => {}));
+    mocks.getFleetMergeStatus.mockReturnValueOnce({ readiness: {} });
+    const response = await merge(
+      new NextRequest("http://local/api/fleet/runs/run-1/merge", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-stoa-scope": "admin",
+        },
+        body: JSON.stringify({
+          target: "local",
+          expectedPlanHash: "a".repeat(64),
+          expectedBaseSha: "b".repeat(40),
+          expectedIntegrationHeadSha: null,
+        }),
+      }),
+      { params }
+    );
+    expect(response.status).toBe(202);
+  });
 });

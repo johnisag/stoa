@@ -110,6 +110,10 @@ export async function POST(
       { status: recovered.status ?? 409 }
     );
   }
-  await reconcileFleetMerges({}, id);
+  // Start the merge now, but do not hold the request: verification can run for
+  // minutes. The server's merge tick continues it and the client polls.
+  void reconcileFleetMerges({}, id).catch((error) =>
+    console.error("[fleet] merge reconcile failed:", error)
+  );
   return NextResponse.json(getFleetMergeStatus(id), { status: 202 });
 }
