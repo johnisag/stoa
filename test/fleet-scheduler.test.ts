@@ -2143,6 +2143,55 @@ describe("fleet scheduler", () => {
     ).toBe(1);
   });
 
+  it("isolates a run whose event quota is exhausted during a scheduler tick", async () => {
+    const broken = addRun({ id: "broken" });
+    const healthy = addRun({ id: "healthy" });
+    db.prepare(
+      `UPDATE fleet_runs SET resource_limits_json = ? WHERE id = ?`
+    ).run('{"eventBytesTotal":1}', broken);
+    const healthyTask = addTask(healthy, "lib/healthy.ts", 1);
+    addTask(broken, "lib/broken.ts", 1);
+    const deps = schedulerDeps();
+
+    await expect(
+      reconcileFleetRuns({ ...deps, sampleCosts: async () => 0 })
+    ).resolves.toBe(1);
+    expect(
+      (
+        db
+          .prepare(`SELECT status FROM fleet_tasks WHERE id = ?`)
+          .get(healthyTask) as { status: string }
+      ).status
+    ).toBe("running");
+  });
+
+  it("keeps a run whose event quota is exhausted flagged without blocking recovery of other runs", async () => {
+    const broken = addRun({ id: "broken" });
+    const healthy = addRun({ id: "healthy" });
+    db.prepare(
+      `UPDATE fleet_runs SET resource_limits_json = ? WHERE id = ?`
+    ).run('{"eventBytesTotal":1}', broken);
+    addTask(broken, "lib/broken.ts", 1);
+    addTask(healthy, "lib/healthy.ts", 1);
+    const deps = schedulerDeps();
+
+    await recoverFleetRuns(deps);
+    expect(
+      (
+        db
+          .prepare(`SELECT recovery_required FROM fleet_runs WHERE id = ?`)
+          .get(healthy) as { recovery_required: number }
+      ).recovery_required
+    ).toBe(0);
+    expect(
+      (
+        db
+          .prepare(`SELECT recovery_required FROM fleet_runs WHERE id = ?`)
+          .get(broken) as { recovery_required: number }
+      ).recovery_required
+    ).toBe(1);
+  });
+
   it("clears recovery_required on reconcile once an unresolved spawn lease expires", async () => {
     const runId = addRun();
     const taskId = addTask(runId, "lib/a.ts", 1);
