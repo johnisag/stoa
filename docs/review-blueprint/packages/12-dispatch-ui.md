@@ -5,13 +5,12 @@
 
 - **Package key:** `dispatch-ui`
 - **Scope:** Dispatch: API routes, client data, DispatchView, webhooks.
-- **Tasks:** 6 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
+- **Tasks:** 5 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
 
 ## Task index
 
 | ID               | Type | Severity | Title                                                                                                               | Lines removed |
 | ---------------- | ---- | -------- | ------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-ui-B1` | bug  | high     | Switching Dispatch tabs or opening Help throws away a running plan and orphans the planner                          |             0 |
 | `dispatch-ui-B2` | bug  | high     | GitHub cannot reach the webhook intake on a token-protected server: the auth gate answers 401 before the HMAC check |             0 |
 | `dispatch-ui-B3` | bug  | high     | Every In flight and Backlog action (approve, cancel, retry, dismiss, re-check, merge) returns 403 from a phone      |             0 |
 | `dispatch-ui-B4` | bug  | medium   | Dispatch "x ago" labels are wrong by the viewer's UTC offset                                                        |             0 |
@@ -19,29 +18,6 @@
 | `dispatch-ui-B6` | bug  | medium   | Approving a plan again after a mid-way failure files duplicate GitHub issues                                        |             0 |
 
 ## Bug fixes
-
-### `dispatch-ui-B1` · Switching Dispatch tabs or opening Help throws away a running plan and orphans the planner
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/views/DispatchView/index.tsx`, `components/views/DispatchView/PlanConsole.tsx`
-- **Find:** in `components/views/DispatchView/index.tsx`, the line `<div className="flex-1 overflow-y-auto px-4 pb-4">`
-- **Symbol:** `DispatchView`
-
-**Problem.** `{tab === "plan" && <PlanConsole open={true} />}` sits inside `showHelp ? <DispatchHelp/> : <>...</>`, so changing tab or opening Help unmounts PlanConsole. PlanConsole keeps `spec`, `planId` and `drafts` in useState (PlanConsole.tsx:74-78) and nothing else stores the plan id. The planner session and its `plan-...` worktree are reclaimed only by the approve and DELETE plan routes, both of which need that id; the orphan sweep covers surveys only. DispatchView itself stays mounted when its pane tab is hidden (lib/panes.ts:52-54), so this inner unmount is the only place the state is lost.
-
-**Failure scenario.** The user clicks Propose partition, the planner runs for minutes, the user taps "In flight" (or the ? button) and comes back to Plan. The form is blank, the plan id and any edited drafts are gone, and the planner session and worktree keep running with no way to read, approve or cancel them. Expected: the plan is still there.
-
-**Change.**
-
-Keep PlanConsole mounted and hide it with CSS. Replace the contents of the scroll container (lines 123-132) with: `{showHelp && <DispatchHelp onClose={() => setShowHelp(false)} />}` then `<div className={showHelp || tab !== "plan" ? "hidden" : undefined}><PlanConsole open={true} /></div>` then `{!showHelp && (<>{tab === "allocation" && <AllocationConsole open={true} />}{tab === "backlog" && <Backlog open={true} />}{tab === "board" && <InFlightBoard open={true} />}</>)}`. No other file changes.
-
-**Regression test.** New jsdom test (`// @vitest-environment jsdom`, same pattern as test/workflow-build-home.test.tsx) that mocks `@/data/dispatch/queries` and the AllocationConsole, Backlog, InFlightBoard and DispatchHelp modules. Render DispatchView, click the "Plan" tab (role=tab), type into the spec textarea, click "Backlog", click "Plan" again, then toggle "How Dispatch works" on and off. The textarea must still hold the typed text.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Low. PlanConsole's repos query now also runs on the other Dispatch tabs, but it shares its cache key with the panels that already run it. The plan poll continuing in the background is the desired behaviour.
-
-**Commit.** `fix(dispatch-ui): Switching Dispatch tabs or opening Help throws away a running plan and orphans the planner`
 
 ### `dispatch-ui-B2` · GitHub cannot reach the webhook intake on a token-protected server: the auth gate answers 401 before the HMAC check
 
