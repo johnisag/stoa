@@ -106,6 +106,10 @@ import {
   FLEET_RUN_GOAL_MAX,
   FLEET_RUN_NAME_MAX,
 } from "@/lib/fleet/engine";
+import {
+  fleetClaimsConflict,
+  normalizeFleetClaims,
+} from "@/lib/fleet/conflicts";
 import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
 import {
   getDefaultModelForAgent,
@@ -471,7 +475,8 @@ function buildFleetAttention(
       );
     }
     const addedClaims = task.actualFileClaims.filter(
-      (claim) => !task.fileClaims.includes(claim)
+      (path) =>
+        !fleetClaimsConflict(normalizeFleetClaims(task.fileClaims), [path])
     );
     if (addedClaims.length > 0 && !specializedTasks.has(task.id)) {
       specializedTasks.add(task.id);
