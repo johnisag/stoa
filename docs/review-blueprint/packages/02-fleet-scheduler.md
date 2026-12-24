@@ -5,13 +5,12 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 3 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
+- **Tasks:** 2 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
 
 ## Task index
 
 | ID                   | Type      | Severity | Title                                                                                                                                   | Lines removed |
 | -------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-scheduler-B5` | bug       | medium   | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                          |             0 |
 | `fleet-scheduler-B6` | bug       | medium   | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart |             0 |
 | `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                    |             0 |
 | `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                               |            89 |
@@ -19,36 +18,6 @@
 | `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                            |            62 |
 
 ## Bug fixes
-
-### `fleet-scheduler-B5` · 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/scheduler.ts`, `lib/fleet/service.ts`, `components/views/FleetManagementView/index.tsx`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/scheduler.ts`, the line `const launchOutcome = transaction<"accepted" | "idempotent" | "cleanup">(`
-- **Symbol:** `launchLease`
-
-**Problem.** pauseFleetRun with mode pause-and-interrupt selects only workers with status IN ('running','waiting_for_operator') (service.ts:1676-1686). A worker stays 'spawning' during worktree creation and the wait of up to 30 seconds for the agent prompt (orchestration.ts:642-690). The acceptance transaction in launchLease (1343-1552) sets it to 'running' without re-reading the run. processFleetInterrupts only handles workers with interrupt_requested_at set (2355-2363), so the late worker is never stopped. A second pause is refused with 'run is not active' (service.ts:1664-1666). The UI text promises that every active Fleet agent session is asked to stop (index.tsx:2519-2523). `rg pause-and-interrupt test` finds no test that pins the launch window.
-
-**Failure scenario.** A run starts and launches six agents. The operator sees the wrong plan and clicks 'Pause and stop agents' within the first seconds. Workers that are still spawning are not marked. Each one finishes launching, becomes running in a paused run, and works and spends until its task is done.
-
-**Change.**
-
-1. In the acceptance transaction, right after the `if (workerUpdate.changes !== 1) { ... }` block (ends at line 1455), add:
-
-const liveRun = queries.getFleetRun(deps.db).get(lease.run.id) as FleetRunRow | undefined;
-if (liveRun?.status === "paused" && liveRun.pause_mode === "pause-and-interrupt") {
-return queueLaunchCleanup("run_interrupted_during_launch");
-}
-
-The existing 'cleanup' branch then stops the session, settles the budget and moves the task to needs_inspection, so it can be retried after a resume. 2) In the stop-failed branch of that same block (1614-1655) add, when `!canceled`, the same `UPDATE fleet_tasks SET status = 'needs_inspection', failure_code = 'recovery_late_spawn', ...` that the success branch runs at 1594-1600. Without it a failed stop leaves the task in 'leasing' for good.
-
-**Regression test.** test/fleet-scheduler.test.ts: a spawn mock that first runs UPDATE fleet_runs SET status='paused', desired_state='paused', pause_mode='pause-and-interrupt', pause_reason='operator_pause' and then returns fakeSpawnResult(input), plus stopSession = vi.fn(async () => {}). After reconcileFleetRun expect stopSession to have been called once, the worker to be 'failed' and the task 'needs_inspection'. Today the worker is 'running' and stopSession is not called.
-
-**Verify.** `npm run test:unit -- test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. pause-new keeps accepting in-flight launches as before. If the duplicated-block simplification below lands first, the check goes at the top of the single shared block.
-
-**Commit.** `fix(fleet-scheduler): 'Pause and stop agents' misses workers that are still launching; they are accepted afterwa`
 
 ### `fleet-scheduler-B6` · One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart
 

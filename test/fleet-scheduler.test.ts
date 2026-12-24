@@ -1614,6 +1614,39 @@ describe("fleet scheduler", () => {
     ).toBe("canceled");
   });
 
+  it("stops a worker that finishes spawning after a pause-and-interrupt", async () => {
+    const runId = addRun();
+    const taskId = addTask(runId, "lib/a.ts", 1);
+    const spawn = vi.fn(async (input: FleetSpawnInput) => {
+      db.prepare(
+        `UPDATE fleet_runs SET status = 'paused', desired_state = 'paused',
+         pause_mode = 'pause-and-interrupt', pause_reason = 'operator_pause'
+         WHERE id = ?`
+      ).run(runId);
+      return fakeSpawnResult(input);
+    });
+    const stopSession = vi.fn(async () => {});
+    await reconcileFleetRun(runId, {
+      ...schedulerDeps(spawn),
+      stopSession,
+    });
+    expect(stopSession).toHaveBeenCalledTimes(1);
+    expect(
+      (
+        db
+          .prepare(`SELECT status FROM fleet_workers WHERE fleet_run_id = ?`)
+          .get(runId) as { status: string }
+      ).status
+    ).toBe("failed");
+    expect(
+      (
+        db
+          .prepare(`SELECT status FROM fleet_tasks WHERE id = ?`)
+          .get(taskId) as { status: string }
+      ).status
+    ).toBe("needs_inspection");
+  });
+
   it("stops and preserves a successful spawn when post-spawn persistence fails", async () => {
     const runId = addRun();
     const taskId = addTask(runId, "lib/post-spawn.ts", 1);
