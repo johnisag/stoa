@@ -11,53 +11,12 @@
 
 | ID               | Type     | Severity | Title                                                                                                               | Lines removed |
 | ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-merge-B1` | bug      | high     | A landing that fails at the GitHub push or PR step can never be retried, abandoned or canceled                      |             1 |
 | `fleet-merge-B2` | bug      | high     | The per-run merge lock is private to each module copy, so the server tick breaks a merge started from the API route |             0 |
 | `fleet-merge-B3` | bug      | high     | After one failed task merge or a transient workspace error, staging never resumes                                   |             0 |
 | `fleet-merge-B4` | bug      | medium   | A rejected push or failed `gh pr create` is shown as "external action completed" and retried every 5 seconds        |             8 |
 | `fleet-merge-S1` | simplify | medium   | Landing retry and landing abandon are copies of each other up to the last step                                      |            88 |
 
 ## Bug fixes
-
-### `fleet-merge-B1` · A landing that fails at the GitHub push or PR step can never be retried, abandoned or canceled
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/merge-runtime.ts`, `test/fleet-merge-runtime.test.ts`
-- **Find:** in `lib/fleet/merge-runtime.ts`, the line `const target = run.merge_target;`
-- **Symbol:** `inspectFailedLandingRecovery`
-
-**Problem.** Line 4056 is `const operationType = target === "local" ? "local_finalize" : "github_merge";`, and the query at 4057-4063 looks only for a failed operation of that type. A GitHub landing has two earlier operations that also end as `failed` plus `awaiting_operator`: `github_push` (3056-3066) and `github_pr` (3414-3424). For those the function returns `action: null`, so `retryFailedFleetLanding` and `abandonDivergedFleetLanding` both answer 409, and the UI shows neither button (it needs `retry.action === "retry_landing"`, FleetManagementView/index.tsx:2199-2202).
-
-Because `merge_requested_at` is already set, pause is refused (lib/fleet/service.ts:1668-1674) and cancel is refused (2019-2025). Archiving needs a terminal run (lib/fleet/lifecycle.ts:421).
-
-**Failure scenario.** (a) Someone pushes to main on GitHub while the Fleet run is working. After the operator authorizes landing, the new PR reports the new base SHA, `assertExactFleetPrTarget` throws 'GitHub PR base changed after Fleet bound it' (3198), and the `github_pr` operation fails. This is the diverged-base case that Abandon was written for, but it is unreachable. The run stays in `merging` forever and keeps its worktrees and resource leases.
-
-(b) One transient `git ls-remote` failure before the push (2985) fails the `github_push` operation, because the branch does not exist yet and nothing was pushed. Later ticks see the failed operation, find no remote branch, and return at 2965.
-
-**Change.**
-
-Delete line 4056 and replace the query with:
-
-const operation = db
-.prepare(
-`SELECT * FROM fleet_merge_operations
-     WHERE fleet_run_id = ? AND state = 'failed'
-       AND operation_type IN ('local_finalize','github_push','github_pr','github_merge')
-     ORDER BY created_at DESC, id DESC LIMIT 1`
-)
-.get(runId) as FleetMergeOperationRow | undefined;
-
-Nothing else changes. The push and PR operations are created with `target: "github_pr"` and `baseSha: run.integration_head_sha`, so they pass the existing checks at 4109-4119. The retry and abandon UPDATEs select by operation id, not by type.
-
-**Regression test.** (1) Extend 'refuses a GitHub PR whose base moved after integration' (test/fleet-merge-runtime.test.ts:3967): call `fake.setRemoteRefHead('main', STALE)`, expect `getFleetMergeStatus(RUN_ID, db)?.retry` to match `{ action: 'retry_landing', state: 'available', target: 'github_pr' }`, then call `abandonDivergedFleetLanding` with that operationId and `landingPreconditions(db)` and expect `{ abandoned: true, observedTargetSha: STALE }`.
-
-(2) New test: stage github_pr and tick until `authorizeLandingIfReady` returns true, call `fake.failNextRemoteReads()`, and tick once. Expect `retry.action` to be `retry_landing`. Call `retryFailedFleetLanding` and expect `{ reopened: true, observedTargetSha: BASE }`, then tick until `fake.remoteRefHead('main')` is INTEGRATED.
-
-**Verify.** `npm run test:unit -- test/fleet-merge-runtime.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Every retry still re-reads the exact remote target ref and re-runs all landing gates. Abandon still needs a third SHA. No UI change is needed.
-
-**Commit.** `fix(fleet-merge): A landing that fails at the GitHub push or PR step can never be retried, abandoned or canc`
 
 ### `fleet-merge-B2` · The per-run merge lock is private to each module copy, so the server tick breaks a merge started from the API route
 

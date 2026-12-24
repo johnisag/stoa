@@ -3980,6 +3980,60 @@ describe("Fleet exact-SHA merge runtime", () => {
       state: "awaiting_operator",
       error: expect.stringContaining("base changed"),
     });
+
+    fake.setRemoteRefHead("main", STALE);
+    const retry = getFleetMergeStatus(RUN_ID, db)?.retry;
+    expect(retry).toMatchObject({
+      action: "retry_landing",
+      state: "available",
+      target: "github_pr",
+    });
+    const abandoned = await abandonDivergedFleetLanding(
+      RUN_ID,
+      "github_pr",
+      "operator",
+      { operationId: retry?.operationId ?? "", ...landingPreconditions(db) },
+      { db, ...fake.overrides }
+    );
+    expect(abandoned).toEqual({
+      abandoned: true,
+      observedTargetSha: STALE,
+    });
+  });
+
+  it("retries a GitHub push that failed before pushing after an operator retry", async () => {
+    seed(db);
+    const fake = fakeRuntime({ github: true });
+    await requestFleetMerge(RUN_ID, "github_pr", "admin", {
+      db,
+      ...fake.overrides,
+    });
+    for (let tick = 0; tick < 8; tick++) {
+      await reconcileFleetMerges({ db, ...fake.overrides }, RUN_ID);
+      if (await authorizeLandingIfReady(db, "github_pr", fake.overrides)) {
+        break;
+      }
+    }
+
+    fake.failNextRemoteReads();
+    await reconcileFleetMerges({ db, ...fake.overrides }, RUN_ID);
+
+    const retry = getFleetMergeStatus(RUN_ID, db)?.retry;
+    expect(retry?.action).toBe("retry_landing");
+    const retried = await retryFailedFleetLanding(
+      RUN_ID,
+      "github_pr",
+      "operator",
+      { operationId: retry?.operationId ?? "", ...landingPreconditions(db) },
+      { db, ...fake.overrides }
+    );
+    expect(retried).toEqual({ reopened: true, observedTargetSha: BASE });
+
+    for (let tick = 0; tick < 12; tick++) {
+      if (fake.remoteRefHead("main") === INTEGRATED) break;
+      await reconcileFleetMerges({ db, ...fake.overrides }, RUN_ID);
+    }
+    expect(fake.remoteRefHead("main")).toBe(INTEGRATED);
   });
 
   it("rechecks the pinned GitHub base immediately before merge", async () => {
