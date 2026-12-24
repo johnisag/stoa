@@ -5,43 +5,19 @@
 
 - **Package key:** `dispatch-core`
 - **Scope:** Dispatch: server-side engine (reconciler, reviewer, judge, merge train).
-- **Tasks:** 5 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
+- **Tasks:** 4 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
 
 ## Task index
 
-| ID                 | Type     | Severity | Title                                                                                                                                                 | Lines removed |
-| ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-core-B3` | bug      | high     | Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy |             0 |
-| `dispatch-core-B4` | bug      | high     | The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up                                                        |             0 |
-| `dispatch-core-B5` | bug      | high     | Retry can never succeed for a worker that died or was reaped, because its branch still exists                                                         |             0 |
-| `dispatch-core-B6` | bug      | medium   | Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block             |            40 |
-| `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                                                                                       |             0 |
-| `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                             |            75 |
+| ID                 | Type     | Severity | Title                                                                                                                                     | Lines removed |
+| ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `dispatch-core-B4` | bug      | high     | The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up                                            |             0 |
+| `dispatch-core-B5` | bug      | high     | Retry can never succeed for a worker that died or was reaped, because its branch still exists                                             |             0 |
+| `dispatch-core-B6` | bug      | medium   | Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block |            40 |
+| `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                                                                           |             0 |
+| `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                 |            75 |
 
 ## Bug fixes
-
-### `dispatch-core-B3` · Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/dispatch/session-ceremony.ts`, `lib/status-detector.ts`, `lib/auto-steer.ts`, `test/session-ceremony.test.ts`
-- **Find:** in `lib/dispatch/session-ceremony.ts`, the line `if (liveNames.has(session.tmux_name)) {`
-- **Symbol:** `sessionCeremonyPass`
-
-**Problem.** session-ceremony.ts:157 `if (ownerStatus === "running" || ownerStatus === "waiting") continue;`. Once the detector has seen a session working it sets `tracker.acknowledged = false` (status-detector.ts:505-507), and from then on a finished turn returns `tracker.acknowledged ? "idle" : "waiting"` (line 407). The only production caller of acknowledge() is the prompt-queue actor, and only when a queued prompt exists (status-tick.ts:235-244). The rule is written down in lib/auto-steer.ts:287 ('a finished turn and a permission prompt are both "waiting"') and server.ts:681-685. The status tick and this pass run in the same process and share the same detector. The tick runs while a Stoa tab is connected, a push subscription exists, or an auto-feature is on. The existing test covers 'waiting' only with a mock.
-
-**Failure scenario.** With a Stoa tab open, an agent finishes and opens a PR, so its status is 'waiting'. The user taps 'Go to auto' on the card. Every 60s pass hits this `continue` before doing anything, so the ceremony stays at 'queued' and no critic is ever started, until the session is closed or the server restarts (a new tracker starts as acknowledged). Using the optional seed prompt gives the same result: the session runs, then reads 'waiting' again.
-
-**Change.**
-
-Use the detected prompt to tell the two cases apart: `let ownerBusy = false; try { const { status, prompt } = await statusDetector.getStatusDetail(session.tmux_name); ownerBusy = status === "running" || (status === "waiting" && !!prompt); } catch { /* as today: treat as settled */ } if (ownerBusy) continue;`. This is the same rule as shouldAcknowledgeQueued in lib/auto-steer.ts.
-
-**Regression test.** In test/session-ceremony.test.ts make the mocked `prompt` configurable. Add: owner live, status 'waiting', prompt null -> the three critics are spawned. Change the 'waiting' half of 'WAITS while the owner session is still running/waiting' to set a prompt, and keep expecting no spawns.
-
-**Verify.** `npm run test:unit -- test/session-ceremony.test.ts` · `npx tsc --noEmit`
-
-**Risk.** A permission dialog that detectPrompt does not recognise now counts as settled, so critics could start while the owner is paused on it. The prompt queue already relies on the same rule before typing into the pane.
-
-**Commit.** `fix(dispatch-core): Auto mode ('Go to auto') never starts while the session's terminal is open, because a fini`
 
 ### `dispatch-core-B4` · The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up
 

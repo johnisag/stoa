@@ -15,6 +15,7 @@ const { state } = vi.hoisted(() => ({
     ceremonies: [] as Array<Record<string, unknown>>,
     sessions: {} as Record<string, Record<string, unknown>>,
     ownerStatus: "idle" as string,
+    ownerPrompt: null as Record<string, unknown> | null,
     live: [] as string[],
     listThrows: false,
     verdict: { complete: false, decision: null, byLens: {} } as {
@@ -93,7 +94,7 @@ vi.mock("@/lib/status-detector", () => ({
       status: state.ownerStatus,
       lastLine: "",
       rateLimit: null,
-      prompt: null,
+      prompt: state.ownerPrompt,
     }),
   },
 }));
@@ -181,6 +182,7 @@ describe("sessionCeremonyPass", () => {
     state.ceremonies = [ceremony()];
     state.sessions = { "sess-1234abcd": session() };
     state.ownerStatus = "idle";
+    state.ownerPrompt = null;
     state.live = [];
     state.listThrows = false;
     state.verdict = { complete: false, decision: null, byLens: {} };
@@ -224,8 +226,21 @@ describe("sessionCeremonyPass", () => {
     await sessionCeremonyPass();
     expect(state.spawns).toHaveLength(0);
     state.ownerStatus = "waiting";
+    state.ownerPrompt = { text: "Allow Bash?" };
     await sessionCeremonyPass();
     expect(state.spawns).toHaveLength(0);
+  });
+
+  it("spawns the panel when a live owner is 'waiting' with no prompt (finished turn)", async () => {
+    state.live = ["claude-sess"];
+    state.ownerStatus = "waiting";
+    state.ownerPrompt = null;
+    await sessionCeremonyPass();
+    expect(state.spawns).toEqual([
+      "review #7 · correctness",
+      "review #7 · conventions",
+      "review #7 · simplicity",
+    ]);
   });
 
   it("skips the whole tick when the backend can't list sessions", async () => {
