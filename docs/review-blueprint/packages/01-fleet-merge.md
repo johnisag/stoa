@@ -5,54 +5,17 @@
 
 - **Package key:** `fleet-merge`
 - **Scope:** Fleet: merge runtime, readiness and merge contract.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −96 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −96 lines
 
 ## Task index
 
-| ID               | Type     | Severity | Title                                                                                                               | Lines removed |
-| ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-merge-B2` | bug      | high     | The per-run merge lock is private to each module copy, so the server tick breaks a merge started from the API route |             0 |
-| `fleet-merge-B3` | bug      | high     | After one failed task merge or a transient workspace error, staging never resumes                                   |             0 |
-| `fleet-merge-B4` | bug      | medium   | A rejected push or failed `gh pr create` is shown as "external action completed" and retried every 5 seconds        |             8 |
-| `fleet-merge-S1` | simplify | medium   | Landing retry and landing abandon are copies of each other up to the last step                                      |            88 |
+| ID               | Type     | Severity | Title                                                                                                        | Lines removed |
+| ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------ | ------------: |
+| `fleet-merge-B3` | bug      | high     | After one failed task merge or a transient workspace error, staging never resumes                            |             0 |
+| `fleet-merge-B4` | bug      | medium   | A rejected push or failed `gh pr create` is shown as "external action completed" and retried every 5 seconds |             8 |
+| `fleet-merge-S1` | simplify | medium   | Landing retry and landing abandon are copies of each other up to the last step                               |            88 |
 
 ## Bug fixes
-
-### `fleet-merge-B2` · The per-run merge lock is private to each module copy, so the server tick breaks a merge started from the API route
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/merge-runtime.ts`, `test/fleet-merge-runtime.test.ts`
-- **Find:** in `lib/fleet/merge-runtime.ts`, the line `const mergeLocks = new Set<string>();`
-- **Symbol:** `mergeLocks / reconcileOneMerge`
-
-**Problem.** Line 5515 is `const mergeLocks = new Set<string>();`, checked at 5521. Two copies of this module run in one process: server.ts:109 and :1347 (run by tsx) call `reconcileFleetMerges()` every 5000 ms, while the Next-bundled routes call `await reconcileFleetMerges({}, id)` (app/api/fleet/runs/[id]/merge/route.ts:117, authorize/route.ts:78, retry/route.ts:113). lib/agent-updates-server.ts:66-68 documents this ('route bundles can each hold their own copy of a module') and lib/fleet/recovery-gate.ts:3-9 keeps its flag on globalThis for the same reason.
-
-What the second copy does during a live merge: `ensureIntegrationWorkspace` (1350-1364) unconditionally turns `integrating` into `initializing`. If the verifier has left any untracked or ignored file, lines 1427-1449 throw `FleetMergeRecoveryInProgress`, which line 5622 swallows, so the state stays `initializing`. When the live merge finishes verifying, line 2036 calls `renewTaskMergeMutationOwnership(..., true)`, which requires `integration_state === "integrating"` (1181) and throws. The catch block then reaches `markTaskMergeFailure` (2152).
-
-**Failure scenario.** Tasks are ready and the operator clicks 'Stage for local fast-forward' or 'Stage for GitHub PR'. The route copy starts merging the first task and runs its verification command, for example `npm ci && npm test`, which creates an ignored node_modules. Within 5 s the server tick enters the same run with its own empty Set and leaves the run in `initializing`. Verification passes, but the task is recorded as `needs_inspection` / `integration_failed` and the run goes to `awaiting_operator`.
-
-The same gap lets both copies run `git worktree add` for the first staging at once. The loser records an error and moves the run to `awaiting_operator`.
-
-**Change.**
-
-Replace line 5515 with a Set stored on globalThis, following the recovery-gate pattern:
-
-// Route bundles and server.ts each load their own copy of this module, so the
-// per-run guard must be process-wide (pattern: recovery-gate.ts).
-const mergeGlobal = globalThis as typeof globalThis & {
-__stoaFleetMergeLocks?: Set<string>;
-};
-const mergeLocks = (mergeGlobal.__stoaFleetMergeLocks ??= new Set<string>());
-
-Nothing else changes: the `has` / `add` / `delete` calls stay as they are.
-
-**Regression test.** In test/fleet-merge-runtime.test.ts (add `vi` to the vitest import): `seed(db)`, `fakeRuntime()`, `requestFleetMerge(RUN_ID, 'local', 'admin', ...)`. Then `vi.resetModules(); const serverCopy = await import('@/lib/fleet/merge-runtime');`. Run the statically imported `reconcileFleetMerges` with a `verify` override that (1) calls `fake.mutateIntegration('untracked')`, (2) awaits `serverCopy.reconcileFleetMerges({ db, ...fake.overrides, leaseOwner: 'server-tick' }, RUN_ID)`, (3) awaits `fake.overrides.git(fake.integration.worktree, ['clean', '-fd'])`, and (4) returns a pass. Expect the task status to be `merged`. Before the fix it is `needs_inspection`.
-
-**Verify.** `npm run test:unit -- test/fleet-merge-runtime.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. The lock is still released in `finally`. A route call that finds the lock held returns at once with the current status, which is already what happens when the same copy holds it.
-
-**Commit.** `fix(fleet-merge): The per-run merge lock is private to each module copy, so the server tick breaks a merge s`
 
 ### `fleet-merge-B3` · After one failed task merge or a transient workspace error, staging never resumes
 
