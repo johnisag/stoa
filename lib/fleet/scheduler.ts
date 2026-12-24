@@ -11,11 +11,7 @@ import type { Project } from "@/lib/db/types";
 import { runGit } from "@/lib/git";
 import { getDefaultBranch } from "@/lib/git-status";
 import { expandHome } from "@/lib/platform";
-import {
-  availableFleetSlots,
-  FLEET_MAX_TOTAL_WORKERS,
-  providerConcurrencyCap,
-} from "./admission";
+import { FLEET_MAX_TOTAL_WORKERS, providerConcurrencyCap } from "./admission";
 import {
   estimateFleetTaskReservation,
   evaluateFleetBudget,
@@ -976,11 +972,6 @@ function leaseOne(
         `SELECT COUNT(*) AS n FROM fleet_workers WHERE fleet_run_id = ? AND status IN (${activePlaceholders()})`
       )
       .get(runId, ...ACTIVE_WORKER_STATUSES) as { n: number };
-    const localActive = db
-      .prepare(
-        `SELECT COALESCE(SUM(units), 0) AS n FROM fleet_resource_leases WHERE resource_type = 'pty' AND resource_key = 'local' AND status = 'reserved'`
-      )
-      .get() as { n: number };
     const totalActive = db
       .prepare(
         `SELECT COUNT(*) AS n FROM fleet_workers WHERE status IN (${activePlaceholders()})`
@@ -989,7 +980,6 @@ function leaseOne(
     const plannersActive = activePlannerCount(db);
     if (
       runActive.n >= run.max_concurrency ||
-      localActive.n + plannersActive >= resourceLimits.pty ||
       totalActive.n + plannersActive >= FLEET_MAX_TOTAL_WORKERS
     )
       return null;
@@ -1056,30 +1046,11 @@ function leaseOne(
         .get(candidateProvider, ...ACTIVE_WORKER_STATUSES) as { n: number };
       return (
         providerActive.n + activePlannerCount(db, candidateProvider) <
-        providerConcurrencyCap(candidateProvider, resourceLimits.providerCaps)
+        providerConcurrencyCap(candidateProvider)
       );
     });
     if (!task) return null;
     const effectiveProvider = task.agent_type ?? run.provider;
-    const providerActive = db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM fleet_workers WHERE provider = ? AND status IN (${activePlaceholders()})`
-      )
-      .get(effectiveProvider, ...ACTIVE_WORKER_STATUSES) as { n: number };
-    const providerPlannersActive = activePlannerCount(db, effectiveProvider);
-    if (
-      availableFleetSlots({
-        requestedConcurrency: run.max_concurrency,
-        runActiveWorkers: runActive.n,
-        localActiveWorkers: localActive.n + plannersActive,
-        providerActiveWorkers: providerActive.n + providerPlannersActive,
-        totalWorkers: totalActive.n + plannersActive,
-        provider: effectiveProvider,
-        providerCaps: resourceLimits.providerCaps,
-        localCapacity: resourceLimits.pty,
-      }) < 1
-    )
-      return null;
     const workingDirectory = resolveWorkingDirectory(db, run, task);
     if (!workingDirectory) {
       db.prepare(

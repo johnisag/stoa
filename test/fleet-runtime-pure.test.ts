@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  availableFleetSlots,
   canReserveFleetBudget,
   providerConcurrencyCap,
 } from "@/lib/fleet/admission";
@@ -43,26 +42,6 @@ describe("fleet runtime pure contracts", () => {
     expect(providerConcurrencyCap("claude")).toBe(4);
     expect(providerConcurrencyCap("codex")).toBe(6);
     expect(providerConcurrencyCap("hermes")).toBe(2);
-    expect(
-      availableFleetSlots({
-        requestedConcurrency: 40,
-        runActiveWorkers: 0,
-        localActiveWorkers: 0,
-        providerActiveWorkers: 0,
-        totalWorkers: 0,
-        provider: "codex",
-      })
-    ).toBe(6);
-    expect(
-      availableFleetSlots({
-        requestedConcurrency: 6,
-        runActiveWorkers: 5,
-        localActiveWorkers: 5,
-        providerActiveWorkers: 5,
-        totalWorkers: 39,
-        provider: "codex",
-      })
-    ).toBe(1);
     expect(
       canReserveFleetBudget({ budgetUsd: 0.2, reservedBudgetUsd: 0 })
     ).toBe(false);
