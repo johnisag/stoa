@@ -5,13 +5,12 @@
 
 - **Package key:** `dispatch-core`
 - **Scope:** Dispatch: server-side engine (reconciler, reviewer, judge, merge train).
-- **Tasks:** 6 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
+- **Tasks:** 5 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
 
 ## Task index
 
 | ID                 | Type     | Severity | Title                                                                                                                                                 | Lines removed |
 | ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-core-B2` | bug      | high     | Fixers never count as finished: a fixer is 'done' only when its session disappears, but the agents are interactive and never exit                     |             0 |
 | `dispatch-core-B3` | bug      | high     | Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy |             0 |
 | `dispatch-core-B4` | bug      | high     | The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up                                                        |             0 |
 | `dispatch-core-B5` | bug      | high     | Retry can never succeed for a worker that died or was reaped, because its branch still exists                                                         |             0 |
@@ -20,29 +19,6 @@
 | `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                             |            75 |
 
 ## Bug fixes
-
-### `dispatch-core-B2` · Fixers never count as finished: a fixer is 'done' only when its session disappears, but the agents are interactive and never exit
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/dispatch/reconciler.ts`, `lib/dispatch/ci-fix.ts`, `lib/dispatch/merge-train.ts`, `lib/dispatch/verify.ts`, `lib/dispatch/judge.ts`, `lib/dispatch/session-ceremony.ts`, `test/dispatch-reconciler.test.ts`
-- **Find:** in `lib/dispatch/reconciler.ts`, the line `await reviewGatePass();`
-- **Symbol:** `reviewGatePass`
-
-**Problem.** reconciler.ts:639 `const fixerAlive = isAlive(d.fixer_session_id);` where isAlive is `!!s && liveNames.has(s.tmux_name)`, and nextReviewAction returns 'wait' while fixerAlive. ci-fix.ts:138-144, merge-train.ts:164-180, verify.ts:141-144, judge.ts:367-370 and session-ceremony.ts:183 and 298 use the same rule. Fixers start through spawnWorktreeWorker (reviewer.ts:554-566), which launches the interactive TUI with the task as its initial prompt; the process stays at its prompt after the turn ends. In lib/dispatch only artifact-run.ts and maintainer.ts ever call kill(); nothing stops a fixer. The workflow pipeline already treats this as required cleanup (lib/pipeline/default-deps.ts:150: 'always kill the pty/agent process (pure leak otherwise)'). The in-app help promises the opposite of what happens: AutoModeDialog.tsx:150-151 says a fixer pushes, 'then it's re-reviewed'.
-
-**Failure scenario.** Critics request changes, the fixer pushes its fix and sits at its prompt. The PR stays on 'fixing...' until a human closes that terminal: no re-review, no second CI fix, no rebase, no verify or judge of the fixed head, no auto-merge. A finished CI or rebase fixer blocks the row in the same way, and an 'auto mode' session stays at 'fixing' or 'ci_fixing'.
-
-**Change.**
-
-Add one function `stopSettledFixers()` (about 25 lines) to reconciler.ts and await it just before `await reviewGatePass();`. For every fixer_session_id, ci_fixer_session_id and rebase_fixer_session_id on listPrOpen rows, and fixer_session_id and ci_fixer_session_id on listActiveCeremonies rows: load the session, read `const { status, prompt, rateLimit } = await statusDetector.getStatusDetail(s.tmux_name)`, and treat the turn as finished when `!rateLimit && (status === 'idle' || (status === 'waiting' && !prompt))`. A finished turn normally reads 'waiting', not 'idle' (see the auto-mode finding), so testing for 'idle' alone would not work. Require the same reading on two ticks in a row (module-level Set of ids), then `await getSessionBackend().kill(s.tmux_name)`. Wrap each session in try/catch and retry next tick. All existing liveness logic then works unchanged.
-
-**Regression test.** Export the function and call it directly in test/dispatch-reconciler.test.ts, so no gh-backed pass runs. Mock @/lib/status-detector and add kill to the backend mock. A fixer reading {status:'waiting', prompt:null, rateLimit:null} is killed on the second call, once. It is never killed when status is 'running', when prompt is set, or when rateLimit is set.
-
-**Verify.** `npm run test:unit -- test/dispatch-reconciler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Closes a finished fixer's terminal even if the operator is looking at it; the session row stays. The two-tick rule keeps one screen capture without a spinner from closing a working fixer. Must not land before the review-verdict fix above.
-
-**Commit.** `fix(dispatch-core): Fixers never count as finished: a fixer is 'done' only when its session disappears, but th`
 
 ### `dispatch-core-B3` · Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy
 
