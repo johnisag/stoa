@@ -10,9 +10,8 @@
  */
 import { db, queries, type ScheduleRow, type ScheduleRunRow } from "./db";
 import { isScheduleRunTerminal } from "./schedule-contract";
-import { actionFromRow } from "./schedule-definition";
+import { actionFromRun } from "./schedule-definition";
 import {
-  isLongRunningKind,
   RETIRED_ASSISTANT_TURN_SUMMARY,
   targetService,
   type ScheduleDispatchDeps,
@@ -132,8 +131,7 @@ async function canonicalOutcome(
   row: ScheduleRow,
   deps: ScheduleDispatchDeps
 ): Promise<ScheduleExecuteResult | null> {
-  if (!isLongRunningKind(row.action_kind)) return null;
-  const action = actionFromRow(row);
+  const action = actionFromRun(run, row);
   if (!action) return null;
   if (action.kind === "assistant_turn") {
     // Retired with the assistant backend: an occurrence still open (running /
@@ -201,7 +199,6 @@ export async function reconcileLongRunningOccurrences(
       const row = queries.getSchedule(db).get(run.schedule_id) as
         ScheduleRow | undefined;
       if (!row) continue;
-      if (!isLongRunningKind(row.action_kind)) continue;
       if (await reconcileScheduleOccurrence(run, row, deps)) updated++;
     } catch (err) {
       // One bad occurrence must not abort the pass.

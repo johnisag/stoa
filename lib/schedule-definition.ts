@@ -346,6 +346,15 @@ export function actionFromRow(row: ScheduleRow): ScheduleAction | null {
   };
 }
 
+/** The action THIS occurrence ran (the task may have been edited since). */
+export function actionFromRun(
+  run: ScheduleRunRow,
+  row: ScheduleRow
+): ScheduleAction | null {
+  const snapshot = safeJson(run.definition_snapshot);
+  return (snapshot?.action as ScheduleAction | undefined) ?? actionFromRow(row);
+}
+
 /** The next UTC instant AFTER the due instant, unified over both cadence
  * families: v2 rules use the wall-clock/anchor math, legacy (and v2-recurrence)
  * rows keep the byte-for-byte fixed-interval helpers. Both one-jump past `now`

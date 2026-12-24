@@ -5,61 +5,16 @@
 
 - **Package key:** `schedules`
 - **Scope:** Scheduled tasks: schedule libs, scheduler tick, API routes, client data.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
 
 ## Task index
 
 | ID             | Type     | Severity | Title                                                                                                                                          | Lines removed |
 | -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `schedules-B1` | bug      | high     | Editing a task to a different action kind keeps the old action_kind, so the task breaks and disables itself                                    |            15 |
 | `schedules-B2` | bug      | high     | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00' |             0 |
 | `schedules-S1` | simplify | medium   | One schedule error mapper is copied into six route files                                                                                       |            90 |
 
 ## Bug fixes
-
-### `schedules-B1` · Editing a task to a different action kind keeps the old action_kind, so the task breaks and disables itself
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/db/queries/schedules.ts`, `lib/schedule-service.ts`, `lib/schedule-definition.ts`, `lib/schedule-progression.ts`, `lib/schedule-manual.ts`, `lib/schedule-recovery.ts`, `lib/schedule-targets.ts`, `test/schedule-targets-v310.test.ts`
-- **Find:** in `lib/db/queries/schedules.ts`, the line `updateScheduleDefinition: (db: Database.Database) =>`
-- **Symbol:** `updateScheduleDefinition`
-
-**Problem.** The UPDATE sets name, session_id, prompt, target_json, recurrence, schedule_json, timezone, missed_policy, next_run_at, action_hash, version and enabled, but NOT action_kind. `rg action_kind` shows the only writer is the INSERT createScheduleV2 (plus migration DDL). actionFromRow (lib/schedule-definition.ts:331-347) and handlerForScheduleRow (lib/schedule-targets.ts:551) both decide by row.action_kind, so the row is read back as the OLD kind with the NEW target. The edit is reachable: TaskFormDialog.tsx:268-295 shows the 'What it does' Select in edit mode and buildWriteBody always sends `action`. The retired-assistant diagnostic (lib/schedule-targets.ts:233) even tells operators to 'edit the task to another action', which can never work today. No test PATCHes a different kind.
-
-**Failure scenario.** Edit a send_prompt task into 'New session' and save. The row keeps action_kind='send_prompt' with session_id='' and prompt='' (toParsed blanks both for other kinds), so the PATCH response already reads {kind:'send_prompt', sessionId:'', prompt:''}. At the next due tick preflight finds no session '' and the task is disabled with 'target session missing or non-interactive'. Expected: it creates the session. Same for every other kind change, including repairing a retired assistant_turn task.
-
-**Change.**
-
-Part 1 (the bug):
-
-1. lib/db/queries/schedules.ts:37 - change `target_json = ?,` to `target_json = ?, action_kind = ?,`.
-2. lib/schedule-service.ts - in updateScheduledTask's `.run(...)` add `merged.action.kind,` on a new line directly after `merged.targetJson,` (line 165).
-
-Part 2 (required together with part 1, otherwise an occurrence still running under the old kind is never settled): judge an occurrence by its own snapshot. 3. lib/schedule-definition.ts - directly after actionFromRow add:
-
-```ts
-/** The action THIS occurrence ran (the task may have been edited since). */
-export function actionFromRun(
-  run: ScheduleRunRow,
-  row: ScheduleRow
-): ScheduleAction | null {
-  const snapshot = safeJson(run.definition_snapshot);
-  return (snapshot?.action as ScheduleAction | undefined) ?? actionFromRow(row);
-}
-```
-
-4. lib/schedule-progression.ts - import actionFromRun instead of actionFromRow; replace lines 135-136 with `const action = actionFromRun(run, row);`; delete line 204 (`if (!isLongRunningKind(row.action_kind)) continue;`; the status gate at line 178 already limits this to running/waiting_approval); drop the isLongRunningKind import.
-5. lib/schedule-targets.ts - delete the now unused isLongRunningKind (557-563).
-6. lib/schedule-manual.ts, cancelScheduleOccurrence - put `const action = actionFromRun(run, row); if (!action) fieldError("stored action is corrupt");` before line 334, change line 334 to `if (action.kind === "create_session") {`, delete the old lines 348-349. In the send_prompt branch replace lines 356-363 with `const index = listQueue(action.sessionId).indexOf(action.prompt);` and line 367 with `removeAt(action.sessionId, index, action.prompt);`. Delete snapshotAction (298-309). Keep the actionFromRow import (runScheduledTaskNow uses it).
-7. lib/schedule-recovery.ts:64-65 - `const action = row ? actionFromRun(run, row) : null;` and `const handler = action ? getTargetHandler(action.kind) : null;` with the two imports adjusted.
-
-**Regression test.** test/schedule-targets-v310.test.ts (fixtures exist in beforeEach). (a) `const s = dueOnceTask(SEND_PROMPT); const u = updateScheduledTask(s.id, { action: CREATE_SESSION }, T0 + 1);` expect u.action toEqual CREATE_SESSION; then nowMs = T0 + HOUR and dispatchInstant(getScheduleTask(s.id)! as ScheduleRow, T0 + HOUR, 'scheduler', deps, nowMs); expect createdSessions length 1 and singleRun(s.id).status 'delivered'. Fails today. (b) dispatch dueOnceTask(START_WORKFLOW) so its run is 'running', updateScheduledTask(s.id, { action: SEND_PROMPT }, T0 + HOUR + 1), set runView = { id: 'run-1', status: 'succeeded' }; expect reconcileLongRunningOccurrences(deps) to be 1 and the run status 'succeeded'. (b) passes today and guards against shipping part 1 alone.
-
-**Verify.** `npm run test:unit -- test/schedule-targets-v310.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Positional SQL bindings: the new `?` and the new argument must sit in the same position (right after target_json / merged.targetJson). updateScheduleDefinition has exactly one caller. Shipping part 1 without part 2 would create a wedge: editing start_workflow to send_prompt during a run would leave that run active forever, every due dispatch would become skipped_overlap and Run now would return 409 until a restart. Existing tests insert occurrences with definition_snapshot '{}', which is why actionFromRun falls back to the row.
-
-**Commit.** `fix(schedules): Editing a task to a different action kind keeps the old action_kind, so the task breaks an`
 
 ### `schedules-B2` · One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00'
 

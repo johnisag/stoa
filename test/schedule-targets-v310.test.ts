@@ -988,6 +988,43 @@ describe("start_workflow target", () => {
   });
 });
 
+describe("editing a task's action kind", () => {
+  it("updates action_kind so the edited task dispatches as its new action", async () => {
+    const s = dueOnceTask(SEND_PROMPT);
+    const u = updateScheduledTask(s.id, { action: CREATE_SESSION }, T0 + 1);
+    expect(u.action).toEqual(CREATE_SESSION);
+    nowMs = T0 + HOUR;
+    const deps = makeDeps();
+    await dispatchInstant(
+      getScheduleTask(s.id)! as ScheduleRow,
+      T0 + HOUR,
+      "scheduler",
+      deps,
+      nowMs
+    );
+    expect(createdSessions).toHaveLength(1);
+    expect(singleRun(s.id).status).toBe("delivered");
+  });
+
+  it("settles an in-flight occurrence by its snapshot after the kind changes", async () => {
+    const s = dueOnceTask(START_WORKFLOW);
+    nowMs = T0 + HOUR;
+    const deps = makeDeps();
+    await dispatchInstant(
+      getScheduleTask(s.id)! as ScheduleRow,
+      T0 + HOUR,
+      "scheduler",
+      deps,
+      nowMs
+    );
+    expect(singleRun(s.id).status).toBe("running");
+    updateScheduledTask(s.id, { action: SEND_PROMPT }, T0 + HOUR + 1);
+    runView = { id: "run-1", status: "succeeded" };
+    expect(await reconcileLongRunningOccurrences(deps)).toBe(1);
+    expect(singleRun(s.id).status).toBe("succeeded");
+  });
+});
+
 // ── Run now, overlap, cancel, archive, delete ────────────────────────────────
 
 describe("Run now (SCH-021)", () => {

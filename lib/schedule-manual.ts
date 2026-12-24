@@ -16,6 +16,7 @@ import {
 } from "./schedule-contract";
 import {
   actionFromRow,
+  actionFromRun,
   definitionSnapshotJson,
   wireSchedule,
   wireScheduleRun,
@@ -295,19 +296,6 @@ async function settleCanceled(
   return changed;
 }
 
-/** The snapshot's action for THIS occurrence (the definition may have been
- * edited since it fired — occurrences never rewrite). */
-function snapshotAction(run: ScheduleRunRow): Record<string, unknown> | null {
-  try {
-    const snapshot = JSON.parse(run.definition_snapshot) as {
-      action?: Record<string, unknown>;
-    };
-    return snapshot.action ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Cancel ONE occurrence according to its target (SCH-014): a still-queued
  * prompt is removed from the queue; a workflow run is cancelled through the
@@ -331,7 +319,9 @@ export async function cancelScheduleOccurrence(
   }
   const nowMs = opts.nowMs ?? Date.now();
 
-  if (row.action_kind === "create_session") {
+  const action = actionFromRun(run, row);
+  if (!action) fieldError("stored action is corrupt");
+  if (action.kind === "create_session") {
     // The side effect is a session row: it already exists or is mid-flight,
     // and neither can be undone.
     refuseCancel(
@@ -345,26 +335,16 @@ export async function cancelScheduleOccurrence(
     refuseCancel("the occurrence is still dispatching");
   }
 
-  const action = actionFromRow(row);
-  if (!action) fieldError("stored action is corrupt");
-
   if (action.kind === "send_prompt") {
     // Cancel is meaningful only while the prompt still sits in the queue.
     if (run.status !== "delivered") {
       refuseCancel(`a ${run.status} occurrence cannot be canceled`);
     }
-    const snapshot = snapshotAction(run) as {
-      sessionId?: string;
-      prompt?: string;
-    } | null;
-    const sessionId = snapshot?.sessionId ?? run.session_id;
-    const prompt = snapshot?.prompt;
-    if (!sessionId || !prompt) refuseCancel("no queued prompt to cancel");
-    const index = listQueue(sessionId).indexOf(prompt);
+    const index = listQueue(action.sessionId).indexOf(action.prompt);
     if (index < 0) {
       refuseCancel("the prompt was already delivered to the terminal");
     }
-    removeAt(sessionId, index, prompt);
+    removeAt(action.sessionId, index, action.prompt);
     await settleCanceled(
       row,
       run.id,

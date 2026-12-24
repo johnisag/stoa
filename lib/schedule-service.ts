@@ -163,6 +163,7 @@ export function updateScheduledTask(
       merged.sessionId ?? "",
       merged.prompt,
       merged.targetJson,
+      merged.action.kind,
       merged.recurrence,
       merged.schedule ? JSON.stringify(merged.schedule) : null,
       merged.timezone,
