@@ -26,6 +26,8 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createHmac } from "crypto";
 import { randomUUID } from "crypto";
 import { createSchema } from "@/lib/db/schema";
@@ -684,6 +686,21 @@ describe("POST /api/webhooks/intake — integration", () => {
     expect((await res.json()).ignored).toBe(true);
   });
 
+  // --- body size cap ---
+  it("returns 413 for a signed body larger than 64 KB", async () => {
+    const POST = await getRoute();
+    const body = JSON.stringify({
+      event: "task",
+      repo: repoId,
+      title: "Large body",
+      body: "x".repeat(70 * 1024),
+    });
+    const sig = hmacHex(secret, body);
+    const req = makeRequest({ body, headers: { "x-stoa-signature": sig } });
+    const res = await POST(req as unknown as import("next/server").NextRequest);
+    expect(res.status).toBe(413);
+  });
+
   // --- rate limiting ---
   it("returns 429 when rate limit is exceeded", async () => {
     // The module-level _rlAllowed flag controls what checkRateLimit() returns.
@@ -696,5 +713,13 @@ describe("POST /api/webhooks/intake — integration", () => {
     const req = makeRequest({ body });
     const res = await POST(req as unknown as import("next/server").NextRequest);
     expect(res.status).toBe(429);
+  });
+});
+
+describe("server.ts auth gate exemption", () => {
+  it("exempts POST /api/webhooks/intake from the server token gate", () => {
+    const source = readFileSync(resolve("server.ts"), "utf8");
+    expect(source).toContain('parsedUrl.pathname === "/api/webhooks/intake"');
+    expect(source).toContain("!isWebhookIntake");
   });
 });

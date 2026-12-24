@@ -200,7 +200,10 @@ app.prepare().then(() => {
       const isFleetCapabilityAction =
         (req.method || "GET").toUpperCase() === "POST" &&
         parsedUrl.pathname === "/api/fleet/capabilities/action";
-      if (AUTH_ENABLED && !isFleetCapabilityAction) {
+      const isWebhookIntake =
+        (req.method || "GET").toUpperCase() === "POST" &&
+        parsedUrl.pathname === "/api/webhooks/intake";
+      if (AUTH_ENABLED && !isFleetCapabilityAction && !isWebhookIntake) {
         const decision = decideHttpAuth({
           serverToken: SERVER_TOKEN,
           remoteAddr: req.socket.remoteAddress,

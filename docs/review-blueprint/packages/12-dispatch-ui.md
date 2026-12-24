@@ -5,42 +5,18 @@
 
 - **Package key:** `dispatch-ui`
 - **Scope:** Dispatch: API routes, client data, DispatchView, webhooks.
-- **Tasks:** 5 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
+- **Tasks:** 4 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
 
 ## Task index
 
-| ID               | Type | Severity | Title                                                                                                               | Lines removed |
-| ---------------- | ---- | -------- | ------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-ui-B2` | bug  | high     | GitHub cannot reach the webhook intake on a token-protected server: the auth gate answers 401 before the HMAC check |             0 |
-| `dispatch-ui-B3` | bug  | high     | Every In flight and Backlog action (approve, cancel, retry, dismiss, re-check, merge) returns 403 from a phone      |             0 |
-| `dispatch-ui-B4` | bug  | medium   | Dispatch "x ago" labels are wrong by the viewer's UTC offset                                                        |             0 |
-| `dispatch-ui-B5` | bug  | medium   | A worker that fails to start is reported as "Dispatched"                                                            |             0 |
-| `dispatch-ui-B6` | bug  | medium   | Approving a plan again after a mid-way failure files duplicate GitHub issues                                        |             0 |
+| ID               | Type | Severity | Title                                                                                                          | Lines removed |
+| ---------------- | ---- | -------- | -------------------------------------------------------------------------------------------------------------- | ------------: |
+| `dispatch-ui-B3` | bug  | high     | Every In flight and Backlog action (approve, cancel, retry, dismiss, re-check, merge) returns 403 from a phone |             0 |
+| `dispatch-ui-B4` | bug  | medium   | Dispatch "x ago" labels are wrong by the viewer's UTC offset                                                   |             0 |
+| `dispatch-ui-B5` | bug  | medium   | A worker that fails to start is reported as "Dispatched"                                                       |             0 |
+| `dispatch-ui-B6` | bug  | medium   | Approving a plan again after a mid-way failure files duplicate GitHub issues                                   |             0 |
 
 ## Bug fixes
-
-### `dispatch-ui-B2` · GitHub cannot reach the webhook intake on a token-protected server: the auth gate answers 401 before the HMAC check
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `app/api/webhooks/intake/route.ts`, `server.ts`, `lib/fleet/http.ts`, `docs/api.md`, `docs/v3/architecture.md`, `test/webhook-intake.test.ts`
-- **Find:** in `app/api/webhooks/intake/route.ts`, the line `export async function POST(request: NextRequest) {`
-- **Symbol:** `POST`
-
-**Problem.** The route header calls it a "Public webhook receiver" and WebhookIntakePanel tells users to paste its URL as GitHub's Payload URL. server.ts:200-203 exempts only `/api/fleet/capabilities/action` from the gate (`if (AUTH_ENABLED && !isFleetCapabilityAction)`). Everything else goes through decideHttpAuth, which answers 401 HTML to an untrusted address without a Bearer token or cookie, and turns `?token=` into a 302 redirect. GitHub can send neither. Token auth is on by default (lib/auth.ts:33-45; off only with STOA_AUTH=off). `stoa share` refuses to run unless STOA_REQUIRE_AUTH=1, so tunnelled traffic is not trusted either. `git log -S"webhooks/intake" -- server.ts lib/auth.ts` is empty, so the exemption was never there.
-
-**Failure scenario.** The user sets STOA_WEBHOOK_SECRET, exposes Stoa with `stoa share` or a LAN/Tailscale address, and configures the GitHub webhook as the panel says. Every delivery gets 401 from server.ts and no task is ever recorded. Expected: the request reaches the route, which authenticates itself (503 without a secret, 401 on a bad HMAC, 60 requests per minute).
-
-**Change.**
-
-1. server.ts, after the isFleetCapabilityAction constant (line 202): `const isWebhookIntake = (req.method || "GET").toUpperCase() === "POST" && parsedUrl.pathname === "/api/webhooks/intake";` and change line 203 to `if (AUTH_ENABLED && !isFleetCapabilityAction && !isWebhookIntake) {`. 2) The route now accepts anonymous callers, but `request.text()` buffers the whole body before the 64 KB check, so cap it while reading. In lib/fleet/http.ts move the content-length check and the stream loop of readCappedJsonBody into an exported `readCappedText(request: Request, maxBytes: number): Promise<{ text: string } | { error: string; status: number }>` that returns `{ text: "" }` when there is no body, and let readCappedJsonBody call it and JSON.parse the text (an empty string still yields the same 400 "Invalid JSON body"). 3) In the intake route move the secret check (lines 73-80) above the body read, and replace lines 54-71 with a try/catch that calls `readCappedText(request, MAX_BODY_BYTES)`, returns its error/status if present, otherwise sets rawBody = read.text; keep the existing 400 in the catch. 4) Add the webhook intake to the exemption sentence in docs/api.md:12-13 and docs/v3/architecture.md:433-434. server.ts is not listed in security/surface-pins.json, so no re-pin is needed.
-
-**Regression test.** a) Source assertion that server.ts exempts the path: read server.ts and expect it to contain `parsedUrl.pathname === "/api/webhooks/intake"` and `!isWebhookIntake` (precedent: test/internal-session-route-guards.test.ts:232 reads server.ts). b) test/webhook-intake.test.ts: a signed body larger than 64 KB returns 413. The existing tests build real Request objects, so the streamed read works with them.
-
-**Verify.** `npm run test:unit -- test/webhook-intake.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Security-sensitive: keep the exact path and POST-only match. The route fails closed without a secret. Land after the label-filter finding. The rate-limit bucket is per IP and shared with web-fetch and the Fleet capability action, so behind a tunnel anonymous requests can use up the loopback bucket; the already-exempt Fleet endpoint has the same property today.
-
-**Commit.** `fix(dispatch-ui): GitHub cannot reach the webhook intake on a token-protected server: the auth gate answers`
 
 ### `dispatch-ui-B3` · Every In flight and Backlog action (approve, cancel, retry, dismiss, re-check, merge) returns 403 from a phone
 

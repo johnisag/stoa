@@ -7,10 +7,10 @@ export const FLEET_CAPABILITY_ISSUE_JSON_BODY_MAX = 64 * 1024;
 export const FLEET_CAPABILITY_ACTION_JSON_BODY_MAX = 64 * 1024;
 export const FLEET_APPROVAL_CONTROL_JSON_BODY_MAX = 128 * 1024;
 
-export async function readCappedJsonBody(
+export async function readCappedText(
   request: Request,
   maxBytes: number
-): Promise<{ body: unknown } | { error: string; status: number }> {
+): Promise<{ text: string } | { error: string; status: number }> {
   const contentLength = request.headers.get("content-length");
   if (contentLength) {
     const length = Number(contentLength);
@@ -20,7 +20,7 @@ export async function readCappedJsonBody(
   }
 
   if (!request.body) {
-    return { error: "Invalid JSON body", status: 400 };
+    return { text: "" };
   }
 
   const reader = request.body.getReader();
@@ -45,8 +45,20 @@ export async function readCappedJsonBody(
     offset += chunk.byteLength;
   }
 
+  return { text: new TextDecoder().decode(bytes) };
+}
+
+export async function readCappedJsonBody(
+  request: Request,
+  maxBytes: number
+): Promise<{ body: unknown } | { error: string; status: number }> {
+  const read = await readCappedText(request, maxBytes);
+  if ("error" in read) {
+    return read;
+  }
+
   try {
-    return { body: JSON.parse(new TextDecoder().decode(bytes)) };
+    return { body: JSON.parse(read.text) };
   } catch {
     return { error: "Invalid JSON body", status: 400 };
   }
