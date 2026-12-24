@@ -5,42 +5,18 @@
 
 - **Package key:** `dispatch-core`
 - **Scope:** Dispatch: server-side engine (reconciler, reviewer, judge, merge train).
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
 
 ## Task index
 
 | ID                 | Type     | Severity | Title                                                                                                                                     | Lines removed |
 | ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-core-B4` | bug      | high     | The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up                                            |             0 |
 | `dispatch-core-B5` | bug      | high     | Retry can never succeed for a worker that died or was reaped, because its branch still exists                                             |             0 |
 | `dispatch-core-B6` | bug      | medium   | Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block |            40 |
 | `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                                                                           |             0 |
 | `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                 |            75 |
 
 ## Bug fixes
-
-### `dispatch-core-B4` · The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/dispatch/reconciler.ts`, `lib/dispatch/dispatcher.ts`, `app/api/dispatch/dispatches/[id]/route.ts`, `app/api/dispatch/issues/create/route.ts`, `app/api/dispatch/repos/[id]/open-issues/route.ts`, `test/dispatch-reconciler.test.ts`
-- **Find:** in `lib/dispatch/reconciler.ts`, the line `const sess = d.session_id`
-- **Symbol:** `sweepActiveWorkers`
-
-**Problem.** dispatchOne claims the row first (claimDispatch sets status 'dispatched' and dispatched_at, session_id stays NULL), then awaits createWorktree and setupWorktree, whose commands may each run up to 5 minutes (env-setup.ts:147 `timeout: 300000`), and links the session only afterwards (dispatcher.ts:185-190). The three API routes await dispatchOne in the HTTP handler, at the same time as the reconcile tick. The sweep does `const live = sess && liveNames.has(sess.tmux_name); if (!live) { queries.updateDispatchStatus(db).run("failed", d.id);`, so a row with no session yet is always marked failed. setDispatchSession does not restore the status, and the sweep only lists 'dispatched' rows, so the row is never corrected.
-
-**Failure scenario.** The user approves a task in a repo whose dependency install takes 90 seconds. A reconcile tick fires in that window and marks the row 'failed'. The worker then starts and opens its PR, but the board keeps showing 'failed': the PR is never linked, reviewed, CI-fixed or auto-merged, and the row no longer counts towards the concurrency limit. Pressing Retry starts a second worker for the same task.
-
-**Change.**
-
-Inside `if (!live)`, before the status write: `const claimedAtMs = sqliteTimeToMs(d.dispatched_at); if (!d.worktree_path && claimedAtMs != null && nowMs - claimedAtMs < SPAWN_GRACE_MS) continue;` with `const SPAWN_GRACE_MS = 30 * 60_000;`. worktree_path is written together with session_id, so NULL means 'still being set up'. Testing session_id instead would also match rows whose session was deleted later.
-
-**Regression test.** In test/dispatch-reconciler.test.ts: a dispatched row with session_id and worktree_path NULL and dispatched_at = now stays 'dispatched' after sweepActiveWorkers; the same row with a dispatched_at far in the past becomes 'failed'. The existing dead-worker cases always have a session row and are unaffected.
-
-**Verify.** `npm run test:unit -- test/dispatch-reconciler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** If the server crashes during setup, the orphaned claim holds its concurrency slot for up to 30 minutes instead of about 60 seconds.
-
-**Commit.** `fix(dispatch-core): The 60s sweep marks a manually approved task 'failed' while its worktree is still being se`
 
 ### `dispatch-core-B5` · Retry can never succeed for a worker that died or was reaped, because its branch still exists
 
