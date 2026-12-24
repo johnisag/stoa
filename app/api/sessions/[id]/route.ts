@@ -371,7 +371,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         // parent project instead of the subfolder the user chose.
         const retry = candidate
           ? await resolveRealSandboxedPath(target, [
-              expandHome(candidate.working_directory),
+              canonicalFolderPath(candidate.working_directory),
             ])
           : null;
         if (candidate && retry?.allowed) {

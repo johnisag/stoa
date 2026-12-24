@@ -15,7 +15,7 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
@@ -77,6 +77,27 @@ function request(body: unknown): NextRequest {
   }) as unknown as NextRequest;
 }
 
+const realProjects = () =>
+  (
+    holder.db
+      .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
+      .get() as { n: number }
+  ).n;
+
+/** Best-effort directory link; false where the platform refuses one. */
+function trySymlink(target: string, link: string): boolean {
+  try {
+    symlinkSync(
+      target,
+      link,
+      process.platform === "win32" ? "junction" : "dir"
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 let fixtureRoot = "";
 let projectRoot = "";
 let foreignRoot = "";
@@ -101,6 +122,7 @@ beforeEach(() => {
   holder.projectRoot = projectRoot;
   // Outside fixtureRoot, so nothing under it counts as the home folder.
   holder.home = path.join(tmpDir(), "stoa-session-project-home");
+  mkdirSync(holder.home, { recursive: true });
 
   queries
     .createProject(holder.db)
@@ -327,6 +349,26 @@ describe("POST /api/sessions working directory", () => {
         .get() as { n: number }
     ).n;
     expect(count).toBe(1); // proj1 only
+  });
+
+  it("does not register an ANCESTOR when the named folder is missing", async () => {
+    // A refused check can report the nearest existing ancestor as its resolved
+    // path. Deriving the registration target from THAT would file and launch the
+    // session in a folder nobody named — here, a link pointing outside home with a
+    // missing leaf inside it.
+    const link = path.join(holder.home, "escape");
+    if (!trySymlink(foreignRoot, link)) return;
+    const before = realProjects();
+    const response = await POST(
+      request({
+        name: "Ancestor",
+        projectId: null,
+        workingDirectory: path.join(link, "nope"),
+        useTmux: false,
+      })
+    );
+    expect([400, 403]).toContain(response.status);
+    expect(realProjects()).toBe(before);
   });
 
   it("accepts a project-less session in a registered root", async () => {

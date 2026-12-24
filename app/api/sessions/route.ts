@@ -460,9 +460,11 @@ export async function POST(request: NextRequest) {
 
     // Clamp at the write boundary: a free-text-agent model is passed through
     // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
-    // (an empty/default model is fine — the agent uses its own default).
-    // Deliberately BEFORE any project is written below, so a rejected request
-    // cannot leave a row behind.
+    // (an empty/default model is fine — the agent uses its own default). Hoisted
+    // above the registration below so THIS rejection cannot leave a project row
+    // behind; the settings-file and prompt-length rejections further down still
+    // can, which is a hygiene limit (admin-only, caller-named folder), not a
+    // widening of reach.
     if (model && !isSafeModel(model)) {
       return NextResponse.json(
         { error: `Invalid model: ${model}` },
@@ -495,7 +497,10 @@ export async function POST(request: NextRequest) {
     let effectiveProject = scopedProject;
     let effectiveProjectId = projectId;
     if (!scopedProject && !isExistingWorktreeAttach && agentType !== "shell") {
-      const target = canonicalFolderPath(cwdCheck.resolved);
+      // Derived from what the CALLER named, never from `cwdCheck.resolved`: a
+      // refused check can return the nearest EXISTING ancestor, and registering
+      // that would file and launch a session in a folder nobody asked for.
+      const target = canonicalFolderPath(cwdInput);
       if (existsSync(target) && isRegistrableFolder(target)) {
         const auto = ensureProjectForDirectory({
           directory: target,
@@ -503,7 +508,14 @@ export async function POST(request: NextRequest) {
           defaultModel: model,
         });
         if (auto) {
-          const bound = await resolveProjectPath(target, auto);
+          // Authorize the caller's folder against the adopted root CANONICALLY.
+          // The stored spelling of a curated row is whatever its creator passed
+          // (and fixtures/older rows may be an alias), while `resolveProjectPath`
+          // gates lexically first — on macOS, where /var is /private/var, that
+          // mismatch refused every adoption.
+          const bound = await resolveProjectPath(target, {
+            working_directory: canonicalFolderPath(auto.working_directory),
+          });
           if (bound.allowed) {
             effectiveProject = auto;
             effectiveProjectId = auto.id;

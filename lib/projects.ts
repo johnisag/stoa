@@ -280,8 +280,12 @@ function idIsRefused(id: string): boolean {
   // filesystem, so no folder beneath it could ever be refused. The drive form is
   // only a root on Windows — on POSIX a bare "C:" is an ordinary directory name.
   if (id === "/" || (isWindows && /^[a-z]:$/i.test(id))) return true;
-  if (id === projectFolderKey(homeDir())) return true;
-  const stoa = projectFolderKey(stoaHomeDir());
+  // Compare CANONICAL home and Stoa-home here. The ids reaching this function are
+  // realpath-resolved, and macOS exposes /var through /private/var — so comparing
+  // them against an unresolved `~/.stoa` spelling silently stopped refusing
+  // Stoa's own tree on that platform (caught by CI, invisible on Windows/Linux).
+  if (id === canonicalFolderId(homeDir())) return true;
+  const stoa = canonicalFolderId(stoaHomeDir());
   return id === stoa || id.startsWith(stoa + "/");
 }
 
