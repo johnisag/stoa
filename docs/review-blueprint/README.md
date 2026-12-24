@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **120 tasks in 21 packages**: 85 bug fixes
-(0 critical, 38 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **119 tasks in 21 packages**: 84 bug fixes
+(0 critical, 37 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5611 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -132,14 +132,14 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      5 |         0 |        0 |                  0 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      1 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      3 |         0 |        0 |                  0 |
-| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      8 |         1 |        0 |                515 |
+| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      7 |         1 |        0 |                515 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      5 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      7 |         4 |        1 |               1185 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      1 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      7 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      6 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      4 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **85** |    **15** |   **20** |           **5611** |
+|     | **Total**                                                                                                             | **84** |    **15** |   **20** |           **5611** |
 
 ## Bug fixes by severity
 
@@ -174,7 +174,6 @@ an edge case; **low** = rare and cosmetic.
 | high     | [`projects-devservers-B2`](packages/20-projects-devservers.md) | Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011                                                                                          | high       |
 | high     | [`projects-devservers-B3`](packages/20-projects-devservers.md) | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written               | high       |
 | high     | [`schedules-B2`](packages/14-schedules.md)                     | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00'                     | high       |
-| high     | [`session-api-B2`](packages/16-session-api.md)                 | Status poll stores another session's Claude conversation id when two sessions share a folder                                                                       | high       |
 | high     | [`session-api-B3`](packages/16-session-api.md)                 | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line                                                             | high       |
 | high     | [`session-api-B4`](packages/16-session-api.md)                 | Renaming a worktree session deletes its pushed branch and leaves branch_name stale                                                                                 | high       |
 | high     | [`session-api-B5`](packages/16-session-api.md)                 | Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues                                                              | high       |

@@ -5,13 +5,12 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 8 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −680 lines
+- **Tasks:** 7 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −680 lines
 
 ## Task index
 
 | ID               | Type      | Severity | Title                                                                                                  | Lines removed |
 | ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
-| `session-api-B2` | bug       | high     | Status poll stores another session's Claude conversation id when two sessions share a folder           |            60 |
 | `session-api-B3` | bug       | high     | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line |            40 |
 | `session-api-B4` | bug       | high     | Renaming a worktree session deletes its pushed branch and leaves branch_name stale                     |            20 |
 | `session-api-B5` | bug       | high     | Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues  |             0 |
@@ -22,58 +21,6 @@
 | `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events                                          |           515 |
 
 ## Bug fixes
-
-### `session-api-B2` · Status poll stores another session's Claude conversation id when two sessions share a folder
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `app/api/sessions/status/route.ts`, `app/api/sessions/[id]/last-reply/route.ts`, `lib/fork.ts`, `lib/providers.ts`, `test/status-route-cwd.test.ts`, `test/status-route-kimi.test.ts`
-- **Find:** in `app/api/sessions/status/route.ts`, the line `function getClaudeSessionIdFromFiles(projectPath: string): string | null {`
-- **Symbol:** `getClaudeSessionIdFromFiles`
-
-**Problem.** For Claude the id is the newest `<uuid>.jsonl` in the folder's project dir: `if (mostRecent && Date.now() - mostRecentTime < 5 * 60 * 1000) return mostRecent;` (185-187). It never checks whether another session owns that id. The result is cached in `resolvedSessionIds` (356) and written with `UPDATE sessions SET claude_session_id = ? WHERE id = ? AND (claude_session_id IS NULL OR claude_session_id != ?)` (443), so it also overwrites a correct stored id.
-
-A session has no transcript of its own before its first turn (lib/fork.ts:39-40: "has not had its first turn yet (so it has no own `claude_session_id`)"). The same file names this hazard for Kimi (252-253): "a cwd-keyed on-disk fallback could resolve a stale same-cwd id".
-
-buildAgentArgs prefers `--resume <claude_session_id>` over `--resume <parent> --fork-session` (lib/providers.ts:236-241). It never passes a chosen session id. No test pins the Claude path: the status-route tests cover Kimi and Codex only.
-
-**Failure scenario.** Claude session A is active in /repo and the user forks it, or starts a second Claude session B there. The next status poll runs before B's first turn, finds A's transcript as the newest file, and stores A's id on B.
-
-- If B reconnects before its first turn, it runs `claude --resume <A>` without --fork-session, so two processes write to one conversation.
-- After a reboot B reopens A's conversation, and B's own is never recorded.
-- B's cost and "Copy last reply" show A's.
-
-After a Stoa restart the cache is empty, so every live Claude session in the same folder is rewritten to the newest file's id.
-
-**Change.**
-
-In status/route.ts:
-
-1. Once per poll build `const takenClaudeIds = new Set((queries.getAllSessions(db).all() as Session[]).map((s) => s.claude_session_id).filter((v): v is string => Boolean(v)));`.
-
-2. Line 329, start from the stored id for Claude:
-
-```ts
-let claudeSessionId =
-  resolvedSessionIds.get(id) ??
-  (agentType === "claude" ? sessionRow?.claude_session_id : null) ??
-  null;
-```
-
-3. Pass the set through getProviderSessionId into getClaudeSessionIdFromFiles. Inside the file loop skip any file whose id is in the set. Right before `return mostRecent`, call `taken.add(mostRecent)`. Both steps are synchronous, so two sessions in one poll cannot pick the same file.
-
-4. Delete the `.claude.json` lastSessionId fallback (189-206, 484-490). It is keyed by folder alone and has the same defect.
-
-5. Delete getClaudeSessionIdFromEnv and getClaudeSessionId (138-147, 214-228) and call getClaudeSessionIdFromFiles directly when panePath is set. Nothing sets CLAUDE_SESSION_ID: git grep and `git log -S` show readers only.
-
-In last-reply/route.ts use `session.claude_session_id` as the only source. Delete resolveClaudeSessionId, findMostRecentSessionId and UUID_JSONL (22-62), which make the same folder-keyed guess.
-
-**Regression test.** New status-route test with CLAUDE_CONFIG_DIR pointing at a temp dir. Two live Claude keys A and B report the same pane path. A's row has claude_session_id = uuidA, B's is null, and only `<uuidA>.jsonl` exists with a fresh mtime. GET returns null for B and runs no claude_session_id update for B. Then create `<uuidB>.jsonl`, and the next GET returns uuidB for B. Second case: A stores uuidA and B stores uuidB, with uuidA the newer file. B must keep uuidB on the first poll.
-
-**Verify.** `npm run test:unit -- test/status-route-cwd.test.ts test/status-route-kimi.test.ts` · `npx tsc --noEmit`
-
-**Risk.** After `/clear` inside a session Stoa keeps the first id. The comment at 269-274 already accepts that; today it is only refreshed by a server restart. Rows that already hold a wrong id keep it. Two sessions started together in one folder, both still without an id, can still be swapped (see the redesign note). The `@/lib/db` mocks in test/status-route-cwd.test.ts and test/status-route-kimi.test.ts need `getAllSessions: () => ({ all: () => [...state.dbSessions.values()] })`.
-
-**Commit.** `fix(session-api): Status poll stores another session's Claude conversation id when two sessions share a fold`
 
 ### `session-api-B3` · "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line
 
