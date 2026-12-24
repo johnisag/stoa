@@ -106,6 +106,7 @@ beforeEach(() => {
   db().exec(`
     DROP TABLE IF EXISTS test_session_delete_blocker;
     DELETE FROM session_deletion_claims;
+    DELETE FROM session_comments;
     DELETE FROM sessions;
   `);
   state.backendKill.mockReset();
@@ -146,6 +147,25 @@ describe("DELETE /api/sessions/[id] conductor boundary", () => {
         )
         .all()
     ).toEqual([{ session_id: "conductor" }, { session_id: "ordinary" }]);
+  });
+
+  it("deletes comments for the target and its workers only", async () => {
+    addSession({ id: "conductor" });
+    addSession({ id: "ordinary", conductorId: "conductor" });
+    addSession({ id: "bystander" });
+    const insertComment = db().prepare(
+      `INSERT INTO session_comments (id, session_id, body) VALUES (?, ?, 'note')`
+    );
+    insertComment.run("c-target", "conductor");
+    insertComment.run("c-worker", "ordinary");
+    insertComment.run("c-bystander", "bystander");
+
+    const response = await remove("conductor");
+
+    expect(response.status).toBe(200);
+    expect(
+      db().prepare(`SELECT id, session_id FROM session_comments`).all()
+    ).toEqual([{ id: "c-bystander", session_id: "bystander" }]);
   });
 
   it("rejects a child attached during the backend-stop window", async () => {

@@ -33,7 +33,6 @@ import { FolderPicker } from "@/components/FolderPicker";
 import { useUpdateProject } from "@/data/projects";
 import { useQueryClient } from "@tanstack/react-query";
 import { devServerKeys } from "@/data/dev-servers";
-import { repositoryKeys } from "@/data/repositories";
 import { getProvider } from "@/lib/providers";
 import { getProviderDefinition } from "@/lib/providers/registry";
 import { baseName } from "@/lib/path-display";
@@ -499,10 +498,6 @@ export function ProjectSettingsDialog({
       // explicit invalidation: they have no separate query key — they ride the
       // project payload, which useUpdateProject already invalidates.)
       queryClient.invalidateQueries({ queryKey: devServerKeys.list() });
-      // Invalidate repositories cache
-      queryClient.invalidateQueries({
-        queryKey: repositoryKeys.list(project.id),
-      });
 
       handleClose();
       onSave();
