@@ -8,8 +8,8 @@ The in-app **Guide** (in **Settings & tools**) gives a plain-English tour of eve
 
 ## Features
 
-- **Live wall** — watch up to 16 live agent terminals at once in a read-only WebSocket grid (requires the native `pty` backend; on `tmux` it shows a notice to switch backends). Its status dots currently all show idle/grey (see Agent Monitor).
-- **Agent Monitor** — htop-style telemetry table of model, context %, tokens, cost, and child processes/ports (Claude usage/cost today, plus a quota gauge fed by `stoa statusline`). Live status is not wired into this view: status dots all render idle/grey and rows sort alphabetically by name, not attention-first.
+- **Live wall** — watch up to 16 live agent terminals at once in a read-only WebSocket grid (requires the native `pty` backend; on `tmux` it shows a notice to switch backends). Rendered-terminal status dots match Agent Monitor.
+- **Agent Monitor** — htop-style telemetry table of model, context %, tokens, cost, and child processes/ports (Claude usage/cost today, plus a quota gauge fed by `stoa statusline`). Live rendered-terminal status drives its dots and attention-first row ordering.
 - **Built-in workspace** — up to 4 split panes with persistent tabs, Git status/diffs/commits/PRs, file explorer, code search (bundled `@vscode/ripgrep`) and Claude transcript search, and per-project dev servers.
 - **Multi-repo workspace** — point a session at a folder of repos and pick several: each gets its own worktree on one shared branch, with a Git panel scoped to those worktrees.
 - **Fork & search** — branch Claude Code conversations natively (full history via `--fork-session`); find Claude sessions by what the agent said. Non-Claude agent forks open a fresh session seeded with the parent's recent scrollback (plain shells cannot fork).

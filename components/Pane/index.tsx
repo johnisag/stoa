@@ -683,6 +683,7 @@ export const Pane = memo(function Pane({
         return (
           <LiveWallView
             sessions={sessions}
+            sessionStatuses={sessionStatuses}
             onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
             onClose={() => closeTab(paneId, tab.id)}
           />
@@ -691,6 +692,7 @@ export const Pane = memo(function Pane({
         return (
           <AgentMonitorView
             sessions={sessions}
+            sessionStatuses={sessionStatuses}
             onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
             onClose={() => closeTab(paneId, tab.id)}
           />

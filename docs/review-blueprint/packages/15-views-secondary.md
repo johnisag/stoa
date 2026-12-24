@@ -5,56 +5,16 @@
 
 - **Package key:** `views-secondary`
 - **Scope:** Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −100 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −100 lines
 
 ## Task index
 
-| ID                   | Type | Severity | Title                                                                                                             | Lines removed |
-| -------------------- | ---- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
-| `views-secondary-B2` | bug  | high     | Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works |             0 |
-| `views-secondary-B3` | bug  | medium   | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened         |            60 |
-| `views-secondary-B4` | bug  | medium   | Cost panel "By provider" lists models and session-name fragments instead of providers                             |            40 |
+| ID                   | Type | Severity | Title                                                                                                     | Lines removed |
+| -------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------- | ------------: |
+| `views-secondary-B3` | bug  | medium   | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened |            60 |
+| `views-secondary-B4` | bug  | medium   | Cost panel "By provider" lists models and session-name fragments instead of providers                     |            40 |
 
 ## Bug fixes
-
-### `views-secondary-B2` · Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/views/AgentMonitorView/index.tsx`, `components/views/LiveWallView/index.tsx`, `components/Pane/index.tsx`, `test/agent-monitor-view.test.tsx` (new)
-- **Find:** in `components/views/AgentMonitorView/index.tsx`, the line `export function AgentMonitorView({`
-- **Symbol:** `AgentMonitorView`
-
-**Problem.** Both views read `session.status` from the DB row, and nothing in the repo keeps that column up to date: it defaults to 'idle' (lib/db/schema.ts:734), the two production INSERTs (lib/db/queries/sessions.ts:9, lib/db/queries/messaging.ts:24) do not set it, and `updateSessionStatus` (lib/db/queries/sessions.ts:25) has zero callers. The only other writer is PATCH /api/sessions/[id] with `status`, which no in-repo client sends.
-AgentMonitorView line 56 calls `buildMonitorRows(sessions, data?.sessions ?? {})` and never passes the existing third parameter `statusById` (lib/agent-monitor.ts:107-111). LiveWallView line 132 uses `STATUS_DOT[s.status]`. Pane already receives the live map (`sessionStatuses`, lines 174 and 205) but passes it only to ProjectsView (line 711).
-Run in jsdom with Zulu waiting, Beta running, Alpha idle. Today: all dots are `bg-muted-foreground/50` in both views and the order is Alpha, Beta, Zulu. With the two view changes below applied in memory: monitor order Zulu (amber), Beta (blue), Alpha (idle), and the wall dots are correct. README.md:12 describes the monitor as "sorted by who needs attention".
-
-**Failure scenario.** One agent is waiting on a prompt and another is running. Open Agent Monitor: both dots are grey and rows are sorted by name only, so the session that needs you is not at the top. Live Wall shows the same grey dots.
-
-**Change.**
-
-1. components/Pane/index.tsx: add the line `sessionStatuses={sessionStatuses}` directly after `sessions={sessions}` in both `<LiveWallView` (about line 685) and `<AgentMonitorView` (about line 693).
-2. components/views/AgentMonitorView/index.tsx: add `import type { SessionStatus } from "@/components/views/types";`; add `sessionStatuses` to the destructured props and `sessionStatuses?: Record<string, SessionStatus>;` to their type; replace line 56 with:
-
-```ts
-const rows = buildMonitorRows(
-  sessions,
-  data?.sessions ?? {},
-  Object.fromEntries(
-    Object.entries(sessionStatuses ?? {}).map(([id, s]) => [id, s.status])
-  )
-);
-```
-
-3. components/views/LiveWallView/index.tsx: add the same import and the same optional prop; change the map type to `Record<SessionStatus["status"], string>` and add `dead: "bg-muted-foreground/30",`; change line 132 to `STATUS_DOT[sessionStatuses?.[s.id]?.status ?? s.status]`.
-   Do not touch lib/agent-monitor.ts.
-
-**Regression test.** New test/agent-monitor-view.test.tsx (`// @vitest-environment jsdom`). vi.mock "@/hooks/useSessionCosts" and "@/hooks/useMonitorProcesses" to return `{ data: undefined }`. Render AgentMonitorView with sessions Alpha and Zulu, both `status: "idle"`, and `sessionStatuses={{ <zuluId>: { sessionName: "z", status: "waiting" } }}`. Expect the first `button[title^="Open "]` to be "Open Zulu" and its dot to have class `bg-amber-500`. Second case for LiveWallView: mock "@/hooks/useBackendType" to return "pty", "@/components/MiniTerminal" to render null and "@/hooks/useWakeLock" to a no-op; give the sessions a tmux_name; expect Zulu's dot to have `bg-amber-500`. Both fail today.
-
-**Verify.** `npm run test:unit -- test/agent-monitor-view.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** Monitor rows now move as statuses change, which is the documented intent. app/page.tsx passes the display statuses, where a finished turn with no prompt reads as idle, so finished sessions do not turn amber. The Pane wiring (step 1) was checked by reading only.
-
-**Commit.** `fix(views-secondary): Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-`
 
 ### `views-secondary-B3` · Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened
 

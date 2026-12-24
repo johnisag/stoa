@@ -26,20 +26,24 @@ import {
 } from "@/lib/live-wall";
 import { cn } from "@/lib/utils";
 import type { Session } from "@/lib/db";
+import type { SessionStatus } from "@/components/views/types";
 
-const STATUS_DOT: Record<Session["status"], string> = {
+const STATUS_DOT: Record<SessionStatus["status"], string> = {
   running: "bg-blue-500",
   waiting: "bg-amber-500",
   error: "bg-red-500",
   idle: "bg-muted-foreground/50",
+  dead: "bg-muted-foreground/30",
 };
 
 export function LiveWallView({
   sessions,
+  sessionStatuses,
   onOpenSession,
   onClose,
 }: {
   sessions: Session[];
+  sessionStatuses?: Record<string, SessionStatus>;
   onOpenSession?: (sessionId: string) => void;
   onClose?: () => void;
 }) {
@@ -129,7 +133,7 @@ export function LiveWallView({
                   <span
                     className={cn(
                       "h-2 w-2 flex-shrink-0 rounded-full",
-                      STATUS_DOT[s.status]
+                      STATUS_DOT[sessionStatuses?.[s.id]?.status ?? s.status]
                     )}
                     aria-hidden="true"
                   />
