@@ -5,40 +5,16 @@
 
 - **Package key:** `dispatch-ui`
 - **Scope:** Dispatch: API routes, client data, DispatchView, webhooks.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
 
 ## Task index
 
 | ID               | Type | Severity | Title                                                                        | Lines removed |
 | ---------------- | ---- | -------- | ---------------------------------------------------------------------------- | ------------: |
-| `dispatch-ui-B4` | bug  | medium   | Dispatch "x ago" labels are wrong by the viewer's UTC offset                 |             0 |
 | `dispatch-ui-B5` | bug  | medium   | A worker that fails to start is reported as "Dispatched"                     |             0 |
 | `dispatch-ui-B6` | bug  | medium   | Approving a plan again after a mid-way failure files duplicate GitHub issues |             0 |
 
 ## Bug fixes
-
-### `dispatch-ui-B4` · Dispatch "x ago" labels are wrong by the viewer's UTC offset
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/views/DispatchView/shared.ts`, `lib/sqlite-time.ts`, `test/agent-badges.test.ts`
-- **Find:** in `components/views/DispatchView/shared.ts`, the line `export function timeAgo(iso: string | null | undefined): string {`
-- **Symbol:** `timeAgo`
-
-**Problem.** timeAgo calls `Date.parse(iso)`, but it is fed SQLite text such as "2026-01-02 10:00:00", which is UTC without a zone and is parsed as local time. The writers use datetime('now'): claimDispatch sets dispatched_at (lib/db/queries/dispatch.ts:477), verify_ran_at (:145), and the created_at defaults of issue_dispatches and repo_lessons. lib/sqlite-time.ts:1-19 documents this exact trap and exports the correct parser. Checked by running both expressions in Node 22 on a row stamped 2 hours ago: the current code gives an age of 4h in Europe/Athens and -3h in America/New_York; sqliteTimeToMs gives 2h in both and in UTC.
-
-**Failure scenario.** A worker dispatched just now shows "dispatched 2h ago" for a user in Athens. One dispatched 2 hours ago shows "just now" for a user in New York. This affects the In flight board, the lessons dialog and the Fleet board cards.
-
-**Change.**
-
-Add `import { sqliteTimeToMs } from "@/lib/sqlite-time";` and replace the first three statements of timeAgo (lines 5-7) with `const t = sqliteTimeToMs(iso); if (t === null) return "";`. Values that contain a "T" (ISO strings from GitHub or toISOString) pass through unchanged. lib/sqlite-time.ts has no imports, so it is safe in client code.
-
-**Regression test.** In test/agent-badges.test.ts (it already imports this module) or a new file: `vi.stubEnv("TZ", "Europe/Athens")`, take the instant 2 hours ago, and expect `timeAgo(iso.slice(0, 19).replace("T", " "))` to equal `timeAgo(iso)` and to be "2h ago"; call vi.unstubAllEnvs() afterwards. After the fix the result does not depend on the time zone, so the test is stable on all three CI systems.
-
-**Verify.** `npm run test:unit -- test/agent-badges.test.ts` · `npx tsc --noEmit`
-
-**Risk.** None beyond the new import.
-
-**Commit.** `fix(dispatch-ui): Dispatch "x ago" labels are wrong by the viewer's UTC offset`
 
 ### `dispatch-ui-B5` · A worker that fails to start is reported as "Dispatched"
 

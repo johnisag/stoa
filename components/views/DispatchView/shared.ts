@@ -1,10 +1,10 @@
 import type { DispatchStatus } from "@/lib/dispatch/types";
+import { sqliteTimeToMs } from "@/lib/sqlite-time";
 
 /** Compact "2h ago" / "3d ago" relative time. Returns "" for null. */
 export function timeAgo(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "";
+  const t = sqliteTimeToMs(iso);
+  if (t === null) return "";
   const sec = Math.round((Date.now() - t) / 1000);
   if (sec < 60) return "just now";
   const min = Math.round(sec / 60);
