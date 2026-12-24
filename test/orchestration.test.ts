@@ -40,6 +40,7 @@ vi.mock("@/lib/session-backend", () => ({
   getSessionBackend: () => ({
     create: backendCreate,
     kill: backendKill,
+    exists: async () => false,
     // Capture returns Claude's ready banner so the spawn poll loop matches on
     // its immediate first check instead of waiting out the full 30s timeout.
     capture: backendCapture,
@@ -97,7 +98,7 @@ vi.mock("@/lib/db", async (importOriginal) => {
   createSchema(d);
   runMigrations(d);
   state.db = d;
-  return { ...actual, db: d };
+  return { ...actual, db: d, getDb: () => d };
 });
 
 import { randomUUID } from "crypto";
@@ -123,6 +124,7 @@ import {
 } from "@/app/api/orchestrate/workers/[id]/route";
 import { GET as listWorkers } from "@/app/api/orchestrate/workers/route";
 import { stoaHomeDir } from "@/lib/platform";
+import { stopFleetSession } from "@/lib/fleet/stop";
 import { internalSessionProfile } from "./internal-session-fixture";
 import {
   claimConductorSessionDeletion,
@@ -379,6 +381,26 @@ describe("spawnWorker — conductor FK guard", () => {
         .prepare(`UPDATE sessions SET model = 'generic-mutation' WHERE id = ?`)
         .run(worker.id)
     ).toThrow(/immutable/i);
+  });
+
+  it("stops a Fleet-owned worker session through the backend directly", async () => {
+    const conductor = addSession();
+    const worker = await spawnWorker({
+      conductorSessionId: conductor,
+      task: "review the approved plan",
+      workingDirectory: "/repo",
+      useWorktree: false,
+      approvalMode: "full-bypass",
+      fleetOwner: {
+        runId: RUN_A,
+        ownerType: "plan_review",
+        ownerId: REQUEST_A,
+      },
+    });
+    backendKill.mockClear();
+
+    expect(await stopFleetSession(worker.id, "completed")).toBe(true);
+    expect(backendKill).toHaveBeenCalledTimes(1);
   });
 
   it("keeps Fleet children out of generic conductor cascades", () => {

@@ -5,16 +5,13 @@ const state = vi.hoisted(() => ({
     id: "session-1",
     tmux_name: "codex-session-1",
     agent_type: "codex",
+    session_role: "fleet_worker",
     worker_status: "working" as string | null,
   },
   backendExists: false,
 }));
 
-const killWorker = vi.hoisted(() =>
-  vi.fn(async (_id: string, _cleanup: boolean, finalStatus: string) => {
-    state.session.worker_status = finalStatus;
-  })
-);
+const kill = vi.hoisted(() => vi.fn(async (_key: string) => {}));
 
 vi.mock("@/lib/db", () => ({
   getDb: () => ({}),
@@ -27,32 +24,42 @@ vi.mock("@/lib/db", () => ({
     }),
   },
 }));
-vi.mock("@/lib/orchestration", () => ({ killWorker }));
 vi.mock("@/lib/providers/registry", () => ({
   backendKeyForSession: () => "codex-session-1",
 }));
 vi.mock("@/lib/session-backend", () => ({
-  getSessionBackend: () => ({ exists: async () => state.backendExists }),
+  getSessionBackend: () => ({
+    kill,
+    exists: async () => state.backendExists,
+  }),
 }));
 
 import { stopFleetSession } from "@/lib/fleet/stop";
 
 beforeEach(() => {
-  killWorker.mockClear();
+  kill.mockReset();
+  kill.mockResolvedValue(undefined);
   state.session.worker_status = "working";
   state.backendExists = false;
 });
 
 describe("stopFleetSession", () => {
-  it("persists the intended completed status after verified shutdown", async () => {
+  it("kills the backend session and persists the completed status after verified shutdown", async () => {
     expect(await stopFleetSession("session-1", "completed")).toBe(true);
-    expect(killWorker).toHaveBeenCalledWith("session-1", false, "completed");
+    expect(kill).toHaveBeenCalledWith("codex-session-1");
     expect(state.session.worker_status).toBe("completed");
   });
 
-  it("restores the prior status when shutdown cannot be verified", async () => {
+  it("returns false and keeps the prior status when shutdown cannot be verified", async () => {
     state.backendExists = true;
     expect(await stopFleetSession("session-1", "failed")).toBe(false);
     expect(state.session.worker_status).toBe("working");
+  });
+
+  it("persists the final status when kill rejects but the session no longer exists", async () => {
+    kill.mockRejectedValueOnce(new Error("backend kill failed"));
+    expect(await stopFleetSession("session-1", "completed")).toBe(true);
+    expect(kill).toHaveBeenCalledWith("codex-session-1");
+    expect(state.session.worker_status).toBe("completed");
   });
 });
