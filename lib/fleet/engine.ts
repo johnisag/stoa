@@ -680,15 +680,25 @@ export function composeFleetRunDetail(input: {
   const workerAttention = attentionActive
     ? input.workers.filter(
         (worker) =>
-          [
+          // Only the newest attempt of a task can need the operator.
+          !input.workers.some(
+            (newer) =>
+              newer.task_id != null &&
+              newer.task_id === worker.task_id &&
+              newer.attempt > worker.attempt
+          ) &&
+          ([
             "waiting_for_operator",
             "failed",
             "dead",
             "cleanup_pending",
           ].includes(worker.status) ||
-          (worker.rendered_status != null &&
-            ["waiting", "error", "dead"].includes(worker.rendered_status)) ||
-          worker.rendered_status_error != null
+            (worker.status === "running" &&
+              ((worker.rendered_status != null &&
+                ["waiting", "error", "dead"].includes(
+                  worker.rendered_status
+                )) ||
+                worker.rendered_status_error != null)))
       ).length
     : 0;
   return {
