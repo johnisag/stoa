@@ -12,6 +12,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import {
   db,
+  getDb,
   queries,
   type Project,
   type ProjectDevServer,
@@ -22,7 +23,16 @@ import {
 } from "./db";
 import { resolveModelForAgent, isSafeModel } from "./model-catalog";
 import type { AgentType } from "./providers";
-import { expandHome, isWindows, resolveBinary } from "./platform";
+import {
+  baseName,
+  expandHome,
+  homeDir,
+  isWindows,
+  resolveBinary,
+  stoaHomeDir,
+} from "./platform";
+import { findProjectForDirectory } from "./project-folder";
+import { normalizeCheckout } from "./worktree-conflict";
 
 const execFileAsync = promisify(execFile);
 
@@ -198,6 +208,107 @@ export function getProject(id: string): Project | undefined {
     expanded: Boolean(project.expanded),
     is_uncategorized: Boolean(project.is_uncategorized),
   };
+}
+
+/**
+ * The folder key that decides "this folder already has a project".
+ *
+ * Deliberately NOT a SQLite UNIQUE constraint: "same folder" is a cross-platform
+ * notion — a leading `~`, `\` versus `/`, a trailing slash and (on Windows) the
+ * drive-letter case all name one directory, and the session sandbox compares
+ * REALPATHS (`resolveRealSandboxedPath`), which SQL cannot express. A unique
+ * index would look like a guarantee while missing every case that matters.
+ *
+ * `normalizeCheckout` is the same key the New Session dialog already uses to
+ * derive a project from a typed directory (`lib/project-folder.ts`), so the
+ * client's idea of "that folder" and the server's cannot drift apart.
+ */
+export function projectFolderKey(dir: string): string {
+  return normalizeCheckout(dir, {
+    homeDir: homeDir(),
+    caseInsensitive: isWindows,
+  });
+}
+
+/**
+ * Folders that must never become projects.
+ *
+ * The home folder would make a project-bound session's sandbox home-wide, and
+ * everything under `~/.stoa` is Stoa's own tree: `repo`, `logs`, `guardrails`,
+ * and above all `worktrees`, where every Fleet / Dispatch / worker session lives.
+ * Registering those would mint a junk project per session and turn the sidebar
+ * into scratch noise, so such folders stay project-less exactly as today.
+ */
+export function isRegistrableFolder(dir: string): boolean {
+  const key = projectFolderKey(dir);
+  if (!key) return false;
+  // A volume root ("/", "C:") would make the project's workspace the entire
+  // filesystem, so no folder beneath it could ever be refused. The drive form is
+  // only a root on Windows — on POSIX a bare "C:" is an ordinary directory name.
+  if (key === "/" || (isWindows && /^[a-z]:$/i.test(key))) return false;
+  if (key === projectFolderKey(homeDir())) return false;
+  const stoa = projectFolderKey(stoaHomeDir());
+  return key !== stoa && !key.startsWith(stoa + "/");
+}
+
+export interface EnsureProjectOptions {
+  /** The session's resolved folder; stored as the project root verbatim. */
+  directory: string;
+  /** Display label; defaults to the folder's own name. */
+  name?: string;
+  agentType?: AgentType;
+  defaultModel?: string | null;
+}
+
+/**
+ * The project for `directory`, created on first use.
+ *
+ * This is what makes a folder and a project the same thing in practice: pick a
+ * directory, the row appears, and the next session in that folder is filed under
+ * it automatically — no "New project" step, no naming ceremony, and no 403
+ * telling someone to register a folder they are already standing in.
+ *
+ * Returns null when the folder is not registrable, so the caller keeps today's
+ * project-less behavior. Idempotent under concurrency: lookup and insert share
+ * one IMMEDIATE transaction, and an existing row keeps the name and defaults the
+ * user gave it — a later session never rewrites a curated project.
+ *
+ * An existing project is matched by the DEEPEST folder that contains `directory`,
+ * not by string equality, reusing `findProjectForDirectory` — the very rule the
+ * New Session dialog applies to derive a project from a typed path. An
+ * exact-match lookup would file `repo/packages/ui` as its own new project while
+ * the dialog still showed it under `repo`, and that client/server disagreement is
+ * the exact bug class this feature exists to remove.
+ */
+export function ensureProjectForDirectory(
+  opts: EnsureProjectOptions
+): Project | null {
+  if (!isRegistrableFolder(opts.directory)) return null;
+  const d = getDb();
+  const tx = d.transaction((): Project | null => {
+    const existing = findProjectForDirectory(
+      opts.directory,
+      queries.getAllProjects(d).all() as Project[],
+      homeDir()
+    );
+    if (existing) {
+      return {
+        ...existing,
+        expanded: Boolean(existing.expanded),
+        is_uncategorized: Boolean(existing.is_uncategorized),
+      };
+    }
+    const name =
+      (opts.name ?? "").trim() || baseName(opts.directory) || opts.directory;
+    const created = createProject({
+      name,
+      workingDirectory: opts.directory,
+      agentType: opts.agentType,
+      defaultModel: opts.defaultModel ?? undefined,
+    });
+    return getProject(created.id) ?? null;
+  });
+  return tx.immediate();
 }
 
 /**

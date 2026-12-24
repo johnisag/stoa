@@ -108,7 +108,7 @@ afterEach(() => {
 });
 
 describe("POST /api/sessions project id", () => {
-  it("stores a blank project id as no project", async () => {
+  it("files a blank project id under the folder's own project", async () => {
     const response = await POST(
       request({
         name: "Blank",
@@ -119,10 +119,12 @@ describe("POST /api/sessions project id", () => {
     );
     expect(response.status).toBe(201);
     const body = (await response.json()) as { session: Session };
-    expect(body.session.project_id).toBeNull();
+    // The #443 contract still holds: "" is never stored (it would fail the FK) —
+    // it is resolved to a real project or to NULL, here to the owning project.
+    expect(body.session.project_id).toBe("proj1");
   });
 
-  it("keeps an explicit null and the Uncategorized default apart from a blank", async () => {
+  it("resolves null, omitted and Uncategorized to the folder's project", async () => {
     const none = await POST(
       request({
         name: "None",
@@ -138,10 +140,18 @@ describe("POST /api/sessions project id", () => {
         useTmux: false,
       })
     );
-    expect((await none.json()).session.project_id).toBeNull();
-    expect((await uncategorized.json()).session.project_id).toBe(
-      "uncategorized"
-    );
+    // Stage 1a: a folder is its project, so a request that expresses no project
+    // preference is still filed by the directory it named. The dialog already
+    // derived the project from the typed folder (lib/project-folder.ts); this is
+    // the server agreeing with it, not a new rule.
+    expect((await none.json()).session.project_id).toBe("proj1");
+    expect((await uncategorized.json()).session.project_id).toBe("proj1");
+    // …and no path stores the placeholder id, which the seed row used to allow.
+    const rows = holder.db
+      .prepare("SELECT project_id FROM sessions")
+      .all() as Array<{ project_id: string | null }>;
+    expect(rows.map((r) => r.project_id)).not.toContain("uncategorized");
+    expect(rows.map((r) => r.project_id)).not.toContain("");
   });
 
   it("still rejects an unknown project id", async () => {
@@ -174,7 +184,9 @@ describe("POST /api/sessions working directory", () => {
     );
   });
 
-  it("tells a project-less session to register the folder instead", async () => {
+  it("registers a folder outside home instead of refusing it", async () => {
+    // The old behavior: 403 "…Add it as a project to start a session there",
+    // which sent users to a dialog for a folder they had already picked.
     const response = await POST(
       request({
         name: "Loose",
@@ -183,14 +195,128 @@ describe("POST /api/sessions working directory", () => {
         useTmux: false,
       })
     );
+    expect(response.status).toBe(201);
+    const { session } = await response.json();
+    expect(session.project_id).toBeTruthy();
+    const row = holder.db
+      .prepare("SELECT name, working_directory FROM projects WHERE id = ?")
+      .get(session.project_id) as { name: string; working_directory: string };
+    expect(row.name).toBe("loose");
+    // Stored resolved (realpath-followed), so the project root and the session
+    // cwd are the same string and the bound check cannot diverge.
+    expect(row.working_directory).toBe(session.working_directory);
+  });
+
+  it("reuses the row when a second session opens the same folder", async () => {
+    const first = await POST(
+      request({
+        name: "A",
+        projectId: null,
+        workingDirectory: looseRoot,
+        useTmux: false,
+      })
+    );
+    const second = await POST(
+      request({
+        name: "B",
+        projectId: null,
+        workingDirectory: looseRoot,
+        useTmux: false,
+      })
+    );
+    const a = (await first.json()).session.project_id;
+    const b = (await second.json()).session.project_id;
+    expect(b).toBe(a);
+    const count = (
+      holder.db
+        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
+        .get() as { n: number }
+    ).n;
+    // proj1 + the one auto row — a folder never mints a project per session.
+    expect(count).toBe(2);
+  });
+
+  it("files a subfolder under its parent project rather than a new row", async () => {
+    const sub = path.join(projectRoot, "sub");
+    mkdirSync(sub);
+    const response = await POST(
+      request({
+        name: "Nested",
+        projectId: null,
+        workingDirectory: sub,
+        useTmux: false,
+      })
+    );
+    expect(response.status).toBe(201);
+    const { session } = await response.json();
+    expect(session.project_id).toBe("proj1");
+    const count = (
+      holder.db
+        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
+        .get() as { n: number }
+    ).n;
+    expect(count).toBe(1);
+  });
+
+  it("does not register a folder for a shell session", async () => {
+    // Open Terminal is a window onto a folder, not an agent choosing a workspace,
+    // so it must not materialize a project. It keeps the pre-existing rule: a
+    // shell session needs a folder Stoa already knows.
+    const response = await POST(
+      request({
+        name: "Terminal",
+        agentType: "shell",
+        projectId: null,
+        workingDirectory: looseRoot,
+        useTmux: false,
+      })
+    );
     expect(response.status).toBe(403);
-    const { error } = await response.json();
-    expect(error).not.toMatch(/project workspace/);
-    expect(error).toMatch(/Add it as a project/);
+    const count = (
+      holder.db
+        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
+        .get() as { n: number }
+    ).n;
+    expect(count).toBe(1); // proj1 only — nothing registered for the shell
+  });
+
+  it("files a shell session inside a folder it already knows", async () => {
+    const response = await POST(
+      request({
+        name: "Terminal",
+        agentType: "shell",
+        projectId: null,
+        workingDirectory: projectRoot,
+        useTmux: false,
+      })
+    );
+    expect(response.status).toBe(201);
+    const { session } = await response.json();
+    expect(session.project_id).toBeNull();
+  });
+
+  it("still refuses a folder that does not exist", async () => {
+    const response = await POST(
+      request({
+        name: "Ghost",
+        projectId: null,
+        workingDirectory: path.join(fixtureRoot, "nope"),
+        useTmux: false,
+      })
+    );
+    // Outside home and absent: the sandbox rejects it before registration, and a
+    // registration must never invent a project for a folder that isn't there.
+    expect([400, 403]).toContain(response.status);
+    const count = (
+      holder.db
+        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
+        .get() as { n: number }
+    ).n;
+    expect(count).toBe(1); // proj1 only
   });
 
   it("accepts a project-less session in a registered root", async () => {
-    const sub = path.join(projectRoot, "sub");
+    const sub = path.join(projectRoot, "sub2");
     mkdirSync(sub);
     const response = await POST(
       request({

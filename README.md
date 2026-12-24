@@ -21,7 +21,7 @@ The in-app **Guide** (in **Settings & tools**) gives a plain-English tour of eve
 
 ## Tasks and Workflows
 
-The sidebar leads with **Tasks** and **Workflows**, then **Runs** (live fleet work and workflow runs) and **Projects**; your sessions stay grouped by project below them. Everything else — Insight, Dispatch, Verdict Inbox, Fleet Management, Live Wall, Agent Monitor, Activity, Notes, Commands, Sharing, and app settings — lives in the single **Settings & tools** menu. Sessions have no per-session spend cap: cost and pricing stay as plain observability, and session-create requests that still send the removed `budgetUsd` or `playbookId` fields are refused with `400 REMOVED_FIELD`.
+The sidebar leads with **Tasks** and **Workflows**, then **Runs** (live fleet work and workflow runs) and **Projects**; your sessions stay grouped by project below them. A project is the folder your agent works in — start a session in a folder and Stoa registers it automatically, so the next session in that folder appears beside the first and there is nothing to create beforehand. Everything else — Insight, Dispatch, Verdict Inbox, Fleet Management, Live Wall, Agent Monitor, Activity, Notes, Commands, Sharing, and app settings — lives in the single **Settings & tools** menu. Sessions have no per-session spend cap: cost and pricing stay as plain observability, and session-create requests that still send the removed `budgetUsd` or `playbookId` fields are refused with `400 REMOVED_FIELD`.
 
 ### Tasks
 

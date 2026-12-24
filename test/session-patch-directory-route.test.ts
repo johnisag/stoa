@@ -1,10 +1,15 @@
 /**
- * PATCH /api/sessions/[id] and the working directory: the 403 says which rule
- * was broken. A session bound to a real project may only move inside that
- * project's folder. A session without a real project — none, or the
- * Uncategorized placeholder — may only move under the home folder, which is
- * narrower than what session creation admits. A request that also moves the
- * session to another project has its new folder judged by that project.
+ * PATCH /api/sessions/[id] and the working directory: the 403 says which rule was
+ * broken, and a move OUTSIDE the current folder re-files the session under the
+ * project for the folder it lands in (the same rule session creation applies).
+ * Without that, auto-filing at creation would strand every session: the first
+ * registration would make all later moves refuse.
+ *
+ * The refusal still stands where re-filing is unsafe — an explicit target project
+ * (the anti "satisfy A, relocate to B" invariant), a worktree/workspace session
+ * (their paths carry their own Git-ownership rules), a server-owned session (the
+ * launch-profile immutability trigger aborts its project_id), and a folder outside
+ * any home for a session that cannot register (a volume root, Stoa's own tree).
  */
 import {
   afterAll,
@@ -40,6 +45,7 @@ vi.mock("@/lib/db", async (importOriginal) => {
 });
 
 import { queries, type Session } from "@/lib/db";
+import { insertFleetOwnedSession } from "./fleet-session-fixture";
 import { PATCH } from "@/app/api/sessions/[id]/route";
 
 const HOME_FOLDERS_ONLY =
@@ -140,11 +146,80 @@ afterEach(() => {
 });
 
 describe("PATCH /api/sessions/[id] working directory", () => {
-  it("names the project workspace for a session bound to a real project", async () => {
+  it("re-files a bound session that moves to another folder", async () => {
     addSession("bound", projectRoot, "proj1");
     const response = await patch("bound", { workingDirectory: foreignRoot });
+    expect(response.status).toBe(200);
+    const session = await sessionRow(response);
+    expect(session.working_directory).toBe(path.resolve(foreignRoot));
+    // …under the project for the folder it landed in, not the one it left: the
+    // project-to-path invariant is preserved by re-deriving it, not by refusing.
+    expect(session.project_id).not.toBe("proj1");
+    const row = holder.db
+      .prepare("SELECT name, working_directory FROM projects WHERE id = ?")
+      .get(session.project_id) as { name: string; working_directory: string };
+    expect(row.name).toBe("foreign");
+    expect(row.working_directory).toBe(path.resolve(foreignRoot));
+  });
+
+  it("reuses the project that already owns the destination folder", async () => {
+    addSession("bound", projectRoot, "proj1");
+    const response = await patch("bound", { workingDirectory: insideTarget });
+    expect(response.status).toBe(200);
+    const session = await sessionRow(response);
+    expect(session.project_id).toBe("proj2");
+  });
+
+  it("does not re-file a session that owns a worktree", async () => {
+    // Its paths carry their own Git-ownership rules; fusing them to project
+    // re-filing is a separate decision, so this keeps the old refusal.
+    addSession("wt", projectRoot, "proj1");
+    holder.db
+      .prepare("UPDATE sessions SET worktree_path = ? WHERE id = 'wt'")
+      .run(path.join(projectRoot, "wt-check"));
+    const response = await patch("wt", { workingDirectory: foreignRoot });
     expect(response.status).toBe(403);
     expect(await errorOf(response)).toBe(OUTSIDE_PROJECT);
+    const row = holder.db
+      .prepare("SELECT project_id FROM sessions WHERE id = 'wt'")
+      .get() as { project_id: string };
+    expect(row.project_id).toBe("proj1");
+  });
+
+  it("refuses a server-owned session before any re-filing", async () => {
+    // A fleet-owned row is not user-editable at all, and its project_id is
+    // immutable by trigger — so the re-file path must never be reached for it.
+    insertFleetOwnedSession(holder.db, {
+      runId: "run-1",
+      ownerType: "plan_review",
+      ownerId: "review-1",
+      sessionId: "owned",
+      provider: "claude",
+      model: "sonnet",
+      approvalMode: "manual",
+      workingDirectory: projectRoot,
+      workerTask: "review the commit",
+      worktreePath: null,
+      branchName: null,
+      baseBranch: null,
+    });
+    const before = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    const response = await patch("owned", { workingDirectory: foreignRoot });
+    expect(response.status).toBe(409);
+    const after = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    expect(after).toBe(before);
+    const row = holder.db
+      .prepare("SELECT project_id FROM sessions WHERE id = 'owned'")
+      .get() as { project_id: string };
+    expect(row.project_id).toBe("uncategorized");
   });
 
   it("still accepts a folder inside the project", async () => {

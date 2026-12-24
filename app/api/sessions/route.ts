@@ -21,7 +21,11 @@ import { createWorkspace } from "@/lib/multi-repo-worktree";
 import { setupWorktree, type SetupResult } from "@/lib/env-setup";
 import { findAvailablePort } from "@/lib/ports";
 import { runInBackground } from "@/lib/async-operations";
-import { getProject } from "@/lib/projects";
+import {
+  ensureProjectForDirectory,
+  getProject,
+  isRegistrableFolder,
+} from "@/lib/projects";
 import {
   ensureProviderMcpConfig,
   buildCodexOrchestrationArgs,
@@ -445,10 +449,51 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    const cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
+    let cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
+    // A folder the user pointed a session at IS their project: on first use it
+    // registers itself, so a checkout outside the home folder starts without the
+    // "add it as a project" detour. Deliberately narrow:
+    //   • only for a create that selected no project (an explicit pick wins);
+    //   • never an existing-worktree attach — that path is validated against its
+    //     own repository by Git, and re-homing it here would fuse two independent
+    //     ownership rules into one change;
+    //   • never a shell session (Open Terminal files under a project already);
+    //   • only a folder that really exists, and never one inside Stoa's own tree
+    //     (`isRegistrableFolder` refuses `~/.stoa`, where every worktree lives,
+    //     and the home folder, whose project would be a home-wide sandbox);
+    //   • the request must still pass the project-bound sandbox check below, so
+    //     registration can never widen what a session may reach — if it does not,
+    //     the original 403 stands.
+    // Filing is all this changes: an auto-registered row is brand new, so it has
+    // no defaults, no prompt and no commands to inherit.
+    let effectiveProject = scopedProject;
+    let effectiveProjectId = projectId;
+    if (
+      !scopedProject &&
+      !isExistingWorktreeAttach &&
+      agentType !== "shell" &&
+      existsSync(cwdCheck.resolved) &&
+      isRegistrableFolder(cwdCheck.resolved)
+    ) {
+      const auto = ensureProjectForDirectory({
+        directory: cwdCheck.resolved,
+        agentType,
+        defaultModel:
+          typeof requestedModel === "string" ? requestedModel.trim() : null,
+      });
+      if (auto) {
+        const bound = await resolveProjectPath(cwdInput, auto);
+        if (bound.allowed) {
+          effectiveProject = auto;
+          effectiveProjectId = auto.id;
+          cwdCheck = bound;
+        }
+      }
+    }
     if (!cwdCheck.allowed) {
-      // A project-less session may sit under the home folder or in a folder
-      // Stoa already knows; anywhere else has to be registered first.
+      // A project-less session may sit under the home folder or in a folder Stoa
+      // already knows. Reaching here means the folder could not register itself:
+      // a shell session, an existing-worktree attach, or a path that doesn't exist.
       return NextResponse.json(
         {
           error: scopedProject
@@ -540,7 +585,7 @@ export async function POST(request: NextRequest) {
       for (const r of workspaceRepos) {
         const repoCheck = await resolveProjectPath(
           String(r.path),
-          scopedProject ?? null
+          effectiveProject ?? null
         );
         if (!repoCheck.allowed) {
           return NextResponse.json(
@@ -576,8 +621,8 @@ export async function POST(request: NextRequest) {
       // Attach to an existing worktree: it's already on disk (with its files +
       // branch + installed deps), so skip createWorktree and setupWorktree —
       // just point the session at it and allocate a dev-server port.
-      const repositoryRoot = scopedProject
-        ? scopedProject.working_directory
+      const repositoryRoot = effectiveProject
+        ? effectiveProject.working_directory
         : cwdCheck.resolved;
       const resolved = await resolveExistingWorktreeAttach(
         existingWorktreePath,
@@ -616,7 +661,9 @@ export async function POST(request: NextRequest) {
         // run safe-exec'd after deps install. Fetched here (setupWorktree is
         // deliberately DB-free) and captured for the background task.
         const capturedStartupCommands = (
-          queries.getProjectStartupCommands(db).all(projectId) as Array<{
+          queries
+            .getProjectStartupCommands(db)
+            .all(effectiveProjectId) as Array<{
             name: string;
             command: string;
           }>
@@ -660,7 +707,7 @@ export async function POST(request: NextRequest) {
         sanitizedGroupPath,
         agentType,
         autoApprove ? 1 : 0, // SQLite stores booleans as integers
-        projectId
+        effectiveProjectId
       );
 
       if (settingsFilePath) {
