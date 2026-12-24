@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **64 tasks in 19 packages**: 29 bug fixes
-(0 critical, 0 high, 29 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
-an estimated 4837 lines.
+The result is **63 tasks in 19 packages**: 28 bug fixes
+(0 critical, 0 high, 28 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+an estimated 4835 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -119,7 +119,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | #   | Package                                                                                                               |   Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | -----: | --------: | -------: | -----------------: |
 | 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |      0 |         0 |        1 |                 80 |
-| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      4 |         2 |        1 |                161 |
+| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      3 |         2 |        1 |                159 |
 | 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |      2 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |      1 |         0 |        2 |                300 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |      0 |         0 |        1 |                 79 |
@@ -137,7 +137,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **29** |    **15** |   **20** |           **4837** |
+|     | **Total**                                                                                                             | **28** |    **15** |   **20** |           **4835** |
 
 ## Bug fixes by severity
 
@@ -153,7 +153,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`fleet-planning-B5`](packages/06-fleet-planning.md)           | A repository registered as ~/path leaves the planner in cleanup_pending forever                                                                                 | high       |
 | medium   | [`fleet-review-B3`](packages/03-fleet-review.md)               | A failed backend probe is treated as a dead reviewer or fixer                                                                                                   | high       |
 | medium   | [`fleet-review-B4`](packages/03-fleet-review.md)               | Two review tasks that wait for budget block reviews of every other run                                                                                          | high       |
-| medium   | [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md)         | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                                                    | high       |
 | medium   | [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md)         | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                                                  | high       |
 | medium   | [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md)         | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart                         | high       |
 | medium   | [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md)         | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                                            | high       |
@@ -225,18 +224,18 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/automation.ts`: [`fleet-planning-B3`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/capability-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-D2`](packages/07-fleet-supervision.md)
 - `lib/fleet/durable-write.ts`: [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/lifecycle.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-core-B3`](packages/04-fleet-core.md), [`fleet-core-S1`](packages/04-fleet-core.md)
+- `lib/fleet/lifecycle.ts`: [`fleet-core-B3`](packages/04-fleet-core.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/merge-runtime.ts`: [`fleet-merge-S1`](packages/01-fleet-merge.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/operator-actions.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/plan-review.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
+- `lib/fleet/plan-review.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/planner.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-B3`](packages/06-fleet-planning.md), [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-planning-B5`](packages/06-fleet-planning.md), [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/resource-runtime.ts`: [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/scheduler.ts`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-scheduler-D2`](packages/02-fleet-scheduler.md), [`fleet-scheduler-S1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
 - `lib/fleet/service.ts`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-B5`](packages/06-fleet-planning.md)
-- `lib/fleet/session-admission.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-scheduler-D1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
+- `lib/fleet/session-admission.ts`: [`fleet-scheduler-D1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/spawn.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/task-fix-runtime.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/task-review.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-review-B3`](packages/03-fleet-review.md), [`fleet-review-B4`](packages/03-fleet-review.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
+- `lib/fleet/task-review.ts`: [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-review-B3`](packages/03-fleet-review.md), [`fleet-review-B4`](packages/03-fleet-review.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/git.ts`: [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-planning-B5`](packages/06-fleet-planning.md)
 - `lib/orchestration.ts`: [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/schedule-manual.ts`: [`schedules-S1`](packages/14-schedules.md)
