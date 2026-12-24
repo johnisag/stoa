@@ -147,14 +147,16 @@ export async function sessionCeremonyPass(): Promise<void> {
     // Collision guard: wait while the owner session is still actively working in
     // the worktree (incl. finishing a seed prompt). Only act once it's settled.
     if (liveNames.has(session.tmux_name)) {
-      let ownerStatus = "idle";
+      let ownerBusy = false;
       try {
-        ownerStatus = (await statusDetector.getStatusDetail(session.tmux_name))
-          .status;
+        const { status, prompt } = await statusDetector.getStatusDetail(
+          session.tmux_name
+        );
+        ownerBusy = status === "running" || (status === "waiting" && !!prompt);
       } catch {
         // capture failed — treat as settled rather than wedging the ceremony.
       }
-      if (ownerStatus === "running" || ownerStatus === "waiting") continue;
+      if (ownerBusy) continue;
     }
 
     const cwd = expandHome(session.worktree_path);
