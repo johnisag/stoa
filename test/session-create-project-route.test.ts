@@ -15,7 +15,7 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
@@ -261,6 +261,9 @@ describe("POST /api/sessions working directory", () => {
     expect(response.status).toBe(201);
     const { session } = await response.json();
     expect(session.project_id).toBe("proj1");
+    // Filed under the PARENT project, but still running in the folder that was
+    // asked for — adoption must not rewrite the session's cwd to the root.
+    expect(session.working_directory).toBe(realpathSync(sub));
     const count = (
       holder.db
         .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")

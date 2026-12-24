@@ -143,7 +143,7 @@ const COCKPIT: Item[] = [
     icon: FolderOpen,
     title: "Projects",
     blurb:
-      "A project is the folder your agent works in. Start a session in a folder and Stoa registers it, so the next session in that folder files under the same name — there is nothing to create first. A project's settings then hold what belongs to the folder: its default agent and model, dev servers, startup commands, repositories and guardrails.",
+      "A project is the folder your agent works in. Start a session in an ordinary folder and Stoa registers it, so the next session in that folder files under the same name — there is nothing to create first. Folders Stoa runs from itself are left out. A project's settings then hold what belongs to the folder: its default agent and model, dev servers, startup commands, repositories and guardrails.",
   },
   {
     icon: Server,

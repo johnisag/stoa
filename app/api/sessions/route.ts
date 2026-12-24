@@ -22,6 +22,7 @@ import { setupWorktree, type SetupResult } from "@/lib/env-setup";
 import { findAvailablePort } from "@/lib/ports";
 import { runInBackground } from "@/lib/async-operations";
 import {
+  canonicalFolderPath,
   ensureProjectForDirectory,
   getProject,
   isRegistrableFolder,
@@ -450,6 +451,25 @@ export async function POST(request: NextRequest) {
       );
     }
     let cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
+
+    const model = resolveModelForAgent(
+      agentType,
+      (typeof requestedModel === "string" && requestedModel.trim()) ||
+        project?.default_model
+    );
+
+    // Clamp at the write boundary: a free-text-agent model is passed through
+    // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
+    // (an empty/default model is fine — the agent uses its own default).
+    // Deliberately BEFORE any project is written below, so a rejected request
+    // cannot leave a row behind.
+    if (model && !isSafeModel(model)) {
+      return NextResponse.json(
+        { error: `Invalid model: ${model}` },
+        { status: 400 }
+      );
+    }
+
     // A folder the user pointed a session at IS their project: on first use it
     // registers itself, so a checkout outside the home folder starts without the
     // "add it as a project" detour. Deliberately narrow:
@@ -462,40 +482,33 @@ export async function POST(request: NextRequest) {
     //     `isRegistrableFolder` refuses `~/.stoa` (where every worktree lives), the
     //     home folder, whose project would be a home-wide sandbox, and volume
     //     roots — judged on the folder's REAL path too, so a link or junction that
-    //     lands inside Stoa's tree is refused rather than registered;
-    //   • the adopted row's own root is what the session is then judged against, so
-    //     a refused request leaves no half-state behind and the session's stored cwd
-    //     is the same canonical path the project names.
-    // Filing is all this changes: an auto-registered row is brand new, so it has no
-    // defaults, no prompt and no commands to inherit. Registering a folder the
-    // caller named is not a widening of reach — an admin can already create any
-    // project through POST /api/projects; what it must not do is authorize a
+    //     lands inside Stoa's tree is refused rather than registered.
+    // The session KEEPS the folder it asked for: the adopted row is only where it
+    // is filed. Authorizing the project root against itself would always pass and
+    // would silently run a session in `repo` because the user picked
+    // `repo/packages/ui`.
+    // Filing is all this changes: a new row has no defaults, prompt or startup
+    // commands to inherit, and an existing one is never rewritten. Registering a
+    // folder the caller named is not a widening of reach — an admin can already
+    // create any project through POST /api/projects — but it must never authorize a
     // folder the caller did not name, which is why identity is checked canonically.
     let effectiveProject = scopedProject;
     let effectiveProjectId = projectId;
-    if (
-      !scopedProject &&
-      !isExistingWorktreeAttach &&
-      agentType !== "shell" &&
-      existsSync(cwdCheck.resolved) &&
-      isRegistrableFolder(cwdCheck.resolved)
-    ) {
-      const requested =
-        typeof requestedModel === "string" ? requestedModel.trim() : "";
-      const auto = ensureProjectForDirectory({
-        directory: cwdCheck.resolved,
-        agentType,
-        // Only a shell-safe model may land on the row: an unsafe one is refused
-        // by the write-boundary check below, and must surface as that 400 rather
-        // than as an InvalidModelError from createProject.
-        defaultModel: requested && isSafeModel(requested) ? requested : null,
-      });
-      if (auto) {
-        const bound = await resolveProjectPath(auto.working_directory, auto);
-        if (bound.allowed) {
-          effectiveProject = auto;
-          effectiveProjectId = auto.id;
-          cwdCheck = bound;
+    if (!scopedProject && !isExistingWorktreeAttach && agentType !== "shell") {
+      const target = canonicalFolderPath(cwdCheck.resolved);
+      if (existsSync(target) && isRegistrableFolder(target)) {
+        const auto = ensureProjectForDirectory({
+          directory: target,
+          agentType,
+          defaultModel: model,
+        });
+        if (auto) {
+          const bound = await resolveProjectPath(target, auto);
+          if (bound.allowed) {
+            effectiveProject = auto;
+            effectiveProjectId = auto.id;
+            cwdCheck = bound;
+          }
         }
       }
     }
@@ -515,22 +528,6 @@ export async function POST(request: NextRequest) {
     if (!existsSync(cwdCheck.resolved)) {
       return NextResponse.json(
         { error: `workingDirectory does not exist: ${workingDirectory}` },
-        { status: 400 }
-      );
-    }
-
-    const model = resolveModelForAgent(
-      agentType,
-      (typeof requestedModel === "string" && requestedModel.trim()) ||
-        project?.default_model
-    );
-
-    // Clamp at the write boundary: a free-text-agent model is passed through
-    // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
-    // (an empty/default model is fine — the agent uses its own default).
-    if (model && !isSafeModel(model)) {
-      return NextResponse.json(
-        { error: `Invalid model: ${model}` },
         { status: 400 }
       );
     }

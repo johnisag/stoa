@@ -201,6 +201,9 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     expect(response.status).toBe(200);
     const session = await sessionRow(response);
     expect(session.project_id).toBe("proj2");
+    // The destination is a SUBFOLDER of proj2: filing must not move the session's
+    // cwd up to the project root (that would run the agent in the wrong directory).
+    expect(session.working_directory).toBe(realpathSync(insideTarget));
   });
 
   it("does not re-file a session that owns a worktree", async () => {

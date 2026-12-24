@@ -235,8 +235,12 @@ export function projectFolderKey(dir: string): string {
  * exist yet), so callers can still refuse it. Preserves native case and
  * separators — this is what gets stored and shown; comparisons use
  * `canonicalFolderId` below.
+ *
+ * Exported because the session routes need the SAME canonicalization: a project
+ * row's root and the session's stored cwd must be spelled identically, or the
+ * project-bound sandbox check diverges from the folder that was registered.
  */
-function canonicalPath(dir: string): string {
+export function canonicalFolderPath(dir: string): string {
   const expanded = expandHome(dir);
   try {
     return fs.realpathSync(expanded);
@@ -257,7 +261,16 @@ function canonicalPath(dir: string): string {
  * prevent.
  */
 function canonicalFolderId(dir: string): string {
-  return projectFolderKey(canonicalPath(dir));
+  return projectFolderKey(canonicalFolderPath(dir));
+}
+
+/** SQLite stores booleans as integers; every read projects them back. */
+function withBooleans(project: Project): Project {
+  return {
+    ...project,
+    expanded: Boolean(project.expanded),
+    is_uncategorized: Boolean(project.is_uncategorized),
+  };
 }
 
 /** The refusal rules, applied to one already-normalized folder id. */
@@ -325,37 +338,48 @@ export interface EnsureProjectOptions {
 export function ensureProjectForDirectory(
   opts: EnsureProjectOptions
 ): Project | null {
-  const path_ = canonicalPath(opts.directory);
-  const id = projectFolderKey(path_);
-  if (idIsRefused(id) || !fs.existsSync(path_)) return null;
+  const target = canonicalFolderPath(opts.directory);
+  const id = projectFolderKey(target);
+  if (idIsRefused(id) || !fs.existsSync(target)) return null;
   const d = getDb();
+
+  // Canonicalize every candidate folder BEFORE the write transaction opens.
+  // `realpathSync` is a blocking filesystem call, and better-sqlite3 is fully
+  // synchronous: holding the IMMEDIATE write lock across it (one stalled SMB share
+  // or disconnected mapped drive can block for the OS timeout) would stall every
+  // other writer AND the event loop. The window this opens — a row created by a
+  // concurrent request between the read and the insert — is closed by the
+  // filesystem-free re-check inside the transaction below.
+  const rows = queries.getAllProjects(d).all() as Project[];
+  let best: Project | null = null;
+  let bestLen = -1;
+  for (const project of rows) {
+    if (project.is_uncategorized) continue;
+    const root = canonicalFolderId(project.working_directory);
+    if (
+      root &&
+      (id === root || id.startsWith(root + "/")) &&
+      root.length > bestLen
+    ) {
+      best = project;
+      bestLen = root.length;
+    }
+  }
+  if (best) return withBooleans(best);
+
+  const name = (opts.name ?? "").trim() || baseName(target) || target;
   const tx = d.transaction((): Project | null => {
-    const rows = queries.getAllProjects(d).all() as Project[];
-    let best: Project | null = null;
-    let bestLen = -1;
-    for (const project of rows) {
+    const fresh = queries.getAllProjects(d).all() as Project[];
+    for (const project of fresh) {
       if (project.is_uncategorized) continue;
-      const root = canonicalFolderId(project.working_directory);
-      if (
-        root &&
-        (id === root || id.startsWith(root + "/")) &&
-        root.length > bestLen
-      ) {
-        best = project;
-        bestLen = root.length;
+      const root = projectFolderKey(project.working_directory);
+      if (root && (id === root || id.startsWith(root + "/"))) {
+        return withBooleans(project);
       }
     }
-    if (best) {
-      return {
-        ...best,
-        expanded: Boolean(best.expanded),
-        is_uncategorized: Boolean(best.is_uncategorized),
-      };
-    }
-    const name = (opts.name ?? "").trim() || baseName(path_) || path_;
     const created = createProject({
       name,
-      workingDirectory: path_,
+      workingDirectory: target,
       agentType: opts.agentType,
       defaultModel: opts.defaultModel ?? undefined,
     });

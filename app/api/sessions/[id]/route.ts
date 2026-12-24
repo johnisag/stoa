@@ -3,6 +3,7 @@ import { existsSync } from "fs";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries, type Project, type Session } from "@/lib/db";
 import {
+  canonicalFolderPath,
   ensureProjectForDirectory,
   getProject,
   isRegistrableFolder,
@@ -351,24 +352,25 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       //     Git-ownership invariants;
       //   • never a folder that does not exist.
       let movedProject: Project | null = null;
-      const requestedRoot = expandHome(body.workingDirectory);
+      // Canonical first: the stored cwd and the adopted project root must be
+      // spelled identically, or a later project-bound check diverges over a link.
+      const target = canonicalFolderPath(expandHome(body.workingDirectory));
       if (
         !allowed &&
         !targetProject &&
         isInteractiveSessionRole(existing) &&
         !existing.worktree_path &&
         !existing.worktree_paths &&
-        existsSync(requestedRoot) &&
-        isRegistrableFolder(requestedRoot)
+        existsSync(target) &&
+        isRegistrableFolder(target)
       ) {
-        const candidate = ensureProjectForDirectory({
-          directory: requestedRoot,
-        });
-        // Judged against the row's own canonical root (the registrar resolved
-        // symlinks/junctions), matching what gets stored — comparing the caller's
-        // alias lexically would refuse a move that is genuinely inside the folder.
+        const candidate = ensureProjectForDirectory({ directory: target });
+        // Authorize the folder the session is MOVING TO against the adopted
+        // project, and keep it as the cwd. Resolving the project root against
+        // itself always passes, which would silently park the session at the
+        // parent project instead of the subfolder the user chose.
         const retry = candidate
-          ? await resolveRealSandboxedPath(candidate.working_directory, [
+          ? await resolveRealSandboxedPath(target, [
               expandHome(candidate.working_directory),
             ])
           : null;
