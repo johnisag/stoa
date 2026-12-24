@@ -484,6 +484,19 @@ describe("Fleet worker operator actions", () => {
   it("persists restart-safe inspection state when kill cannot prove stop, then recovers idempotently", async () => {
     seedApprovedTask({ status: "running", headSha: null });
     seedActiveWorker();
+    db.prepare(
+      `UPDATE fleet_workers SET reservation_tokens = 5000 WHERE id = ?`
+    ).run(WORKER_ID);
+    db.prepare(
+      `UPDATE fleet_runs SET reserved_budget_tokens = 5000 WHERE id = ?`
+    ).run(RUN_ID);
+    db.prepare(
+      `INSERT INTO fleet_runtime_leases
+       (id, fleet_run_id, owner_type, owner_id, resource_type, resource_key, units, status)
+       VALUES ('rt-provider', ?, 'worker', ?, 'provider', 'codex', 1, 'reserved'),
+              ('rt-pty', ?, 'worker', ?, 'pty', 'local', 1, 'reserved'),
+              ('rt-worktree', ?, 'worker', ?, 'repo_worktree', ?, 1, 'reserved')`
+    ).run(RUN_ID, WORKER_ID, RUN_ID, WORKER_ID, RUN_ID, WORKER_ID, WORKTREE);
     const stop = vi
       .fn()
       .mockResolvedValueOnce(false)
@@ -581,5 +594,32 @@ describe("Fleet worker operator actions", () => {
         )
         .get()
     ).toEqual({ status: "reserved" });
+    const runtimeLeases = db
+      .prepare(
+        `SELECT id, status FROM fleet_runtime_leases WHERE owner_id = ? ORDER BY id`
+      )
+      .all(WORKER_ID);
+    expect(runtimeLeases).toEqual([
+      { id: "rt-provider", status: "released" },
+      { id: "rt-pty", status: "released" },
+      { id: "rt-worktree", status: "reserved" },
+    ]);
+    expect(
+      db
+        .prepare(
+          `SELECT reserved_budget_tokens, spent_budget_tokens, spent_budget_usd
+           FROM fleet_runs WHERE id = ?`
+        )
+        .get(RUN_ID)
+    ).toEqual({
+      reserved_budget_tokens: 0,
+      spent_budget_tokens: 5000,
+      spent_budget_usd: 0.25,
+    });
+    expect(
+      db
+        .prepare(`SELECT cost_reconciled_at FROM fleet_workers WHERE id = ?`)
+        .get(WORKER_ID)
+    ).toEqual({ cost_reconciled_at: NOW.toISOString() });
   });
 });
