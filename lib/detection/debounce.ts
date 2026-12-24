@@ -64,8 +64,7 @@ export function createDebounceState(now: number = Date.now()): DebounceState {
  * Returns true if the transition should be HELD (stay "running"), false if
  * it should be published (allow the idle status).
  *
- * This is a PURE function — it doesn't mutate the state; the caller updates
- * `state` based on the outcome. This makes it trivially unit-testable.
+ * This function mutates `state` in place to track the confirmation window.
  */
 export function shouldHoldWorkingToIdle(
   state: DebounceState,
