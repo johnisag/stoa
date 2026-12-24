@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **67 tasks in 20 packages**: 32 bug fixes
-(0 critical, 0 high, 32 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **66 tasks in 20 packages**: 31 bug fixes
+(0 critical, 0 high, 31 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4907 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -126,7 +126,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |      3 |         1 |        1 |                141 |
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |      0 |         2 |        1 |                970 |
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |      0 |         1 |        3 |                303 |
-| 10  | [Fleet: FleetManagementView (single 5k-line React view)](packages/10-fleet-ui.md)                                     |      2 |         0 |        0 |                  0 |
+| 10  | [Fleet: FleetManagementView (single 5k-line React view)](packages/10-fleet-ui.md)                                     |      1 |         0 |        0 |                  0 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      0 |         0 |        1 |                 35 |
 | 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      2 |         0 |        0 |                  0 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      0 |         0 |        1 |                 90 |
@@ -138,7 +138,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **32** |    **15** |   **20** |           **4907** |
+|     | **Total**                                                                                                             | **31** |    **15** |   **20** |           **4907** |
 
 ## Bug fixes by severity
 
@@ -159,7 +159,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md)         | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                                                     | high       |
 | medium   | [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md)         | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart                            | high       |
 | medium   | [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md)         | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                                               | high       |
-| medium   | [`fleet-ui-B2`](packages/10-fleet-ui.md)                       | A refused "Cancel and clean" or "Clean worktrees" shows no error and can never succeed until the preview is reloaded                                               | high       |
 | medium   | [`fleet-ui-B3`](packages/10-fleet-ui.md)                       | One failed background poll replaces the run page with an error and discards unsaved edits                                                                          | high       |
 | medium   | [`git-ui-B4`](packages/18-git-ui.md)                           | The refresh button on the History tab does not reload the commits                                                                                                  | high       |
 | medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                                             | high       |
@@ -222,7 +221,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `app/api/sessions/[id]/route.ts`: [`session-api-B8`](packages/16-session-api.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `components/GitDrawer/index.tsx`: [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
 - `components/Pane/index.tsx`: [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
-- `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B2`](packages/10-fleet-ui.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
+- `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
 - `docs/api.md`: [`projects-devservers-B6`](packages/20-projects-devservers.md)
 - `lib/db/queries/workflows-kb.ts`: [`workflows-core-B6`](packages/13-workflows-core.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `lib/fleet/approval-controls.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-approvals-S1`](packages/05-fleet-approvals.md)
