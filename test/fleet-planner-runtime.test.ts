@@ -446,6 +446,20 @@ describe("Fleet planner lifecycle", () => {
     expect(state.spawn).toHaveBeenCalledTimes(1);
   });
 
+  it("uses the run's own planner task cap when the request names none", async () => {
+    const created = createDraftFleetRun({
+      name: "Capped plan",
+      goal: "Split the work",
+      repoId: "planner-repo",
+      provider: "codex",
+      automationPolicy: { plannerTaskCap: 12 },
+    });
+    if ("error" in created) throw new Error(created.error);
+    const started = await startFleetPlanner(created.run.run.id);
+    if ("error" in started) throw new Error(started.error);
+    expect(state.spawn.mock.calls[0]?.[0].task).toContain("at most 12");
+  });
+
   it("pins planner launch to A when the repository branch moves to B", async () => {
     const created = createDraftFleetRun({
       name: "Moving planner base",
