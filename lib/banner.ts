@@ -2,31 +2,27 @@
 // Writes an init script that shows the banner, configures tmux, then runs the agent
 
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 import { tmpDir } from "./platform";
-import {
-  shellEscape,
-  tokenizeCommand,
-  UnsafeCommandError,
-} from "./api-security";
+import { shellEscape } from "./api-security";
+import type { AgentSpawn } from "./providers";
 
 /**
  * Generate the bash init script that shows the Stoa banner, configures the tmux
  * status bar, then execs the agent.
  *
- * SINGLE SOURCE OF TRUTH for the session banner. Callers wrap agent commands
+ * SINGLE SOURCE OF TRUTH for the session banner. Callers wrap agent spawns
  * with wrapWithBanner — the server tmux launch route
  * (app/api/sessions/[id]/launch), orchestration (lib/orchestration.ts), and
  * dispatch workers/reviewers (lib/dispatch) — so launched tmux sessions all use
  * this art. Keep the art here only.
  *
- * The `agentCommand` string is tokenized and each token is shell-escaped before
- * being written, so metacharacters in the command cannot inject shell code.
+ * `spawn` is clean argv (no shell quoting). Each token is POSIX-escaped with
+ * shellEscape (single quotes, embedded single quotes as `'"'"'`), so spaces,
+ * quotes, `$`, backticks, or TOML `=` in a value cannot inject shell code.
  */
-export function generateInitScript(agentCommand: string): string {
-  const argv = tokenizeCommand(agentCommand);
-  const execLine = `exec ${argv.map(shellEscape).join(" ")}`;
+export function generateInitScript(spawn: AgentSpawn): string {
+  const execLine = `exec ${[spawn.binary, ...spawn.args].map(shellEscape).join(" ")}`;
 
   return `#!/bin/bash
 # Stoa Session Init Script
@@ -78,32 +74,14 @@ ${execLine}
 }
 
 /**
- * Validate that `agentCommand` only contains tokens Stoa itself would generate.
- * This is belt-and-suspenders on top of tokenization/escaping: even if a caller
- * somehow passes a metacharacter through, the command is refused before it
- * reaches the filesystem.
- */
-export function validateAgentCommand(agentCommand: unknown): string | null {
-  if (typeof agentCommand !== "string") return null;
-  const trimmed = agentCommand.trim();
-  if (!trimmed) return null;
-  try {
-    tokenizeCommand(trimmed);
-  } catch {
-    return null;
-  }
-  return trimmed;
-}
-
-/**
  * Write the init script to a temp file. Returns its path and the command that
  * runs it (`bash <path>`).
  */
-export function writeInitScript(agentCommand: string): {
+export function writeInitScript(spawn: AgentSpawn): {
   scriptPath: string;
   command: string;
 } {
-  const scriptContent = generateInitScript(agentCommand);
+  const scriptContent = generateInitScript(spawn);
   const scriptPath = path.join(tmpDir(), `stoa-init-${Date.now()}.sh`);
   fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
   return { scriptPath, command: `bash ${scriptPath}` };
@@ -112,9 +90,6 @@ export function writeInitScript(agentCommand: string): {
 /**
  * Write the init script and return just the command to run it.
  */
-export function wrapWithBanner(agentCommand: string): string {
-  return writeInitScript(agentCommand).command;
+export function wrapWithBanner(spawn: AgentSpawn): string {
+  return writeInitScript(spawn).command;
 }
-
-// Re-export the error type so callers can distinguish unsafe commands.
-export { UnsafeCommandError };

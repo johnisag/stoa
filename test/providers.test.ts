@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   getProvider,
-  getAllProviders,
   isValidAgentType,
   buildAgentArgs,
   dialogAutoApprove,
   shellQuoteArg,
+  spawnToShellCommand,
   parseMcpLaunchArgs,
 } from "@/lib/providers";
 import {
@@ -84,23 +84,27 @@ describe("Hermes provider wiring", () => {
     expect(def.modelFlag).toBe("-m"); // dynamic models passed as free-text via -m
   });
 
-  it("has a provider object whose buildFlags emits --yolo only on auto-approve", () => {
-    const p = getProvider("hermes");
-    expect(p.command).toBe("hermes");
-    expect(p.supportsResume).toBe(true); // lockstep with the registry definition
-    expect(p.buildFlags({})).toEqual([]);
-    expect(p.buildFlags({ autoApprove: true })).toEqual(["--yolo"]);
-    expect(p.buildFlags({ skipPermissions: true })).toEqual(["--yolo"]);
+  it("emits --yolo only on auto-approve / skipPermissions", () => {
+    expect(getProvider("hermes").cli).toBe("hermes");
+    expect(getProvider("hermes").supportsResume).toBe(true);
+    expect(buildAgentArgs("hermes", {}).args).toEqual([]);
+    expect(buildAgentArgs("hermes", { autoApprove: true }).args).toEqual([
+      "--yolo",
+    ]);
+    expect(buildAgentArgs("hermes", { skipPermissions: true }).args).toEqual([
+      "--yolo",
+    ]);
   });
 
-  it("buildFlags (tmux path) resumes from a banner-captured session id, like claude", () => {
-    const p = getProvider("hermes");
+  it("resumes from a banner-captured session id, like claude", () => {
     const id = "20260531_133925_98d9fc";
-    expect(p.buildFlags({ sessionId: id })).toEqual([`--resume ${id}`]);
-    expect(p.buildFlags({ autoApprove: true, sessionId: id })).toEqual([
-      "--yolo",
-      `--resume ${id}`,
+    expect(buildAgentArgs("hermes", { sessionId: id }).args).toEqual([
+      "--resume",
+      id,
     ]);
+    expect(
+      buildAgentArgs("hermes", { autoApprove: true, sessionId: id }).args
+    ).toEqual(["--yolo", "--resume", id]);
   });
 
   it("builds argv with --yolo + free-text model via -m; prompt still not wired", () => {
@@ -132,18 +136,15 @@ describe("Claude provider wiring", () => {
     expect(args).toEqual(["--model", "opus"]);
   });
 
-  // The picker must work on BOTH backends. The pty path (buildAgentArgs) and the
-  // tmux path (provider.buildFlags) have to emit the model identically, or the
-  // feature silently becomes Windows-only (tmux is the default on macOS/Linux).
-  it("buildFlags (tmux path) emits the model on a fresh launch, like the pty path", () => {
-    expect(getProvider("claude").buildFlags({ model: "opus" })).toEqual([
-      "--model opus",
-    ]);
+  it("buildAgentArgs emits the model on a fresh launch and derives the tmux command", () => {
+    const spawn = buildAgentArgs("claude", { model: "opus" });
+    expect(spawn).toEqual({ binary: "claude", args: ["--model", "opus"] });
+    expect(spawnToShellCommand(spawn)).toBe("claude --model opus");
   });
 
   it("does NOT re-pass --model when resuming — Claude restores the session's own model", () => {
     // Re-asserting would override the running session's model (notably an older
-    // row that stored the previously-inert default). Both spawn paths must agree.
+    // row that stored the previously-inert default).
     expect(
       buildAgentArgs("claude", {
         model: "opus",
@@ -151,19 +152,12 @@ describe("Claude provider wiring", () => {
         autoApprove: true,
       }).args
     ).toEqual(["--dangerously-skip-permissions", "--resume", "abc-123"]);
-    expect(
-      getProvider("claude").buildFlags({ model: "opus", sessionId: "abc-123" })
-    ).toEqual(["--resume abc-123"]);
   });
 
   it("does NOT re-pass --model when forking either (the fork inherits its model)", () => {
     expect(
       buildAgentArgs("claude", { model: "opus", parentSessionId: "p1" }).args
     ).toEqual(["--resume", "p1", "--fork-session"]);
-    // tmux path agrees
-    expect(
-      getProvider("claude").buildFlags({ model: "opus", parentSessionId: "p1" })
-    ).toEqual(["--resume p1", "--fork-session"]);
   });
 
   // restoresModelOnResume is Claude-only. Hermes (which also resumes) must STILL
@@ -174,9 +168,6 @@ describe("Claude provider wiring", () => {
     expect(
       buildAgentArgs("hermes", { model: "anthropic/x", sessionId: id }).args
     ).toEqual(["-m", "anthropic/x", "--resume", id]);
-    expect(
-      getProvider("hermes").buildFlags({ model: "anthropic/x", sessionId: id })
-    ).toEqual([`--resume ${id}`, "-m anthropic/x"]);
   });
 });
 
@@ -197,23 +188,22 @@ describe("Codex provider wiring", () => {
     expect(getModelOptions("codex")).toEqual([]);
   });
 
-  it("emits a free-text model on a fresh launch on BOTH the pty and tmux paths", () => {
+  it("emits a free-text model on a fresh launch as discrete argv tokens", () => {
     const { binary, args } = buildAgentArgs("codex", {
       model: "my-provider/custom-model",
     });
     expect(binary).toBe("codex");
     expect(args).toEqual(["--model", "my-provider/custom-model"]);
-    expect(
-      getProvider("codex").buildFlags({ model: "my-provider/custom-model" })
-    ).toEqual(["--model my-provider/custom-model"]);
+    expect(spawnToShellCommand({ binary, args })).toBe(
+      "codex --model my-provider/custom-model"
+    );
   });
 
   it("omits --model for a blank model (Codex falls back to its own config)", () => {
     expect(buildAgentArgs("codex", {}).args).toEqual([]);
     expect(buildAgentArgs("codex", { model: "" }).args).toEqual([]);
-    expect(getProvider("codex").buildFlags({})).toEqual([]);
     expect(
-      getProvider("codex").buildFlags({ autoApprove: true, model: "" })
+      buildAgentArgs("codex", { autoApprove: true, model: "" }).args
     ).toEqual(["--dangerously-bypass-approvals-and-sandbox"]);
   });
 
@@ -224,11 +214,10 @@ describe("Codex provider wiring", () => {
   });
 });
 
-// The settings file must work on BOTH backends, like the model picker above:
-// the tmux path (buildFlags) emits the flag into a string the backend execs in
-// a shell, so its value HAS to go through shellQuoteArg; the pty path
-// (buildAgentArgs) passes the same path as a raw argv token.
-describe("Claude settings file (--settings) — registry + tmux path", () => {
+// The settings file must work on BOTH backends: buildAgentArgs emits clean argv
+// tokens for pty, and spawnToShellCommand shell-quotes those tokens for a POSIX
+// command string (while wrapWithBanner shell-escapes them for the init script).
+describe("Claude settings file (--settings) — registry + launch argv", () => {
   const PATH = "/home/johnis/.claude/settings-kimi.json";
   // A literal backslash, built without an escape sequence.
   const BS = String.fromCharCode(92);
@@ -242,71 +231,71 @@ describe("Claude settings file (--settings) — registry + tmux path", () => {
     }
   });
 
-  it("buildFlags (tmux path) emits --settings <path>, a plain path left unquoted", () => {
-    expect(getProvider("claude").buildFlags({ settingsFile: PATH })).toEqual([
-      `--settings ${PATH}`,
-    ]);
+  it("buildAgentArgs emits --settings and <path> as two clean tokens", () => {
+    expect(buildAgentArgs("claude", { settingsFile: PATH })).toEqual({
+      binary: "claude",
+      args: ["--settings", PATH],
+    });
+    expect(
+      spawnToShellCommand(buildAgentArgs("claude", { settingsFile: PATH }))
+    ).toBe(`claude --settings ${PATH}`);
   });
 
   it("sits after the bypass flag and before the model, on resume and fork too", () => {
-    const p = getProvider("claude");
     expect(
-      p.buildFlags({ settingsFile: PATH, autoApprove: true, model: "opus" })
+      buildAgentArgs("claude", {
+        settingsFile: PATH,
+        autoApprove: true,
+        model: "opus",
+      }).args
     ).toEqual([
       "--dangerously-skip-permissions",
-      `--settings ${PATH}`,
-      "--model opus",
+      "--settings",
+      PATH,
+      "--model",
+      "opus",
     ]);
     expect(
-      p.buildFlags({
+      buildAgentArgs("claude", {
         settingsFile: PATH,
         autoApprove: true,
         sessionId: "abc-123",
-      })
+      }).args
     ).toEqual([
       "--dangerously-skip-permissions",
-      `--settings ${PATH}`,
-      "--resume abc-123",
+      "--settings",
+      PATH,
+      "--resume",
+      "abc-123",
     ]);
-    expect(p.buildFlags({ settingsFile: PATH, parentSessionId: "p1" })).toEqual(
-      [`--settings ${PATH}`, "--resume p1", "--fork-session"]
-    );
+    expect(
+      buildAgentArgs("claude", { settingsFile: PATH, parentSessionId: "p1" })
+        .args
+    ).toEqual(["--settings", PATH, "--resume", "p1", "--fork-session"]);
   });
 
   it("emits no flag when settingsFile is undefined, null or empty", () => {
-    const p = getProvider("claude");
-    expect(p.buildFlags({})).toEqual([]);
-    expect(p.buildFlags({ settingsFile: null })).toEqual([]);
-    expect(p.buildFlags({ settingsFile: "" })).toEqual([]);
+    expect(buildAgentArgs("claude", {}).args).toEqual([]);
+    expect(buildAgentArgs("claude", { settingsFile: null }).args).toEqual([]);
+    expect(buildAgentArgs("claude", { settingsFile: "" }).args).toEqual([]);
   });
 
-  it("shell-quotes a metacharacter-bearing path (a corrupted DB value can't break out)", () => {
-    const flags = getProvider("claude").buildFlags({ settingsFile: EVIL_PATH });
-    expect(flags).toEqual([`--settings ${shellQuoteArg(EVIL_PATH)}`]);
-    // Exact form: double-quoted, with the embedded quote and every `$` escaped.
-    expect(flags).toEqual([
-      `--settings "/home/Jane Doe/.claude/x${BS}"; touch /tmp/pwned | ${BS}$(id).json"`,
-    ]);
+  it("keeps a metacharacter path as ONE raw argv token and shell-quotes it in the command string", () => {
+    const spawn = buildAgentArgs("claude", { settingsFile: EVIL_PATH });
+    expect(spawn.args).toEqual(["--settings", EVIL_PATH]);
+    const command = spawnToShellCommand(spawn);
+    expect(command).toBe(
+      `claude --settings "/home/Jane Doe/.claude/x${BS}"; touch /tmp/pwned | ${BS}$(id).json"`
+    );
+    // And the derived tmux init-script exec line single-quotes the same path.
+    expect(command).toContain(shellQuoteArg(EVIL_PATH));
   });
 
-  it("no other provider emits --settings on the tmux path either", () => {
+  it("no other provider emits --settings", () => {
     for (const def of getAllProviderDefinitions()) {
       if (def.id === "claude") continue;
-      expect(
-        getProvider(def.id).buildFlags({ settingsFile: PATH }).join(" ")
-      ).not.toContain("--settings");
-    }
-  });
-
-  it("pty and tmux paths emit the same tokens for the same options", () => {
-    for (const opts of [
-      { settingsFile: PATH },
-      { settingsFile: PATH, autoApprove: true, model: "opus" },
-      { settingsFile: PATH, autoApprove: true, sessionId: "abc-123" },
-      { settingsFile: PATH, parentSessionId: "p1" },
-    ]) {
-      expect(getProvider("claude").buildFlags(opts).join(" ")).toBe(
-        buildAgentArgs("claude", opts).args.join(" ")
+      expect(buildAgentArgs(def.id, { settingsFile: PATH }).args).not.toContain(
+        "--settings"
       );
     }
   });
@@ -327,27 +316,19 @@ describe("Kilo provider wiring", () => {
     expect(getModelOptions("kilo")).toEqual([]);
   });
 
-  it("has a provider object whose buildFlags emits nothing without options (no auto-approve)", () => {
-    const p = getProvider("kilo");
-    expect(p.command).toBe("kilo");
-    expect(p.supportsResume).toBe(false); // lockstep with the registry definition
-    // No autoApproveFlag, so even skipPermissions/autoApprove emit nothing.
-    expect(p.buildFlags({})).toEqual([]);
-    expect(p.buildFlags({ autoApprove: true })).toEqual([]);
-    expect(p.buildFlags({ skipPermissions: true })).toEqual([]);
+  it("emits nothing without a model (no auto-approve)", () => {
+    expect(getProvider("kilo").cli).toBe("kilo");
+    expect(buildAgentArgs("kilo", {}).args).toEqual([]);
+    expect(buildAgentArgs("kilo", { autoApprove: true }).args).toEqual([]);
+    expect(buildAgentArgs("kilo", { skipPermissions: true }).args).toEqual([]);
   });
 
-  // The picker must work on BOTH backends — the pty path (buildAgentArgs) and the
-  // tmux path (buildFlags) have to emit the free-text model identically.
-  it("emits the free-text model on a fresh launch on BOTH the pty and tmux paths", () => {
+  it("emits the free-text model on a fresh launch", () => {
     const { binary, args } = buildAgentArgs("kilo", {
       model: "anthropic/claude-opus-4.8",
     });
     expect(binary).toBe("kilo");
     expect(args).toEqual(["--model", "anthropic/claude-opus-4.8"]);
-    expect(
-      getProvider("kilo").buildFlags({ model: "anthropic/claude-opus-4.8" })
-    ).toEqual(["--model anthropic/claude-opus-4.8"]);
   });
 
   it("is fresh-launch-only for now (resume/fork off until session-id capture is wired)", () => {
@@ -375,16 +356,17 @@ describe("Kimi provider wiring", () => {
     expect(getModelOptions("kimi")).toEqual([]);
   });
 
-  it("has a provider object whose buildFlags emits --yolo only on auto-approve", () => {
-    const p = getProvider("kimi");
-    expect(p.command).toBe("kimi");
-    expect(p.supportsResume).toBe(true); // lockstep with the registry definition
-    expect(p.buildFlags({})).toEqual([]);
-    expect(p.buildFlags({ autoApprove: true })).toEqual(["--yolo"]);
-    expect(p.buildFlags({ skipPermissions: true })).toEqual(["--yolo"]);
+  it("emits --yolo only on auto-approve / skipPermissions", () => {
+    expect(buildAgentArgs("kimi", {}).args).toEqual([]);
+    expect(buildAgentArgs("kimi", { autoApprove: true }).args).toEqual([
+      "--yolo",
+    ]);
+    expect(buildAgentArgs("kimi", { skipPermissions: true }).args).toEqual([
+      "--yolo",
+    ]);
   });
 
-  it("emits --yolo + the free-text model on a fresh launch on BOTH the pty and tmux paths", () => {
+  it("emits --yolo + the free-text model on a fresh launch", () => {
     const { binary, args } = buildAgentArgs("kimi", {
       autoApprove: true,
       model: "kimi-k2",
@@ -392,19 +374,13 @@ describe("Kimi provider wiring", () => {
     });
     expect(binary).toBe("kimi");
     expect(args).toEqual(["--yolo", "-m", "kimi-k2"]);
-    expect(
-      getProvider("kimi").buildFlags({ autoApprove: true, model: "kimi-k2" })
-    ).toEqual(["--yolo", "-m kimi-k2"]);
   });
 
-  it("resumes via --session <id> on both paths (id captured from the startup banner)", () => {
+  it("resumes via --session <id> (id captured from the startup banner)", () => {
     const id = "session_ca9b5a60-f6da-47f8-b2fa-84805e8c8161";
     expect(
       buildAgentArgs("kimi", { model: "kimi-k2", sessionId: id }).args
     ).toEqual(["-m", "kimi-k2", "--session", id]);
-    expect(
-      getProvider("kimi").buildFlags({ model: "kimi-k2", sessionId: id })
-    ).toEqual([`--session ${id}`, "-m kimi-k2"]);
   });
 
   it("is a valid agent type and appears in the New Session picker", () => {
@@ -427,25 +403,15 @@ describe("Prime Agent provider wiring", () => {
     expect(getModelOptions("prime")).toEqual([]);
   });
 
-  it("has a provider object whose buildFlags emits no auto-approve flag", () => {
-    const p = getProvider("prime");
-    expect(p.command).toBe("prime-agent");
-    expect(p.supportsResume).toBe(false); // lockstep with the registry definition
-    expect(p.buildFlags({})).toEqual([]);
-    expect(p.buildFlags({ autoApprove: true })).toEqual([]); // no flag to push
-    expect(p.buildFlags({ skipPermissions: true })).toEqual([]);
-  });
-
-  it("emits the free-text model on a fresh launch on BOTH the pty and tmux paths", () => {
+  it("emits no auto-approve flag and passes the free-text model via --model", () => {
+    expect(buildAgentArgs("prime", { autoApprove: true }).args).toEqual([]);
+    expect(buildAgentArgs("prime", { skipPermissions: true }).args).toEqual([]);
     const { binary, args } = buildAgentArgs("prime", {
       model: "zai/glm-5.2",
       initialPrompt: "hi", // still ignored (initialPromptFlag unset)
     });
     expect(binary).toBe("prime-agent");
     expect(args).toEqual(["--model", "zai/glm-5.2"]);
-    expect(getProvider("prime").buildFlags({ model: "zai/glm-5.2" })).toEqual([
-      "--model zai/glm-5.2",
-    ]);
   });
 
   it("is a valid agent type and appears in the New Session picker", () => {
@@ -466,25 +432,18 @@ describe("OpenCode provider wiring", () => {
     expect(def.supportsResume).toBe(false); // fresh-launch-only until id-capture
     expect(def.supportsFork).toBe(false); // native fork uses --fork, not --fork-session
     expect(def.modelFlag).toBeUndefined();
-    expect(def.defaultArgs).toBeUndefined();
     expect(def.initialPromptFlag).toBe("--prompt");
     expect(def.supportsOrchestration).toBe(false);
     expect(isFreeTextModelAgent("opencode")).toBe(true);
     expect(getModelOptions("opencode")).toEqual([]);
   });
 
-  it("launches the main TUI with --auto and never a model on both spawn paths", () => {
-    const { binary, args } = buildAgentArgs("opencode", {
-      autoApprove: true,
-      model: "kimi/k3.1-pro",
-    });
-    expect(binary).toBe("opencode");
-    expect(args).toEqual(["--auto"]);
+  it("launches the main TUI with --auto and never a model", () => {
     expect(
-      getProvider("opencode").buildFlags({
+      buildAgentArgs("opencode", {
         autoApprove: true,
         model: "kimi/k3.1-pro",
-      })
+      }).args
     ).toEqual(["--auto"]);
     expect(buildAgentArgs("opencode", { model: "kimi/k3.1-pro" }).args).toEqual(
       []
@@ -533,9 +492,6 @@ describe("FreeHand provider wiring", () => {
     expect(def.supportsResume).toBe(false); // fresh-launch-only until id-capture
     expect(def.supportsFork).toBe(false); // native --fork/--fork-session stay off until id-capture
     expect(def.modelFlag).toBe("--model");
-    // The legacy connection args moved OUT of the registry into
-    // resolveFreehandLaunch (lib/providers.ts) — routing is model-driven now.
-    expect(def.defaultArgs).toBeUndefined();
     expect(def.supportsInitialPrompt).toBe(false);
     expect(def.supportsOrchestration).toBe(false);
     expect(isFreeTextModelAgent("freehand")).toBe(true);
@@ -546,10 +502,9 @@ describe("FreeHand provider wiring", () => {
     const { binary, args } = buildAgentArgs("freehand", {});
     expect(binary).toBe("freehand");
     expect(args).toEqual([]);
-    expect(getProvider("freehand").buildFlags({})).toEqual([]);
   });
 
-  it("routes kimi:<model> to the Kimi anthropic endpoint, prefix stripped, on BOTH paths", () => {
+  it("routes kimi:<model> to the Kimi anthropic endpoint, prefix stripped", () => {
     const { args } = buildAgentArgs("freehand", { model: "kimi:k3.1-pro[1m]" });
     expect(args).toEqual([
       "--provider",
@@ -561,22 +516,12 @@ describe("FreeHand provider wiring", () => {
       "--model",
       "k3.1-pro[1m]",
     ]);
-    expect(
-      getProvider("freehand").buildFlags({ model: "kimi:k3.1-pro[1m]" })
-    ).toEqual([
-      "--provider",
-      "anthropic",
-      "--api-base",
-      "https://api.kimi.ai/coding/",
-      "--api-key-env",
-      "KIMI_API_KEY",
-      // tmux path double-quotes the bracketed id (brackets are outside
-      // shellQuoteArg's bare-word class) — quoted form locked below.
-      '--model "k3.1-pro[1m]"',
-    ]);
+    expect(spawnToShellCommand({ binary: "freehand", args })).toBe(
+      'freehand --provider anthropic --api-base https://api.kimi.ai/coding/ --api-key-env KIMI_API_KEY --model "k3.1-pro[1m]"'
+    );
   });
 
-  it("routes glm:<model> to the Z.AI anthropic endpoint, prefix stripped, on BOTH paths", () => {
+  it("routes glm:<model> to the Z.AI anthropic endpoint, prefix stripped", () => {
     const { args } = buildAgentArgs("freehand", { model: "glm:glm-5.4[1m]" });
     expect(args).toEqual([
       "--provider",
@@ -588,20 +533,9 @@ describe("FreeHand provider wiring", () => {
       "--model",
       "glm-5.4[1m]",
     ]);
-    expect(
-      getProvider("freehand").buildFlags({ model: "glm:glm-5.4[1m]" })
-    ).toEqual([
-      "--provider",
-      "anthropic",
-      "--api-base",
-      "https://api.z.ai/api/anthropic",
-      "--api-key-env",
-      "GLM_API_KEY",
-      '--model "glm-5.4[1m]"',
-    ]);
   });
 
-  it("routes ali:<model> to the Alibaba anthropic endpoint, prefix stripped, on BOTH paths", () => {
+  it("routes ali:<model> to the Alibaba anthropic endpoint, prefix stripped", () => {
     const connection = [
       "--provider",
       "anthropic",
@@ -615,43 +549,21 @@ describe("FreeHand provider wiring", () => {
       "--model",
       "auto",
     ]);
-    expect(getProvider("freehand").buildFlags({ model: "ali:auto" })).toEqual([
-      ...connection,
-      // The tmux path joins flag+value into ONE shell token, and "auto" is in
-      // shellQuoteArg's bare-word class, so it needs no quoting (unlike the
-      // bracketed kimi/glm slugs above).
-      "--model auto",
-    ]);
   });
 
-  it("keeps a legacy unqualified glm-* launch BYTE-COMPATIBLE with the old defaultArgs", () => {
+  it("keeps a legacy unqualified glm-* launch BYTE-COMPATIBLE with the pre-prefix launch", () => {
     const { binary, args } = buildAgentArgs("freehand", {
       autoApprove: true,
       model: "glm-5.4",
     });
     expect(binary).toBe("freehand");
     expect(args).toEqual([...LEGACY_GLM_ARGS, "--model", "glm-5.4"]);
-    expect(
-      getProvider("freehand").buildFlags({
-        autoApprove: true,
-        model: "glm-5.4",
-      })
-    ).toEqual([...LEGACY_GLM_ARGS, "--model glm-5.4"]);
   });
 
   it("passes any other unqualified model with NO forced connection args", () => {
-    const { args } = buildAgentArgs("freehand", { model: "my-custom-model" });
-    expect(args).toEqual(["--model", "my-custom-model"]);
     expect(
-      getProvider("freehand").buildFlags({ model: "my-custom-model" })
-    ).toEqual(["--model my-custom-model"]);
-  });
-
-  it("double-quotes a bracketed model on the tmux path (brackets are outside the bare-word class)", () => {
-    const flags = getProvider("freehand").buildFlags({
-      model: "glm:glm-5.4[1m]",
-    });
-    expect(flags[flags.length - 1]).toBe('--model "glm-5.4[1m]"');
+      buildAgentArgs("freehand", { model: "my-custom-model" }).args
+    ).toEqual(["--model", "my-custom-model"]);
   });
 
   it("is fresh-launch-only until session-id capture is wired", () => {
@@ -678,19 +590,17 @@ describe("Qwen provider wiring", () => {
     expect(getModelOptions("qwen")).toEqual([]);
   });
 
-  it("has a provider object whose buildFlags emits --yolo only on auto-approve", () => {
-    const p = getProvider("qwen");
-    expect(p.command).toBe("qwen");
-    expect(p.supportsResume).toBe(false); // lockstep with the registry definition
-    expect(p.buildFlags({})).toEqual([]);
-    expect(p.buildFlags({ autoApprove: true })).toEqual(["--yolo"]);
-    expect(p.buildFlags({ skipPermissions: true })).toEqual(["--yolo"]);
+  it("emits --yolo only on auto-approve / skipPermissions", () => {
+    expect(buildAgentArgs("qwen", {}).args).toEqual([]);
+    expect(buildAgentArgs("qwen", { autoApprove: true }).args).toEqual([
+      "--yolo",
+    ]);
+    expect(buildAgentArgs("qwen", { skipPermissions: true }).args).toEqual([
+      "--yolo",
+    ]);
   });
 
-  // The picker must work on BOTH backends — the pty path (buildAgentArgs) and the
-  // tmux path (buildFlags) have to emit the free-text model and the interactive
-  // prompt identically.
-  it("emits --yolo + the free-text model + --prompt-interactive on a fresh launch on BOTH paths", () => {
+  it("emits --yolo + the free-text model + --prompt-interactive on a fresh launch", () => {
     const { binary, args } = buildAgentArgs("qwen", {
       autoApprove: true,
       model: "qwen3-coder-plus",
@@ -704,17 +614,9 @@ describe("Qwen provider wiring", () => {
       "--prompt-interactive",
       "fix the tests",
     ]);
-    expect(
-      getProvider("qwen").buildFlags({
-        autoApprove: true,
-        model: "qwen3-coder-plus",
-        initialPrompt: "fix the tests",
-      })
-    ).toEqual([
-      "--yolo",
-      "-m qwen3-coder-plus",
-      "--prompt-interactive 'fix the tests'",
-    ]);
+    expect(spawnToShellCommand({ binary, args })).toBe(
+      'qwen --yolo -m qwen3-coder-plus --prompt-interactive "fix the tests"'
+    );
   });
 
   it("omits -m for an empty model (Qwen falls back to its own config)", () => {
@@ -731,8 +633,6 @@ describe("Qwen provider wiring", () => {
     expect(
       buildAgentArgs("qwen", { model: "qwen3-coder-plus", sessionId: id }).args
     ).toEqual(["-m", "qwen3-coder-plus"]);
-    expect(getProvider("qwen").buildFlags({ sessionId: id })).toEqual([]);
-    expect(getProvider("qwen").buildFlags({ parentSessionId: id })).toEqual([]);
   });
 
   it("is a valid agent type and appears in the New Session picker", () => {
@@ -754,16 +654,25 @@ describe("dialogAutoApprove — what the New Session box shows and submits", () 
   });
 });
 
-// Guards against half-wiring a provider (registry entry without a provider
-// object, a picker option for a non-existent id, etc.).
+// Guards against half-wiring a provider (registry id missing from definitions
+// or from the picker, etc.) and locks getProvider's unknown → claude fallback.
 describe("provider registry integrity", () => {
-  it("every registry id has a matching provider object and definition", () => {
+  it("every provider id has a matching registry definition returned by getProvider", () => {
     for (const id of PROVIDER_IDS) {
+      expect(getProvider(id)).toBe(getProviderDefinition(id));
       expect(getProvider(id).id).toBe(id);
       expect(getProviderDefinition(id).id).toBe(id);
+      expect(PROVIDER_IDS.filter((p) => p === id)).toHaveLength(1);
     }
-    expect(getAllProviders()).toHaveLength(PROVIDER_IDS.length);
     expect(getAllProviderDefinitions()).toHaveLength(PROVIDER_IDS.length);
+  });
+
+  it("getProvider falls back to claude for null/undefined/empty/unknown agent types", () => {
+    const claude = getProviderDefinition("claude");
+    expect(getProvider(null)).toBe(claude);
+    expect(getProvider(undefined)).toBe(claude);
+    expect(getProvider("")).toBe(claude);
+    expect(getProvider("cline")).toBe(claude);
   });
 
   it("every agent-picker option maps to a real provider id", () => {
@@ -780,13 +689,14 @@ describe("provider registry integrity", () => {
 });
 
 // Locks the per-provider readiness contract that spawnWorker's wait loop
-// consumes (lib/orchestration.ts): each provider declares how a freshly-spawned
-// worker signals "ready" and any trust prompt to auto-accept. Claude must stay
-// byte-identical to the strings the loop used to hardcode.
+// consumes (lib/orchestration.ts) from the registry PROVIDERS entries: each
+// provider declares how a freshly-spawned worker signals "ready" and any trust
+// prompt to auto-accept. Claude must stay byte-identical to the strings the loop
+// used to hardcode.
 describe("orchestration readiness contract", () => {
   it("every provider declares readyPatterns + trustPromptPatterns arrays", () => {
     for (const id of PROVIDER_IDS) {
-      const p = getProvider(id);
+      const p = getProviderDefinition(id);
       expect(Array.isArray(p.readyPatterns)).toBe(true);
       expect(Array.isArray(p.trustPromptPatterns)).toBe(true);
     }
@@ -920,96 +830,60 @@ describe("sessionKey() — centralized session-name construction", () => {
   });
 });
 
-describe("buildFlags shell-quotes value tokens (tmux command-injection guard)", () => {
-  // The tmux backend execs buildFlags' output in a shell, so an unquoted model or
-  // session id is command injection — most acutely a FREE-TEXT hermes model from
-  // an operator-set project default_model. buildFlags must route those value
-  // tokens through shellQuoteArg; the pty/argv path (buildAgentArgs) must NOT
-  // quote (it spawns argv directly, no shell). shellQuoteArg's own escaping is
-  // locked in build-agent-args.test.ts; here we lock that buildFlags USES it.
+describe("buildAgentArgs stays clean argv; spawnToShellCommand shell-quotes value tokens (injection guard)", () => {
+  // Free-text models / session ids can come from an operator-set project
+  // default_model or DB row: buildAgentArgs passes them as ONE raw argv token
+  // (shell-less pty spawn), and any shell-command derivation must route them
+  // through shellQuoteArg so a metacharacter can't break out.
   const EVIL = "evil; touch /tmp/pwned";
 
-  it("quotes a metacharacter-bearing free-text (hermes) model", () => {
-    expect(getProvider("hermes").buildFlags({ model: EVIL })).toEqual([
-      `-m ${shellQuoteArg(EVIL)}`,
-    ]);
-    // The dangerous form is contained in double quotes, not left bare.
-    expect(getProvider("hermes").buildFlags({ model: EVIL })[0]).toBe(
-      '-m "evil; touch /tmp/pwned"'
-    );
+  it("passes metacharacter-bearing free-text models as ONE raw argv token, quoted in the shell string", () => {
+    for (const [agent, flag] of [
+      ["hermes", "-m"],
+      ["kilo", "--model"],
+      ["kimi", "-m"],
+      ["qwen", "-m"],
+    ] as const) {
+      const spawn = buildAgentArgs(agent, { model: EVIL });
+      expect(spawn.args).toEqual([flag, EVIL]);
+      const command = spawnToShellCommand(spawn);
+      expect(command).toBe(`${spawn.binary} ${flag} "${EVIL}"`);
+    }
   });
 
-  it("quotes the model for claude + codex too", () => {
-    expect(getProvider("claude").buildFlags({ model: EVIL })).toEqual([
-      `--model ${shellQuoteArg(EVIL)}`,
-    ]);
-    expect(getProvider("codex").buildFlags({ model: EVIL })).toEqual([
-      `--model ${shellQuoteArg(EVIL)}`,
-    ]);
-  });
-
-  it("quotes a metacharacter-bearing free-text (kilo + kimi) model", () => {
-    // Both take a FREE-TEXT model from an operator-set default — the most acute
-    // injection vector. Each must route the value through shellQuoteArg.
-    expect(getProvider("kilo").buildFlags({ model: EVIL })).toEqual([
-      `--model ${shellQuoteArg(EVIL)}`,
-    ]);
-    expect(getProvider("kilo").buildFlags({ model: EVIL })[0]).toBe(
-      '--model "evil; touch /tmp/pwned"'
+  it("quotes a metacharacter-bearing model for claude + codex on the shell string only", () => {
+    expect(spawnToShellCommand(buildAgentArgs("claude", { model: EVIL }))).toBe(
+      `claude --model "${EVIL}"`
     );
-    expect(getProvider("kimi").buildFlags({ model: EVIL })).toEqual([
-      `-m ${shellQuoteArg(EVIL)}`,
-    ]);
-    expect(getProvider("kimi").buildFlags({ model: EVIL })[0]).toBe(
-      '-m "evil; touch /tmp/pwned"'
+    expect(spawnToShellCommand(buildAgentArgs("codex", { model: EVIL }))).toBe(
+      `codex --model "${EVIL}"`
     );
-    expect(getProvider("qwen").buildFlags({ model: EVIL })).toEqual([
-      `-m ${shellQuoteArg(EVIL)}`,
-    ]);
-    expect(getProvider("qwen").buildFlags({ model: EVIL })[0]).toBe(
-      '-m "evil; touch /tmp/pwned"'
-    );
-  });
-
-  it("does NOT quote kilo/kimi/qwen on the pty/argv path — buildAgentArgs passes raw tokens", () => {
-    expect(buildAgentArgs("kilo", { model: EVIL }).args).toEqual([
+    expect(buildAgentArgs("claude", { model: EVIL }).args).toEqual([
       "--model",
       EVIL,
     ]);
-    expect(buildAgentArgs("kimi", { model: EVIL }).args).toEqual(["-m", EVIL]);
-    expect(buildAgentArgs("qwen", { model: EVIL }).args).toEqual(["-m", EVIL]);
   });
 
-  it("quotes a metacharacter-bearing session id on the tmux resume path", () => {
-    expect(getProvider("hermes").buildFlags({ sessionId: EVIL })).toEqual([
-      `--resume ${shellQuoteArg(EVIL)}`,
-    ]);
-  });
-
-  it("quotes the session id on claude's resume AND fork (parentSessionId) branches", () => {
-    // claude_session_id / parent_session_id are writable DB columns, so both
-    // resume branches must quote — each is a distinct code path.
-    expect(getProvider("claude").buildFlags({ sessionId: EVIL })).toEqual([
-      `--resume ${shellQuoteArg(EVIL)}`,
-    ]);
-    expect(getProvider("claude").buildFlags({ parentSessionId: EVIL })).toEqual(
-      [`--resume ${shellQuoteArg(EVIL)}`, "--fork-session"]
-    );
+  it("shell-quotes session ids on resume and fork command strings", () => {
+    expect(
+      spawnToShellCommand(buildAgentArgs("hermes", { sessionId: EVIL }))
+    ).toBe(`hermes --resume "${EVIL}"`);
+    expect(
+      spawnToShellCommand(buildAgentArgs("claude", { sessionId: EVIL }))
+    ).toBe(`claude --resume "${EVIL}"`);
+    expect(
+      spawnToShellCommand(buildAgentArgs("claude", { parentSessionId: EVIL }))
+    ).toBe(`claude --resume "${EVIL}" --fork-session`);
   });
 
   it("leaves a normal model / session id byte-identical (safe tokens pass through)", () => {
-    expect(getProvider("claude").buildFlags({ model: "opus" })).toEqual([
-      "--model opus",
-    ]);
     expect(
-      getProvider("hermes").buildFlags({ sessionId: "20260531_133925_98d9fc" })
-    ).toEqual(["--resume 20260531_133925_98d9fc"]);
-  });
-
-  it("does NOT quote on the pty/argv path — buildAgentArgs passes raw tokens", () => {
-    expect(buildAgentArgs("hermes", { model: EVIL }).args).toEqual([
-      "-m",
-      EVIL,
-    ]);
+      spawnToShellCommand(buildAgentArgs("claude", { model: "opus" }))
+    ).toBe("claude --model opus");
+    expect(
+      spawnToShellCommand(
+        buildAgentArgs("hermes", { sessionId: "20260531_133925_98d9fc" })
+      )
+    ).toBe("hermes --resume 20260531_133925_98d9fc");
   });
 });

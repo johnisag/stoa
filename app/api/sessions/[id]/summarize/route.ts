@@ -9,6 +9,7 @@ import { getSessionBackend } from "@/lib/session-backend";
 import {
   buildAgentArgs,
   getProvider,
+  spawnToShellCommand,
   type AgentType,
   type AgentSpawn,
 } from "@/lib/providers";
@@ -69,10 +70,10 @@ export function forkAutoApprove(
 
 /**
  * Assemble the provider-generic spawn for the fork: the SAME provider as the
- * original session (not a hardcoded Claude). Mirrors the canonical new-session /
- * orchestration path — provider.buildFlags for the tmux command string and
- * buildAgentArgs for the pty argv — so a fork of a codex/hermes session spawns
- * that CLI, not `claude`. Pure (no I/O) so it is unit-testable.
+ * original session (not a hardcoded Claude). Calls buildAgentArgs once and
+ * derives the tmux shell command string from that same spawn via
+ * spawnToShellCommand, so a fork of a codex/hermes session spawns that CLI, not
+ * `claude`. Pure (no I/O) so it is unit-testable.
  *
  * `isRoot` is the POSIX root check (only meaningful for Claude's IS_SANDBOX
  * sandbox shim); the env prefix is only ever applied to the shell command
@@ -88,7 +89,6 @@ export function buildForkSpawn(opts: {
   settingsFile?: string | null;
 }): { command: string; spawn: AgentSpawn } {
   const { agentType, autoApprove, isRoot, settingsFile } = opts;
-  const provider = getProvider(agentType);
   // A custom settings file decides the model (settingsFileDecidesModel): a
   // `--model` here would outrank the file. Otherwise clamp the stored model to
   // the provider's static catalog before it reaches any spawn token (see
@@ -97,20 +97,19 @@ export function buildForkSpawn(opts: {
     ? undefined
     : clampForkModel(agentType, opts.model);
 
-  // Auto-approve as root needs IS_SANDBOX=1 for Claude's
-  // --dangerously-skip-permissions; harmless (and only prepended to the shell
-  // command string) for the other providers.
-  const envPrefix = autoApprove && isRoot ? "IS_SANDBOX=1 " : "";
-  const flags = provider.buildFlags({ autoApprove, model, settingsFile });
-  const command = `${envPrefix}${provider.command} ${flags.join(" ")}`.trim();
   // Structured argv for the pty backend (no IS_SANDBOX/env prefix — that's a
   // POSIX-root sandbox concern handled by the tmux command path).
-  const agentSpawn = buildAgentArgs(agentType, {
+  const spawn = buildAgentArgs(agentType, {
     autoApprove,
     model,
     settingsFile,
   });
-  return { command, spawn: agentSpawn };
+  // Auto-approve as root needs IS_SANDBOX=1 for Claude's
+  // --dangerously-skip-permissions; harmless (and only prepended to the shell
+  // command string) for the other providers.
+  const envPrefix = autoApprove && isRoot ? "IS_SANDBOX=1 " : "";
+  const command = `${envPrefix}${spawnToShellCommand(spawn)}`.trim();
+  return { command, spawn };
 }
 
 // Get Claude session ID from tmux environment
@@ -361,7 +360,7 @@ export async function POST(
       // empty command) falls back to claude so the fork never hands backend.create
       // an empty binary — matching the pre-generic behavior for that edge.
       const forkProvider = getProvider(session.agent_type || "claude");
-      const agentType: AgentType = forkProvider.command
+      const agentType: AgentType = forkProvider.cli
         ? forkProvider.id
         : "claude";
       const autoApprove = forkAutoApprove(

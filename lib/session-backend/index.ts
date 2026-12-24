@@ -12,14 +12,16 @@
 import { isWindows } from "../platform";
 import type { SessionBackend } from "./types";
 import { TmuxBackend } from "./tmux-backend";
-import { createPtyBackend } from "./pty-backend";
+import { PtyBackend } from "./pty-backend";
+import {
+  type PtyTransport,
+  LocalTransport,
+  HostTransport,
+} from "./pty/transport";
+import { wrapWithContainer } from "./pty/container-transport";
 import { withAudit } from "../audit/ledger";
 import { detectContainerRuntime } from "../container/detect";
 import { isValidImageName } from "../container/docker-args";
-
-// Re-export the container wrap factory so the terminal-WS handler (server.ts)
-// selects the SAME transport shape as getSessionBackend (no split brain).
-export { wrapWithContainer } from "./pty/container-transport";
 
 export type { SessionBackend, SessionActivity } from "./types";
 
@@ -27,6 +29,7 @@ export type BackendType = "tmux" | "pty";
 
 let cachedType: BackendType | null = null;
 let backend: SessionBackend | null = null;
+let cachedPtyTransport: PtyTransport | null = null;
 
 export function getBackendType(): BackendType {
   if (cachedType) return cachedType;
@@ -71,12 +74,29 @@ export function useContainer(): boolean {
   );
 }
 
+/**
+ * One memoized PtyTransport shared by SessionBackend and the terminal WS
+ * handler (server.ts), so both attach to the SAME transport (no split brain).
+ * Cleared by resetSessionBackend() alongside the cached backend.
+ */
+export function getPtyTransport(): PtyTransport {
+  if (!cachedPtyTransport) {
+    const useHost = usePtyHost();
+    const base: PtyTransport = useHost
+      ? new HostTransport()
+      : new LocalTransport();
+    cachedPtyTransport =
+      !useHost && useContainer() ? wrapWithContainer(base) : base;
+  }
+  return cachedPtyTransport;
+}
+
 export function getSessionBackend(): SessionBackend {
   if (!backend) {
     const base =
       getBackendType() === "tmux"
         ? new TmuxBackend()
-        : createPtyBackend(usePtyHost(), useContainer());
+        : new PtyBackend(getPtyTransport());
     // Wrap with the audit/event ledger (default on) so every lifecycle + input
     // op is recorded at this single seam, across tmux and both pty tiers.
     backend = withAudit(base);
@@ -92,4 +112,5 @@ export function getSessionBackend(): SessionBackend {
 export function resetSessionBackend(): void {
   backend = null;
   cachedType = null;
+  cachedPtyTransport = null;
 }

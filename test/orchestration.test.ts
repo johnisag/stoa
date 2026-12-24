@@ -456,6 +456,34 @@ describe("spawnWorker — conductor FK guard", () => {
     );
     expect(script).toContain("-- claude");
     expect(script).toContain("--dangerously-skip-permissions");
+    rmSync(scriptPath, { force: true });
+  });
+
+  it("builds the non-sandbox banner exec line from the clean buildAgentArgs argv", async () => {
+    backendCapture.mockResolvedValue("Session: 20260531_133925_98d9fc");
+    const conductor = addSession();
+    await spawnWorker({
+      conductorSessionId: conductor,
+      task: "plain worker",
+      workingDirectory: "/repo",
+      useWorktree: false,
+      agentType: "hermes",
+      model: "anthropic/claude-opus-4.8",
+    });
+
+    const createArg = (backendCreate.mock.calls as unknown[][])[0]?.[0] as
+      { binary: string; args: string[]; command: string } | undefined;
+    expect(createArg!.binary).toBe("hermes");
+    expect(createArg!.command).toMatch(/^bash /);
+    const scriptPath = createArg!.command.slice("bash ".length);
+    try {
+      const script = readFileSync(scriptPath, "utf8");
+      expect(script).toContain(
+        "exec hermes --yolo -m anthropic/claude-opus-4.8"
+      );
+    } finally {
+      rmSync(scriptPath, { force: true });
+    }
   });
 
   it("hides Stoa authority while exposing only an exact Fleet result directory", async () => {

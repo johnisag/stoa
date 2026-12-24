@@ -15,14 +15,19 @@
  */
 
 import { randomUUID } from "crypto";
-import { readFile } from "fs/promises";
-import { join } from "path";
-import { getDb, queries, type Session } from "../db";
-import { getSessionBackend } from "../session-backend";
+import type { Session } from "../db";
 import { expandHome } from "../platform";
 import { createWorktree, deleteWorktree } from "../worktrees";
 import { spawnWorktreeWorker } from "./reviewer";
 import { normalizeClaim } from "./claims";
+import {
+  cleanupArtifactRun,
+  getArtifactRun,
+  isArtifactSessionAlive,
+  pollArtifactRun,
+  putArtifactRun,
+  type ArtifactRunRecord,
+} from "./artifact-run";
 import type { DispatchRepo, PlanParseResult, PlanTask } from "./types";
 
 const PLAN_BEGIN = "STOA_PLAN_BEGIN";
@@ -124,22 +129,9 @@ export function parsePlan(fileText: string): PlanParseResult {
   return { ok: true, tasks };
 }
 
-// ── Runtime plan runs (transient; no DB table in v1) ──────────────────────────
-interface PlanRun {
-  repoId: string;
-  sessionName: string;
-  sessionId: string | null;
-  worktreePath: string;
-  projectPath: string;
-  /** Set to a terminal failure reason when the worker never spawned (or otherwise
-   * died before recording its session id). Makes readPlanRun report "failed" instead
-   * of spinning forever on a null sessionId. */
-  failed?: string;
-}
-const planRuns = new Map<string, PlanRun>();
-
-export function getPlanRun(planId: string): PlanRun | undefined {
-  return planRuns.get(planId);
+// ── Runtime plan runs (shared kind-partitioned registry in artifact-run.ts) ────
+export function getPlanRun(planId: string): ArtifactRunRecord | undefined {
+  return getArtifactRun("plan", planId);
 }
 
 /** Spawn a planner worker in a fresh base-branch worktree; returns the plan id the
@@ -156,14 +148,15 @@ export async function spawnPlanner(
     baseBranch: repo.base_branch ?? "main",
   });
   const sessionName = `stoa-plan-${planId.slice(0, 8)}`;
-  const run: PlanRun = {
+  const run: ArtifactRunRecord = {
     repoId: repo.id,
     sessionName,
     sessionId: null,
     worktreePath,
     projectPath: expandHome(repo.repo_path),
+    artifactName: "PLAN.md",
   };
-  planRuns.set(planId, run);
+  putArtifactRun("plan", planId, run);
   // spawnWorktreeWorker swallows its own errors and returns null (never throws) —
   // so we must check the return. On a failed spawn the onSpawn callback never fires,
   // leaving run.sessionId null forever; record a TERMINAL failure (so readPlanRun
@@ -204,73 +197,29 @@ export type PlanRunStatus =
 /**
  * Is the planner's session still alive? Liveness must be resolved via the session's
  * BACKEND key (`tmux_name`), NOT the human display name (`sessionName`), which
- * `backend.list()` never returns — comparing against `sessionName` would reap every
- * planner the tick it spawns. Mirrors maintainer.readSurveyRun. Pure (so it's
- * unit-locked against the always-false regression). */
+ * `backend.list()` never returns. Pure (unit-locked against the always-false
+ * regression). */
 export function isPlanSessionAlive(
   backendNames: Set<string>,
   session: Session | undefined
 ): boolean {
-  return !!session && backendNames.has(session.tmux_name);
+  return isArtifactSessionAlive(backendNames, session);
 }
 
 /** Poll a plan run: read PLAN.md from the worktree and parse it. While it's missing
  * we report "running"; once it parses we report "ready". If the planner session has
  * DIED without a valid plan, we report "failed" (so the UI doesn't spin forever). */
 export async function readPlanRun(planId: string): Promise<PlanRunStatus> {
-  const run = planRuns.get(planId);
-  if (!run) return { status: "failed", error: "unknown plan run" };
-  // A spawn that failed before recording a session id is TERMINAL — report it
-  // (the worktree is already reclaimed) rather than reading PLAN.md / treating the
-  // null sessionId as a mid-spawn race and spinning forever.
-  if (run.failed) return { status: "failed", error: run.failed };
-  let text = "";
-  try {
-    text = await readFile(join(run.worktreePath, "PLAN.md"), "utf-8");
-  } catch {
-    text = "";
+  const res = await pollArtifactRun("plan", planId, parsePlan);
+  if (res.status === "unknown") {
+    return { status: "failed", error: "unknown plan run" };
   }
-  const parsed = text ? parsePlan(text) : { ok: false as const, error: "" };
-  if (parsed.ok) return { status: "ready", tasks: parsed.tasks };
-
-  // No valid plan yet — is the worker still alive? Resolve liveness via the
-  // session's BACKEND key (tmux_name), NOT the display name (sessionName) which
-  // backend.list() never returns — that comparison was always false and reaped a
-  // just-spawned planner whenever PLAN.md wasn't readable yet.
-  if (!run.sessionId) return { status: "running" }; // mid-spawn (id not recorded yet)
-  let alive = false;
-  try {
-    const names = new Set(await getSessionBackend().list());
-    const session = queries.getSession(getDb()).get(run.sessionId) as
-      Session | undefined;
-    alive = isPlanSessionAlive(names, session);
-  } catch {
-    return { status: "running" }; // can't enumerate → never risk a false reap
-  }
-  if (alive) return { status: "running" };
-  return {
-    status: "failed",
-    error: parsed.error || "the planner finished without writing a valid plan",
-  };
+  if (res.status === "running") return { status: "running" };
+  if (res.status === "ready") return { status: "ready", tasks: res.tasks };
+  return { status: "failed", error: res.error };
 }
 
 /** Reclaim a plan run's worktree + kill its session, and drop the run. Idempotent. */
 export async function cleanupPlanRun(planId: string): Promise<void> {
-  const run = planRuns.get(planId);
-  if (!run) return;
-  planRuns.delete(planId);
-  try {
-    if (run.sessionId) {
-      const s = queries.getSession(getDb()).get(run.sessionId) as
-        Session | undefined;
-      if (s) await getSessionBackend().kill(s.tmux_name);
-    }
-  } catch {
-    // best effort
-  }
-  try {
-    await deleteWorktree(run.worktreePath, run.projectPath, true);
-  } catch {
-    // best effort — a leaked worktree is recoverable, a crash here isn't worth it
-  }
+  return cleanupArtifactRun("plan", planId);
 }

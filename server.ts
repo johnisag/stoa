@@ -8,16 +8,11 @@ import * as pty from "node-pty";
 import {
   getBackendType,
   usePtyHost,
-  useContainer,
-  wrapWithContainer,
+  getPtyTransport,
   resetSessionBackend,
   getSessionBackend,
 } from "./lib/session-backend";
-import {
-  LocalTransport,
-  HostTransport,
-  type PtyTransport,
-} from "./lib/session-backend/pty/transport";
+import type { PtyTransport } from "./lib/session-backend/pty/transport";
 import { AttachSession } from "./lib/session-backend/pty/attach-session";
 import {
   getHostClient,
@@ -336,25 +331,16 @@ app.prepare().then(() => {
   // Terminal connections. Two modes:
   //  - tmux: spawn a disposable shell pty per socket; the client drives
   //    `tmux attach` (legacy behavior, macOS/Linux).
-  //  - pty: subscribe the socket to a long-lived session via a PtyTransport
-  //    (in-process registry = Tier 1, or the host daemon = Tier 2). The
-  //    host-vs-in-process decision is finalized at startup (see the probe before
-  //    server.listen), so usePtyHost() here agrees with getSessionBackend() —
-  //    no split brain.
+  //  - pty: subscribe the socket to a long-lived session via the shared
+  //    getPtyTransport() (in-process registry = Tier 1, host daemon = Tier 2,
+  //    optionally container-wrapped) — the SAME instance getSessionBackend()
+  //    uses, so live terminals and session ops share one transport.
   terminalWss.on("connection", (ws: WebSocket) => {
     if (getBackendType() !== "pty") {
       handleTmuxConnection(ws);
       return;
     }
-    const useHost = usePtyHost();
-    let transport: PtyTransport = useHost
-      ? new HostTransport()
-      : new LocalTransport();
-    // #47: wrap the Tier-1 transport in the container decorator when opt-in — the
-    // SAME decision getSessionBackend makes, so the live terminal and the board
-    // agree on one transport (no split brain). Fail-open when docker is absent.
-    if (!useHost && useContainer()) transport = wrapWithContainer(transport);
-    handlePtyTerminal(ws, transport);
+    handlePtyTerminal(ws, getPtyTransport());
   });
 
   // ── live status events (/ws/events) ──

@@ -15,12 +15,7 @@ import type {
   CreateOptions,
   SendOptions,
 } from "./types";
-import {
-  type PtyTransport,
-  LocalTransport,
-  HostTransport,
-} from "./pty/transport";
-import { wrapWithContainer } from "./pty/container-transport";
+import type { PtyTransport } from "./pty/transport";
 
 export class PtyBackend implements SessionBackend {
   constructor(private readonly transport: PtyTransport) {}
@@ -154,20 +149,4 @@ export class PtyBackend implements SessionBackend {
     const payload = `\x1b[200~${text}\x1b[201~${opts?.enter ? "\r" : ""}`;
     this.transport.write(name, payload);
   }
-}
-
-/** Build the right PtyBackend for the current mode. When `container` is set (and
- *  not on the Tier-2 host path, which PR1 doesn't wrap), each session runs inside
- *  `docker run` via the ContainerTransport decorator; wrapWithContainer is
- *  fail-open (returns the delegate unchanged if docker/image are absent). */
-export function createPtyBackend(
-  useHost: boolean,
-  container = false
-): PtyBackend {
-  const delegate: PtyTransport = useHost
-    ? new HostTransport()
-    : new LocalTransport();
-  return new PtyBackend(
-    container && !useHost ? wrapWithContainer(delegate) : delegate
-  );
 }

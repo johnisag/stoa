@@ -257,16 +257,18 @@ describe("Fleet MCP tools", () => {
     expect(text(result)).not.toContain(token);
   });
 
-  it("keeps scheduler, worker-kill, and cleanup operations unexposed", async () => {
+  it("treats unadvertised Fleet names like other unknown tools without fetching", async () => {
     const fetchMock = vi.fn<FetchMock>();
     vi.stubGlobal("fetch", fetchMock);
     for (const name of [
       "fleet_tick_run",
       "fleet_cleanup_run",
       "fleet_kill_worker",
+      "fleet_retry_task",
     ]) {
       const result = await handleToolCall({ params: { name, arguments: {} } });
-      expect(text(result)).toContain("not exposed through MCP");
+      expect(text(result)).toBe(`Error: Unknown tool: ${name}`);
+      expect(result.isError).toBe(true);
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });

@@ -3,7 +3,7 @@ import {
   buildAgentArgs,
   shellQuoteArg,
   escapeForDoubleQuotes,
-  buildTmuxFlags,
+  spawnToShellCommand,
   getAllProviderDefinitions,
 } from "@/lib/providers";
 
@@ -391,33 +391,29 @@ describe("escapeForDoubleQuotes — containment inside an outer double-quoted sh
   });
 });
 
-describe("buildTmuxFlags — conductor extraArgs ordering on the tmux path (F7)", () => {
-  it("splices extraArgs BEFORE a trailing positional prompt (matches the pty path)", () => {
-    // Codex buildFlags emits the prompt last; the -c wiring must precede it.
-    const base = ["--dangerously-bypass-approvals-and-sandbox", "'do it'"];
-    const extra = ["-c", "x=1"];
-    expect(buildTmuxFlags(base, extra, true)).toEqual([
-      "--dangerously-bypass-approvals-and-sandbox",
-      "-c",
-      "x=1",
-      "'do it'",
-    ]);
+describe("spawnToShellCommand — clean argv to POSIX shell command string", () => {
+  it("joins binary and shell-quoted args into one command string", () => {
+    expect(
+      spawnToShellCommand({
+        binary: "codex",
+        args: [
+          "--dangerously-bypass-approvals-and-sandbox",
+          "-c",
+          "mcp_servers.stoa.command='npx'",
+          "do the thing",
+        ],
+      })
+    ).toBe(
+      `codex --dangerously-bypass-approvals-and-sandbox -c "mcp_servers.stoa.command='npx'" "do the thing"`
+    );
   });
 
-  it("appends extraArgs when there's no trailing prompt", () => {
-    expect(buildTmuxFlags(["--flag"], ["-c", "x=1"], false)).toEqual([
-      "--flag",
-      "-c",
-      "x=1",
-    ]);
-  });
-
-  it("returns baseFlags untouched when there are no extraArgs (non-conductor)", () => {
-    const base = ["--model", "o3", "'go'"];
-    expect(buildTmuxFlags(base, [], true)).toBe(base);
-  });
-
-  it("appends when a prompt is claimed but baseFlags is empty (defensive)", () => {
-    expect(buildTmuxFlags([], ["-c", "x=1"], true)).toEqual(["-c", "x=1"]);
+  it("quotes $, backticks, and double quotes inside args so they cannot expand", () => {
+    const spawn = buildAgentArgs("claude", {
+      initialPrompt: 'run $(id) `whoami` $HOME "x"',
+    });
+    const command = spawnToShellCommand(spawn);
+    expect(command).toBe('claude "run \\$(id) \\`whoami\\` \\$HOME \\"x\\""');
+    expect(command).toBe(spawnToShellCommand(spawn));
   });
 });

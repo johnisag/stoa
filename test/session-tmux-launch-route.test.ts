@@ -27,7 +27,10 @@ const state = vi.hoisted(() => ({
   kill: vi.fn(async (_key: string) => undefined),
   deletionFenced: vi.fn((_sessionId: string) => false),
   backendKeyFenced: vi.fn((_backendKey: string) => false),
-  wrapWithBanner: vi.fn((command: string) => `banner:${command}`),
+  wrapWithBanner: vi.fn(
+    (spawn: { binary: string; args: string[] }) =>
+      `banner:${[spawn.binary, ...spawn.args].join(" ")}`
+  ),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -69,8 +72,9 @@ vi.mock("@/lib/banner", async (importOriginal) => {
 });
 
 import { POST } from "@/app/api/sessions/[id]/launch/route";
-import { shellEscape, tokenizeCommand } from "@/lib/api-security";
+import { shellEscape } from "@/lib/api-security";
 import { generateInitScript } from "@/lib/banner";
+import { spawnToShellCommand } from "@/lib/providers";
 import { tmpDir } from "@/lib/platform";
 
 const ID = "12345678-1234-4234-8234-123456789abc";
@@ -144,15 +148,16 @@ describe("server-owned interactive tmux launch", () => {
       sessionName: `codex-${ID}`,
     });
     expect(state.wrapWithBanner).toHaveBeenCalledTimes(1);
-    const command = state.wrapWithBanner.mock.calls[0][0];
-    expect(command).toContain("codex");
-    expect(command).toContain("mcp_servers.stoa.command=node");
-    expect(command).toContain("do the thing");
+    const wrappedSpawn = state.wrapWithBanner.mock.calls[0][0];
+    expect(wrappedSpawn).toEqual({
+      binary: "codex",
+      args: state.create.mock.calls[0][0].args,
+    });
     expect(state.create).toHaveBeenCalledWith(
       expect.objectContaining({
         name: `codex-${ID}`,
         cwd: "/repo",
-        command: `banner:${command}`,
+        command: `banner:codex ${wrappedSpawn.args.join(" ")}`,
         binary: "codex",
         env: { STOA_CONDUCTOR_SESSION_ID: ID },
       })
@@ -160,6 +165,34 @@ describe("server-owned interactive tmux launch", () => {
     const launch = state.create.mock.calls[0][0];
     expect(launch.args).toContain("do the thing");
     expect(launch.args).toContain("mcp_servers.stoa.command=node");
+    // Conductor -c wiring precedes the positional prompt on the clean argv.
+    expect(launch.args!.indexOf("-c")).toBeLessThan(
+      launch.args!.indexOf("do the thing")
+    );
+  });
+
+  it("falls back to spawnToShellCommand when writing the banner script fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    state.wrapWithBanner.mockImplementationOnce(() => {
+      throw new Error("ENOSPC");
+    });
+    try {
+      const response = await POST(request("say 'hi' $HOME") as never, context);
+      expect(response.status).toBe(200);
+      const wrappedSpawn = state.wrapWithBanner.mock.calls[0][0];
+      expect(state.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: spawnToShellCommand(wrappedSpawn),
+          binary: wrappedSpawn.binary,
+          args: wrappedSpawn.args,
+        })
+      );
+      // The init-script exec line escapes the same prompt without injection.
+      const script = generateInitScript(wrappedSpawn);
+      expect(script).toContain("'say '\"'\"'hi'\"'\"' $HOME'");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("reattaches without recreating or replaying an initial prompt", async () => {
@@ -189,18 +222,18 @@ describe("server-owned interactive tmux launch", () => {
     const response = await POST(request() as never, context);
 
     expect(response.status).toBe(200);
-    const command = state.wrapWithBanner.mock.calls[0][0];
-    expect(command).toContain("--resume");
-    expect(command).toContain("provider-parent-id");
-    expect(command).toContain("--fork-session");
-    const launch = state.create.mock.calls[0][0];
-    expect(launch.args).toEqual(
+    const wrappedSpawn = state.wrapWithBanner.mock.calls[0][0];
+    expect(wrappedSpawn.args).toEqual(
       expect.arrayContaining([
         "--resume",
         "provider-parent-id",
         "--fork-session",
       ])
     );
+    expect(wrappedSpawn).toEqual({
+      binary: "claude",
+      args: state.create.mock.calls[0][0].args,
+    });
   });
 
   it.each(["settings-kimi.json", "configs-kimi.json"])(
@@ -217,14 +250,14 @@ describe("server-owned interactive tmux launch", () => {
         const response = await POST(request() as never, context);
 
         expect(response.status).toBe(200);
-        const command = state.wrapWithBanner.mock.calls[0][0];
-        // The banner script tokenizes this string and shell-escapes each token.
-        const tokens = tokenizeCommand(command);
-        expect(tokens.indexOf("--settings")).toBeGreaterThan(0);
-        expect(tokens[tokens.indexOf("--settings") + 1]).toBe(file);
+        const wrappedSpawn = state.wrapWithBanner.mock.calls[0][0];
+        const args = wrappedSpawn.args;
+        expect(wrappedSpawn.binary).toBe("claude");
+        expect(args.indexOf("--settings")).toBeGreaterThanOrEqual(0);
+        expect(args[args.indexOf("--settings") + 1]).toBe(file);
         // The file decides the model: no --model outranks it.
-        expect(tokens).not.toContain("--model");
-        const script = generateInitScript(command);
+        expect(args).not.toContain("--model");
+        const script = generateInitScript(wrappedSpawn);
         expect(script).toContain(`--settings ${shellEscape(file)}`);
         expect(state.create.mock.calls[0][0].args).toEqual(
           expect.arrayContaining(["--settings", file])
