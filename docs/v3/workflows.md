@@ -272,9 +272,10 @@ files to fit limits:
 - **Scheduling and worktrees:** a step is ready when all `dependsOn` steps
   succeeded. Parallelism is capped by `maxParallelism`, but **any
   `worktreePolicy: "shared"` step clamps the whole run to 1**. Default `"new"`
-  steps spawn via `spawnWorker` (`useWorktree: true`, `baseBranch: "main"`, fresh
-  worktree + background setup); failed worktree creation falls back to pipeline
-  `workingDirectory` with no worktree; shared steps reuse the first shared one.
+  steps spawn via `spawnWorker` (`useWorktree: true`, based on the repository's
+  default branch, fresh worktree + background setup); failed worktree creation
+  falls back to pipeline `workingDirectory` with no worktree; shared steps reuse
+  the first shared one.
 - **Task delivery:** task text goes to the terminal as literal input once the
   rendered screen matches `readyPatterns` (up to 30 s, auto-accepting trust
   prompts, sending after timeout if no cue appears).
