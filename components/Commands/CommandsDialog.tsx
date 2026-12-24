@@ -76,6 +76,14 @@ export function CommandsDialog({
 
   const save = async () => {
     setError(null);
+    const target = name.trim().replace(/^\//, "").toLowerCase();
+    if (
+      !editingExisting &&
+      skills.some((s) => s.name.toLowerCase() === target)
+    ) {
+      setError(`/${target} already exists. Select it in the list to edit it.`);
+      return;
+    }
     try {
       await writeSkill.mutateAsync({ provider, name, description, body });
       reset();
