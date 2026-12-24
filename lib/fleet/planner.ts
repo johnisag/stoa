@@ -171,10 +171,10 @@ export function fleetPlannerResultPath(
 ): string {
   const runId = safePlannerPathComponent(input.runId, "runId");
   const requestId = safePlannerPathComponent(input.requestId, "requestId");
-  const pathApi = win32.isAbsolute(stoaHome)
-    ? win32
-    : posix.isAbsolute(stoaHome)
-      ? posix
+  const pathApi = posix.isAbsolute(stoaHome)
+    ? posix
+    : win32.isAbsolute(stoaHome)
+      ? win32
       : { join };
   return pathApi.join(
     stoaHome,
