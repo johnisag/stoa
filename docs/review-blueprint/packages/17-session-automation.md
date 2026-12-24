@@ -5,80 +5,16 @@
 
 - **Package key:** `session-automation`
 - **Scope:** Session automation and cost: auto-features, watchdog, rate limits, cost, monitor.
-- **Tasks:** 2 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
+- **Tasks:** 1 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
 
 ## Task index
 
 | ID                      | Type      | Severity | Title                                                                                                                                                           | Lines removed |
 | ----------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `session-automation-B2` | bug       | high     | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                |             0 |
 | `session-automation-B5` | bug       | medium   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session |             0 |
 | `session-automation-D1` | dead-code | medium   | Fork-baseline netting of split standard/long-context token buckets can never run                                                                                |           130 |
 
 ## Bug fixes
-
-### `session-automation-B2` · Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/rate-limit.ts`, `test/rate-limit.test.ts`
-- **Find:** in `lib/rate-limit.ts`, the line `const LIMIT_PATTERNS: { re: RegExp; reason: string }[] = [`
-- **Symbol:** `LIMIT_PATTERNS, parseAbsoluteReset`
-
-**Problem.** The patterns want '5-hour limit reached', or hit/reached followed by `(rate|usage|message|daily|weekly)\s+limit`, or 'resets ... at|in <digit>'. The current notice has none of these. Running the real detectRateLimit on the exact wording (11:00 local) returns null for: "You've hit your 5-hour limit · resets 12:30pm (<tz>)", "You've hit your 5-hour limit · resets 3pm (<tz>)", "You've hit your session limit · resets 3pm (<tz>)" and "You've hit your limit · resets 3pm (<tz>)". '5-hour limit reached ∙ resets 3pm' is detected but with resetAt null, because parseAbsoluteReset requires the word 'at'.
-
-Where the wording comes from: CLI-written notices in local Claude Code transcripts use "You've hit your 5-hour limit · resets <time> (<tz>)", and the installed Claude Code 2.1.357 binary contains "You've hit your session limit" and "You've hit your limit".
-
-I ran the proposed patch from a scratch copy. All of the notices above are detected with the right time, including when the notice wraps onto two lines. All 126 string literals in test/rate-limit.test.ts give identical detectRateLimit and parseResetTime results before and after. "You've hit your fast limit", 'Fast limit reached, fast mode paused' and "You've hit your monthly spend limit" stay null.
-
-**Failure scenario.** Default settings: a Claude session with queued prompts reaches its 5-hour limit and sits idle on "You've hit your 5-hour limit · resets 3pm". s.rateLimit is null, so there is no 'Rate limited' signal. queueActor (always on) pastes and dequeues the next queued prompt into the limited session (lib/status-tick.ts:249-257), which only answers with the same notice, so queued work is lost. With STOA_AUTO_RESUME=1 the resume actor never sees the limit.
-
-**Change.**
-
-Two additions in lib/rate-limit.ts.
-
-1. In LIMIT_PATTERNS, directly after the 'Generic "you've hit/reached your … limit"' entry (after line 40):
-
-```ts
-  // Claude Code's current wording: "You've hit your 5-hour limit · resets 3pm".
-  {
-    re: /\byou['’]ve (?:hit|reached) your (?:(?:\d+-hour|session)\s+)?limit\b/i,
-    reason: "usage limit reached",
-  },
-```
-
-2. In parseAbsoluteReset, add one alternative to the `const m =` chain, between the existing first regex and the `(resetCued ? ... : null)` fallback:
-
-```ts
-    // "resets 3pm" / "resets 12:30pm": no "at", so am/pm is mandatory.
-    /\bresets?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(text) ||
-```
-
-The capture groups are the same (hour, minutes, am/pm), so the rest of the function is unchanged. Apply together with the finding that keeps the first parsed reset; without it auto-resume still will not fire.
-
-**Regression test.** test/rate-limit.test.ts, describe('detectRateLimit'):
-
-```ts
-it("detects Claude Code's current wording and its 'resets 3pm' time", () => {
-  for (const s of [
-    "You've hit your 5-hour limit · resets 3pm (America/New_York)",
-    "You've hit your session limit · resets 3pm (America/New_York)",
-    "You've hit your limit · resets 3pm (America/New_York)",
-  ]) {
-    const r = detectRateLimit(s, NOW);
-    expect(r).not.toBeNull();
-    expect(new Date(r!.resetAt!).getHours()).toBe(15);
-  }
-  expect(detectRateLimit("You've hit your fast limit")).toBeNull();
-});
-```
-
-All existing cases must stay unchanged.
-
-**Verify.** `npm run test:unit -- test/rate-limit.test.ts` · `npx tsc --noEmit`
-
-**Risk.** A detected limit holds the prompt queue until the notice leaves the last 8 screen lines. With STOA_AUTO_RESUME off that means until someone touches the session, exactly as for the older wording today. The time is read in the host's local zone, like the other absolute forms; the zone name in brackets is ignored. The weekly form 'resets Oct 24 at 6pm' stays detected with resetAt null.
-
-**Commit.** `fix(session-automation): Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not de`
 
 ### `session-automation-B5` · After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session
 

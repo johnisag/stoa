@@ -38,6 +38,11 @@ const LIMIT_PATTERNS: { re: RegExp; reason: string }[] = [
     re: /\b(reached|hit)\b[^\n]*\b(rate|usage|message|daily|weekly)\s+limit\b/i,
     reason: "usage limit reached",
   },
+  // Claude Code's current wording: "You've hit your 5-hour limit · resets 3pm".
+  {
+    re: /\byou['’]ve (?:hit|reached) your (?:(?:\d+-hour|session)\s+)?limit\b/i,
+    reason: "usage limit reached",
+  },
   // "rate/usage/quota limit exceeded|exhausted" (a strong, specific provider
   // signal — not a bare "rate limit" an agent might print discussing your code).
   {
@@ -147,6 +152,8 @@ function parseAbsoluteReset(text: string, nowMs: number): number | null {
     /\b(?:try again|resets?|available again|back)\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(
       text
     ) ||
+    // "resets 3pm" / "resets 12:30pm": no "at", so am/pm is mandatory.
+    /\bresets?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(text) ||
     (resetCued ? /\bat\s+(\d{1,2}):(\d{2})\s*(am|pm)?\b/i.exec(text) : null);
   if (!m) return null;
   let hour = Number(m[1]);

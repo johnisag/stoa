@@ -106,6 +106,19 @@ describe("detectRateLimit", () => {
     expect(d.getMinutes()).toBe(30);
     expect(r!.resetAt!).toBeGreaterThan(NOW);
   });
+
+  it("detects Claude Code's current wording and its 'resets 3pm' time", () => {
+    for (const s of [
+      "You've hit your 5-hour limit · resets 3pm (America/New_York)",
+      "You've hit your session limit · resets 3pm (America/New_York)",
+      "You've hit your limit · resets 3pm (America/New_York)",
+    ]) {
+      const r = detectRateLimit(s, NOW);
+      expect(r).not.toBeNull();
+      expect(new Date(r!.resetAt!).getHours()).toBe(15);
+    }
+    expect(detectRateLimit("You've hit your fast limit")).toBeNull();
+  });
 });
 
 describe("parseResetTime — relative forms", () => {
