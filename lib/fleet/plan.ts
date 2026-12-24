@@ -78,7 +78,9 @@ function parseFileClaims(text: string): string[] {
     }
   }
 
-  const bracketMatch = text.match(/\[(?:files?|claims?):\s*([^\]]+)\]/i);
+  const bracketMatch = text.match(
+    /\[(?:files?|claims?):\s*((?:[^\[\]]|\[[^\[\]]*\]|\[\[[^\[\]]*\]\])+)\]/i
+  );
   if (bracketMatch?.[1]) {
     claims.push(
       ...bracketMatch[1]
@@ -95,7 +97,12 @@ function splitTitleDescription(text: string): {
   title: string;
   description: string | null;
 } {
-  const cleaned = text.replace(/\[(?:files?|claims?):[^\]]+\]/gi, "").trim();
+  const cleaned = text
+    .replace(
+      /\[(?:files?|claims?):(?:[^\[\]]|\[[^\[\]]*\]|\[\[[^\[\]]*\]\])+\]/gi,
+      ""
+    )
+    .trim();
   const separator = cleaned.match(/(?:\s+--\s+|\s+-\s+|:\s+)/);
   if (!separator || separator.index == null) {
     return {

@@ -200,7 +200,7 @@ function parseFleetPlannerTasks(
       rawClaims.some(
         (claim) =>
           claim.trim().length > FLEET_PLAN_FILE_CLAIM_MAX ||
-          /[*?\[\]{}!]/.test(claim)
+          /[*?{}!]/.test(claim)
       )
     ) {
       return {

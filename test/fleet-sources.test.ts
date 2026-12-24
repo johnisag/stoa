@@ -94,6 +94,22 @@ describe("Fleet source adapters", () => {
     expect(executable.planText).toContain("Depends on: inspect-code");
   });
 
+  it("keeps Next.js bracket route paths whole in text source file claims", () => {
+    const draft = expectDraft(
+      adaptFleetTextSource({
+        kind: "text",
+        text: "- Fix route [files: app/api/[id]/route.ts, app/[[...slug]]/page.tsx]",
+        claimMode: "write",
+        verifyCommand: "npm test",
+      })
+    );
+
+    expect(draft.tasks[0]?.fileClaims.map((claim) => claim.path)).toEqual([
+      "app/api/[id]/route.ts",
+      "app/[[...slug]]/page.tsx",
+    ]);
+  });
+
   it("allocates unavailable providers without leaking models and resolves exact defaults", () => {
     const draft = expectDraft(
       adaptFleetTextSource({
