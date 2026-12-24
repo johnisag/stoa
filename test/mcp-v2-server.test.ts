@@ -6,6 +6,11 @@ import {
   type JSONRPCMessage,
 } from "@modelcontextprotocol/server";
 import { serveOrchestrationStdio } from "@/mcp/orchestration-server";
+import { emitGenAiEvent } from "../lib/telemetry/otel";
+
+vi.mock("../lib/telemetry/otel", () => ({ emitGenAiEvent: vi.fn() }));
+
+const emitMock = vi.mocked(emitGenAiEvent);
 
 describe("MCP SDK v2 orchestration server", () => {
   const connected: Array<{ close(): Promise<void> }> = [];
@@ -229,5 +234,150 @@ describe("MCP SDK v2 orchestration server", () => {
     expect(names).toContain("fleet_merge_run");
     expect(names).not.toContain("fleet_tick_run");
     expect(names).not.toContain("fleet_cleanup_run");
+  });
+});
+
+describe("MCP tool result and unknown-tool boundaries", () => {
+  const connected: Array<{ close(): Promise<void> }> = [];
+
+  afterEach(async () => {
+    await Promise.all(connected.splice(0).map((item) => item.close()));
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  function jsonResponse(body: unknown) {
+    return { json: async () => body } as Response;
+  }
+
+  async function connectLegacyCaller() {
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const handle = serveOrchestrationStdio({ transport: serverTransport });
+    connected.push(clientTransport, handle);
+    const responses = new Map<string | number, JSONRPCMessage>();
+    clientTransport.onmessage = (message) => {
+      if ("id" in message && message.id != null)
+        responses.set(message.id, message);
+    };
+    await clientTransport.start();
+    await clientTransport.send({
+      jsonrpc: "2.0",
+      id: "init",
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: "mcp-tool-results-test", version: "1.0.0" },
+      },
+    });
+    await vi.waitFor(() => expect(responses.has("init")).toBe(true));
+    await clientTransport.send({
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    });
+
+    let nextId = 1;
+    return async (name: string, args: Record<string, unknown>) => {
+      const id = nextId++;
+      await clientTransport.send({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: { name, arguments: args },
+      });
+      await vi.waitFor(() => expect(responses.has(id)).toBe(true));
+      return responses.get(id) as {
+        result?: {
+          isError?: boolean;
+          content?: Array<{ type: string; text?: string }>;
+        };
+        error?: { code: number; message: string };
+      };
+    };
+  }
+
+  it("returns -32602 without fetching for unknown and unadvertised Fleet tools", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+    const call = await connectLegacyCaller();
+
+    const names = [
+      "not_a_stoa_tool",
+      "fleet_tick_run",
+      "fleet_cleanup_run",
+      "fleet_kill_worker",
+      "fleet_retry_task",
+    ];
+    for (const name of names) {
+      const res = await call(name, {});
+      expect(res.result).toBeUndefined();
+      expect(res.error?.code).toBe(-32602);
+      expect(res.error?.message).toContain(`Unknown tool: ${name}`);
+      // Thrown inside tools/call's try block → the catch emits an error span.
+      expect(emitMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toolName: name,
+          statusCode: 2,
+          statusMessage: expect.stringContaining(`Unknown tool: ${name}`),
+        })
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("uses only isError for tool results and telemetry status, never Error: text", async () => {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/api/orchestrate/workers/missing")) {
+        return jsonResponse({ error: "worker not found" });
+      }
+      if (url.includes("/api/orchestrate/workers/w-ok")) {
+        return jsonResponse({ output: "Error: compiler diagnostic" });
+      }
+      if (url.includes("/api/memory")) {
+        return jsonResponse({ entry: { value: "note body" } });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const call = await connectLegacyCaller();
+
+    const compiler = await call("get_worker_output", { workerId: "w-ok" });
+    expect(compiler.error).toBeUndefined();
+    expect(compiler.result?.isError).not.toBe(true);
+    expect(compiler.result?.content?.[0]?.text).toBe(
+      "Error: compiler diagnostic"
+    );
+    expect(emitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toolName: "get_worker_output",
+        statusCode: 1,
+        statusMessage: undefined,
+      })
+    );
+
+    const memory = await call("memory_get", { key: "Error" });
+    expect(memory.result?.isError).not.toBe(true);
+    expect(memory.result?.content?.[0]?.text).toBe("Error: note body");
+    expect(emitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toolName: "memory_get",
+        statusCode: 1,
+        statusMessage: undefined,
+      })
+    );
+
+    const failed = await call("get_worker_output", { workerId: "missing" });
+    expect(failed.error).toBeUndefined();
+    expect(failed.result?.isError).toBe(true);
+    expect(failed.result?.content?.[0]?.text).toBe("Error: worker not found");
+    expect(emitMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toolName: "get_worker_output",
+        statusCode: 2,
+        statusMessage: "Error: worker not found",
+      })
+    );
   });
 });

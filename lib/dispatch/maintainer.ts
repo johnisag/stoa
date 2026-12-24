@@ -15,8 +15,6 @@
  */
 
 import { randomUUID } from "crypto";
-import { readFile } from "fs/promises";
-import { join } from "path";
 import { getDb, queries, type Session } from "../db";
 import { getSessionBackend } from "../session-backend";
 import { expandHome } from "../platform";
@@ -28,6 +26,16 @@ import {
 } from "../worktrees";
 import { spawnWorktreeWorker } from "./reviewer";
 import { MAINTAINER_BODY_PREFIX } from "./task-label";
+import {
+  cleanupArtifactRun,
+  hasArtifactRunForRepo,
+  listArtifactRuns,
+  pollArtifactRun,
+  putArtifactRun,
+  removeArtifactRun,
+  trackedArtifactIds,
+  type ArtifactRunRecord,
+} from "./artifact-run";
 import type { DispatchRepo, SurveyParseResult, SurveyTask } from "./types";
 
 const SURVEY_BEGIN = "STOA_SURVEY_BEGIN";
@@ -175,37 +183,23 @@ export function buildMaintainerTaskBody(task: SurveyTask): string {
   return `${MAINTAINER_BODY_PREFIX}${task.rationale}\n\n---\n${task.body}`.trim();
 }
 
-// ── Runtime survey runs (transient; no DB table — mirrors planner.planRuns) ──────
-interface SurveyRun {
-  repoId: string;
-  sessionName: string;
-  sessionId: string | null;
-  worktreePath: string;
-  projectPath: string;
-  /** Per-run artifact filename, so a SURVEY.md already committed on the base branch
-   * can't be read as this run's output (which would file stale proposals and reap
-   * the live agent every cadence). */
-  artifactName: string;
-}
-const surveyRuns = new Map<string, SurveyRun>();
+// ── Runtime survey runs (shared kind-partitioned registry in artifact-run.ts) ────
 
-/** Whether a survey is already in flight for this repo (the spawn-once guard). */
+/** Whether a survey is already in flight for this repo (the spawn-once guard).
+ * Sees survey records only — an in-flight plan for the repo never blocks a survey. */
 export function hasSurveyRun(repoId: string): boolean {
-  for (const run of surveyRuns.values()) {
-    if (run.repoId === repoId) return true;
-  }
-  return false;
+  return hasArtifactRunForRepo("survey", repoId);
 }
 
 export function trackedSurveyIds(): string[] {
-  return [...surveyRuns.keys()];
+  return trackedArtifactIds("survey");
 }
 
 /** Spawn a survey worker in a fresh base-branch worktree; returns the survey id.
  * The worktree is reclaimed once the tasks are filed (or on a failed read).
- * Runs are transient (in-memory, like planner.planRuns): a process restart mid-
- * survey loses the run's in-memory tracking, but `sweepOrphanedSurveys` reclaims
- * the orphaned session + worktree at the next startup. */
+ * Runs are transient (in-memory): a process restart mid-survey loses the run's
+ * in-memory tracking, but `sweepOrphanedSurveys` reclaims the orphaned session +
+ * worktree at the next startup. */
 export async function spawnSurvey(
   repo: DispatchRepo,
   goal: string,
@@ -222,7 +216,7 @@ export async function spawnSurvey(
   // A unique artifact name so a pre-existing/committed SURVEY.md on the base branch
   // is never mistaken for THIS run's output.
   const artifactName = `SURVEY-${surveyId.slice(0, 8)}.md`;
-  const run: SurveyRun = {
+  const run: ArtifactRunRecord = {
     repoId: repo.id,
     sessionName,
     sessionId: null,
@@ -230,7 +224,7 @@ export async function spawnSurvey(
     projectPath: expandHome(repo.repo_path),
     artifactName,
   };
-  surveyRuns.set(surveyId, run);
+  putArtifactRun("survey", surveyId, run);
   // spawnWorktreeWorker swallows its own errors and returns null (never throws) —
   // so we must check the return. On a failed spawn, reclaim the worktree and throw
   // so maintainerPass rolls back the cadence anchor and retries next tick (rather
@@ -251,7 +245,7 @@ export async function spawnSurvey(
     }
   );
   if (!sessionId) {
-    surveyRuns.delete(surveyId);
+    removeArtifactRun("survey", surveyId);
     try {
       await deleteWorktree(worktreePath, expandHome(repo.repo_path), true);
     } catch {
@@ -272,68 +266,19 @@ export type SurveyRunStatus =
 export async function readSurveyRun(
   surveyId: string
 ): Promise<SurveyRunStatus> {
-  const run = surveyRuns.get(surveyId);
-  if (!run) return { status: "failed", repoId: "" };
-
-  const readParsed = async (): Promise<SurveyParseResult> => {
-    let text = "";
-    try {
-      text = await readFile(join(run.worktreePath, run.artifactName), "utf-8");
-    } catch {
-      text = "";
-    }
-    return text ? parseSurvey(text) : { ok: false, error: "no survey yet" };
-  };
-
-  const parsed = await readParsed();
-  if (parsed.ok) {
-    return { status: "ready", repoId: run.repoId, tasks: parsed.tasks };
+  const res = await pollArtifactRun("survey", surveyId, parseSurvey);
+  if (res.status === "unknown") return { status: "failed", repoId: "" };
+  if (res.status === "running") return { status: "running" };
+  if (res.status === "ready") {
+    return { status: "ready", repoId: res.repoId, tasks: res.tasks };
   }
-
-  // No valid survey yet — is the worker still alive? Resolve liveness the way the
-  // rest of the reconciler does: via the session's BACKEND key (tmux_name), NOT
-  // the human display name (sessionName), which backend.list() never returns —
-  // comparing against sessionName would reap every survey the tick it spawns.
-  if (!run.sessionId) return { status: "running" }; // mid-spawn (id not recorded yet)
-  let alive: boolean;
-  try {
-    const names = new Set(await getSessionBackend().list());
-    const sess = queries.getSession(getDb()).get(run.sessionId) as
-      Session | undefined;
-    alive = !!sess && names.has(sess.tmux_name);
-  } catch {
-    return { status: "running" }; // can't enumerate → never risk a false reap
-  }
-  if (alive) return { status: "running" };
-
-  // Dead session with no valid file — re-read once in case it wrote-then-exited
-  // between our read and this check (TOCTOU); otherwise give up.
-  const final = await readParsed();
-  return final.ok
-    ? { status: "ready", repoId: run.repoId, tasks: final.tasks }
-    : { status: "failed", repoId: run.repoId };
+  return { status: "failed", repoId: res.repoId };
 }
 
 /** Reclaim a survey run's worktree + kill its session, then drop it. Idempotent.
- * Mirrors cleanupPlanRun. */
+ * Sees survey records only. */
 export async function cleanupSurveyRun(surveyId: string): Promise<void> {
-  const run = surveyRuns.get(surveyId);
-  if (!run) return;
-  surveyRuns.delete(surveyId);
-  try {
-    if (run.sessionId) {
-      const s = queries.getSession(getDb()).get(run.sessionId) as
-        Session | undefined;
-      if (s) await getSessionBackend().kill(s.tmux_name);
-    }
-  } catch {
-    // best effort
-  }
-  try {
-    await deleteWorktree(run.worktreePath, run.projectPath, true);
-  } catch {
-    // best effort — a leaked worktree is recoverable
-  }
+  return cleanupArtifactRun("survey", surveyId);
 }
 
 /** The EXACT machine shape of a survey session name: `stoa-survey-` + the 8
@@ -343,15 +288,16 @@ export async function cleanupSurveyRun(surveyId: string): Promise<void> {
 const SURVEY_SESSION_NAME = /^stoa-survey-[0-9a-f]{8}$/;
 
 /**
- * Reclaim surveys orphaned by a restart. `surveyRuns` is in-memory only, so a
- * process restart mid-survey leaves a live agent session + its worktree with
+ * Reclaim surveys orphaned by a restart. Survey run tracking is in-memory only, so
+ * a process restart mid-survey leaves a live agent session + its worktree with
  * nothing tracking them. Run at startup (from reconcileOrphans): each matched
  * survey session is killed, its worktree reclaimed (the owning repo recovered from
  * the worktree via `getMainRepoPath`), and its session row dropped. Two structural,
  * fail-closed guards keep it from ever touching a user's session/worktree: it acts
  * ONLY on sessions named in the exact machine shape Stoa emits AND not currently
- * tracked, and removes ONLY worktrees inside Stoa's worktrees dir. Best-effort and
- * idempotent: a failure on one survey never blocks the rest.
+ * tracked (by a SURVEY run — plan runs never shield a survey row), and removes ONLY
+ * worktrees inside Stoa's worktrees dir. Best-effort and idempotent: a failure on
+ * one survey never blocks the rest.
  */
 export async function sweepOrphanedSurveys(): Promise<void> {
   const db = getDb();
@@ -362,7 +308,9 @@ export async function sweepOrphanedSurveys(): Promise<void> {
   // orphan" holds structurally (not only at t=0): a slow startup that lets a fresh
   // survey spawn before this runs can't reap a LIVE, tracked one.
   const tracked = new Set(
-    [...surveyRuns.values()].map((r) => r.sessionId).filter(Boolean)
+    listArtifactRuns("survey")
+      .map((r) => r.sessionId)
+      .filter(Boolean)
   );
   for (const s of rows) {
     // Fail-closed: act only on a session Stoa itself named (exact shape, not a user

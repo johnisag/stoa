@@ -91,8 +91,13 @@ export interface ProviderDefinition {
   // undefined = no support, '' = positional arg, string = flag (e.g., '--prompt')
   initialPromptFlag?: string;
 
-  // Default arguments
-  defaultArgs?: string[]; // Always passed to CLI
+  // Orchestration readiness (consulted by spawnWorker's wait loop): how a
+  // freshly spawned worker signals it's ready for its first prompt, and any
+  // trust/permission prompt to auto-accept while waiting (workers auto-approve,
+  // so trust handling is mostly defensive). An empty/unmatched readyPatterns
+  // falls back to sending after the timeout, so an unknown agent still runs.
+  readyPatterns: RegExp[];
+  trustPromptPatterns: RegExp[];
 }
 
 /**
@@ -130,6 +135,13 @@ export const PROVIDERS: ProviderDefinition[] = [
     // allowlist, optional model) + a markdown system-prompt body. Verified on
     // disk against .claude/agents/code-reviewer/AGENT.md.
     agentsDir: ".claude/agents",
+    // Ready on "? for shortcuts" / "?>"; auto-accept the trust menu.
+    readyPatterns: [/\? for shortcuts/i, /\?>/],
+    trustPromptPatterns: [
+      /ready to code here/i,
+      /yes, continue/i,
+      /need permission to work/i,
+    ],
   },
   {
     id: "codex",
@@ -150,6 +162,10 @@ export const PROVIDERS: ProviderDefinition[] = [
     // Wired via per-launch `-c mcp_servers.stoa.*` flags (buildCodexOrchestrationArgs),
     // replayed from the session's mcp_launch_args — no global config pollution.
     supportsOrchestration: true,
+    // Codex auto-bypasses approvals; interactive ready cue not yet confirmed,
+    // so the wait loop falls back to sending after the timeout.
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
   {
     id: "hermes",
@@ -186,6 +202,10 @@ export const PROVIDERS: ProviderDefinition[] = [
     // `.stoa-conductor` marker remains read-only fallback only. See
     // lib/mcp-config.ts.
     supportsOrchestration: true,
+    // Ready on the startup "Session: <YYYYMMDD_HHMMSS_hex>" banner; --yolo
+    // means no trust prompt to accept.
+    readyPatterns: [/Session:\s*\d{8}_\d{6}/],
+    trustPromptPatterns: [],
   },
   {
     id: "kilo",
@@ -216,6 +236,9 @@ export const PROVIDERS: ProviderDefinition[] = [
     supportsFork: false,
     // Project-local `.kilo/kilo.json`, using Kilo's `mcp` local-server schema.
     supportsOrchestration: true,
+    // Ready/trust cues TODO; falls back to sending after the timeout.
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
   {
     id: "kimi",
@@ -251,6 +274,9 @@ export const PROVIDERS: ProviderDefinition[] = [
     supportsFork: false,
     // Project-local `.kimi-code/mcp.json`, using Kimi's `mcpServers` schema.
     supportsOrchestration: true,
+    // Ready/trust cues TODO; --yolo means no trust prompt. Timeout fallback.
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
   {
     id: "prime",
@@ -290,6 +316,9 @@ export const PROVIDERS: ProviderDefinition[] = [
     modelFlag: "--model",
     supportsResume: false,
     supportsFork: false,
+    // Ready/trust cues TODO; falls back to sending after the timeout.
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
   {
     id: "opencode",
@@ -315,6 +344,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     supportsResume: false,
     supportsFork: false,
     supportsOrchestration: false,
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
   {
     id: "freehand",
@@ -328,7 +359,7 @@ export const PROVIDERS: ProviderDefinition[] = [
     //    an empty model delegates to FreeHand's own active connection (its
     //    auth.json), so Stoa passes no connection args and no --model.
     //  - Connection routing lives in the model token, resolved by
-    //    resolveFreehandLaunch (lib/providers.ts), shared by both spawn paths:
+    //    resolveFreehandLaunch (lib/providers.ts) in buildAgentArgs:
     //      "kimi:<model>" → --provider anthropic --api-base
     //        https://api.kimi.ai/coding/ --api-key-env KIMI_API_KEY, -m <model>
     //      "glm:<model>"  → --provider anthropic --api-base
@@ -354,6 +385,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     supportsFork: false,
     supportsInitialPrompt: false,
     supportsOrchestration: false,
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
   {
     id: "qwen",
@@ -379,6 +412,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     supportsResume: false,
     supportsFork: false,
     supportsOrchestration: false,
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
   {
     id: "shell",
@@ -389,6 +424,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     autoApproveFlag: undefined,
     supportsResume: false,
     supportsFork: false,
+    readyPatterns: [],
+    trustPromptPatterns: [],
   },
 ];
 

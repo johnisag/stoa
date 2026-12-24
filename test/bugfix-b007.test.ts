@@ -140,4 +140,27 @@ describe("B007 — interpolated ids are URL-encoded", () => {
     expect(result.content[0]?.text).toBe("Error: a legitimate note");
     expect(result.isError).toBeUndefined();
   });
+
+  it("marks API error envelopes isError without altering their Error: text", async () => {
+    fetchMock.mockResolvedValueOnce({
+      json: async () => ({ error: "worker offline" }),
+    } as unknown as Response);
+    const result = await callTool("send_to_worker", {
+      workerId: "worker-1",
+      message: "hi",
+    });
+    expect(result.content).toEqual([
+      { type: "text", text: "Error: worker offline" },
+    ]);
+    expect(result.isError).toBe(true);
+  });
+
+  it("returns an unknown-tool toolError from handleToolCall without fetching", async () => {
+    const result = await callTool("not_a_tool", {});
+    expect(result.content).toEqual([
+      { type: "text", text: "Error: Unknown tool: not_a_tool" },
+    ]);
+    expect(result.isError).toBe(true);
+    expect(fetchedUrls).toHaveLength(0);
+  });
 });

@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 
 // F-A regression: the POST /api/sessions/[id]/summarize "fork" path stored the
 // original session's agent_type in the DB but then HARDCODED Claude for the
-// actual spawn (resolveModelForAgent("claude", …), claudeProvider.buildFlags,
+// actual spawn (resolveModelForAgent("claude", …), hardcoded Claude flags,
 // buildAgentArgs("claude", …), binary "claude"). So forking a non-Claude session
 // (e.g. codex/hermes) launched the `claude` CLI under a row claiming to be codex.
 // The fix makes buildForkSpawn provider-generic: it spawns the SAME provider as
@@ -30,6 +30,28 @@ import {
   buildForkSpawn,
   forkAutoApprove,
 } from "@/app/api/sessions/[id]/summarize/route";
+import { spawnToShellCommand } from "@/lib/providers";
+import { PROVIDER_IDS } from "@/lib/providers/registry";
+
+describe("buildForkSpawn — single buildAgentArgs source for argv and command", () => {
+  it("derives command via spawnToShellCommand (plus root env prefix) for every provider", () => {
+    for (const agentType of PROVIDER_IDS) {
+      for (const [autoApprove, isRoot] of [
+        [false, false],
+        [true, true],
+      ] as const) {
+        const { command, spawn } = buildForkSpawn({
+          agentType,
+          model: "sonnet",
+          autoApprove,
+          isRoot,
+        });
+        const prefix = autoApprove && isRoot ? "IS_SANDBOX=1 " : "";
+        expect(command).toBe(`${prefix}${spawnToShellCommand(spawn)}`);
+      }
+    }
+  });
+});
 
 describe("F-A — buildForkSpawn (fork spawns the original provider, not claude)", () => {
   it("spawns the CODEX CLI for a codex fork, never claude (model dropped to blank)", () => {

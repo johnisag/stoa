@@ -183,8 +183,10 @@ Refused folders still allow sessions under home or a known project root; else 40
   for the whole process if unreachable (no split brain). A new remote terminal
   would be a new transport, not a second backend or WebSocket handler.
 - **Launch argv:** `buildAgentArgs` emits clean tokens without shell quoting.
-  Direct pty spawns pass argv arrays; tmux wraps tokens with `shellQuoteArg` and
-  checks `validateAgentCommand`. Binaries resolve via `resolveBinary`; Windows
+  Direct pty spawns pass argv arrays; tmux banner scripts (`lib/banner.ts`)
+  `shellEscape` each argv token into the `exec` line, and plain command strings
+  use `spawnToShellCommand` (`shellQuoteArg`). Binaries resolve via
+  `resolveBinary`; Windows
   `.cmd` shims route through `cmd.exe` helpers and spawns pass `windowsHide`.
 - **Rendered-screen status:** `statusDetector` feeds terminal output into a
   headless VT emulator and reads `capture()` (the screen), never raw bytes.
@@ -219,7 +221,10 @@ These are two separate, both-live mechanisms:
    plus shared memory, notes, and channels) it spawns and steers child sessions
    stamped with its `conductor_session_id`, shown in its Workers drawer /
    Conductor panel (`lib/orchestration.ts`). Those children are distinct from
-   `workflow_worker` rows.
+   `workflow_worker` rows. Orchestration MCP failures set `isError: true` on the
+   tool result (never inferred from a leading `Error:` in result text); unknown
+   and unadvertised names (including privileged Fleet operations such as
+   `fleet_tick_run`) return JSON-RPC `-32602` (`INVALID_PARAMS`) with no HTTP call.
 
 ## 5. Workflows: generation vs server-owned runs
 
@@ -448,7 +453,7 @@ timestamps are UTC ISO strings.
   executable models or argv. Worker harnesses exclude `shell`. Spawns use argv
   arrays (`buildAgentArgs`, `execFile` with `windowsHide` on Windows) — never
   shell-string pipes/redirects; Windows `.cmd` shims route via `cmd.exe` helpers;
-  tmux strings use `shellQuoteArg` plus `validateAgentCommand`. Verify and
+  tmux banner scripts `shellEscape` each clean argv token into `exec`. Verify and
   startup commands are tokenized argv with no shell expansion.
 - **Claude settings file confinement and secrecy.** Shared bare-name rule
   (`lib/settings-file.ts`): ≤64 chars, leading alphanumeric, `[A-Za-z0-9._-]`,

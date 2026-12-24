@@ -1,6 +1,6 @@
 /**
- * #27 launch-tier flag semantics — the bypass-flag decision shared by the pty
- * (buildAgentArgs) and tmux (buildFlags) paths. Two invariants a maintainer must
+ * #27 launch-tier flag semantics — the bypass-flag decision in buildAgentArgs
+ * (the single builder behind both pty argv and tmux launch strings). Two invariants a maintainer must
  * not break:
  *   1. ADDITIVITY — a legacy autoApprove call is byte-identical to the derived
  *      approvalMode, so pre-#27 behavior is unchanged.

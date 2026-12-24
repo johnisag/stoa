@@ -1,8 +1,7 @@
 /**
  * MCP elicitation tool formatter (#48) — the tool's text result. A decline /
- * cancel / expiry / timeout is a NORMAL outcome and must NOT be rendered with an
- * "Error:" prefix (else toolResultStatus in orchestration-server counts a routine
- * operator refusal as a tool failure, inflating error rates).
+ * cancel / expiry / timeout is a NORMAL outcome: request_operator_input wraps it
+ * with textResult (no isError flag), which toolResultStatus counts as a success.
  */
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { formatElicitResult, handleToolCall } from "../mcp/orchestration-tools";

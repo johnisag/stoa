@@ -1,7 +1,8 @@
 /**
  * Conversation fork helpers (#11) — the per-provider fork mode + the scrollback
  * seed for providers without a native fork. Plus a regression that buildAgentArgs
- * / the tmux buildFlags never emit --fork-session for a non-fork provider.
+ * (and its shell-command derivation) never emit --fork-session for a non-fork
+ * provider.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -11,7 +12,7 @@ import {
   resolveNativeForkParentId,
   FORK_SEED_MAX_LENGTH,
 } from "@/lib/fork";
-import { buildAgentArgs, getProvider } from "@/lib/providers";
+import { buildAgentArgs, spawnToShellCommand } from "@/lib/providers";
 import type { Session } from "@/lib/db";
 
 /** Minimal Session — only the fields resolveNativeForkParentId reads matter. */
@@ -145,18 +146,18 @@ describe("buildAgentArgs fork gating (regression)", () => {
     }
   });
 
-  it("the tmux buildFlags path is identically gated (no --fork-session, no parent resume)", () => {
+  it("the shell-command string derivation is identically gated (no --fork-session, no parent resume)", () => {
     for (const p of ["codex", "hermes", "kilo", "kimi"] as const) {
-      const joined = getProvider(p)
-        .buildFlags({ parentSessionId: "parent-abc" })
-        .join(" ");
-      expect(joined).not.toContain("--fork-session");
-      expect(joined).not.toContain("parent-abc");
+      const command = spawnToShellCommand(
+        buildAgentArgs(p, { parentSessionId: "parent-abc" })
+      );
+      expect(command).not.toContain("--fork-session");
+      expect(command).not.toContain("parent-abc");
     }
-    // Claude's tmux path still forks natively.
-    const claude = getProvider("claude")
-      .buildFlags({ parentSessionId: "parent-abc" })
-      .join(" ");
+    // Claude still forks natively on the derived command string.
+    const claude = spawnToShellCommand(
+      buildAgentArgs("claude", { parentSessionId: "parent-abc" })
+    );
     expect(claude).toContain("--fork-session");
     expect(claude).toContain("parent-abc");
   });

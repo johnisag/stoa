@@ -1,10 +1,10 @@
 /**
- * Agent Provider Abstraction
+ * Agent launch helpers driven by the centralized provider registry
+ * (lib/providers/registry.ts).
  *
- * Defines interfaces and implementations for different AI coding CLI tools
- * (Claude Code, Codex, Hermes).
- *
- * Uses centralized provider registry from lib/providers/registry.ts
+ * buildAgentArgs is the SINGLE builder for agent launch flags/argv: pty spawns
+ * pass its clean argv directly and tmux launches shell-escape the same tokens
+ * into the banner init script (or a POSIX command string).
  */
 
 import {
@@ -20,40 +20,6 @@ import {
 import type { ApprovalMode } from "./sandbox/types";
 
 export type AgentType = ProviderId;
-
-export interface AgentProvider {
-  // Metadata
-  id: AgentType;
-  name: string;
-  description: string;
-  command: string;
-
-  // Session management
-  supportsResume: boolean;
-  supportsFork: boolean;
-
-  // Build the CLI command flags
-  buildFlags(options: BuildFlagsOptions): string[];
-
-  // Status detection patterns
-  waitingPatterns: RegExp[];
-  runningPatterns: RegExp[];
-  idlePatterns: RegExp[];
-
-  // Orchestration readiness (consulted by spawnWorker's wait loop): how a
-  // freshly spawned worker signals it's ready for its first prompt, and any
-  // trust/permission prompt to auto-accept while waiting (workers auto-approve,
-  // so trust handling is mostly defensive). An empty/unmatched readyPatterns
-  // falls back to sending after the timeout, so an unknown agent still runs.
-  readyPatterns: RegExp[];
-  trustPromptPatterns: RegExp[];
-
-  // Session ID detection (optional - not all CLIs support this)
-  getSessionId?: (projectPath: string) => string | null;
-
-  // Config directory
-  configDir: string;
-}
 
 export interface BuildFlagsOptions {
   sessionId?: string | null; // For resume
@@ -78,14 +44,14 @@ export interface BuildFlagsOptions {
   initialPrompt?: string; // Initial prompt to send to agent
   // Extra launch tokens appended before the positional prompt — used to wire a
   // conductor's MCP server (e.g. Codex's `-c mcp_servers.stoa.*`). Clean argv
-  // tokens; buildAgentArgs passes them through, the tmux caller shell-quotes.
+  // tokens; buildAgentArgs passes them through raw and shell-quoting happens
+  // only at the shell-command/script boundary.
   extraArgs?: string[];
 }
 
 /**
  * #27 — whether to push a provider's auto-approve/bypass flag for this launch.
- * The SINGLE source of truth shared by buildAgentArgs (pty) and every
- * buildFlags (tmux) so the two paths can't diverge.
+ * The SINGLE source of truth shared by every buildAgentArgs launch.
  *
  *   - "full-bypass"    → push (today's yolo).
  *   - "sandboxed-auto" → push ONLY when a sandbox is active (fail-closed:
@@ -118,15 +84,23 @@ export function dialogAutoApprove(
   return toggled && Boolean(getProviderDefinition(agentType).autoApproveFlag);
 }
 
-// Common spinner characters used across CLIs
-const SPINNER_CHARS = /⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏/;
+/**
+ * Get a provider's registry definition. Unknown/empty/null ids fall back to
+ * Claude (so a session/project naming a removed agent still resolves).
+ */
+export function getProvider(
+  agentType: string | null | undefined
+): ProviderDefinition {
+  return getProviderDefinition(
+    agentType && isValidProviderId(agentType) ? agentType : "claude"
+  );
+}
 
 /**
  * Whether to pass `modelFlag <model>` for this spawn. The model drives a FRESH
  * launch, but on resume/fork we skip it for providers that restore the session's
  * own model (Claude) — re-asserting would override it, e.g. an older session row
- * that stored the previously-inert default. Shared by both spawn paths
- * (buildAgentArgs / pty and the per-provider buildFlags / tmux) so they agree.
+ * that stored the previously-inert default.
  */
 function shouldPassModel(
   def: ProviderDefinition,
@@ -138,495 +112,8 @@ function shouldPassModel(
 }
 
 /**
- * Claude Code Provider
- * Anthropic's official CLI for Claude
- */
-export const claudeProvider: AgentProvider = {
-  id: "claude",
-  name: "Claude Code",
-  description: "Anthropic's official CLI",
-  command: "claude",
-  configDir: "~/.claude",
-
-  supportsResume: true,
-  supportsFork: true,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("claude");
-    const flags: string[] = [];
-
-    // Auto-approve flag from registry
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-
-    // Settings file — shell-quoted like the model below (a home dir can contain
-    // spaces, and the value comes from the DB). Mirrors buildAgentArgs.
-    if (options.settingsFile && def.settingsFlag) {
-      flags.push(`${def.settingsFlag} ${shellQuoteArg(options.settingsFile)}`);
-    }
-
-    // Model — the picker drives a fresh launch; omitted on resume (Claude keeps
-    // the session's own model). Mirrors buildAgentArgs / the pty path. The value
-    // is shell-quoted (tmux execs this in a shell): safe tokens pass through
-    // unchanged, a metacharacter-bearing one is quoted so it can't break out.
-    if (shouldPassModel(def, options)) {
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-
-    // Resume/fork (session ids are shell-quoted too — same reason as the model).
-    // The parent-resume fork branch is NATIVE-FORK-ONLY (gated on supportsFork):
-    // a non-fork provider ignores parentSessionId entirely and forks via the
-    // scrollback seed (a fresh launch) instead — it must never resume the PARENT's
-    // session or emit --fork-session. Self-safe regardless of the caller.
-    if (options.sessionId && def.resumeFlag) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    } else if (options.parentSessionId && def.resumeFlag && def.supportsFork) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.parentSessionId)}`);
-      flags.push("--fork-session");
-    }
-
-    // Initial prompt (positional argument for Claude)
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim();
-      // Shell-escape the prompt
-      const escapedPrompt = prompt.replace(/'/g, "'\\''");
-      flags.push(`'${escapedPrompt}'`);
-    }
-
-    return flags;
-  },
-
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /waiting for/i,
-    /\(yes\/no\)/i,
-    /Do you want to/i,
-    /Esc to cancel/i,
-    />\s*1\.\s*Yes/, // Claude's approval menu
-    /Yes, allow all/i,
-    /allow all edits/i,
-    /allow all commands/i,
-  ],
-
-  runningPatterns: [
-    /thinking/i,
-    /Working/i,
-    /Reading/i,
-    /Writing/i,
-    /Searching/i,
-    /Running/i,
-    /Executing/i,
-    SPINNER_CHARS,
-  ],
-
-  idlePatterns: [
-    /^>\s*$/m,
-    /claude.*>\s*$/im,
-    /✻\s*Sautéed/i, // Claude finished processing
-    /✻\s*Done/i,
-  ],
-
-  // Unchanged from the original hardcoded orchestration strings: ready on the
-  // "? for shortcuts" / "?>" prompt; auto-accept the "Ready to code here?" /
-  // "Yes, continue" trust menu.
-  readyPatterns: [/\? for shortcuts/i, /\?>/],
-  trustPromptPatterns: [
-    /ready to code here/i,
-    /yes, continue/i,
-    /need permission to work/i,
-  ],
-};
-
-/**
- * Codex Provider
- * OpenAI's CLI for code generation. Models are FREE-TEXT (dynamic catalog via
- * `codex debug models`; --model takes arbitrary slugs) — the value is
- * shell-quoted on the tmux path exactly like the other free-text agents.
- */
-export const codexProvider: AgentProvider = {
-  id: "codex",
-  name: "Codex",
-  description: "OpenAI's CLI",
-  command: "codex",
-  configDir: "~/.codex",
-
-  supportsResume: false, // Codex doesn't have explicit resume
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("codex");
-    const flags: string[] = [];
-
-    // Auto-approve flag from registry
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-
-    if (shouldPassModel(def, options)) {
-      // Shell-quoted — tmux execs this in a shell (safe tokens pass through).
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-
-    // Initial prompt (positional argument for Codex)
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim();
-      const escapedPrompt = prompt.replace(/'/g, "'\\''");
-      flags.push(`'${escapedPrompt}'`);
-    }
-
-    return flags;
-  },
-
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /approve/i,
-    /confirm/i,
-    /Press Enter/i,
-    /\(yes\/no\)/i,
-  ],
-
-  runningPatterns: [/thinking/i, /processing/i, /generating/i, SPINNER_CHARS],
-
-  idlePatterns: [/^>\s*$/m, /codex.*>\s*$/im, /\$\s*$/m],
-
-  // Codex auto-bypasses approvals (no trust prompt). Its interactive-TUI ready
-  // cue is TODO from a live `codex` spawn; until filled, the wait loop falls
-  // back to sending the task after the timeout (works, just not instant).
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-/**
- * Hermes Agent (Nous Research) — a Claude-Code-style TUI agent that runs
- * natively on Windows/macOS/Linux and self-authenticates. Spawned via the pty
- * backend exactly like any other CLI agent; rendering is handled by the terminal
- * with no special casing. Minimal flag surface for now (launches the TUI);
- * buildFlags honors any registry flags added later.
- */
-export const hermesProvider: AgentProvider = {
-  id: "hermes",
-  name: "Hermes Agent",
-  description: "Nous Research agent harness",
-  command: "hermes",
-  configDir: "~/.hermes",
-
-  supportsResume: true,
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("hermes");
-    const flags: string[] = [];
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-    // Resume from the banner-captured session id (the status route persists it
-    // into claude_session_id). This is what brings the conversation back after
-    // a restart on the TMUX backend — the pty path (buildAgentArgs) already
-    // wires it. Hermes has no fork, so no fork branch.
-    if (options.sessionId && def.resumeFlag) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    }
-    if (shouldPassModel(def, options)) {
-      // Shell-quoted — Hermes models are FREE-TEXT, so an unquoted value would be
-      // shell injection into the tmux launch on the POSIX backend. shellQuoteArg
-      // leaves a normal model untouched and quotes anything with metacharacters.
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
-      flags.push(
-        def.initialPromptFlag === ""
-          ? `'${prompt}'`
-          : `${def.initialPromptFlag} '${prompt}'`
-      );
-    }
-    return flags;
-  },
-
-  // Shared TUI conventions; tune once we observe Hermes busy/waiting output.
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /Do you want to/i,
-  ],
-  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
-  idlePatterns: [],
-
-  // Ready on the startup "Session: <YYYYMMDD_HHMMSS_hex>" banner (the same cue
-  // the status detector captures); --yolo means no trust prompt to accept.
-  readyPatterns: [/Session:\s*\d{8}_\d{6}/],
-  trustPromptPatterns: [],
-};
-
-/**
- * Kilo Code (open-source agentic CLI; @kilocode/cli, an OpenCode fork) — a
- * Claude-Code-style TUI agent that self-authenticates and runs natively on
- * Windows/macOS/Linux. Spawned via the pty/tmux backends like any other CLI.
- * Free-text "provider/model" models (no static catalog); see the registry note.
- * Mirrors the Hermes shape: resume re-asserts the (free-text) model and the
- * model token is shell-quoted on the tmux path. No auto-approve on the bare TUI
- * (that flag lives on `kilo run`), and no positional prompt (the positional is a
- * directory) — so neither branch fires here.
- */
-export const kiloProvider: AgentProvider = {
-  id: "kilo",
-  name: "Kilo Code",
-  description: "open-source agentic CLI",
-  command: "kilo",
-  configDir: "~/.config/kilo",
-
-  // Fresh-launch-only for now (lockstep with the registry def): kilo has
-  // --session/--fork, but Stoa doesn't yet capture its TUI session id.
-  supportsResume: false,
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("kilo");
-    const flags: string[] = [];
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-    if (options.sessionId && def.resumeFlag) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    }
-    if (shouldPassModel(def, options)) {
-      // Shell-quoted — Kilo models are FREE-TEXT, so an unquoted value would be
-      // shell injection into the tmux launch on the POSIX backend.
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
-      flags.push(
-        def.initialPromptFlag === ""
-          ? `'${prompt}'`
-          : `${def.initialPromptFlag} '${prompt}'`
-      );
-    }
-    return flags;
-  },
-
-  // Shared TUI conventions; tune once we observe Kilo busy/waiting output.
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /Do you want to/i,
-  ],
-  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
-  idlePatterns: [],
-
-  // Ready/trust cues are TODO from a live `kilo` spawn; until filled, the wait
-  // loop falls back to sending after the timeout (works, just not instant).
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-/**
- * Kimi Code (Moonshot AI) — a terminal coding agent used exactly like Claude
- * Code. Binary `kimi` (at ~/.kimi-code/bin), self-authenticates via `kimi login`
- * (config under ~/.kimi-code), and runs natively on all three OSes. Spawned via
- * the pty/tmux backends like any other CLI. Free-text/config-defined model (no
- * static catalog; the default comes from config.toml). Mirrors the Hermes shape:
- * --yolo auto-approve, resume re-asserts the (free-text) model, and the model
- * token is shell-quoted on the tmux path.
- */
-export const kimiProvider: AgentProvider = {
-  id: "kimi",
-  name: "Kimi Code",
-  description: "Moonshot AI's coding agent",
-  command: "kimi",
-  configDir: "~/.kimi-code",
-
-  // Resume ON (lockstep with the registry def): Stoa captures kimi's id from
-  // ~/.kimi-code/session_index.jsonl and passes `--session <id>` on respawn.
-  supportsResume: true,
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("kimi");
-    const flags: string[] = [];
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-    if (options.sessionId && def.resumeFlag) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    }
-    if (shouldPassModel(def, options)) {
-      // Shell-quoted — Kimi models are FREE-TEXT, so an unquoted value would be
-      // shell injection into the tmux launch on the POSIX backend.
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
-      flags.push(
-        def.initialPromptFlag === ""
-          ? `'${prompt}'`
-          : `${def.initialPromptFlag} '${prompt}'`
-      );
-    }
-    return flags;
-  },
-
-  // Shared TUI conventions; tune once we observe Kimi busy/waiting output.
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /Do you want to/i,
-  ],
-  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
-  idlePatterns: [],
-
-  // Ready/trust cues are TODO from a live `kimi` spawn; --yolo means no trust
-  // prompt to accept. Falls back to sending after the timeout until filled.
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-/**
- * Prime Agent (PrimeIntellect) — a self-improving RLM coding agent built on
- * pi-mono. Self-authenticating via `/login` (OAuth/API-key in
- * ~/.prime/agent/auth.json). Free-text "provider/id" models (no static
- * catalog); the model pattern's provider/ prefix routes to the right backend
- * (anthropic, zai, kimi-coding, etc). Mirrors the Kilo/Kimi shape: no
- * auto-approve flag on the bare TUI, resume re-asserts the (free-text) model,
- * and the model token is shell-quoted on the tmux path. No positional prompt
- * (user types in the TUI).
- */
-export const primeProvider: AgentProvider = {
-  id: "prime",
-  name: "Prime Agent",
-  description: "PrimeIntellect self-improving RLM agent",
-  command: "prime-agent",
-  configDir: "~/.prime/agent",
-
-  // Fresh-launch-only for now (lockstep with the registry def): prime-agent has
-  // --resume/--continue, but Stoa doesn't yet capture its TUI session id.
-  supportsResume: false,
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("prime");
-    const flags: string[] = [];
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-    if (options.sessionId && def.resumeFlag) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    }
-    if (shouldPassModel(def, options)) {
-      // Shell-quoted — Prime Agent models are FREE-TEXT ("provider/id"
-      // patterns), so an unquoted value would be shell injection into the
-      // tmux launch on the POSIX backend.
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
-      flags.push(
-        def.initialPromptFlag === ""
-          ? `'${prompt}'`
-          : `${def.initialPromptFlag} '${prompt}'`
-      );
-    }
-    return flags;
-  },
-
-  // Shared TUI conventions; tune once we observe Prime Agent busy/waiting output.
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /Do you want to/i,
-  ],
-  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
-  idlePatterns: [],
-
-  // Ready/trust cues are TODO from a live `prime-agent` spawn; until filled,
-  // the wait loop falls back to sending after the timeout (works, just not
-  // instant).
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-/**
- * OpenCode (Anomaly) — open-source coding agent. Launches the main `opencode`
- * TUI, which accepts `--auto` and `--prompt <text>` (verified on v2.5.1). It has
- * no model flag: it starts on OpenCode's own configured default and `/models`
- * switches model in the session. Fresh-launch-only until TUI session-id capture
- * is wired.
- */
-export const opencodeProvider: AgentProvider = {
-  id: "opencode",
-  name: "OpenCode",
-  description: "Anomaly open-source coding agent",
-  command: "opencode",
-  configDir: "~/.config/opencode",
-
-  supportsResume: false,
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("opencode");
-    const flags = def.defaultArgs ? [...def.defaultArgs] : [];
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-    if (options.sessionId && def.resumeFlag && def.supportsResume) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    }
-    if (shouldPassModel(def, options)) {
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
-      flags.push(
-        def.initialPromptFlag === ""
-          ? `'${prompt}'`
-          : `${def.initialPromptFlag} '${prompt}'`
-      );
-    }
-    return flags;
-  },
-
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /Do you want to/i,
-  ],
-  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
-  idlePatterns: [],
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-/**
  * FreeHand connection routing — the ONE place the model token selects the
- * launch connection, shared by both spawn paths (buildAgentArgs / pty and
- * freehandProvider.buildFlags / tmux) so they can never drift.
+ * launch connection (used by buildAgentArgs).
  *
  *   "kimi:<model>" → anthropic endpoint at api.kimi.ai, key env KIMI_API_KEY
  *   "glm:<model>"  → anthropic endpoint at api.z.ai, key env GLM_API_KEY
@@ -638,8 +125,8 @@ export const opencodeProvider: AgentProvider = {
  *     against its own active connection (auth.json).
  *
  * In every case the prefix is STRIPPED from the model token passed to
- * FreeHand (`kimi:k3.1-pro[1m]` launches `-m k3.1-pro[1m]`). Keys resolve from
- * FreeHand's own auth.json when the env var is absent; Stoa never reads or
+ * FreeHand (`kimi:k3.1-pro[1m]` launches `--model k3.1-pro[1m]`). Keys resolve
+ * from FreeHand's own auth.json when the env var is absent; Stoa never reads or
  * stores API keys.
  */
 const FREEHAND_PREFIX_ARGS: Record<string, readonly string[]> = {
@@ -702,181 +189,6 @@ function resolveFreehandLaunch(
   return { connectionArgs: [], model: m };
 }
 
-/**
- * FreeHand (Microsoft) — minimal agent harness (native Windows Preview and
- * all platforms). Free-text model slug with connection routing on the model
- * token (kimi:/glm:/ali: prefixes, legacy unqualified glm-*) — see
- * resolveFreehandLaunch; the default model is blank (FreeHand's own active
- * connection). The interactive TUI has no launch-prompt flag (`-p` is a
- * headless one-shot), so prompt inputs are gated via
- * `supportsInitialPrompt: false`. Fresh-launch-only until session-id capture
- * is wired.
- */
-export const freehandProvider: AgentProvider = {
-  id: "freehand",
-  name: "FreeHand",
-  description: "Microsoft's minimal agent harness",
-  command: "freehand",
-  configDir: "~/.freehand",
-
-  supportsResume: false,
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("freehand");
-    const launch = resolveFreehandLaunch(options.model);
-    const flags = [...launch.connectionArgs];
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-    if (options.sessionId && def.resumeFlag && def.supportsResume) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    }
-    if (launch.model && def.modelFlag) {
-      // Shell-quoted — FreeHand models are FREE-TEXT (custom slugs incl.
-      // gateway suffixes like [1m]), so an unquoted value would be shell
-      // injection into the tmux launch on the POSIX backend.
-      flags.push(`${def.modelFlag} ${shellQuoteArg(launch.model)}`);
-    }
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
-      flags.push(
-        def.initialPromptFlag === ""
-          ? `'${prompt}'`
-          : `${def.initialPromptFlag} '${prompt}'`
-      );
-    }
-    return flags;
-  },
-
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /Do you want to/i,
-  ],
-  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
-  idlePatterns: [],
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-/**
- * Qwen Code (Alibaba) — coding agent CLI (npm @qwen-code/qwen-code). Bare
- * `qwen` launches the interactive TUI; self-authenticates (sign-in via the
- * TUI, config in ~/.qwen) and runs natively on Windows/macOS/Linux. Free-text
- * dynamic models (custom endpoints), no Stoa-owned default — an empty model
- * leaves Qwen on its own config. `--yolo` auto-approves; an initial prompt is
- * seeded via `-i/--prompt-interactive` (executes the prompt then stays
- * interactive). Mirrors the OpenCode shape: the resume branch is gated on
- * supportsResume (false until session-id capture is wired), and the model
- * token is shell-quoted on the tmux path.
- */
-export const qwenProvider: AgentProvider = {
-  id: "qwen",
-  name: "Qwen Code",
-  description: "Alibaba's coding agent CLI",
-  command: "qwen",
-  configDir: "~/.qwen",
-
-  supportsResume: false,
-  supportsFork: false,
-
-  buildFlags(options: BuildFlagsOptions): string[] {
-    const def = getProviderDefinition("qwen");
-    const flags: string[] = [];
-    if (shouldBypassPrompts(options) && def.autoApproveFlag) {
-      flags.push(def.autoApproveFlag);
-    }
-    if (options.sessionId && def.resumeFlag && def.supportsResume) {
-      flags.push(`${def.resumeFlag} ${shellQuoteArg(options.sessionId)}`);
-    }
-    if (shouldPassModel(def, options)) {
-      // Shell-quoted — Qwen models are FREE-TEXT (custom endpoints), so an
-      // unquoted value would be shell injection into the tmux launch.
-      flags.push(`${def.modelFlag} ${shellQuoteArg(options.model!)}`);
-    }
-    if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
-      const prompt = options.initialPrompt.trim().replace(/'/g, "'\\''");
-      flags.push(
-        def.initialPromptFlag === ""
-          ? `'${prompt}'`
-          : `${def.initialPromptFlag} '${prompt}'`
-      );
-    }
-    return flags;
-  },
-
-  waitingPatterns: [
-    /\[Y\/n\]/i,
-    /\[y\/N\]/i,
-    /Allow\?/i,
-    /Approve\?/i,
-    /Continue\?/i,
-    /Press Enter/i,
-    /Do you want to/i,
-  ],
-  runningPatterns: [SPINNER_CHARS, /esc to interrupt/i, /tokens/i],
-  idlePatterns: [],
-
-  // Ready/trust cues are TODO from a live `qwen` spawn; --yolo means no trust
-  // prompt to accept. Falls back to sending after the timeout until filled.
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-/**
- * Shell Provider
- * Plain terminal without any AI CLI
- */
-export const shellProvider: AgentProvider = {
-  id: "shell",
-  name: "Terminal",
-  description: "Plain shell terminal",
-  command: "", // No command - just shell
-  configDir: "",
-
-  supportsResume: false,
-  supportsFork: false,
-
-  buildFlags(): string[] {
-    return []; // No flags for shell
-  },
-
-  waitingPatterns: [],
-  runningPatterns: [],
-  idlePatterns: [/\$\s*$/m, />\s*$/m, /%\s*$/m],
-  readyPatterns: [],
-  trustPromptPatterns: [],
-};
-
-// Provider registry
-export const providers: Record<AgentType, AgentProvider> = {
-  claude: claudeProvider,
-  codex: codexProvider,
-  hermes: hermesProvider,
-  kilo: kiloProvider,
-  kimi: kimiProvider,
-  prime: primeProvider,
-  opencode: opencodeProvider,
-  freehand: freehandProvider,
-  qwen: qwenProvider,
-  shell: shellProvider,
-};
-
-// Get provider by ID
-export function getProvider(agentType: AgentType): AgentProvider {
-  return providers[agentType] || claudeProvider;
-}
-
-// Get all providers as array
-export function getAllProviders(): AgentProvider[] {
-  return Object.values(providers);
-}
-
 export interface AgentSpawn {
   /** Executable name (e.g. "claude"); resolved on PATH by the pty registry. */
   binary: string;
@@ -885,13 +197,9 @@ export interface AgentSpawn {
 }
 
 /**
- * Build a clean argv for spawning an agent CLI directly via a pty.
- *
- * This is the argv-array counterpart of provider.buildFlags() (which returns a
- * shell-joined, quoted string for the tmux backend). Tokens that buildFlags
- * combines into one string (e.g. "--resume <id>") and the shell-quoted initial
- * prompt are emitted as discrete argv entries with NO quoting, which is correct
- * for a direct (shell-less) spawn. Used by the native pty path.
+ * Build clean argv for spawning an agent CLI — the single launch-flag builder
+ * for both the direct (shell-less) pty spawn and the tmux launch (whose banner
+ * script or command string shell-quotes these clean tokens at the boundary).
  */
 export function buildAgentArgs(
   agentType: AgentType,
@@ -901,14 +209,12 @@ export function buildAgentArgs(
   const args: string[] = [];
 
   // FreeHand routes its connection (provider/base/key-env) from the model
-  // token via resolveFreehandLaunch — the same helper buildFlags uses — and
-  // the prefix is stripped from the --model value. No Stoa default connection.
+  // token via resolveFreehandLaunch and strips the prefix from the --model
+  // value. No Stoa default connection.
   const freehand =
     agentType === "freehand" ? resolveFreehandLaunch(options.model) : null;
   if (freehand) {
     args.push(...freehand.connectionArgs);
-  } else if (def.defaultArgs) {
-    args.push(...def.defaultArgs);
   }
 
   const model = freehand ? freehand.model : options.model;
@@ -930,9 +236,8 @@ export function buildAgentArgs(
   if (options.sessionId && def.resumeFlag && def.supportsResume) {
     args.push(def.resumeFlag, options.sessionId);
   } else if (options.parentSessionId && def.resumeFlag && def.supportsFork) {
-    // Native-fork-only (see the buildFlags note): a non-fork provider never
-    // resumes the parent's session or emits --fork-session — it forks fresh +
-    // scrollback-seeded.
+    // Native-fork-only: a non-fork provider never resumes the parent's session
+    // or emits --fork-session — it forks fresh + scrollback-seeded.
     args.push(def.resumeFlag, options.parentSessionId, "--fork-session");
   }
   // Conductor MCP wiring (clean tokens), before the positional prompt.
@@ -988,46 +293,20 @@ export function escapeForDoubleQuotes(token: string): string {
 }
 
 /**
- * Shell-quote a single clean argv token for the tmux backend's `exec <cmd>`
- * line (the pty backend spawns argv directly and needs no quoting). Bare
- * word-safe tokens pass through; anything else is wrapped in double quotes with
- * `\ " $ \`` escaped — enough for the conductor `-c mcp_servers.stoa.*` tokens
- * (which contain TOML single-quotes, brackets, commas, and `=`).
+ * Shell-quote a single clean argv token for a POSIX command string (the pty
+ * backend spawns argv directly and needs no quoting). Bare word-safe tokens
+ * pass through; anything else is wrapped in double quotes with `\ " $ \``
+ * escaped — enough for the conductor `-c mcp_servers.stoa.*` tokens (which
+ * contain TOML single-quotes, brackets, commas, and `=`).
  */
 export function shellQuoteArg(token: string): string {
   if (/^[A-Za-z0-9_./=:-]+$/.test(token)) return token;
   return `"${escapeForDoubleQuotes(token)}"`;
 }
 
-/** Convert a clean spawn tuple into the POSIX shell command used by tmux/banner paths. */
+/** Convert a clean spawn tuple into a POSIX shell command string (tmux/summarize). */
 export function spawnToShellCommand(spawn: AgentSpawn): string {
   return [spawn.binary, ...spawn.args].map(shellQuoteArg).join(" ");
-}
-
-/**
- * Assemble the tmux backend's flag list: the provider's buildFlags() output plus
- * the conductor's (already shell-quoted) extraArgs, with extraArgs placed BEFORE
- * a trailing positional prompt. buildFlags appends the positional prompt LAST
- * (Codex), so a naive concat puts the `-c mcp_servers.stoa.*` wiring AFTER the
- * prompt — the opposite of the pty path (buildAgentArgs inserts extraArgs before
- * the prompt, locked by test), and Codex may then ignore the trailing flags.
- * Only Codex conductors have extraArgs today; the splice keeps both paths
- * ordering-identical.
- */
-export function buildTmuxFlags(
-  baseFlags: string[],
-  quotedExtraArgs: string[],
-  hasTrailingPrompt: boolean
-): string[] {
-  if (!quotedExtraArgs.length) return baseFlags;
-  if (hasTrailingPrompt && baseFlags.length) {
-    return [
-      ...baseFlags.slice(0, -1),
-      ...quotedExtraArgs,
-      baseFlags[baseFlags.length - 1],
-    ];
-  }
-  return [...baseFlags, ...quotedExtraArgs];
 }
 
 // Type guard (use registry)

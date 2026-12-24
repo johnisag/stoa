@@ -111,10 +111,10 @@ export function settingsFileDecidesModel(
  *   - the conductor MCP-arg parse (`parseMcpLaunchArgs`),
  *   - the native-fork parent resolution (`resolveNativeForkParentId`).
  *
- * Returns the resolved agent type alongside the `BuildFlagsOptions` so a caller
- * that also needs the tmux path (`provider.buildFlags`) uses the SAME clamped
- * options as the pty path. Returns `null` for a shell session so callers emit an
- * empty spawn without duplicating the short-circuit.
+ * Returns the resolved agent type alongside the `BuildFlagsOptions` so every
+ * launch path goes through `buildAgentArgs` with the SAME clamped options.
+ * Returns `null` for a shell session so callers emit an empty spawn without
+ * duplicating the short-circuit.
  */
 export function resolveSessionLaunchOptions(
   session: Session,

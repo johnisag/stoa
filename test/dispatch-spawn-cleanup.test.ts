@@ -30,9 +30,6 @@ vi.mock("@/lib/model-catalog", () => ({
 vi.mock("@/lib/providers", () => ({
   getProvider: () => ({ id: "claude" }),
   buildAgentArgs: () => ({ binary: "claude", args: [] }),
-  spawnToShellCommand: ({ binary, args }: { binary: string; args: string[] }) =>
-    [binary, ...args].join(" "),
-  shellQuoteArg: (s: string) => s,
 }));
 
 vi.mock("@/lib/providers/registry", async (importOriginal) => {
@@ -42,7 +39,7 @@ vi.mock("@/lib/providers/registry", async (importOriginal) => {
 });
 
 vi.mock("@/lib/banner", () => ({
-  wrapWithBanner: (s: string) => s,
+  wrapWithBanner: () => "bash /tmp/stoa-test-init.sh",
 }));
 
 vi.mock("@/lib/platform", async (importOriginal) => {

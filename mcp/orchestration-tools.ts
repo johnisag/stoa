@@ -13,13 +13,6 @@ export const SPAWNABLE_AGENTS = PROVIDER_IDS.filter(
   (id) => id !== "shell"
 ) as string[];
 
-const BLOCKED_FLEET_TOOLS = new Set([
-  "fleet_tick_run",
-  "fleet_cleanup_run",
-  "fleet_kill_worker",
-  "fleet_retry_task",
-]);
-
 const STOA_URL = process.env.STOA_URL || "http://localhost:3011";
 
 // Conductor session ID: provider config maps the agent process's Stoa-injected
@@ -128,17 +121,24 @@ async function callFleetRead(
   });
 }
 
-function fleetToolResult(result: Record<string, unknown>) {
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text: result.error
-          ? `Error: ${String(result.error)}`
-          : JSON.stringify(result.result ?? result, null, 2),
-      },
-    ],
-  };
+interface TextToolResult {
+  [key: string]: unknown;
+  content: Array<{ type: "text"; text: string }>;
+  isError?: true;
+}
+
+function textResult(text: string): TextToolResult {
+  return { content: [{ type: "text", text }] };
+}
+
+function toolError(text: string): TextToolResult {
+  return { ...textResult(text), isError: true };
+}
+
+function fleetToolResult(result: Record<string, unknown>): TextToolResult {
+  return result.error
+    ? toolError(`Error: ${String(result.error)}`)
+    : textResult(JSON.stringify(result.result ?? result, null, 2));
 }
 
 /** Require a non-empty string arg, else throw a clear error (handleToolCall's
@@ -224,9 +224,9 @@ async function pollElicit(
   return { status: "timeout", action: null, content: null };
 }
 
-/** Render an elicitation outcome as the tool's text result. Deliberately NEVER
- * prefixed with "Error:" — an operator decline/cancel/timeout is a normal
- * outcome, not a tool failure (see toolResultStatus in orchestration-server). */
+/** Render an elicitation outcome as the tool's text result. An operator
+ * decline/cancel/timeout is a normal outcome, not a tool failure, so callers
+ * wrap it with textResult (no isError flag). */
 export function formatElicitResult(r: ElicitPollResult): string {
   if (r.status === "answered") {
     if (r.action === "accept" && r.content) {
@@ -253,40 +253,23 @@ interface ToolCallContext {
   signal?: AbortSignal;
 }
 
-interface TextToolResult {
-  [key: string]: unknown;
-  content: Array<{ type: "text"; text: string }>;
-  isError?: true;
-}
-
-async function executeToolCall(
+/**
+ * Execute one orchestration tool. Tool/business failures return toolError
+ * (isError: true) with their exact text so hosts can pass actionable feedback
+ * back to the model. The server boundary separately turns unknown tool names
+ * into a JSON-RPC protocol error before calling handleToolCall.
+ */
+export async function handleToolCall(
   request: ToolCallRequest,
-  context: ToolCallContext
-) {
+  context: ToolCallContext = {}
+): Promise<TextToolResult> {
   const { name } = request.params;
   const args = request.params.arguments;
 
   try {
-    if (BLOCKED_FLEET_TOOLS.has(name)) {
-      return {
-        content: [
-          {
-            type: "text" as const,
-            text: "Error: this privileged Fleet operation is not exposed through MCP.",
-          },
-        ],
-      };
-    }
     switch (name) {
       case "fleet_get_capabilities":
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: JSON.stringify(FLEET_MCP_CAPABILITIES, null, 2),
-            },
-          ],
-        };
+        return textResult(JSON.stringify(FLEET_MCP_CAPABILITIES, null, 2));
       case "fleet_list_runs": {
         return fleetToolResult(await callFleetRead(args, "runs"));
       }
@@ -394,29 +377,18 @@ async function executeToolCall(
             ],
           }),
         });
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: created?.error
-                ? `Error: ${created.error}`
-                : `Fleet operator request queued (${created.elicitationId}). No Fleet state was changed.`,
-            },
-          ],
-        };
+        return created?.error
+          ? toolError(`Error: ${created.error}`)
+          : textResult(
+              `Fleet operator request queued (${created.elicitationId}). No Fleet state was changed.`
+            );
       }
-
       case "spawn_worker": {
         const conductorId = getConductorId(args);
         if (!conductorId) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var.",
-              },
-            ],
-          };
+          return toolError(
+            "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var."
+          );
         }
         const result = await apiCall("/api/orchestrate/spawn", {
           method: "POST",
@@ -432,47 +404,28 @@ async function executeToolCall(
             model: args?.model,
           }),
         });
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : `Worker spawned successfully!\nID: ${result.session.id}\nName: ${result.session.name}\nWorktree: ${result.session.worktree_path || "none"}`,
-            },
-          ],
-        };
+        return result.error
+          ? toolError(`Error: ${result.error}`)
+          : textResult(
+              `Worker spawned successfully!\nID: ${result.session.id}\nName: ${result.session.name}\nWorktree: ${result.session.worktree_path || "none"}`
+            );
       }
-
       case "list_workers": {
         const conductorId = getConductorId(args);
         if (!conductorId) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var.",
-              },
-            ],
-          };
+          return toolError(
+            "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var."
+          );
         }
         const result = await apiCall(
           `/api/orchestrate/workers?conductorId=${encodeURIComponent(conductorId)}`
         );
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const workers = result.workers || [];
         if (workers.length === 0) {
-          return {
-            content: [
-              { type: "text" as const, text: "No workers spawned yet." },
-            ],
-          };
+          return textResult("No workers spawned yet.");
         }
         const list = workers
           .map(
@@ -486,33 +439,17 @@ async function executeToolCall(
               `- [${w.status.toUpperCase()}] ${w.name} (${w.id.slice(0, 8)})\n  Task: ${w.task}\n  Branch: ${w.branchName || "none"}`
           )
           .join("\n\n");
-        return {
-          content: [{ type: "text" as const, text: `Workers:\n\n${list}` }],
-        };
+        return textResult(`Workers:\n\n${list}`);
       }
-
       case "get_worker_output": {
         const result = await apiCall(
           `/api/orchestrate/workers/${encodeURIComponent(requireString(args, "workerId"))}?lines=${clampLines(args?.lines)}`
         );
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-            isError: true as const,
-          };
+          return toolError(`Error: ${result.error}`);
         }
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.output || "(no output)",
-            },
-          ],
-        };
+        return textResult(result.output || "(no output)");
       }
-
       case "send_to_worker": {
         const result = await apiCall(
           `/api/orchestrate/workers/${encodeURIComponent(requireString(args, "workerId"))}`,
@@ -524,18 +461,10 @@ async function executeToolCall(
             }),
           }
         );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : "Message sent successfully.",
-            },
-          ],
-        };
+        return result.error
+          ? toolError(`Error: ${result.error}`)
+          : textResult("Message sent successfully.");
       }
-
       case "complete_worker": {
         const result = await apiCall(
           `/api/orchestrate/workers/${encodeURIComponent(requireString(args, "workerId"))}`,
@@ -544,36 +473,20 @@ async function executeToolCall(
             body: JSON.stringify({ action: "complete" }),
           }
         );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : "Worker marked as completed.",
-            },
-          ],
-        };
+        return result.error
+          ? toolError(`Error: ${result.error}`)
+          : textResult("Worker marked as completed.");
       }
-
       case "kill_worker": {
         const cleanup = args?.cleanupWorktree ? "?cleanup=true" : "";
         const result = await apiCall(
           `/api/orchestrate/workers/${encodeURIComponent(requireString(args, "workerId"))}${cleanup}`,
           { method: "DELETE" }
         );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : "Worker killed successfully.",
-            },
-          ],
-        };
+        return result.error
+          ? toolError(`Error: ${result.error}`)
+          : textResult("Worker killed successfully.");
       }
-
       case "run_pipeline": {
         // conductorId is OPTIONAL: server-owned workflow runs need no conductor
         // session; supplying one still attributes the run to that session.
@@ -586,11 +499,7 @@ async function executeToolCall(
           }),
         });
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const run = result.run;
         const stepList = Object.values(
@@ -598,27 +507,17 @@ async function executeToolCall(
         )
           .map((st) => `- ${st.id}: ${st.status}`)
           .join("\n");
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Pipeline started!\nRun ID: ${run.id}\nStatus: ${run.status}\nSteps:\n${stepList}\n\nPoll with get_pipeline(runId: "${run.id}").`,
-            },
-          ],
-        };
+        return textResult(
+          `Pipeline started!\nRun ID: ${run.id}\nStatus: ${run.status}\nSteps:\n${stepList}\n\nPoll with get_pipeline(runId: "${run.id}").`
+        );
       }
-
       case "get_pipeline": {
         const runId = requireString(args, "runId");
         const result = await apiCall(
           `/api/pipelines/${encodeURIComponent(runId)}`
         );
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const run = result.run;
         const stepList = Object.values(
@@ -637,49 +536,28 @@ async function executeToolCall(
               `- ${st.id}: ${st.status}${st.sessionId ? ` [session ${st.sessionId.slice(0, 8)}]` : ""}${st.detail ? ` (${st.detail})` : ""}`
           )
           .join("\n");
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Pipeline ${run.id}\nStatus: ${run.status}\nSteps:\n${stepList}`,
-            },
-          ],
-        };
+        return textResult(
+          `Pipeline ${run.id}\nStatus: ${run.status}\nSteps:\n${stepList}`
+        );
       }
-
       case "get_workers_summary": {
         const conductorId = getConductorId(args);
         if (!conductorId) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var.",
-              },
-            ],
-          };
+          return toolError(
+            "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var."
+          );
         }
         const result = await apiCall(
           `/api/orchestrate/workers?conductorId=${encodeURIComponent(conductorId)}&summary=true`
         );
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const s = result.summary;
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Workers Summary:\n- Total: ${s.total}\n- Pending: ${s.pending}\n- Running: ${s.running}\n- Waiting: ${s.waiting}\n- Completed: ${s.completed}\n- Failed: ${s.failed}`,
-            },
-          ],
-        };
+        return textResult(
+          `Workers Summary:\n- Total: ${s.total}\n- Pending: ${s.pending}\n- Running: ${s.running}\n- Waiting: ${s.waiting}\n- Completed: ${s.completed}\n- Failed: ${s.failed}`
+        );
       }
-
       case "memory_set": {
         const key = requireString(args, "key");
         const result = await apiCall("/api/memory", {
@@ -688,53 +566,29 @@ async function executeToolCall(
           // through as-is rather than coercing/defaulting.
           body: JSON.stringify({ key, value: args?.value }),
         });
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : `Saved memory "${key}".`,
-            },
-          ],
-        };
+        return result.error
+          ? toolError(`Error: ${result.error}`)
+          : textResult(`Saved memory "${key}".`);
       }
-
       case "memory_get": {
         const key = requireString(args, "key");
         const result = await apiCall(
           `/api/memory?key=${encodeURIComponent(key)}`
         );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              // A missing key is a 404 → { error: "not found" }; report it as
-              // "(not set)" rather than an error, since "no value yet" is normal.
-              text: result.entry
-                ? `${key}: ${result.entry.value}`
-                : `${key}: (not set)`,
-            },
-          ],
-        };
+        // A missing key is a 404 → { error: "not found" }; report it as
+        // "(not set)" rather than an error, since "no value yet" is normal.
+        return textResult(
+          result.entry ? `${key}: ${result.entry.value}` : `${key}: (not set)`
+        );
       }
-
       case "memory_list": {
         const result = await apiCall("/api/memory");
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const entries: { key: string; value: string }[] = result.entries || [];
         if (entries.length === 0) {
-          return {
-            content: [
-              { type: "text" as const, text: "Shared memory is empty." },
-            ],
-          };
+          return textResult("Shared memory is empty.");
         }
         // One-line preview per entry (a value may be long / multi-line, which
         // would otherwise break the "- key: value" list); read the full value
@@ -742,46 +596,32 @@ async function executeToolCall(
         const list = entries
           .map((e) => `- ${e.key}: ${oneLinePreview(e.value)}`)
           .join("\n");
-        return {
-          content: [{ type: "text" as const, text: `Shared memory:\n${list}` }],
-        };
+        return textResult(`Shared memory:\n${list}`);
       }
-
       case "memory_delete": {
         const key = requireString(args, "key");
         const result = await apiCall(
           `/api/memory?key=${encodeURIComponent(key)}`,
           { method: "DELETE" }
         );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : result.removed
-                  ? `Deleted memory "${key}".`
-                  : `No memory entry "${key}" to delete.`,
-            },
-          ],
-        };
+        if (result.error) {
+          return toolError(`Error: ${result.error}`);
+        }
+        return textResult(
+          result.removed
+            ? `Deleted memory "${key}".`
+            : `No memory entry "${key}" to delete.`
+        );
       }
-
       case "notes_list": {
         const result = await apiCall("/api/notes");
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const notes: { id: string; title: string; content: string }[] =
           result.notes || [];
         if (notes.length === 0) {
-          return {
-            content: [{ type: "text" as const, text: "No notes yet." }],
-          };
+          return textResult("No notes yet.");
         }
         const list = notes
           .map(
@@ -789,32 +629,17 @@ async function executeToolCall(
               `- ${n.id.slice(0, 8)}  ${n.title || "(untitled)"}: ${oneLinePreview(n.content, 100)}`
           )
           .join("\n");
-        return {
-          content: [{ type: "text" as const, text: `Notes:\n${list}` }],
-        };
+        return textResult(`Notes:\n${list}`);
       }
-
       case "notes_get": {
         const id = requireString(args, "id");
         const result = await apiCall(`/api/notes/${encodeURIComponent(id)}`);
         if (!result.note) {
-          return {
-            content: [
-              { type: "text" as const, text: `No note with id "${id}".` },
-            ],
-          };
+          return textResult(`No note with id "${id}".`);
         }
         const n = result.note;
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `# ${n.title || "(untitled)"}\n\n${n.content}`,
-            },
-          ],
-        };
+        return textResult(`# ${n.title || "(untitled)"}\n\n${n.content}`);
       }
-
       case "notes_write": {
         // With an id → update that note; without → create a new one.
         const id = typeof args?.id === "string" ? args.id : null;
@@ -834,59 +659,38 @@ async function executeToolCall(
               }),
             });
         if (result.error || !result.note) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Error: ${result.error || (id ? `no note with id "${id}"` : "failed to create note")}`,
-              },
-            ],
-          };
+          return toolError(
+            `Error: ${result.error || (id ? `no note with id "${id}"` : "failed to create note")}`
+          );
         }
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: id
-                ? `Updated note ${result.note.id}.`
-                : `Created note ${result.note.id}.`,
-            },
-          ],
-        };
+        return textResult(
+          id
+            ? `Updated note ${result.note.id}.`
+            : `Created note ${result.note.id}.`
+        );
       }
-
       case "notes_delete": {
         const id = requireString(args, "id");
         const result = await apiCall(`/api/notes/${encodeURIComponent(id)}`, {
           method: "DELETE",
         });
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : result.removed
-                  ? `Deleted note ${id}.`
-                  : `No note with id "${id}" to delete.`,
-            },
-          ],
-        };
+        if (result.error) {
+          return toolError(`Error: ${result.error}`);
+        }
+        return textResult(
+          result.removed
+            ? `Deleted note ${id}.`
+            : `No note with id "${id}" to delete.`
+        );
       }
-
       case "channel_send": {
         // The sender is THIS session (its own Stoa id), resolved the same way as
         // the conductor id; `to` is an arg.
         const from = getConductorId(args);
         if (!from) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: can't determine your own session id (set CONDUCTOR_SESSION_ID or run inside a Stoa session).",
-              },
-            ],
-          };
+          return toolError(
+            "Error: can't determine your own session id (set CONDUCTOR_SESSION_ID or run inside a Stoa session)."
+          );
         }
         const to = requireString(args, "to");
         const message = requireString(args, "message");
@@ -894,29 +698,16 @@ async function executeToolCall(
           method: "POST",
           body: JSON.stringify({ from, to, body: message }),
         });
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : `Message sent to ${to.slice(0, 8)}.`,
-            },
-          ],
-        };
+        return result.error
+          ? toolError(`Error: ${result.error}`)
+          : textResult(`Message sent to ${to.slice(0, 8)}.`);
       }
-
       case "channel_inbox": {
         const session = getConductorId(args);
         if (!session) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: can't determine your own session id (set CONDUCTOR_SESSION_ID or run inside a Stoa session).",
-              },
-            ],
-          };
+          return toolError(
+            "Error: can't determine your own session id (set CONDUCTOR_SESSION_ID or run inside a Stoa session)."
+          );
         }
         // PATCH consumes: returns the unread messages AND marks them read.
         const result = await apiCall("/api/channels", {
@@ -924,11 +715,7 @@ async function executeToolCall(
           body: JSON.stringify({ session }),
         });
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const messages: {
           from_session_id: string;
@@ -936,9 +723,7 @@ async function executeToolCall(
           created_at: string;
         }[] = result.messages || [];
         if (messages.length === 0) {
-          return {
-            content: [{ type: "text" as const, text: "No new messages." }],
-          };
+          return textResult("No new messages.");
         }
         // Full bodies (the agent must act on each), and the FULL sender id on each
         // — an agent replies with channel_send(to: <that id>), so the id has to be
@@ -948,50 +733,28 @@ async function executeToolCall(
             (m) => `From ${m.from_session_id} (${m.created_at} UTC):\n${m.body}`
           )
           .join("\n\n---\n\n");
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `You have ${messages.length} new message(s). Reply with channel_send(to: the sender id shown on each).\n\n${list}`,
-            },
-          ],
-        };
+        return textResult(
+          `You have ${messages.length} new message(s). Reply with channel_send(to: the sender id shown on each).\n\n${list}`
+        );
       }
-
       case "channel_history": {
         const session = getConductorId(args);
         if (!session) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: can't determine your own session id (set CONDUCTOR_SESSION_ID or run inside a Stoa session).",
-              },
-            ],
-          };
+          return toolError(
+            "Error: can't determine your own session id (set CONDUCTOR_SESSION_ID or run inside a Stoa session)."
+          );
         }
         const peer = requireString(args, "peer");
         const result = await apiCall(
           `/api/channels?session=${encodeURIComponent(session)}&peer=${encodeURIComponent(peer)}`
         );
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const messages: { from_session_id: string; body: string }[] =
           result.messages || [];
         if (messages.length === 0) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `No messages with ${peer.slice(0, 8)} yet.`,
-              },
-            ],
-          };
+          return textResult(`No messages with ${peer.slice(0, 8)} yet.`);
         }
         // Scannable one-line-per-message overview (use channel_inbox for full,
         // actionable bodies of NEW messages).
@@ -1001,16 +764,8 @@ async function executeToolCall(
               `- ${m.from_session_id === session ? "you" : m.from_session_id.slice(0, 8)}: ${oneLinePreview(m.body, 160)}`
           )
           .join("\n");
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Conversation with ${peer.slice(0, 8)}:\n${list}`,
-            },
-          ],
-        };
+        return textResult(`Conversation with ${peer.slice(0, 8)}:\n${list}`);
       }
-
       case "schedule_create": {
         // Additive v2 shape: an `action` body skips the prompt/session defaults
         // and goes through the same validated API fields a human UI uses.
@@ -1029,14 +784,9 @@ async function executeToolCall(
             }),
           });
           if (result.error || !result.schedule) {
-            return {
-              content: [
-                {
-                  type: "text" as const,
-                  text: `Error: ${result.error || "failed to create schedule"}`,
-                },
-              ],
-            };
+            return toolError(
+              `Error: ${result.error || "failed to create schedule"}`
+            );
           }
           const s2 = result.schedule;
           const cadence2 = s2.schedule
@@ -1044,14 +794,9 @@ async function executeToolCall(
             : s2.recurrence
               ? `repeats ${s2.recurrence}`
               : "once";
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Scheduled (${cadence2}) — next run ${s2.next_run_at}. id: ${s2.id}`,
-              },
-            ],
-          };
+          return textResult(
+            `Scheduled (${cadence2}) — next run ${s2.next_run_at}. id: ${s2.id}`
+          );
         }
         // Default the target to the caller's own session ("schedule for myself").
         const sessionId =
@@ -1059,14 +804,9 @@ async function executeToolCall(
             ? args.sessionId
             : getConductorId(args);
         if (!sessionId) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: no target session — pass sessionId, or run inside a Stoa session (CONDUCTOR_SESSION_ID).",
-              },
-            ],
-          };
+          return toolError(
+            "Error: no target session — pass sessionId, or run inside a Stoa session (CONDUCTOR_SESSION_ID)."
+          );
         }
         const prompt = requireString(args, "prompt");
         const result = await apiCall("/api/schedules", {
@@ -1080,35 +820,20 @@ async function executeToolCall(
           }),
         });
         if (result.error || !result.schedule) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Error: ${result.error || "failed to create schedule"}`,
-              },
-            ],
-          };
+          return toolError(
+            `Error: ${result.error || "failed to create schedule"}`
+          );
         }
         const s = result.schedule;
         const cadence = s.recurrence ? `repeats ${s.recurrence}` : "once";
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `Scheduled (${cadence}) — next run ${s.next_run_at}. id: ${s.id}`,
-            },
-          ],
-        };
+        return textResult(
+          `Scheduled (${cadence}) — next run ${s.next_run_at}. id: ${s.id}`
+        );
       }
-
       case "schedule_list": {
         const result = await apiCall("/api/schedules");
         if (result.error) {
-          return {
-            content: [
-              { type: "text" as const, text: `Error: ${result.error}` },
-            ],
-          };
+          return toolError(`Error: ${result.error}`);
         }
         const schedules: {
           id: string;
@@ -1123,9 +848,7 @@ async function executeToolCall(
           target_json?: string | null;
         }[] = result.schedules || [];
         if (schedules.length === 0) {
-          return {
-            content: [{ type: "text" as const, text: "No schedules." }],
-          };
+          return textResult("No schedules.");
         }
         // The FULL id (not a prefix) — an agent cancels with schedule_delete(id),
         // which needs the complete id. Include the label when one was set, and
@@ -1147,42 +870,29 @@ async function executeToolCall(
             return `- ${s.id}${label} [${cadence}${kind}] → ${s.session_id.slice(0, 8)} @ ${s.next_run_at}: ${oneLinePreview(s.prompt, 80)}`;
           })
           .join("\n");
-        return {
-          content: [{ type: "text" as const, text: `Schedules:\n${list}` }],
-        };
+        return textResult(`Schedules:\n${list}`);
       }
-
       case "schedule_delete": {
         const id = requireString(args, "id");
         const result = await apiCall(
           `/api/schedules/${encodeURIComponent(id)}`,
           { method: "DELETE" }
         );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: result.error
-                ? `Error: ${result.error}`
-                : result.removed
-                  ? `Deleted schedule ${id}.`
-                  : `No schedule with id "${id}" to delete.`,
-            },
-          ],
-        };
+        if (result.error) {
+          return toolError(`Error: ${result.error}`);
+        }
+        return textResult(
+          result.removed
+            ? `Deleted schedule ${id}.`
+            : `No schedule with id "${id}" to delete.`
+        );
       }
-
       case "request_operator_input": {
         const conductorId = getConductorId(args);
         if (!conductorId) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var.",
-              },
-            ],
-          };
+          return toolError(
+            "Error: conductorId is required. Pass it as a parameter or set CONDUCTOR_SESSION_ID env var."
+          );
         }
         // requireString throws on a missing message → caught below as an Error.
         const message = requireString(args, "message");
@@ -1195,66 +905,27 @@ async function executeToolCall(
           }),
         });
         if (created?.error || !created?.elicitationId) {
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Error: ${created?.error ?? "could not create the operator-input request"}`,
-              },
-            ],
-          };
+          return toolError(
+            `Error: ${created?.error ?? "could not create the operator-input request"}`
+          );
         }
         // Block until the operator answers, the request expires, or we time out.
         const result = await pollElicit(created.elicitationId, context.signal);
-        return {
-          content: [
-            { type: "text" as const, text: formatElicitResult(result) },
-          ],
-        };
+        return textResult(formatElicitResult(result));
       }
-
       default:
-        return {
-          content: [
-            { type: "text" as const, text: `Error: Unknown tool: ${name}` },
-          ],
-          isError: true as const,
-        };
+        // Unadvertised Fleet tools formerly in BLOCKED_FLEET_TOOLS (e.g.
+        // fleet_tick_run, fleet_kill_worker) are not special-cased: like any
+        // unadvertised name they return an unknown-tool error and never fetch.
+        // The MCP server boundary turns these into JSON-RPC INVALID_PARAMS.
+        return toolError(`Error: Unknown tool: ${name}`);
     }
   } catch (error) {
     // SDK v2 aborts the request context when the peer cancels or disconnects.
     // Let it terminate the exchange instead of manufacturing a completed result.
     if (context.signal?.aborted) throw error;
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: `Error: ${error instanceof Error ? error.message : "Unknown error"}`,
-        },
-      ],
-      isError: true as const,
-    };
+    return toolError(
+      `Error: ${error instanceof Error ? error.message : "Unknown error"}`
+    );
   }
-}
-
-/**
- * Execute one orchestration tool. Tool/business failures are MCP tool errors so
- * hosts can pass the actionable text back to the model. The server boundary
- * separately upgrades unknown tool names to a JSON-RPC protocol error.
- */
-export async function handleToolCall(
-  request: ToolCallRequest,
-  context: ToolCallContext = {}
-): Promise<TextToolResult> {
-  const result: TextToolResult = await executeToolCall(request, context);
-  const first = result.content[0];
-  const canStartWithErrorAsData =
-    request.params.name === "get_worker_output" ||
-    request.params.name === "memory_get";
-  const failed =
-    result.isError === true ||
-    (!canStartWithErrorAsData && first?.text.startsWith("Error:"));
-  return failed && result.isError !== true
-    ? { ...result, isError: true }
-    : result;
 }

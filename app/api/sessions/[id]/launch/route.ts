@@ -2,12 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { settingsFileIsPresent } from "@/lib/claude-settings";
 import { getDb, queries, type Session } from "@/lib/db";
 import { getBackendType, getSessionBackend } from "@/lib/session-backend";
-import {
-  buildAgentArgs,
-  buildTmuxFlags,
-  getProvider,
-  shellQuoteArg,
-} from "@/lib/providers";
+import { buildAgentArgs, spawnToShellCommand } from "@/lib/providers";
 import { backendKeyForSession } from "@/lib/providers/registry";
 import {
   isGenericSessionLaunchAllowed,
@@ -19,7 +14,7 @@ import {
   genericSessionRouteFailure,
 } from "@/lib/session-route-access";
 import { parseJsonBody } from "@/lib/api-security";
-import { validateAgentCommand, wrapWithBanner } from "@/lib/banner";
+import { wrapWithBanner } from "@/lib/banner";
 import { isSessionDeletionBoundaryFenced } from "@/lib/session-deletion";
 
 const INITIAL_PROMPT_MAX_LENGTH = 200_000;
@@ -153,20 +148,10 @@ export async function POST(
     let binary: string | undefined;
     let args: string[] | undefined;
     if (resolved) {
-      const provider = getProvider(resolved.agentType);
-      const extraArgs = resolved.options.extraArgs ?? [];
-      const flags = buildTmuxFlags(
-        provider.buildFlags(resolved.options),
-        extraArgs.map(shellQuoteArg),
-        !!resolved.options.initialPrompt?.trim()
-      );
-      const agentCommand = `${provider.command} ${flags.join(" ")}`;
-      const validatedCommand = validateAgentCommand(agentCommand);
-      if (!validatedCommand) {
-        throw new Error("Failed to construct a safe session command");
-      }
+      const spawn = buildAgentArgs(resolved.agentType, resolved.options);
+      ({ binary, args } = spawn);
       try {
-        command = wrapWithBanner(validatedCommand);
+        command = wrapWithBanner(spawn);
       } catch (error) {
         // Match the former browser path: a banner-file failure must not prevent
         // the otherwise valid agent command from launching.
@@ -174,9 +159,8 @@ export async function POST(
           "Failed to create session init script; launching directly:",
           error
         );
-        command = validatedCommand;
+        command = spawnToShellCommand(spawn);
       }
-      ({ binary, args } = buildAgentArgs(resolved.agentType, resolved.options));
     }
 
     await backend.create({

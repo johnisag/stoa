@@ -17,12 +17,7 @@ import {
   resolveExactModelForAgent,
   resolveModelForAgent,
 } from "./model-catalog";
-import {
-  type AgentType,
-  getProvider,
-  buildAgentArgs,
-  spawnToShellCommand,
-} from "./providers";
+import { type AgentType, getProvider, buildAgentArgs } from "./providers";
 import { sessionKey } from "./providers/registry";
 import { statusDetector } from "./status-detector";
 import { wrapWithBanner } from "./banner";
@@ -618,11 +613,12 @@ export async function spawnWorker(
 
     // tmux backend: banner-wrapped shell command. pty backend: direct argv. Build
     // the tmux command from the SAME resolved spawn tuple as the pty path so bwrap
-    // composition and bypass-flag gating cannot drift between backends. Every token
-    // is shell-quoted at the final boundary (tmux's command string).
-    const newSessionCmd = wrapWithBanner(
-      spawnToShellCommand({ binary: spawnBinary, args: spawnArgs })
-    );
+    // composition and bypass-flag gating cannot drift between backends. Each token
+    // is POSIX-escaped by wrapWithBanner when it writes the exec line.
+    const newSessionCmd = wrapWithBanner({
+      binary: spawnBinary,
+      args: spawnArgs,
+    });
 
     // GenAI "run" span boundary — a worker (one agent run) starts here. Timings
     // are captured now and emitted at the terminal branch below. No-op unless

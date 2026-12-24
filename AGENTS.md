@@ -108,13 +108,13 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
 ## Adding an agent provider
 
 1. **Discover the CLI with `<cli> --help`** — do not guess flags.
-2. Wire it in three places: `lib/providers/registry.ts` (`PROVIDER_IDS` + `PROVIDERS`),
-   `lib/providers.ts` (provider object + the `providers` map), and
-   `components/NewSessionDialog/NewSessionDialog.types.ts` (`AGENT_OPTIONS`). A
-   FREE-TEXT / dynamic-model provider needs a FOURTH place too —
-   `lib/model-catalog.ts` (`FREE_TEXT_MODEL_AGENTS`). Every provider also gets
-   a row in `lib/agent-updates.ts` (`AGENT_UPDATERS`): the CLI's own updater
-   argv, read from its `--help`, or `null` when it has none.
+2. Wire it in two places: `lib/providers/registry.ts` (`PROVIDER_IDS` + `PROVIDERS`,
+   which also drives `getProvider` and `buildAgentArgs` in `lib/providers.ts`)
+   and `components/NewSessionDialog/NewSessionDialog.types.ts` (`AGENT_OPTIONS`).
+   A FREE-TEXT / dynamic-model provider ALSO needs `lib/model-catalog.ts`
+   (`FREE_TEXT_MODEL_AGENTS`). Every provider also gets a row in
+   `lib/agent-updates.ts` (`AGENT_UPDATERS`): the CLI's own updater argv, read
+   from its `--help`, or `null` when it has none.
 3. Add the provider id to `lib/command/actions.ts` (`SESSION_AGENT_IDS`) for
    scheduled `create_session` targets. Also review agent-specific allowlists
    such as `ASK_PROVIDERS` in `lib/ask-provider.ts`, workflow execution profiles,
@@ -131,7 +131,7 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
    switches with `/models`): leave `modelFlag` unset and `picksModelInSession()`
    hides Stoa's model fields and records no model (Fleet then excludes it).
 6. Add coverage in `test/providers.test.ts` (the integrity sweep already guards
-   that every id has a provider object, definition, and picker entry).
+   that every id has a registry definition and picker entry).
 
 ## Testing principles
 
