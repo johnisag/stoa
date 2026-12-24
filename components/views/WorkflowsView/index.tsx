@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { HelpCircle, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { fleetNavEntry, NavIconButton } from "@/components/nav/fleet-nav";
@@ -11,7 +11,7 @@ import type { BuilderDoc } from "@/lib/pipeline/builder-model";
 import type { Session } from "@/lib/db";
 import { RunsList } from "./RunsList";
 import { RunDetail } from "./RunDetail";
-import { WorkflowsHelp } from "./WorkflowsHelp";
+import { WorkflowsHelpButton } from "./WorkflowsHelp";
 import { WorkflowBuilder } from "./WorkflowBuilder";
 import { BuildHome } from "./BuildHome";
 import {
@@ -80,8 +80,6 @@ export function WorkflowsView({
   // A designer request routed by the Build tab (a blank canvas or a saved
   // workflow's doc), consumed once by the builder.
   const [intake, setIntake] = useState<PendingDesignerRequest | null>(null);
-  // Transient — intentionally not persisted (see workflows-view-state.ts).
-  const [showHelp, setShowHelp] = useState(false);
 
   // Persist the view whenever it changes so a reload lands back where we were.
   useEffect(() => {
@@ -105,7 +103,6 @@ export function WorkflowsView({
   // A freshly started run jumps straight to its detail on the Runs tab.
   function goToRun(id: string) {
     setOpenRunId(id);
-    setShowHelp(false);
     setTab("runs");
   }
 
@@ -128,10 +125,7 @@ export function WorkflowsView({
         <SegmentedTabs
           ariaLabel="Workflows sections"
           value={tab}
-          onChange={(key) => {
-            setTab(key);
-            setShowHelp(false);
-          }}
+          onChange={(key) => setTab(key)}
           tabs={tabs.map((t) => ({
             key: t.key,
             label: t.label,
@@ -165,18 +159,7 @@ export function WorkflowsView({
           )}
           {/* The designer's top bar owns the Build tab's help affordance (and
               Build home has its own); the view-level one covers Runs. */}
-          {tab === "runs" && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="How Workflows work"
-              title="How Workflows work"
-              aria-pressed={showHelp}
-              onClick={() => setShowHelp((v) => !v)}
-            >
-              <HelpCircle className="h-4 w-4" />
-            </Button>
-          )}
+          {tab === "runs" && <WorkflowsHelpButton />}
           {onClose && (
             <Button
               variant="ghost"
@@ -198,9 +181,7 @@ export function WorkflowsView({
             : "flex-1 overflow-y-auto px-4 pb-4"
         }
       >
-        {showHelp ? (
-          <WorkflowsHelp onClose={() => setShowHelp(false)} />
-        ) : tab === "runs" ? (
+        {tab === "runs" ? (
           openRunId ? (
             <RunDetail
               runId={openRunId}
@@ -216,7 +197,6 @@ export function WorkflowsView({
           <WorkflowBuilder
             onStarted={goToRun}
             onBack={() => setDesignerOpen(false)}
-            onShowHelp={() => setShowHelp(true)}
             intake={intake}
             onIntakeConsumed={() => setIntake(null)}
             generateOpen={generateOpen}
@@ -236,7 +216,6 @@ export function WorkflowsView({
               setGenerateOpen(true);
             }}
             onOpenWorkflow={openSavedWorkflow}
-            onShowHelp={() => setShowHelp(true)}
           />
         )}
       </div>

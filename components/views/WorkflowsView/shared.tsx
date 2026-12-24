@@ -40,15 +40,7 @@ export function formatDuration(
   return `${hr}h ${min % 60}m`;
 }
 
-// Same agent palette the session list + Dispatch board use, so a worker's
-// provider reads identically across the app.
-export const AGENT_BADGE: Record<string, string> = {
-  claude: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  codex: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-  hermes: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
-  qwen: "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400",
-  shell: "bg-slate-500/15 text-slate-600 dark:text-slate-400",
-};
+export { AGENT_BADGE } from "../agent-badges";
 
 // `dot` is the bg-* class for an HTML dot; `swatch` is its fill-* twin for an SVG
 // node (PipelineGraph) — same palette, one source of truth, so the graph node and

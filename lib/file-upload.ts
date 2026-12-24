@@ -77,3 +77,16 @@ export function partitionUploads(
   }
   return { paths, failures };
 }
+
+/**
+ * Upload a batch of files in parallel (allSettled) and partition into the
+ * uploaded paths and a failure count. Never rejects for failed uploads.
+ */
+export async function uploadFilesBatch(
+  files: File[]
+): Promise<{ paths: string[]; failures: number }> {
+  const settled = await Promise.allSettled(
+    files.map((file) => uploadFileToTemp(file))
+  );
+  return partitionUploads(settled);
+}

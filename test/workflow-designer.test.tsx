@@ -171,7 +171,6 @@ function Harness({ intake }: { intake: PendingDesignerRequest | null }) {
     <WorkflowBuilder
       onStarted={vi.fn()}
       onBack={vi.fn()}
-      onShowHelp={vi.fn()}
       intake={intake}
       onIntakeConsumed={vi.fn()}
       generateOpen={open}

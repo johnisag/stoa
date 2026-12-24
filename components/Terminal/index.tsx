@@ -47,7 +47,8 @@ import type { AttachPayload } from "./hooks/useTerminalConnection.types";
 import { useViewport } from "@/hooks/useViewport";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { useFileDrop } from "@/hooks/useFileDrop";
-import { uploadFileToTemp, partitionUploads } from "@/lib/file-upload";
+import { uploadFilesBatch } from "@/lib/file-upload";
+import { imageFilesFromClipboard } from "./hooks/terminal-image-paste";
 import {
   formatPathsForAgent,
   formatTerminalTextForAgent,
@@ -236,6 +237,26 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
       [sendInput, focus]
     );
 
+    // Shared upload + path injection for drop, Paste-button images, and native
+    // image paste. Callers own the isUploading overlay (native paste skips it).
+    const uploadAndInsert = useCallback(
+      async (
+        files: File[],
+        formatFailure: (failures: number, total: number) => string,
+        focusAfter = true
+      ) => {
+        const { paths, failures } = await uploadFilesBatch(files);
+        if (failures > 0) {
+          toast.error(formatFailure(failures, files.length));
+        }
+        if (paths.length > 0) {
+          sendInput(formatPathsForAgent(paths));
+          if (focusAfter) focus();
+        }
+      },
+      [sendInput, focus]
+    );
+
     // Handle file drop - upload and insert path(s) into terminal. A multi-file
     // drop uploads every file in parallel (allSettled) and injects the paths
     // that landed in one go.
@@ -244,30 +265,48 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
         if (files.length === 0) return;
         setIsUploading(true);
         try {
-          const settled = await Promise.allSettled(
-            files.map((file) => uploadFileToTemp(file))
+          await uploadAndInsert(files, (failures) =>
+            failures === 1
+              ? "1 file failed to upload"
+              : `${failures} files failed to upload`
           );
-          const { paths, failures } = partitionUploads(settled);
-          if (failures > 0) {
-            toast.error(
-              failures === 1
-                ? "1 file failed to upload"
-                : `${failures} files failed to upload`
-            );
-          }
-          if (paths.length > 0) {
-            sendInput(formatPathsForAgent(paths));
-            focus();
-          }
-        } catch (err) {
-          console.error("Failed to upload files:", err);
-          toast.error("Failed to upload files");
         } finally {
           setIsUploading(false);
         }
       },
-      [sendInput, focus]
+      [uploadAndInsert]
     );
+
+    // Paste a clipboard IMAGE straight into the agent: upload each image to a
+    // temp file and inject the path(s) via the hook's sendInput. Plain-text and
+    // non-image pastes fall through to xterm's bracketed paste untouched.
+    // Capture phase + the container guard scope this to this terminal; native
+    // paste deliberately does NOT toggle the isUploading overlay or steal focus
+    // back when an asynchronous upload finishes.
+    useEffect(() => {
+      const handlePaste = (event: ClipboardEvent) => {
+        const el = terminalRef.current;
+        if (!el || !el.contains(document.activeElement)) return;
+        const images = imageFilesFromClipboard(event.clipboardData?.items);
+        if (images.length === 0) return;
+        event.preventDefault();
+        // Stop xterm's own paste handler (and the file picker's document
+        // listener) from ALSO firing — otherwise a clipboard holding image+text
+        // pastes the text too, and a pure-image paste still emits a stray
+        // bracketed-paste pair.
+        event.stopPropagation();
+        void uploadAndInsert(
+          images,
+          (failures, total) =>
+            failures === total
+              ? "Couldn't upload the pasted image"
+              : `${failures} of ${total} pasted images failed to upload`,
+          false
+        );
+      };
+      document.addEventListener("paste", handlePaste, true);
+      return () => document.removeEventListener("paste", handlePaste, true);
+    }, [uploadAndInsert]);
 
     // Drag and drop for file uploads
     const { isDragging, dragHandlers } = useFileDrop(
@@ -305,21 +344,11 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
           if (imageFiles.length > 0) {
             setIsUploading(true);
             try {
-              const settled = await Promise.allSettled(
-                imageFiles.map((file) => uploadFileToTemp(file))
+              await uploadAndInsert(imageFiles, (failures) =>
+                failures === 1
+                  ? "1 image failed to upload"
+                  : `${failures} images failed to upload`
               );
-              const { paths, failures } = partitionUploads(settled);
-              if (failures > 0) {
-                toast.error(
-                  failures === 1
-                    ? "1 image failed to upload"
-                    : `${failures} images failed to upload`
-                );
-              }
-              if (paths.length > 0) {
-                sendInput(formatPathsForAgent(paths));
-                focus();
-              }
             } finally {
               setIsUploading(false);
             }
@@ -348,7 +377,7 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
       } catch {
         // Clipboard read blocked/unavailable — no-op (user can still ⌘V).
       }
-    }, [paste, focus, sendInput, setIsUploading]);
+    }, [paste, focus, uploadAndInsert]);
 
     // Grab the current selection and inject it into the agent's prompt as
     // context — kills the copy-the-stack-trace-then-paste dance. In select mode

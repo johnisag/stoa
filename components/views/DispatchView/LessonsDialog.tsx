@@ -19,13 +19,8 @@ import {
   useClearLessons,
   useAddLesson,
 } from "@/data/dispatch/queries";
+import { LENS_BADGE } from "../agent-badges";
 import { timeAgo } from "./shared";
-
-const LENS_BADGE: Record<string, string> = {
-  correctness: "bg-red-500/15 text-red-600 dark:text-red-400",
-  conventions: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  simplicity: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
-};
 
 /**
  * Fleet memory, made visible + curatable: the pitfalls injected into every new

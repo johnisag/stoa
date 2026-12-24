@@ -269,6 +269,48 @@ describe("Build home", () => {
       screen.queryByRole("region", { name: "Workflow builder" })
     ).toBeNull();
   });
+
+  it("opens help in a Dialog and Close help keeps the dirty builder name and Unsaved state", async () => {
+    renderView();
+    fireEvent.click(await screen.findByText("Ship the fleet"));
+    const builder = await screen.findByRole("region", {
+      name: "Workflow builder",
+    });
+    const name = screen.getByRole("textbox", {
+      name: "Workflow name",
+    }) as HTMLInputElement;
+    fireEvent.change(name, { target: { value: "Edited before help" } });
+    fireEvent.blur(name);
+    expect(screen.getByText("Unsaved")).toBeTruthy();
+
+    const helpButton = screen.getByRole("button", {
+      name: "How Workflows work",
+    });
+    fireEvent.click(helpButton);
+    const dialog = await screen.findByRole("dialog", {
+      name: "How Workflows work",
+    });
+    // The designer is still mounted underneath the overlay, never unmounted.
+    expect(builder.isConnected).toBe(true);
+    expect(
+      screen.getByRole("region", { name: "Workflow builder", hidden: true })
+    ).toBe(builder);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close help" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(helpButton));
+    expect(screen.getByRole("region", { name: "Workflow builder" })).toBe(
+      builder
+    );
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "Workflow name",
+        }) as HTMLInputElement
+      ).value
+    ).toBe("Edited before help");
+    expect(screen.getByText("Unsaved")).toBeTruthy();
+  });
 });
 
 describe("WorkflowsHelp topics (WF-034)", () => {

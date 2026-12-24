@@ -1,5 +1,5 @@
 /**
- * Pure helper for the terminal's image-paste path (see useTerminalConnection):
+ * Pure helper for the terminal's image-paste path (see Terminal/index.tsx):
  * detect image items off a DataTransfer-like list. Side-effect-free so it's
  * unit-testable without a real clipboard / xterm. (Path formatting is shared with
  * the file picker + drop paths via lib/path-display's formatPathsForAgent.)

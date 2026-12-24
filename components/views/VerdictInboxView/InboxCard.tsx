@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { Button } from "@/components/ui/button";
 import { STATUS_META } from "@/components/views/DispatchView/shared";
+import { LENS_BADGE, VERDICT_BADGE } from "@/components/views/agent-badges";
 import type { DispatchStatus } from "@/lib/dispatch/types";
 import {
   useFindings,
@@ -24,16 +25,11 @@ import {
 } from "@/data/verdict-inbox/queries";
 import { useAddLesson } from "@/data/dispatch/queries";
 
-// Verdict badge palette — matches the Dispatch board (InFlightBoard) so the same
-// verdict reads identically across surfaces: approved=emerald, changes=amber.
 const VERDICT: Record<string, { label: string; badge: string }> = {
-  APPROVED: {
-    label: "approved",
-    badge: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-  },
+  APPROVED: { label: "approved", badge: VERDICT_BADGE.APPROVED },
   CHANGES_REQUESTED: {
     label: "changes requested",
-    badge: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    badge: VERDICT_BADGE.CHANGES_REQUESTED,
   },
 };
 const IN_REVIEW = {
@@ -41,12 +37,6 @@ const IN_REVIEW = {
   badge: "bg-muted text-muted-foreground",
 };
 const NO_GATE = { label: "no review", badge: "bg-muted text-muted-foreground" };
-
-const LENS_BADGE: Record<string, string> = {
-  correctness: "bg-red-500/15 text-red-600 dark:text-red-400",
-  conventions: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  simplicity: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
-};
 
 // The local verify harness verdict (typecheck/test/build run in the worktree).
 const VERIFY: Record<string, { label: string; badge: string }> = {
