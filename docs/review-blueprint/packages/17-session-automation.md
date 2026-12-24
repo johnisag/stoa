@@ -5,13 +5,12 @@
 
 - **Package key:** `session-automation`
 - **Scope:** Session automation and cost: auto-features, watchdog, rate limits, cost, monitor.
-- **Tasks:** 5 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
+- **Tasks:** 4 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
 
 ## Task index
 
 | ID                      | Type      | Severity | Title                                                                                                                                                           | Lines removed |
 | ----------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `session-automation-B1` | bug       | high     | Rate-limit auto-resume almost never fires: the reset time is re-parsed against a fresh 'now' on every tick, so it keeps moving into the future                  |             0 |
 | `session-automation-B2` | bug       | high     | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                |             0 |
 | `session-automation-B3` | bug       | high     | Opus context window is capped at 200k, but Claude Code runs Opus with 1M: the meter shows 'full' and auto-compact fires at about 17% of the real window         |             0 |
 | `session-automation-B4` | bug       | high     | Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it                                           |             0 |
@@ -19,84 +18,6 @@
 | `session-automation-D1` | dead-code | medium   | Fork-baseline netting of split standard/long-context token buckets can never run                                                                                |           130 |
 
 ## Bug fixes
-
-### `session-automation-B1` · Rate-limit auto-resume almost never fires: the reset time is re-parsed against a fresh 'now' on every tick, so it keeps moving into the future
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/rate-limit.ts`, `lib/status-detector.ts`, `test/status-detector-screen.test.ts`
-- **Find:** in `lib/rate-limit.ts`, the line `export function detectRateLimit(`
-- **Symbol:** `detectRateLimit / parseRelativeReset / parseAbsoluteReset (consumed by SessionStatusDetector.getStatusDetail)`
-
-**Problem.** The limit notice is static text on the screen, but it is parsed again every 2.5s. lib/status-detector.ts:433 `rateLimit: detectRateLimit(content)` uses the default `nowMs: number = Date.now()`. Relative form, lib/rate-limit.ts:133: `return nowMs + totalMs;` (always now + 2h5m). Absolute form, lines 178-187: `if (t <= nowMs) { t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, ...` (rolls to tomorrow as soon as 3pm passes). lib/status-tick.ts:298 passes that value on (`resetAtMs: s.rateLimit.resetAt`) and lib/rate-limit.ts:254 needs `input.nowMs >= effectiveReset`. A repo-wide search for resetAt shows that nothing keeps the first value.
-
-Measured by importing the real module from a scratch folder, with 2.5s ticks and 250 tick phases: 'Try again in 2h 5m' resumes in 0 of 250. 'Try again at 3pm' resumes in 2 of 250 with 20 ms between the capture and server.ts:714 `Date.now()`, and in 20 of 250 with 200 ms, i.e. only when the reset instant falls inside that gap.
-
-The 5-minute fallback does not help: `input.resetAtMs ?? (...)` uses it only when no time was parsed. The existing test 'rolls to tomorrow when the time already passed today' (test/rate-limit.test.ts:157) covers a first sighting after the time has passed and stays valid. No test covers a notice that stays on screen across its reset.
-
-**Failure scenario.** STOA_AUTO_RESUME=1 and a session shows 'Claude usage limit reached. Try again at 3pm.' At 14:59:58 resetAt is today 15:00, so the action is wait. At 15:00:01 the same text parses to tomorrow 15:00, so the action is wait again, every day. The session never gets its Enter or queued prompt, and its prompt queue stays blocked (queueDispatchBlocked, rateLimited). The sidebar (lib/session-row.ts:62-73) goes from 'resets in about 1m' to 'resets in about 1440m'.
-
-**Change.**
-
-Keep the first parsed reset per session for as long as the notice stays on screen. Change only lib/status-detector.ts.
-
-1. Add a field next to `lastStatuses`:
-
-```ts
-  // First parsed reset per session while its limit notice stays on screen. The
-  // notice is static text: re-parsing it against a later "now" would push the
-  // reset into the future forever.
-  private rateLimitResets = new Map<string, number>();
-```
-
-2. In getStatusDetail, after `const { status, content } = await this.evaluate(sessionName);`:
-
-```ts
-const rateLimit = detectRateLimit(content);
-if (!rateLimit) {
-  this.rateLimitResets.delete(sessionName);
-} else if (rateLimit.resetAt != null) {
-  const first = this.rateLimitResets.get(sessionName) ?? rateLimit.resetAt;
-  this.rateLimitResets.set(sessionName, first);
-  rateLimit.resetAt = first;
-}
-```
-
-and return `rateLimit` instead of `rateLimit: detectRateLimit(content)`. 3) In cleanup(), prune the map like the others:
-
-```ts
-for (const [name] of this.rateLimitResets) {
-  if (!this.sessionExists(name)) this.rateLimitResets.delete(name);
-}
-```
-
-Do not change lib/rate-limit.ts for this finding. Do not pass a first-seen time as nowMs instead: that would break notices whose countdown text updates.
-
-**Regression test.** test/status-detector-screen.test.ts, describe 'getStatusDetail — status + last line from a single capture'. The file already mocks capture and uses fake timers; use a far-future date so the clock never goes backwards:
-
-```ts
-it("keeps the first parsed reset while the same limit notice stays on screen", async () => {
-  const name = "unit-rl-anchor";
-  const reset = new Date(2040, 0, 1, 15, 0, 0).getTime();
-  vi.setSystemTime(reset - 60_000);
-  screens.set(name, "Claude usage limit reached. Try again at 3pm.\n");
-  expect((await statusDetector.getStatusDetail(name)).rateLimit?.resetAt).toBe(
-    reset
-  );
-  vi.setSystemTime(reset + 5_000);
-  expect((await statusDetector.getStatusDetail(name)).rateLimit?.resetAt).toBe(
-    reset
-  ); // before the fix: 3pm the next day
-  screens.set(name, "> \n");
-  vi.advanceTimersByTime(5_000);
-  expect((await statusDetector.getStatusDetail(name)).rateLimit).toBeNull();
-});
-```
-
-**Verify.** `npm run test:unit -- test/status-detector-screen.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. I tried the anchor logic in a scratch simulation, not in the detector class itself. The server tick and the Next route have separate detector instances, so each anchors at its own first sighting. If the server starts after the reset has passed, the first sighting already says tomorrow, as today. A capture that misses the notice restarts the anchor, like the existing rateLimitParkedAt guard. A second notice that replaces the first without a clean screen in between keeps the first time; the existing once-per-episode resume guard has the same limit.
-
-**Commit.** `fix(session-automation): Rate-limit auto-resume almost never fires: the reset time is re-parsed against a fresh 'no`
 
 ### `session-automation-B2` · Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited
 

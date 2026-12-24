@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **119 tasks in 21 packages**: 84 bug fixes
-(0 critical, 37 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **118 tasks in 21 packages**: 83 bug fixes
+(0 critical, 36 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5611 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -133,13 +133,13 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      1 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      3 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      7 |         1 |        0 |                515 |
-| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      5 |         1 |        0 |                130 |
+| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      4 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      7 |         4 |        1 |               1185 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      1 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      7 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      6 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      4 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **84** |    **15** |   **20** |           **5611** |
+|     | **Total**                                                                                                             | **83** |    **15** |   **20** |           **5611** |
 
 ## Bug fixes by severity
 
@@ -178,7 +178,6 @@ an edge case; **low** = rare and cosmetic.
 | high     | [`session-api-B4`](packages/16-session-api.md)                 | Renaming a worktree session deletes its pushed branch and leaves branch_name stale                                                                                 | high       |
 | high     | [`session-api-B5`](packages/16-session-api.md)                 | Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues                                                              | high       |
 | high     | [`session-api-B6`](packages/16-session-api.md)                 | A renamed live session disappears from status, notifications, the queue and the auto features                                                                      | high       |
-| high     | [`session-automation-B1`](packages/17-session-automation.md)   | Rate-limit auto-resume almost never fires: the reset time is re-parsed against a fresh 'now' on every tick, so it keeps moving into the future                     | high       |
 | high     | [`session-automation-B2`](packages/17-session-automation.md)   | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                   | high       |
 | high     | [`session-automation-B3`](packages/17-session-automation.md)   | Opus context window is capped at 200k, but Claude Code runs Opus with 1M: the meter shows 'full' and auto-compact fires at about 17% of the real window            | high       |
 | high     | [`session-automation-B4`](packages/17-session-automation.md)   | Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it                                              | high       |
@@ -301,7 +300,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/orchestration.ts`: [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/schedule-manual.ts`: [`schedules-S1`](packages/14-schedules.md), [`session-api-B5`](packages/16-session-api.md)
 - `lib/session-cost.ts`: [`views-secondary-B4`](packages/15-views-secondary.md), [`session-automation-B5`](packages/17-session-automation.md), [`session-automation-D1`](packages/17-session-automation.md)
-- `lib/status-detector.ts`: [`dispatch-core-B3`](packages/11-dispatch-core.md), [`session-api-B9`](packages/16-session-api.md), [`session-automation-B1`](packages/17-session-automation.md)
+- `lib/status-detector.ts`: [`dispatch-core-B3`](packages/11-dispatch-core.md), [`session-api-B9`](packages/16-session-api.md)
 - `lib/worktrees.ts`: [`fleet-planning-B4`](packages/06-fleet-planning.md), [`dispatch-core-B5`](packages/11-dispatch-core.md), [`dispatch-core-B7`](packages/11-dispatch-core.md)
 - `server.ts`: [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md), [`fleet-planning-B3`](packages/06-fleet-planning.md), [`session-api-B5`](packages/16-session-api.md)
 
