@@ -325,10 +325,10 @@ export const Pane = memo(function Pane({
   // Watch for keyboard pane-commands (view/drawer/tab nav) aimed at the focused pane.
   const { request: paneCommand } = useSnapshot(paneCommandStore);
 
-  // Reset view mode and file editor when session changes
+  // Reset view mode and file editor when session changes, keeping unsaved edits
   useEffect(() => {
     setViewMode("terminal");
-    fileEditor.reset();
+    if (!fileEditor.hasUnsavedChanges) fileEditor.reset();
   }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist drawer states
