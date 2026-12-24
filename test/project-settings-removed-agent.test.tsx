@@ -106,7 +106,7 @@ function mount(project: ProjectWithRepositories) {
       </Boundary>
     </QueryClientProvider>
   );
-  return { errors, onSave };
+  return { errors, onSave, client };
 }
 
 beforeEach(() => {
@@ -172,5 +172,44 @@ describe("Project Settings agent/model removal and removed-agent fallback", () =
       screen.getByText(/Note: FreeHand doesn't accept a launch prompt yet/)
     ).toBeTruthy();
     expect(errors.map((e) => e.message)).toEqual([]);
+  });
+
+  it("invalidates the project list after the dev-server POST on save", async () => {
+    const project = makeProject("claude");
+    const { errors, onSave, client } = mount(project);
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("claude project")).toBeTruthy()
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
+    fireEvent.change(screen.getByPlaceholderText("Server name"), {
+      target: { value: "Web" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("npm run dev"), {
+      target: { value: "npm run dev" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(errors.map((e) => e.message)).toEqual([]);
+
+    const expectedFilter = { queryKey: ["projects", "list"] };
+    expect(invalidateSpy).toHaveBeenCalledWith(expectedFilter);
+    const invalidateCallIndex = invalidateSpy.mock.calls.findIndex(
+      (args) => JSON.stringify(args[0]) === JSON.stringify(expectedFilter)
+    );
+    const invalidateOrder =
+      invalidateSpy.mock.invocationCallOrder[invalidateCallIndex];
+
+    const fetchMock = vi.mocked(fetch);
+    const postCallIndex = fetchMock.mock.calls.findIndex(
+      ([url, init]) =>
+        url === `/api/projects/${project.id}/dev-servers` &&
+        init?.method === "POST"
+    );
+    expect(postCallIndex).toBeGreaterThanOrEqual(0);
+    const postOrder = fetchMock.mock.invocationCallOrder[postCallIndex];
+    expect(invalidateOrder).toBeGreaterThan(postOrder);
   });
 });

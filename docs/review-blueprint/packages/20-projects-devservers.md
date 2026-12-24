@@ -5,60 +5,21 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 5 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −530 lines
+- **Tasks:** 4 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −530 lines
 
 ## Task index
 
-| ID                       | Type      | Severity | Title                                                                                                                                                | Lines removed |
-| ------------------------ | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `projects-devservers-B3` | bug       | high     | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written |             0 |
-| `projects-devservers-B4` | bug       | medium   | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                                 |            60 |
-| `projects-devservers-B5` | bug       | medium   | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                     |             0 |
-| `projects-devservers-B6` | bug       | medium   | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                            |             0 |
-| `projects-devservers-B7` | bug       | medium   | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder     |             0 |
-| `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries                              |           180 |
-| `projects-devservers-D2` | dead-code | high     | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes                             |           180 |
-| `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                                   |            60 |
+| ID                       | Type      | Severity | Title                                                                                                                                            | Lines removed |
+| ------------------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
+| `projects-devservers-B4` | bug       | medium   | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                             |            60 |
+| `projects-devservers-B5` | bug       | medium   | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                 |             0 |
+| `projects-devservers-B6` | bug       | medium   | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                        |             0 |
+| `projects-devservers-B7` | bug       | medium   | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder |             0 |
+| `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries                          |           180 |
+| `projects-devservers-D2` | dead-code | high     | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes                         |           180 |
+| `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                               |            60 |
 
 ## Bug fixes
-
-### `projects-devservers-B3` · Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/Projects/ProjectSettingsDialog.tsx`, `test/project-settings-removed-agent.test.tsx`
-- **Find:** in `components/Projects/ProjectSettingsDialog.tsx`, the line `await updateProject.mutateAsync({`
-- **Symbol:** `handleSubmit`
-
-**Problem.** handleSubmit first awaits `updateProject.mutateAsync(...)`. Its onSuccess invalidates `projectKeys.list()` (data/projects/queries.ts:143-145), which refetches GET /api/projects immediately. Only afterwards are dev servers, startup commands and repositories saved with plain fetch calls. At the end the dialog invalidates a different key: `queryClient.invalidateQueries({ queryKey: devServerKeys.list() });` (running instances, which this dialog does not change). The comment above it is wrong: "they ride the project payload, which useUpdateProject already invalidates".
-Simulated with the repo's @tanstack/query-core and the same query options: `PATCH project -> GET handled, rows=0 -> POST dev server`, final state `server rows: 1 | cached rows after save: 0`.
-Nothing heals it: refetchOnWindowFocus is false (lib/query-client.ts:7), the projects query has no refetchInterval, and both hosts (SessionList/index.tsx:338-343, ProjectsView/index.tsx:286-291) only close the dialog in onSave. The cached list feeds the dialog when it is reopened and `projectDevServers={startDevServerProject.devServers}` in StartServerDialog.
-
-**Failure scenario.** Open Project settings, add a dev server (or startup command, or repository), Save. Then open 'Start dev server' for that project, or reopen Project settings: the new entry is missing, and a deleted entry is still listed. The user adds it again and gets duplicates. The entries should be visible right after Save.
-
-**Change.**
-
-1. Delete lines 497-500 (the comment and the devServerKeys invalidation).
-2. Replace the import `import { devServerKeys } from "@/data/dev-servers";` with `import { projectKeys } from "@/data/projects/keys";`. Import from the /keys file, not the "@/data/projects" barrel: test/project-settings-removed-agent.test.tsx mocks the barrel with only useUpdateProject.
-3. Change the finally block to:
-
-```ts
-    } finally {
-      // useUpdateProject refetched the project before the dev servers, startup
-      // commands and repositories above were saved.
-      queryClient.invalidateQueries({ queryKey: projectKeys.list() });
-      setIsLoading(false);
-    }
-```
-
-Using finally also refreshes the list after a partly failed save.
-
-**Regression test.** Extend test/project-settings-removed-agent.test.tsx: return the QueryClient from mount(), spy on client.invalidateQueries, add a dev server through the dialog (Add, name, command), click Save Changes. Assert that invalidateQueries was called with { queryKey: ["projects", "list"] } and that this call happened after the POST to /api/projects/<id>/dev-servers (compare mock.invocationCallOrder). Today only ["dev-servers", "list"] is invalidated.
-
-**Verify.** `npm run test:unit -- test/project-settings-removed-agent.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** One extra GET /api/projects per save. editingProject in both hosts is a state snapshot, so the refetch cannot reset the open form.
-
-**Commit.** `fix(projects-devservers): Project Settings: saved dev servers, startup commands and repositories do not show up, bec`
 
 ### `projects-devservers-B4` · Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates
 

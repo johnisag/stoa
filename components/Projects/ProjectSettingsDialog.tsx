@@ -32,7 +32,7 @@ import {
 import { FolderPicker } from "@/components/FolderPicker";
 import { useUpdateProject } from "@/data/projects";
 import { useQueryClient } from "@tanstack/react-query";
-import { devServerKeys } from "@/data/dev-servers";
+import { projectKeys } from "@/data/projects/keys";
 import { getProvider } from "@/lib/providers";
 import { getProviderDefinition } from "@/lib/providers/registry";
 import { baseName } from "@/lib/path-display";
@@ -494,11 +494,6 @@ export function ProjectSettingsDialog({
         }
       }
 
-      // Invalidate dev servers cache so list updates. (Startup commands need no
-      // explicit invalidation: they have no separate query key — they ride the
-      // project payload, which useUpdateProject already invalidates.)
-      queryClient.invalidateQueries({ queryKey: devServerKeys.list() });
-
       handleClose();
       onSave();
     } catch (err) {
@@ -511,6 +506,9 @@ export function ProjectSettingsDialog({
           : "Failed to update project"
       );
     } finally {
+      // useUpdateProject refetched the project before the dev servers, startup
+      // commands and repositories above were saved.
+      queryClient.invalidateQueries({ queryKey: projectKeys.list() });
       setIsLoading(false);
     }
   };
