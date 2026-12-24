@@ -33,6 +33,7 @@ import { ciFixPass } from "./ci-fix";
 import { parseClaims, claimsConflict } from "./claims";
 import { captureLessons } from "./lessons";
 import { mergeTrainPass } from "./merge-train";
+import { sessionLiveness } from "./liveness";
 import { reconcileStaleDispatches } from "./stale";
 import { verifyPass } from "./verify";
 import { judgePass } from "./judge";
@@ -694,18 +695,8 @@ export async function reviewGatePass(): Promise<void> {
   const prOpen = queries.listPrOpen(db).all() as IssueDispatch[];
   if (prOpen.length === 0) return;
 
-  // One backend list for the whole pass — used to tell if a fixer is still live.
-  let liveNames: Set<string>;
-  try {
-    liveNames = new Set(await getSessionBackend().list());
-  } catch {
-    liveNames = new Set();
-  }
-  const isAlive = (sessionId: string | null): boolean => {
-    if (!sessionId) return false;
-    const s = queries.getSession(db).get(sessionId) as Session | undefined;
-    return !!s && liveNames.has(s.tmux_name);
-  };
+  const isAlive = await sessionLiveness();
+  if (!isAlive) return;
 
   for (const d of prOpen) {
     const repo = queries.getDispatchRepo(db).get(d.repo_id) as
