@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **83 tasks in 21 packages**: 48 bug fixes
-(0 critical, 2 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **82 tasks in 21 packages**: 47 bug fixes
+(0 critical, 1 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4955 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -130,7 +130,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      2 |         0 |        1 |                 75 |
 | 12  | [Dispatch: API routes, client data, DispatchView, webhooks](packages/12-dispatch-ui.md)                               |      3 |         0 |        0 |                  0 |
 | 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      2 |         0 |        0 |                  0 |
-| 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      1 |         0 |        1 |                 90 |
+| 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      0 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      2 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      3 |         1 |        0 |                455 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      2 |         1 |        0 |                130 |
@@ -139,7 +139,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **48** |    **15** |   **20** |           **4955** |
+|     | **Total**                                                                                                             | **47** |    **15** |   **20** |           **4955** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`schedules-B2`](packages/14-schedules.md)                     | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00'                     | high       |
 | high     | [`session-automation-B2`](packages/17-session-automation.md)   | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                   | high       |
 | medium   | [`app-shell-B3`](packages/21-app-shell.md)                     | Shell drawer stays in the previous session's folder while its header shows the new one                                                                             | high       |
 | medium   | [`app-shell-B4`](packages/21-app-shell.md)                     | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                                                   | high       |

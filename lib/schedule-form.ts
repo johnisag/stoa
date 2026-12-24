@@ -245,6 +245,14 @@ export function formFromSchedule(def: ScheduleDefinition): TaskFormState {
       form.weeklyDays = [...rule.weekdays];
       form.weeklyTime = `${pad2(rule.hour)}:${pad2(rule.minute)}`;
     }
+  } else if (!form.legacyRecurrence) {
+    // A legacy one-shot stores neither a rule nor a recurrence.
+    const local = def.nextRunAt
+      ? utcIsoToLocalParts(def.nextRunAt, form.timezone)
+      : null;
+    form.scheduleKind = "once";
+    form.onceDate = local?.date ?? "";
+    form.onceTime = local?.time ?? "09:00";
   }
   return form;
 }
@@ -306,10 +314,8 @@ export function describeCadence(
   timeZone?: string | null
 ): string {
   const rule = def.schedule;
-  if (!rule) {
-    const legacy = def.recurrence ?? "";
-    return `Legacy ${legacy} cadence`;
-  }
+  if (!rule)
+    return def.recurrence ? `Legacy ${def.recurrence} cadence` : "Once";
   const tz = timeZone ?? null;
   switch (rule.kind) {
     case "once":

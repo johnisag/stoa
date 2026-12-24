@@ -5,54 +5,15 @@
 
 - **Package key:** `schedules`
 - **Scope:** Scheduled tasks: schedule libs, scheduler tick, API routes, client data.
-- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
 
 ## Task index
 
-| ID             | Type     | Severity | Title                                                                                                                                          | Lines removed |
-| -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `schedules-B2` | bug      | high     | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00' |             0 |
-| `schedules-S1` | simplify | medium   | One schedule error mapper is copied into six route files                                                                                       |            90 |
+| ID             | Type     | Severity | Title                                                    | Lines removed |
+| -------------- | -------- | -------- | -------------------------------------------------------- | ------------: |
+| `schedules-S1` | simplify | medium   | One schedule error mapper is copied into six route files |            90 |
 
 ## Bug fixes
-
-### `schedules-B2` · One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00'
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/schedule-definition.ts`, `lib/schedule-form.ts`, `test/scheduler-v2.test.ts`, `test/schedule-form.test.ts`
-- **Find:** in `lib/schedule-definition.ts`, the line `if (schedule && recurrence) {`
-- **Symbol:** `mergeScheduleUpdate`
-
-**Problem.** createSchedule (lib/scheduler.ts:142-176) stores a one-shot with recurrence NULL and schedule_json NULL. That is the default shape of the MCP schedule_create tool ('re-run the tests in 1 hour'; recurrence: "Omit (or pass 'once') for a single run"). The Tasks UI always sends {enabled, version} for Pause/Enable (data/schedules/queries.ts:221-228), and `version` routes the PATCH to updateScheduledTask -> mergeScheduleUpdate, where `if (!schedule && !recurrence) fieldError("a task needs a schedule rule or a legacy recurrence")` fires although the body never touched the cadence. An MCP `action` body with recurrence 'once' is stored the same way (parseRecurrence('once') returns null), so its paused proposal can never be enabled. In lib/schedule-form.ts:207 legacyRecurrence becomes null for these rows and nothing else is prefilled, so the edit form keeps the emptyTaskForm default (daily 09:00); describeCadence (309-311) renders 'Legacy cadence'. No test covers a NULL/NULL row on the v2 path.
-
-**Failure scenario.** An agent calls schedule_create with prompt + runAt in 1 hour. In Tasks the operator clicks Pause: 422 'a task needs a schedule rule or a legacy recurrence', and the prompt still fires. If the operator opens Edit and only renames it, the saved body carries {kind:'daily',hour:9,minute:0} and the one-shot becomes a task that fires every day.
-
-**Change.**
-
-1. lib/schedule-definition.ts:544 - only enforce the rule when the body touches the cadence: `if (!schedule && !recurrence && (scheduleIn || recurrenceIn)) {`.
-2. lib/schedule-form.ts, formFromSchedule - after the closing brace of `if (rule) { ... }` (line 248) add:
-
-```ts
-  else if (!form.legacyRecurrence) {
-    // A legacy one-shot stores neither a rule nor a recurrence.
-    const local = def.nextRunAt
-      ? utcIsoToLocalParts(def.nextRunAt, form.timezone)
-      : null;
-    form.scheduleKind = "once";
-    form.onceDate = local?.date ?? "";
-    form.onceTime = local?.time ?? "09:00";
-  }
-```
-
-3. lib/schedule-form.ts:309-312 - replace with `if (!rule) return def.recurrence ? \`Legacy ${def.recurrence} cadence\` : "Once";`.
-
-**Regression test.** test/scheduler-v2.test.ts: `const s = createSchedule({ sessionId: 'sess-1', prompt: 'p', runAt: iso(T0 + HOUR), nowMs: T0 }); const paused = updateScheduledTask(s.id, { enabled: false, version: 1 }, T0 + 1);` expect paused.enabled 0 and paused.next_run_at === iso(T0 + HOUR); then updateScheduledTask(s.id, { enabled: true }, T0 + 2).enabled is 1. Also expect updateScheduledTask(s.id, { schedule: null }, T0 + 3) to throw a ScheduleValidationError with status 422. test/schedule-form.test.ts: formFromSchedule(makeSchedule({ schedule: null, recurrence: null, timezone: 'UTC', nextRunAt: '2027-06-01T10:30:00.000Z' })) gives scheduleKind 'once', onceDate '2027-06-01', onceTime '10:30'; describeCadence(makeSchedule({ schedule: null, recurrence: null })) is 'Once'.
-
-**Verify.** `npm run test:unit -- test/scheduler-v2.test.ts test/schedule-form.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Bodies that explicitly clear the cadence (schedule:null or recurrence:'once' with nothing else) still get the 422. Do not assert that version stays 1: the first v2 PATCH on a legacy row bumps it because action_hash was NULL (existing behavior). A paused one-shot has nextRunAt null on the wire, so its edit form starts with an empty date and the operator must pick one.
-
-**Commit.** `fix(schedules): One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or r`
 
 ## Simplifications
 
