@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import type Database from "better-sqlite3";
 import { getDb, queries } from "@/lib/db";
 import { normalizeFleetClaims } from "./conflicts";
+import { fleetReservationHistory } from "./cost-runtime";
 import { compareFleetPathClaims, findSensitiveFleetPaths } from "./git-state";
 import {
   hashFleetAutomationPolicy,
@@ -14,7 +15,6 @@ import { parseFleetAutomationPolicy } from "./automation-policy";
 import {
   estimateFleetPlanReservation,
   type FleetPlanReservationSession,
-  type FleetReservationHistorySample,
 } from "./budgets";
 import type { FleetApprovalCostEstimateDto } from "./approval-control-types";
 import type {
@@ -1696,50 +1696,6 @@ const TERMINAL_ESTIMATE_TASK_STATES = new Set([
   "skipped",
   "ready_to_merge",
 ]);
-
-function fleetReservationHistory(
-  db: Database.Database
-): FleetReservationHistorySample[] {
-  return db
-    .prepare(
-      `SELECT c.provider, c.model,
-              CASE c.owner_type
-                WHEN 'planner' THEN 'planning'
-                WHEN 'plan_review' THEN 'review'
-                WHEN 'task_review' THEN 'review'
-                WHEN 'fixer' THEN 'fix'
-                ELSE COALESCE(t.task_type, 'implementation')
-              END AS task_type,
-              c.observed_cost_usd AS actual_usd,
-              CASE WHEN c.peak_input_tokens + c.peak_output_tokens +
-                             c.peak_cache_read_tokens + c.peak_cache_write_tokens > 0
-                   THEN c.peak_input_tokens + c.peak_output_tokens +
-                        c.peak_cache_read_tokens + c.peak_cache_write_tokens
-                   ELSE NULL END AS actual_tokens
-       FROM fleet_cost_accounts c
-       LEFT JOIN fleet_tasks t ON t.id = c.task_id
-       WHERE c.terminal_at IS NOT NULL
-       ORDER BY c.updated_at DESC
-       LIMIT 256`
-    )
-    .all()
-    .map((row) => {
-      const sample = row as {
-        provider: string;
-        model: string | null;
-        task_type: string;
-        actual_usd: number | null;
-        actual_tokens: number | null;
-      };
-      return {
-        provider: sample.provider,
-        model: sample.model,
-        taskType: sample.task_type,
-        actualUsd: sample.actual_usd,
-        actualTokens: sample.actual_tokens,
-      };
-    });
-}
 
 function budgetComparison(
   budget: number | null,

@@ -651,4 +651,33 @@ describe("Fleet cost runtime", () => {
         .get()
     ).toEqual({ session_id: "session-1", session_key: "codex-session-1" });
   });
+
+  it("does not grow budget holds from reservation-sized fallback charges", () => {
+    const db = fixture();
+    const now = new Date("2026-08-01T12:00:00.000Z");
+    const reservations = ["r1", "r2", "r3", "r4"].map((ownerId) => {
+      const result = reserveFleetCostOwner(db, {
+        runId: "run-1",
+        ownerType: "plan_review",
+        ownerId,
+        taskType: "review",
+        provider: "codex",
+        model: "gpt-5.4",
+        now,
+      });
+      if (!result.reserved) throw new Error("expected reservation");
+      expect(
+        settleFleetCostOwner(db, {
+          runId: "run-1",
+          ownerType: "plan_review",
+          ownerId,
+          now,
+        })
+      ).toBe(true);
+      return result.reservation;
+    });
+    for (const reservation of reservations) {
+      expect(reservation.tokens).toBe(reservations[0].tokens);
+    }
+  });
 });
