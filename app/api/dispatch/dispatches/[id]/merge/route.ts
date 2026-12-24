@@ -3,7 +3,7 @@ import { getDb, queries } from "@/lib/db";
 import { mergePR } from "@/lib/dispatch/merge";
 import { expandHome } from "@/lib/platform";
 import type { IssueDispatch } from "@/lib/dispatch/types";
-import { requireLocalhost } from "@/lib/api-security";
+import { requireAdmin } from "@/lib/api-security";
 
 /**
  * POST /api/dispatch/dispatches/[id]/merge
@@ -15,8 +15,8 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const auth = requireLocalhost(request);
-  if (!auth.ok) return auth.response;
+  const adminError = requireAdmin(request);
+  if (adminError) return adminError;
 
   const { id } = await params;
   try {

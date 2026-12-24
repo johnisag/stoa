@@ -5,41 +5,17 @@
 
 - **Package key:** `dispatch-ui`
 - **Scope:** Dispatch: API routes, client data, DispatchView, webhooks.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
 
 ## Task index
 
-| ID               | Type | Severity | Title                                                                                                          | Lines removed |
-| ---------------- | ---- | -------- | -------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-ui-B3` | bug  | high     | Every In flight and Backlog action (approve, cancel, retry, dismiss, re-check, merge) returns 403 from a phone |             0 |
-| `dispatch-ui-B4` | bug  | medium   | Dispatch "x ago" labels are wrong by the viewer's UTC offset                                                   |             0 |
-| `dispatch-ui-B5` | bug  | medium   | A worker that fails to start is reported as "Dispatched"                                                       |             0 |
-| `dispatch-ui-B6` | bug  | medium   | Approving a plan again after a mid-way failure files duplicate GitHub issues                                   |             0 |
+| ID               | Type | Severity | Title                                                                        | Lines removed |
+| ---------------- | ---- | -------- | ---------------------------------------------------------------------------- | ------------: |
+| `dispatch-ui-B4` | bug  | medium   | Dispatch "x ago" labels are wrong by the viewer's UTC offset                 |             0 |
+| `dispatch-ui-B5` | bug  | medium   | A worker that fails to start is reported as "Dispatched"                     |             0 |
+| `dispatch-ui-B6` | bug  | medium   | Approving a plan again after a mid-way failure files duplicate GitHub issues |             0 |
 
 ## Bug fixes
-
-### `dispatch-ui-B3` · Every In flight and Backlog action (approve, cancel, retry, dismiss, re-check, merge) returns 403 from a phone
-
-- **Severity:** high · **Confidence:** medium
-- **Files:** `app/api/dispatch/dispatches/[id]/route.ts`, `app/api/dispatch/dispatches/[id]/merge/route.ts`
-- **Find:** in `app/api/dispatch/dispatches/[id]/route.ts`, the line `export async function POST(request: NextRequest, { params }: RouteParams) {`
-- **Symbol:** `POST`
-
-**Problem.** Both routes begin with `const auth = requireLocalhost(request); if (!auth.ok) return auth.response;` (merge/route.ts:18-19). requireLocalhost rejects any non-loopback connection address even with a valid admin token (lib/api-security.ts:81-142). The README advertises use "from any browser, including your phone" over Tailscale. Sibling POST routes that also spawn workers or file issues (repos/[id]/open-issues, issues/create, plan/[id]/approve) have no such gate. The gate was added in 618fcf8 (2026-06-14), before scoped tokens existed (aab5c13, 2026-07-03). app/api/git/check/route.ts:35-39 already falls back to requireAdmin for remote callers so the mobile flow works. No test pins a 403 on the dispatch routes.
-
-**Failure scenario.** The user opens Stoa on a phone over Tailscale or the LAN with an admin token, goes to Dispatch, and taps Approve or Merge. The toast says "This endpoint is only available from localhost." and nothing happens. Expected: it works for an admin caller.
-
-**Change.**
-
-In both files replace the two gate lines with `const adminError = requireAdmin(request); if (adminError) return adminError;` and import `requireAdmin` instead of `requireLocalhost` from "@/lib/api-security" (keep `parseJsonBody` in dispatches/[id]/route.ts). server.ts overwrites `x-stoa-scope` on every request, denies unauthenticated remote callers, and blocks observer tokens on every method except GET, HEAD and OPTIONS.
-
-**Regression test.** New route test with an in-memory database: POST `{ "action": "cancel" }` on a pending row with headers `x-stoa-scope: admin` and `x-stoa-remote-addr: 100.64.0.5` returns 200 and the row becomes 'cancelled'. The same request without the scope header returns 403. Repeat the 403/not-403 check for the merge route.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Unverified assumption (hence medium confidence): the localhost gate was a stop-gap from before scoped tokens, not a deliberate product rule. If the owner wants merges to be local-only, change only dispatches/[id]/route.ts.
-
-**Commit.** `fix(dispatch-ui): Every In flight and Backlog action (approve, cancel, retry, dismiss, re-check, merge) retu`
 
 ### `dispatch-ui-B4` · Dispatch "x ago" labels are wrong by the viewer's UTC offset
 
