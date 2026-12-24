@@ -5,39 +5,15 @@
 
 - **Package key:** `fleet-approvals`
 - **Scope:** Fleet: approval controls, plan review, operator actions, interrupts.
-- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −84 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −84 lines
 
 ## Task index
 
-| ID                   | Type     | Severity | Title                                                                                                    | Lines removed |
-| -------------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-approvals-B4` | bug      | high     | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever |             0 |
-| `fleet-approvals-S1` | simplify | medium   | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice  |            84 |
+| ID                   | Type     | Severity | Title                                                                                                   | Lines removed |
+| -------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-approvals-S1` | simplify | medium   | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice |            84 |
 
 ## Bug fixes
-
-### `fleet-approvals-B4` · Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/approval-controls.ts`, `test/fleet-approval-controls.test.ts`
-- **Find:** in `lib/fleet/approval-controls.ts`, the line `export function approveFleetTaskClaimExpansion(`
-- **Symbol:** `approveFleetTaskClaimExpansion`
-
-**Problem.** When a report is quarantined, the scheduler writes the worker report and Git-state artifacts with `severity = ... ? "info" : "blocker"` (blocker for needs_inspection), the task's head_sha, and `metadataJson: { claimDrift }` (scheduler.ts:2002-2056). The approval moves the task back to `verifying` on the SAME head and never touches those artifacts. After verification and four clean reviews, evidenceGate (merge-readiness.ts:226-232) runs `SELECT id FROM fleet_artifacts WHERE task_id = ? AND severity = 'blocker' AND head_sha = ?` and returns "task has unresolved blocker findings"; lines 278-294 then also require `claimDrift.hasDrift === false`. Nothing else changes these columns: `rg "UPDATE fleet_artifacts" lib` finds only body pruning (lifecycle.ts:2265), task_id clearing (queries/fleet.ts:547), a no-op (durable-write.ts:309) and schema/migration code. `ready_to_merge` is not in RETRYABLE_TASK_STATES, so the operator cannot retry either.
-
-**Failure scenario.** A worker touches one undeclared file -> task quarantined as `claim_drift`. The operator approves the actual claims; the event promises `nextGate: "fresh_verification_then_four_exact_head_reviews"`. Both gates pass and the task reaches `ready_to_merge`, but merge readiness reports 'task has unresolved blocker findings' forever. The run can only be canceled, after paying for verification and four reviews. Expected: the approval resolves the quarantine evidence, and the task merges once the gates pass.
-
-**Change.**
-
-Right after the `if (changed.changes !== 1) throw new Error("Fleet task changed during claim approval");` check, in the same transaction, run: `UPDATE fleet_artifacts SET severity = 'info', metadata_json = CASE WHEN id = ? THEN ? ELSE metadata_json END WHERE fleet_run_id = ? AND task_id = ? AND severity = 'blocker' AND id IN (?, ?)` with parameters (task.diff_artifact_id, JSON.stringify({ claimDrift: compareFleetPathClaims(expandedClaims, approved.claims) }), runId, taskId, task.report_artifact_id, task.diff_artifact_id). compareFleetPathClaims is already imported.
-
-**Regression test.** test/fleet-approval-controls.test.ts, 'Fleet quarantined claim approval': extend seedQuarantine with the two artifacts (worker_report and worker_git_state, severity 'blocker', head_sha HEAD_SHA, metadata `{"claimDrift":{"hasDrift":true}}` on the diff) and point report_artifact_id / diff_artifact_id at them. After an approved expansion assert both rows have severity 'info' and the diff metadata has claimDrift.hasDrift === false.
-
-**Verify.** `npm run test:unit -- test/fleet-approval-controls.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low to medium. Only the two artifacts referenced by the task row are updated, so blocker findings from reviews or verification stay blocking. The original drift stays recorded in the artifact body and in the approval event (previousClaimsHash, approvedActualClaimsHash). Check that the claim-approval tests and the merge-runtime tests stay green.
-
-**Commit.** `fix(fleet-approvals): Approving a claim expansion strands the task: its old blocker artifacts keep it out of the`
 
 ## Simplifications
 

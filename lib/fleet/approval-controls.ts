@@ -1642,6 +1642,20 @@ export function approveFleetTaskClaimExpansion(
       );
     if (changed.changes !== 1)
       throw new Error("Fleet task changed during claim approval");
+    runtime.db
+      .prepare(
+        `UPDATE fleet_artifacts SET severity = 'info', metadata_json = CASE WHEN id = ? THEN ? ELSE metadata_json END WHERE fleet_run_id = ? AND task_id = ? AND severity = 'blocker' AND id IN (?, ?)`
+      )
+      .run(
+        task.diff_artifact_id,
+        JSON.stringify({
+          claimDrift: compareFleetPathClaims(expandedClaims, approved.claims),
+        }),
+        runId,
+        taskId,
+        task.report_artifact_id,
+        task.diff_artifact_id
+      );
     const rebound = rebindChangedPlan(runtime.db, context, {
       action,
       actor: safeActor,

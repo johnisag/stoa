@@ -628,7 +628,68 @@ describe("Fleet quarantined claim approval", () => {
        VALUES ('claim-worker', ?, ?, 'completed', 1, ?, ?, 'accepted',
         'succeeded', '2026-08-01T13:00:00.000Z')`
     ).run(RUN_ID, TASK_ID, BASE_SHA, HEAD_SHA);
+    db.prepare(
+      `INSERT INTO fleet_artifacts
+       (id, fleet_run_id, task_id, worker_id, attempt, base_sha, head_sha,
+        metadata_json, artifact_type, title, body, severity, actor)
+       VALUES ('claim-report-artifact', ?, ?, 'claim-worker', 1, ?, ?,
+        '{}', 'worker_report', 'Worker completion report', 'report body',
+        'blocker', 'worker'),
+        ('claim-diff-artifact', ?, ?, 'claim-worker', 1, ?, ?,
+        '{"claimDrift":{"hasDrift":true}}', 'worker_git_state',
+        'Authoritative worker Git state', 'diff body', 'blocker', 'scheduler')`
+    ).run(
+      RUN_ID,
+      TASK_ID,
+      BASE_SHA,
+      HEAD_SHA,
+      RUN_ID,
+      TASK_ID,
+      BASE_SHA,
+      HEAD_SHA
+    );
+    db.prepare(
+      `UPDATE fleet_tasks SET report_artifact_id = 'claim-report-artifact',
+       diff_artifact_id = 'claim-diff-artifact' WHERE id = ?`
+    ).run(TASK_ID);
   }
+
+  it("clears quarantine blocker artifacts when approving a claim expansion", () => {
+    seedQuarantine();
+    const state = preview();
+    expect(
+      approveFleetTaskClaimExpansion(
+        RUN_ID,
+        TASK_ID,
+        {
+          ...taskInput("claims-clear-blockers"),
+          expectedActualClaimsHash: state.tasks[0].actualClaimsHash,
+          approvedActualClaims: state.tasks[0].actualClaims,
+          approveSensitivePaths: true,
+        },
+        "admin",
+        runtime()
+      )
+    ).toMatchObject({ ok: true, idempotent: false });
+
+    const artifacts = db
+      .prepare(
+        `SELECT id, severity, metadata_json FROM fleet_artifacts
+         WHERE id IN ('claim-report-artifact', 'claim-diff-artifact')
+         ORDER BY id`
+      )
+      .all() as Array<{
+      id: string;
+      severity: string;
+      metadata_json: string;
+    }>;
+    expect(artifacts.map((row) => row.severity)).toEqual(["info", "info"]);
+    expect(
+      JSON.parse(
+        artifacts.find((row) => row.id === "claim-diff-artifact")!.metadata_json
+      )
+    ).toMatchObject({ claimDrift: { hasDrift: false } });
+  });
 
   it("shows approved-vs-actual drift and requires explicit sensitive approval", () => {
     seedQuarantine();
