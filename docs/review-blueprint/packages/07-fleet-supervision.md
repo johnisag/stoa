@@ -5,78 +5,17 @@
 
 - **Package key:** `fleet-supervision`
 - **Scope:** Fleet: supervisor, automation, verification, capabilities.
-- **Tasks:** 1 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −970 lines
+- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −970 lines
 
 ## Task index
 
 | ID                     | Type      | Severity | Title                                                                                                              | Lines removed |
 | ---------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-supervision-B3` | bug       | medium   | A lasting automation failure writes a new event and bumps the run every 5 seconds                                  |             0 |
 | `fleet-supervision-D1` | dead-code | high     | Remove the supervisor recommendation write path, which nothing calls                                               |           690 |
 | `fleet-supervision-D2` | dead-code | medium   | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued |            80 |
 | `fleet-supervision-S1` | simplify  | medium   | Collapse the strong-confinement layer, which always evaluates to false                                             |           200 |
 
 ## Bug fixes
-
-### `fleet-supervision-B3` · A lasting automation failure writes a new event and bumps the run every 5 seconds
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/automation.ts`, `test/fleet-automation.test.ts`
-- **Find:** in `lib/fleet/automation.ts`, the line `.run(message, now, run.id);`
-- **Symbol:** `recordAutomationFailure`
-
-**Problem.** Lines 468-472 update unconditionally: `UPDATE fleet_runs SET automation_last_error = ?, updated_at = ? WHERE id = ?`, and lines 485-492 then insert an `automation_action_failed` event. The sibling recordAutomationWait (511-516) already guards this with `AND COALESCE(automation_last_error, '') <> ?`. The callers at 720, 734 and 744 run on every tick while the cause lasts, and server.ts runs the tick every 5 seconds. The run stays a candidate: listFleetAutomationCandidates selects `desired_state IN ('planned', 'running')` plus drafts waiting for approval. Nothing prunes fleet_events: `git grep -i 'delete from fleet_events'` matches only tests. approval-controls.ts:421 rejects an action when `run.updated_at !== input.expectedRunUpdatedAt`. No code reads fleet_action_authorizations.attempt_count; it is only incremented.
-
-**Failure scenario.** Someone pushes a commit to the base branch while a run waits for approval or is running. From then on `base.stored !== base.current` holds on every tick, so the run gains about 17,280 identical 'base commit changed' events per day. They use up its event quota and bury its real history. updated_at changes every 5 seconds, so operator controls bound to a preview of an approved run fail with 409 'Fleet run changed' unless they are confirmed within one tick.
-
-**Change.**
-
-In recordAutomationFailure replace lines 468-472 with:
-
-```ts
-const changed = db
-  .prepare(
-    `UPDATE fleet_runs SET automation_last_error = ?, updated_at = ?
-         WHERE id = ? AND COALESCE(automation_last_error, '') <> ?`
-  )
-  .run(message, now, run.id, message);
-```
-
-Change nothing else. The existing `if (changed.changes !== 1)` early return then skips the authorization update and the event when the message is unchanged.
-
-**Regression test.** In test/fleet-automation.test.ts:
-
-```ts
-it("records an unchanged automation failure once instead of on every tick", async () => {
-  const runId = createPlannedAutomationRun(false);
-  const overrides = {
-    db: db(),
-    resolveBaseSha: vi
-      .fn<() => Promise<string>>()
-      .mockResolvedValueOnce(BASE_SHA)
-      .mockResolvedValue("e".repeat(40)),
-    reconcilePlanReviews: vi.fn(async () => undefined),
-  };
-  for (let tick = 0; tick < 4; tick++)
-    await reconcileFleetAutomation(40, overrides);
-  expect(
-    db()
-      .prepare(
-        `SELECT COUNT(*) AS n FROM fleet_events
-     WHERE fleet_run_id = ? AND event_type = 'automation_action_failed'`
-      )
-      .get(runId)
-  ).toEqual({ n: 1 });
-});
-```
-
-Before the fix the count is 3.
-
-**Verify.** `npm run test:unit -- test/fleet-automation.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. The existing failure tests in this file (redaction, quota rollback, drift before start) each record a first failure and keep the same result. A different message is still recorded.
-
-**Commit.** `fix(fleet-supervision): A lasting automation failure writes a new event and bumps the run every 5 seconds`
 
 ## Dead code
 

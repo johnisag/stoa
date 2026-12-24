@@ -877,4 +877,26 @@ describe("reconcileFleetAutomation", () => {
     expect(gitMock.runGit.mock.calls[0]?.[0]).toBe(expandHome("~/repo"));
     expect(startPlanner).toHaveBeenCalledOnce();
   });
+
+  it("records an unchanged automation failure once instead of on every tick", async () => {
+    const runId = createPlannedAutomationRun(false);
+    const overrides = {
+      db: db(),
+      resolveBaseSha: vi
+        .fn<() => Promise<string>>()
+        .mockResolvedValueOnce(BASE_SHA)
+        .mockResolvedValue("e".repeat(40)),
+      reconcilePlanReviews: vi.fn(async () => undefined),
+    };
+    for (let tick = 0; tick < 4; tick++)
+      await reconcileFleetAutomation(40, overrides);
+    expect(
+      db()
+        .prepare(
+          `SELECT COUNT(*) AS n FROM fleet_events
+     WHERE fleet_run_id = ? AND event_type = 'automation_action_failed'`
+        )
+        .get(runId)
+    ).toEqual({ n: 1 });
+  });
 });
