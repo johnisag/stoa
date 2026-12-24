@@ -11,57 +11,12 @@
 
 | ID              | Type     | Severity | Title                                                                                                                     | Lines removed |
 | --------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-core-B1` | bug      | critical | Fleet can never stop its own agent sessions: stopFleetSession always throws                                               |             6 |
 | `fleet-core-B2` | bug      | high     | An operator retry of a launched task always fails because the new attempt inherits the old branch name                    |             3 |
 | `fleet-core-B3` | bug      | medium   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                   |             5 |
 | `fleet-core-S1` | simplify | high     | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |           198 |
 | `fleet-core-S2` | simplify | high     | Delete the unused remote-executor layer around worker launch                                                              |           105 |
 
 ## Bug fixes
-
-### `fleet-core-B1` · Fleet can never stop its own agent sessions: stopFleetSession always throws
-
-- **Severity:** critical · **Confidence:** high
-- **Files:** `lib/fleet/stop.ts`, `test/fleet-stop.test.ts`, `test/orchestration.test.ts`
-- **Find:** in `lib/fleet/stop.ts`, the line `export async function stopFleetSession(`
-- **Symbol:** `stopFleetSession`
-
-**Problem.** stop.ts:16 calls `await killWorker(sessionId, false, finalStatus)`. killWorker (lib/orchestration.ts:908) starts with `findInteractiveWorkerSession(workerId)`, which calls assertInteractiveWorkerSession (137-141) and throws WorkerSessionAccessError unless isInteractiveSessionRole(session) is true. lib/session-role.ts:8-10 accepts only a null role or "interactive". Every Fleet launch passes `fleetOwner` (spawn.ts:136, planner.ts:906, plan-review.ts:520, task-review.ts:339 and 375), so spawnWorker stores a role from FLEET_SESSION_ROLES (fleet_worker, fleet_planner, fleet_plan_reviewer, fleet_task_reviewer, fleet_task_fixer; session-profile.ts:6-12). test/orchestration.test.ts:763-793 pins that killWorker rejects internal roles before touching the backend. git grep shows every production Fleet stop goes through stopFleetSession (scheduler, planner, plan-review, task-review, operator-actions, lifecycle, service). No test sees the failure because test/fleet-stop.test.ts:30 mocks killWorker and the other suites mock "@/lib/fleet/stop" or inject stopSession. History: stop.ts was last changed in fb3cf30 (#398, 2026-08-01); the role guard arrived one day later in fe5ba75 (#399).
-
-**Failure scenario.** Any real run. The planner finishes, cleanupPlanner gets false from stopFleetSession, and approval keeps returning 409 "planner finalization and cleanup must finish before approval" (service.ts:1165). Workers that report stay cleanup_pending and keep their pty and provider leases. Cancel returns 409 "fleet cancellation cleanup remains pending" (service.ts:2440) while the unattended agents keep running and spending.
-
-**Change.**
-
-Stop through the session backend directly instead of the interactive-only helper. Replace the body of lib/fleet/stop.ts: remove the `killWorker` import and keep the other three imports.
-
-export async function stopFleetSession(
-sessionId: string,
-finalStatus: "completed" | "failed" = "failed"
-): Promise<boolean> {
-const db = getDb();
-const session = queries.getSession(db).get(sessionId) as Session | undefined;
-if (!session) return true;
-const backend = getSessionBackend();
-const key = backendKeyForSession(session);
-try {
-await backend.kill(key).catch(() => undefined);
-if (await backend.exists(key)) return false;
-} catch {
-return false;
-}
-queries.updateWorkerStatus(db).run(finalStatus, sessionId);
-return true;
-}
-
-This does the same work killWorker did with cleanupWorktree=false (backend kill, then worker status). Do NOT loosen killWorker or its role guard. No caller needs to change: they all already handle `false`.
-
-**Regression test.** Rewrite test/fleet-stop.test.ts: delete the "@/lib/orchestration" mock, make the session-backend mock return `{ kill, exists }` with a `kill` spy, and add `session_role: "fleet_worker"` to the session. Assert: (1) kill is called with "codex-session-1", the result is true and the status is "completed"; (2) exists=true returns false and the status stays "working"; (3) kill rejects but exists=false returns true. Also add one unmocked case to test/orchestration.test.ts: add `exists: async () => false` to its backend mock, spawn a worker with `fleetOwner` as in the test at line 352, call `stopFleetSession(worker.id, "completed")`, and expect true and backendKill called. That case throws before the fix.
-
-**Verify.** `npm run test:unit -- test/fleet-stop.test.ts test/orchestration.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Cleanup that never ran in production (planner and reviewer worktree deletion after a confirmed stop) will run for real for the first time. Only test/fleet-stop.test.ts depends on the old implementation.
-
-**Commit.** `fix(fleet-core): Fleet can never stop its own agent sessions: stopFleetSession always throws`
 
 ### `fleet-core-B2` · An operator retry of a launched task always fails because the new attempt inherits the old branch name
 

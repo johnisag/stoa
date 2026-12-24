@@ -1,5 +1,4 @@
 import { getDb, queries, type Session } from "@/lib/db";
-import { killWorker } from "@/lib/orchestration";
 import { backendKeyForSession } from "@/lib/providers/registry";
 import { getSessionBackend } from "@/lib/session-backend";
 
@@ -11,23 +10,14 @@ export async function stopFleetSession(
   const db = getDb();
   const session = queries.getSession(db).get(sessionId) as Session | undefined;
   if (!session) return true;
-  const previousWorkerStatus = session.worker_status;
+  const backend = getSessionBackend();
+  const key = backendKeyForSession(session);
   try {
-    await killWorker(sessionId, false, finalStatus);
-  } catch (error) {
-    queries.updateWorkerStatus(db).run(previousWorkerStatus, sessionId);
-    throw error;
-  }
-  try {
-    const stopped = !(await getSessionBackend().exists(
-      backendKeyForSession(session)
-    ));
-    if (!stopped) {
-      queries.updateWorkerStatus(db).run(previousWorkerStatus, sessionId);
-    }
-    return stopped;
+    await backend.kill(key).catch(() => undefined);
+    if (await backend.exists(key)) return false;
   } catch {
-    queries.updateWorkerStatus(db).run(previousWorkerStatus, sessionId);
     return false;
   }
+  queries.updateWorkerStatus(db).run(finalStatus, sessionId);
+  return true;
 }
