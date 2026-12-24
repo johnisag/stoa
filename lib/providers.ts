@@ -978,11 +978,10 @@ export function parseMcpLaunchArgs(raw: string | null | undefined): string[] {
 /**
  * Backslash-escape the chars that stay active inside a double-quoted POSIX shell
  * string (`\ " $ \``). The SINGLE source for double-quote escaping — used by
- * shellQuoteArg below AND by the tmux init-script fallback in app/page.tsx, where
- * a raw command is interpolated into the tmux backend's outer `"${command}"` and
- * needs the same containment. (Bash history `!` is intentionally NOT escaped: in
- * double quotes `\!` keeps the backslash, so escaping it would corrupt benign
- * prompts; non-interactive shells don't history-expand.)
+ * shellQuoteArg below to contain tokens inside its double-quoted output.
+ * (Bash history `!` is intentionally NOT escaped: in double quotes `\!` keeps
+ * the backslash, so escaping it would corrupt benign prompts; non-interactive
+ * shells don't history-expand.)
  */
 export function escapeForDoubleQuotes(token: string): string {
   return token.replace(/(["\\$`])/g, "\\$1");
