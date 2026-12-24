@@ -5,14 +5,13 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 7 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −680 lines
+- **Tasks:** 6 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −660 lines
 
 ## Task index
 
 | ID               | Type      | Severity | Title                                                                                                  | Lines removed |
 | ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
 | `session-api-B3` | bug       | high     | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line |            40 |
-| `session-api-B4` | bug       | high     | Renaming a worktree session deletes its pushed branch and leaves branch_name stale                     |            20 |
 | `session-api-B5` | bug       | high     | Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues  |             0 |
 | `session-api-B6` | bug       | high     | A renamed live session disappears from status, notifications, the queue and the auto features          |             0 |
 | `session-api-B7` | bug       | medium   | Session summaries never read the Claude transcript, only the last 500 screen lines                     |            45 |
@@ -68,51 +67,6 @@ Import enqueuePrompt from "@/lib/prompt-queue".
 **Risk.** The summary now arrives a tick or two after the agent is idle instead of during the request, and it waits behind a trust or permission prompt. The request returns about 2 to 11 s sooner. Existing tests send `sendContext: false`, so they are unaffected.
 
 **Commit.** `fix(session-api): "Fresh start" opens the new session without the summary unless Claude shows an auto-accept`
-
-### `session-api-B4` · Renaming a worktree session deletes its pushed branch and leaves branch_name stale
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `app/api/sessions/[id]/route.ts`, `lib/git.ts`, `app/api/sessions/[id]/ceremony/route.ts`, `lib/dispatch/session-ceremony.ts`, `components/SessionCard.tsx`, `test/backend-key-boundary.test.ts`
-- **Find:** in `app/api/sessions/[id]/route.ts`, the line `if (existing.worktree_path && isStoaWorktree(existing.worktree_path)) {`
-- **Symbol:** `PATCH`
-
-**Problem.** For a Stoa worktree the name change also runs `renameBranch(existing.worktree_path, currentBranch, newBranchName)` (282-286). When the old branch exists on the remote, that function runs `git push origin <new> -u` and then `git push origin --delete <old>` (lib/git.ts:282-301). GitHub closes an open pull request when its head branch is deleted.
-
-The route then only does `updates.push("name = ?")` (298). No PATCH path writes branch_name (git grep: only updateSessionWorktree and the worker insert do). Readers of the stale value include ceremony/route.ts:92-99 (`No open PR found for branch "${session.branch_name}"`), lib/dispatch/session-ceremony.ts:104 and 317, and the branch label in SessionCard.tsx:443-446.
-
-There is also no guard for a worktree switched to another branch. deleteWorktree has one (`branchName.startsWith("feature/")`, lib/worktrees.ts:262). renameBranch has this one caller, and no test covers its remote half.
-
-**Failure scenario.** A worktree session has pushed `feature/login` and opened a PR. The user renames the session to "Login v2" in the sidebar. Stoa pushes `feature/login-v2`, deletes `feature/login` on origin, and the open PR closes with its review state. The row still says `feature/login`, so "Auto mode" answers that no open PR was found even after a new PR is opened.
-
-**Change.**
-
-1. In [id]/route.ts replace the body of the `try` at 278-291 (import `remoteBranchExists` from "@/lib/git"):
-
-```ts
-const currentBranch = await getCurrentBranch(existing.worktree_path);
-const newBranchName = generateBranchName(body.name);
-// Only a branch Stoa created and never pushed: renaming a pushed branch
-// means deleting it on the remote, which closes its pull request.
-if (
-  currentBranch !== newBranchName &&
-  currentBranch.startsWith("feature/") &&
-  !(await remoteBranchExists(existing.worktree_path, currentBranch))
-) {
-  await renameBranch(existing.worktree_path, currentBranch, newBranchName);
-  updates.push("branch_name = ?");
-  values.push(newBranchName);
-}
-```
-
-2. In lib/git.ts delete the remote half of renameBranch (282-303) and the `renamed` / `remoteRenamed` variables. It becomes a local `git branch -m` returning Promise<void>. Update its comment.
-
-**Regression test.** Drive PATCH { name } on a row with a worktree_path, with isStoaWorktree true, getCurrentBranch "feature/old" and generateBranchName "feature/new". With remoteBranchExists true, renameBranch is not called and the UPDATE has no branch_name. With it false, renameBranch is called and the UPDATE contains `branch_name = ?` with "feature/new". With current branch "fix/other", nothing is renamed.
-
-**Verify.** `npm run test:unit -- test/backend-key-boundary.test.ts` · `npx tsc --noEmit`
-
-**Risk.** A pushed branch keeps its old name after a session rename; the display name still changes. The two tests that mock `@/lib/git` for this route never reach this block, because isStoaWorktree is false there.
-
-**Commit.** `fix(session-api): Renaming a worktree session deletes its pushed branch and leaves branch_name stale`
 
 ### `session-api-B5` · Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues
 

@@ -18,7 +18,12 @@ import {
 import { removeWorkspace } from "@/lib/multi-repo-worktree";
 import { releasePort } from "@/lib/ports";
 import { killWorker } from "@/lib/orchestration";
-import { generateBranchName, getCurrentBranch, renameBranch } from "@/lib/git";
+import {
+  generateBranchName,
+  getCurrentBranch,
+  remoteBranchExists,
+  renameBranch,
+} from "@/lib/git";
 import { runInBackground } from "@/lib/async-operations";
 import { getSessionBackend } from "@/lib/session-backend";
 import { backendKeyForSession } from "@/lib/providers/registry";
@@ -278,17 +283,20 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         try {
           const currentBranch = await getCurrentBranch(existing.worktree_path);
           const newBranchName = generateBranchName(body.name);
-
-          if (currentBranch !== newBranchName) {
-            const result = await renameBranch(
+          // Only a branch Stoa created and never pushed: renaming a pushed branch
+          // means deleting it on the remote, which closes its pull request.
+          if (
+            currentBranch !== newBranchName &&
+            currentBranch.startsWith("feature/") &&
+            !(await remoteBranchExists(existing.worktree_path, currentBranch))
+          ) {
+            await renameBranch(
               existing.worktree_path,
               currentBranch,
               newBranchName
             );
-            console.log(
-              `Renamed branch ${currentBranch} → ${newBranchName}`,
-              result.remoteRenamed ? "(also on remote)" : "(local only)"
-            );
+            updates.push("branch_name = ?");
+            values.push(newBranchName);
           }
         } catch (error) {
           console.error("Failed to rename git branch:", error);

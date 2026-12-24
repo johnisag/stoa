@@ -254,17 +254,15 @@ export async function remoteBranchExists(
 }
 
 /**
- * Rename a branch locally and optionally on remote
- * Returns the new branch name or throws on error
+ * Rename a branch locally. Never touches the remote: deleting a pushed branch
+ * on origin would close its pull request.
  */
 export async function renameBranch(
   dirPath: string,
   oldBranchName: string,
   newBranchName: string
-): Promise<{ renamed: boolean; remoteRenamed: boolean }> {
+): Promise<void> {
   const resolvedPath = expandHome(dirPath);
-  let renamed = false;
-  let remoteRenamed = false;
 
   // Rename local branch
   try {
@@ -273,34 +271,10 @@ export async function renameBranch(
       ["branch", "-m", oldBranchName, newBranchName],
       10000
     );
-    renamed = true;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Failed to rename local branch: ${message}`);
   }
-
-  // Check if old branch exists on remote and rename there too
-  const hasRemote = await remoteBranchExists(dirPath, oldBranchName);
-  if (hasRemote) {
-    try {
-      // Push new branch to remote
-      await git(resolvedPath, ["push", "origin", newBranchName, "-u"], 30000);
-      // Delete old branch from remote
-      await git(
-        resolvedPath,
-        ["push", "origin", "--delete", oldBranchName],
-        30000
-      );
-      remoteRenamed = true;
-    } catch {
-      // Remote rename failed but local succeeded - that's okay
-      console.error(
-        `Warning: Local branch renamed but remote rename failed for ${oldBranchName}`
-      );
-    }
-  }
-
-  return { renamed, remoteRenamed };
 }
 
 /**
