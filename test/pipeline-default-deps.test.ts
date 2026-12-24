@@ -45,6 +45,16 @@ vi.mock("@/lib/git", () => ({ getDefaultBranch: getDefaultBranchMock }));
 vi.mock("@/lib/orchestration", () => ({
   spawnWorker: spawnWorkerMock,
   terminateWorkflowWorker: terminateWorkerMock,
+  WorkerSpawnError: class WorkerSpawnError extends Error {
+    constructor(
+      message: string,
+      readonly sessionId: string | null,
+      readonly worktreePath: string | null
+    ) {
+      super(message);
+      this.name = "WorkerSpawnError";
+    }
+  },
 }));
 vi.mock("@/lib/status-detector", () => ({
   statusDetector: {
@@ -73,6 +83,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import { defaultExecutorDeps } from "@/lib/pipeline/default-deps";
+import { WorkerSpawnError } from "@/lib/orchestration";
 import type { PipelineStep, PipelineSpec } from "@/lib/pipeline/types";
 
 const RUN_ID = "run-1";
@@ -210,6 +221,39 @@ describe("defaultExecutorDeps.spawn", () => {
     expect(spawnWorkerMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ baseBranch: "main" })
     );
+  });
+
+  it("passes requireTaskDelivery: true on both new-worktree and shared-reuse spawns", async () => {
+    const deps = defaultExecutorDeps(RUN_ID);
+    await deps.spawn(step, spec);
+    expect(spawnWorkerMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ useWorktree: true, requireTaskDelivery: true })
+    );
+
+    spawnWorkerMock.mockResolvedValueOnce({
+      id: "w1",
+      worktree_path: "/wt/shared",
+    });
+    await deps.spawn({ ...step, id: "s1", worktreePolicy: "shared" }, spec);
+    await deps.spawn({ ...step, id: "s2", worktreePolicy: "shared" }, spec);
+    expect(spawnWorkerMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ useWorktree: false, requireTaskDelivery: true })
+    );
+  });
+
+  it("terminates the worker and fails with a short message on WorkerSpawnError", async () => {
+    spawnWorkerMock.mockRejectedValueOnce(
+      new WorkerSpawnError("Command failed: secret-task-body", "w1", "/wt/a")
+    );
+    const deps = defaultExecutorDeps(RUN_ID);
+    await expect(deps.spawn(step, spec)).rejects.toMatchObject({
+      message: "the agent did not start or did not receive its task",
+    });
+    expect(terminateWorkerMock).toHaveBeenCalledWith("w1", {
+      runId: "run-1",
+      cleanupWorktree: true,
+      finalStatus: "failed",
+    });
   });
 });
 

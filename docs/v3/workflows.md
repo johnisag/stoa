@@ -278,7 +278,8 @@ files to fit limits:
   the first shared one.
 - **Task delivery:** task text goes to the terminal as literal input once the
   rendered screen matches `readyPatterns` (up to 30 s, auto-accepting trust
-  prompts, sending after timeout if no cue appears).
+  prompts, sending after timeout if no cue appears). A step whose task cannot
+  be delivered fails.
 - **Ownership and reaping:** workers carry `workflowOwner: { runId, stepId }` and
   `terminateWorkflowWorker` checks stored profile JSON/hash before acting. On any
   terminal run outcome it terminates launched workers with cleanupWorktree set

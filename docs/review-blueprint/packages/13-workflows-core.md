@@ -5,58 +5,16 @@
 
 - **Package key:** `workflows-core`
 - **Scope:** Workflows: pipeline engine, generation, saved workflows, command layer.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
 
 ## Task index
 
 | ID                  | Type | Severity | Title                                                                                                                       | Lines removed |
 | ------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `workflows-core-B5` | bug  | high     | A step whose task could not be typed into the agent is reported as succeeded                                                |             0 |
 | `workflows-core-B6` | bug  | medium   | A server restart while steps are launching leaves unattended workers running that nothing stops                             |            15 |
 | `workflows-core-B7` | bug  | medium   | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted |             0 |
 
 ## Bug fixes
-
-### `workflows-core-B5` · A step whose task could not be typed into the agent is reported as succeeded
-
-- **Severity:** high · **Confidence:** medium
-- **Files:** `lib/pipeline/default-deps.ts`, `test/pipeline-default-deps.test.ts`, `docs/v3/workflows.md`
-- **Find:** in `lib/pipeline/default-deps.ts`, the line `async spawn(step: PipelineStep, spec: PipelineSpec): Promise<SpawnResult> {`
-- **Symbol:** `defaultExecutorDeps.spawn`
-
-**Problem.** Neither spawnWorker call sets requireTaskDelivery, so a failed delivery is only logged: `catch (sendError) { console.error(...); if (requireTaskDelivery) throw sendError; }`, and the worker is then marked running (lib/orchestration.ts:692-707). On tmux the whole task is one command, `tmux send-keys -t ... -l '<task>'` (lib/session-backend/tmux-backend.ts:346-350). Tasks embed complete upstream output files (executor.ts:183 interpolateTask; default-deps.ts:98 readFile without a limit). The idle worker then passes as done: during the first 3 s the detector reports idle as `running` (status-detector.ts:471-473), which sets seenRunning, and after the debounce it reads `idle`, which checkOutcome maps to `succeeded`. UNVERIFIED ASSUMPTION: the tmux client rejects a command above about 16 KiB with "command too long". That message is in the installed tmux binary, but I did not test the exact limit.
-
-**Failure scenario.** A "synthesize" step pulls in three research reports of 6 KB each. tmux rejects the command, the agent never receives its task, and about ten seconds later the step is marked succeeded with an empty output. The run ends `succeeded` without that work. Expected: the step fails with a clear reason and its dependents are skipped.
-
-**Change.**
-
-Import WorkerSpawnError from "../orchestration". Add `requireTaskDelivery: true` to both spawnWorker calls in spawn, and wrap the existing body of spawn in try/catch:
-
-} catch (error) {
-if (!(error instanceof WorkerSpawnError)) throw error;
-// The agent never got its task: stop it and fail the step. The original
-// message contains the whole task text, so it is not stored in the run.
-if (error.sessionId) {
-await terminateWorkflowWorker(error.sessionId, {
-runId,
-cleanupWorktree: true,
-finalStatus: "failed",
-});
-}
-throw new Error("the agent did not start or did not receive its task", {
-cause: error,
-});
-}
-
-The executor already turns a throw into applyStepFailedToStart. Keep the short message: that function stores `detail` without a limit, and an exec error message contains the full command. Add one sentence to the "Task delivery" bullet in docs/v3/workflows.md: a step whose task cannot be delivered fails.
-
-**Regression test.** test/pipeline-default-deps.test.ts: add a WorkerSpawnError class (message, sessionId, worktreePath) to the orchestration mock. Assert both kinds of spawn call pass `requireTaskDelivery: true`. Make spawnWorker reject with `new WorkerSpawnError("Command failed: ...", "w1", "/wt/a")` and assert that terminateWorkflowWorker was called with ("w1", { runId: "run-1", cleanupWorktree: true, finalStatus: "failed" }) and that spawn rejects with the short message.
-
-**Verify.** `npm run test:unit -- test/pipeline-default-deps.test.ts` · `npx tsc --noEmit`
-
-**Risk.** WorkerSpawnError is now also thrown when the backend session cannot be created. Today that step fails on the next poll as `dead`, so the outcome is the same but with a reason. For a reused shared worktree the session's worktree_path is null, so cleanupWorktree cannot delete the shared checkout.
-
-**Commit.** `fix(workflows-core): A step whose task could not be typed into the agent is reported as succeeded`
 
 ### `workflows-core-B6` · A server restart while steps are launching leaves unattended workers running that nothing stops
 
