@@ -5100,7 +5100,7 @@ export function FleetManagementView({
               <Loader2 className="h-4 w-4 animate-spin" />
               Loading
             </div>
-          ) : detail.isError ? (
+          ) : detail.isError && !detail.data ? (
             <div className="text-destructive flex flex-1 items-center justify-center gap-2 p-6 text-sm">
               <AlertCircle className="h-4 w-4" />
               {detail.error.message}
