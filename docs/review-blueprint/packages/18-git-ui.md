@@ -5,13 +5,12 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 5 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1197 lines
+- **Tasks:** 4 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1189 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                             | Lines removed |
 | ----------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
-| `git-ui-B3` | bug       | high     | Commit & Push never shows the push result: the form hides itself as soon as the commit lands                      |             8 |
 | `git-ui-B4` | bug       | medium   | The refresh button on the History tab does not reload the commits                                                 |             4 |
 | `git-ui-B5` | bug       | medium   | A failed Create PR, Stage all or Unstage all shows nothing to the user                                            |             0 |
 | `git-ui-B6` | bug       | medium   | Git drawer treats a failed stage, unstage or discard as done                                                      |             0 |
@@ -23,35 +22,6 @@
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule            |            70 |
 
 ## Bug fixes
-
-### `git-ui-B3` · Commit & Push never shows the push result: the form hides itself as soon as the commit lands
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/GitPanel/CommitForm.tsx`, `test/commit-form-push-feedback.test.tsx` (new)
-- **Find:** in `components/GitPanel/CommitForm.tsx`, the line `const [success, setSuccess] = useState<string | null>(null);`
-- **Symbol:** `CommitForm`
-
-**Problem.** Results are kept in local state and rendered inside the form: `setError(data.error || "Push failed")` (124), `setSuccess("Pushed successfully!")` (129), `{error && <p ...>}` / `{success && <p ...>}` (223, 226). The form disappears when nothing is staged: `if (stagedCount === 0) { return null; }` (151). `handleCommitAndPush` runs `handleCommit()` first, which calls `onCommit()`. In both GitDrawer (502-504) and GitPanel (487-491) that is `queryClient.invalidateQueries({ queryKey: gitKeys.all })`, so status refetches, `staged` is empty and the form returns null while the push is still running or right after it. No other surface shows a push error. The component stays mounted, so the stale message appears the next time a file is staged.
-
-**Failure scenario.** Stage a file, type a message, click Commit & Push on a branch whose push is rejected. This is common: a worktree session's branch is created with `git worktree add -b <branch> <path> origin/<base>`, so it tracks origin/<base> and a plain `git push` is refused. The commit succeeds, the form vanishes, the push returns 500 and nothing is shown, so the user believes the work was pushed. Later, staging another file shows the old push error. Expected: the push error (or success) is visible when it happens.
-
-**Change.**
-
-In components/GitPanel/CommitForm.tsx:
-
-1. Add `import { toast } from "sonner";` (already used by GitPanel and GitDrawer; the Toaster is mounted in app/layout.tsx).
-2. In `handlePush` replace `setError(data.error || "Push failed")` with `toast.error(data.error || "Push failed")`, replace the `if (data.pushed) ... else ...` block with `toast.success(data.pushed ? "Pushed successfully!" : data.message || "Already up to date")`, and in its catch replace `setError("Failed to push")` with `toast.error("Failed to push")`.
-3. In `handleCommit` replace `setSuccess("Committed successfully!")` with `toast.success("Committed successfully!")`.
-4. Delete the `success` state (37), the three `setSuccess(null)` calls (47, 76, 111) and the success paragraph (225-226).
-   Keep the `error` state for generate and commit failures: files are still staged then, so the form is visible.
-
-**Regression test.** No test renders CommitForm today (searched test/). Add test/commit-form-push-feedback.test.tsx (jsdom, `vi.mock("sonner")` as in test/desktop-tab-bar.test.tsx:27). Stub fetch so /api/git/commit returns 200 and /api/git/push returns 500 `{error:"rejected"}`. Render with stagedCount=1 and an onCommit that rerenders with stagedCount=0, type a message, click `Commit & Push`, and assert `toast.error` was called with "rejected".
-
-**Verify.** `npm run test:unit -- test/commit-form-push-feedback.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** Low. Two toasts appear on a successful Commit & Push (committed, then pushed). Check that no other code reads `success`; the state is local to this file.
-
-**Commit.** `fix(git-ui): Commit & Push never shows the push result: the form hides itself as soon as the commit lan`
 
 ### `git-ui-B4` · The refresh button on the History tab does not reload the commits
 

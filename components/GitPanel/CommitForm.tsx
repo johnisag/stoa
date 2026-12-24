@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 interface CommitFormProps {
   workingDirectory: string;
@@ -34,7 +35,6 @@ export function CommitForm({
   const [pushing, setPushing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
 
   const canCommit = stagedCount > 0 && message.trim().length > 0;
 
@@ -44,7 +44,6 @@ export function CommitForm({
     if (stagedCount === 0 || generating) return;
 
     setError(null);
-    setSuccess(null);
     setGenerating(true);
 
     try {
@@ -73,7 +72,6 @@ export function CommitForm({
     if (!canCommit) return false;
 
     setError(null);
-    setSuccess(null);
     setCommitting(true);
 
     try {
@@ -95,7 +93,7 @@ export function CommitForm({
 
       // Clear form
       setMessage("");
-      setSuccess("Committed successfully!");
+      toast.success("Committed successfully!");
       onCommit();
       return true;
     } catch {
@@ -108,7 +106,6 @@ export function CommitForm({
 
   const handlePush = async () => {
     setError(null);
-    setSuccess(null);
     setPushing(true);
 
     try {
@@ -121,19 +118,19 @@ export function CommitForm({
       const data = await res.json();
 
       if (!res.ok || data.error) {
-        setError(data.error || "Push failed");
+        toast.error(data.error || "Push failed");
         return;
       }
 
-      if (data.pushed) {
-        setSuccess("Pushed successfully!");
-      } else {
-        setSuccess(data.message || "Already up to date");
-      }
+      toast.success(
+        data.pushed
+          ? "Pushed successfully!"
+          : data.message || "Already up to date"
+      );
 
       onCommit();
     } catch {
-      setError("Failed to push");
+      toast.error("Failed to push");
     } finally {
       setPushing(false);
     }
@@ -221,9 +218,6 @@ export function CommitForm({
 
       {/* Error message */}
       {error && <p className="px-1 text-xs text-red-500">{error}</p>}
-
-      {/* Success message */}
-      {success && <p className="px-1 text-xs text-green-500">{success}</p>}
 
       {/* Buttons */}
       <div className="flex gap-2">
