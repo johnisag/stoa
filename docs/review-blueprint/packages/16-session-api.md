@@ -5,66 +5,18 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 4 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −660 lines
+- **Tasks:** 3 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −620 lines
 
 ## Task index
 
-| ID               | Type      | Severity | Title                                                                                                  | Lines removed |
-| ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
-| `session-api-B3` | bug       | high     | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line |            40 |
-| `session-api-B7` | bug       | medium   | Session summaries never read the Claude transcript, only the last 500 screen lines                     |            45 |
-| `session-api-B8` | bug       | medium   | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks           |             0 |
-| `session-api-B9` | bug       | medium   | The "Stop the agent before rewinding" check can never fire                                             |             0 |
-| `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events                                          |           515 |
+| ID               | Type      | Severity | Title                                                                                        | Lines removed |
+| ---------------- | --------- | -------- | -------------------------------------------------------------------------------------------- | ------------: |
+| `session-api-B7` | bug       | medium   | Session summaries never read the Claude transcript, only the last 500 screen lines           |            45 |
+| `session-api-B8` | bug       | medium   | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks |             0 |
+| `session-api-B9` | bug       | medium   | The "Stop the agent before rewinding" check can never fire                                   |             0 |
+| `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events                                |           515 |
 
 ## Bug fixes
-
-### `session-api-B3` · "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `app/api/sessions/[id]/summarize/route.ts`, `lib/prompt-queue.ts`, `lib/providers/registry.ts`, `app/api/sessions/[id]/fork/route.ts`, `test/session-create-settings-file.test.ts`
-- **Find:** in `app/api/sessions/[id]/summarize/route.ts`, the line `async function waitForClaudeReady(`
-- **Symbol:** `waitForClaudeReady`
-
-**Problem.** The summary is sent only if the screen shows an accept-edits or bypass status line: `if (stdout.includes("⏵⏵") || stdout.includes("accept edits"))` (183). Otherwise the route logs `[summarize] WARNING: Claude not ready, skipping context send` (444) and still returns 200.
-
-The registry says Claude is ready on `readyPatterns: [/\? for shortcuts/i, /\?>/]` (lib/providers/registry.ts:138-139). This route also starts Codex, Hermes and other agents (buildForkSpawn), which have a different screen.
-
-The summary is also stored in `system_prompt` (385), but no launch path reads that column: git grep shows only writes and copies between forks, and resolveSessionLaunchOptions ignores it.
-
-Separately, the row is inserted at 378 before `await backend.create(...)` at 418. A rejected create returns 500 and leaves the "(fresh)" row behind.
-
-**Failure scenario.** A Claude session in the default permission mode, or any non-Claude session: the user picks "Fresh start". The request waits about 11 seconds (2 s plus 30 polls of 300 ms) and opens "X (fresh)" with an empty conversation and no error. If the agent cannot be started, the user gets an error plus a dead "X (fresh)" session that opens blank later.
-
-**Change.**
-
-The shared process-wide prompt queue is already in place; this task relies on it.
-
-1. Replace lines 427-447 with the delivery that fork/route.ts:108 uses:
-
-```ts
-if (sendContext) {
-  // The status ticker delivers it at the session's first idle turn.
-  enqueuePrompt(
-    newId,
-    `Here's a summary of the previous session to continue from:\n\n${summary}\n\nPlease acknowledge you've received this context and are ready to continue.`
-  );
-}
-```
-
-Import enqueuePrompt from "@/lib/prompt-queue".
-
-2. Delete waitForClaudeReady and sendToTmux (174-201).
-
-3. Put the `backend.create` call (418-424) in try/catch. In the catch run `queries.deleteSession(db).run(newId);` and rethrow.
-
-**Regression test.** In test/session-create-settings-file.test.ts style. (a) capture resolves a long scrollback ending in "? for shortcuts" and runClaudeOneshot resolves "A summary of the work.". POST { createFork: true } returns 200, and `listQueue(newSession.id)` holds one prompt containing that summary. (b) `mocks.backend.create.mockRejectedValueOnce(new Error("boom"))` gives status 500 and an unchanged sessionCount().
-
-**Verify.** `npm run test:unit -- test/session-create-settings-file.test.ts` · `npx tsc --noEmit`
-
-**Risk.** The summary now arrives a tick or two after the agent is idle instead of during the request, and it waits behind a trust or permission prompt. The request returns about 2 to 11 s sooner. Existing tests send `sendContext: false`, so they are unaffected.
-
-**Commit.** `fix(session-api): "Fresh start" opens the new session without the summary unless Claude shows an auto-accept`
 
 ### `session-api-B7` · Session summaries never read the Claude transcript, only the last 500 screen lines
 
