@@ -183,6 +183,24 @@ describe("Fleet paid-session admission", () => {
     ).toEqual([{ status: "released", n: 6 }]);
   });
 
+  it("leaves no lease rows behind when budget denies a reservation", () => {
+    const { db, run } = fixture();
+    db.prepare(
+      `UPDATE fleet_runs SET budget_usd = 0.01 WHERE id = 'run-1'`
+    ).run();
+    expect(
+      reserve(
+        db,
+        run,
+        new Date("2026-08-01T12:00:00.000Z"),
+        "2026-08-01T12:02:00.000Z"
+      )
+    ).toEqual({ admitted: false, reason: "budget", retryAt: null });
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM fleet_runtime_leases`).get()
+    ).toEqual({ n: 0 });
+  });
+
   it("starts a fixer at the full repository worktree cap without double-counting its reused worktree", () => {
     const { db, run, session } = fixture();
     const now = new Date("2026-08-01T12:00:00.000Z");
