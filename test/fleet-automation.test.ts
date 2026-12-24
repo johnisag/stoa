@@ -26,6 +26,12 @@ vi.mock("@/lib/git-status", async (importOriginal) => {
   };
 });
 
+const gitMock = vi.hoisted(() => ({ runGit: vi.fn() }));
+vi.mock("@/lib/git", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/git")>()),
+  runGit: gitMock.runGit,
+}));
+
 import { queries } from "@/lib/db";
 import {
   FLEET_PLAN_REVIEW_LENSES,
@@ -36,6 +42,7 @@ import {
 } from "@/lib/fleet/automation";
 import { DEFAULT_FLEET_AUTOMATION_POLICY } from "@/lib/fleet/automation-policy";
 import { getFleetSupervisorSnapshot } from "@/lib/fleet/supervisor";
+import { expandHome } from "@/lib/platform";
 import {
   hashFleetAutomationPolicy,
   hashFleetExecutionContract,
@@ -851,5 +858,23 @@ describe("reconcileFleetAutomation", () => {
       independentReviewers: 4,
       complete: true,
     });
+  });
+
+  it("expands a home-relative repository path before resolving the base commit", async () => {
+    db()
+      .prepare(
+        "UPDATE dispatch_repos SET repo_path = '~/repo' WHERE id = 'fleet-auto-repo'"
+      )
+      .run();
+    gitMock.runGit.mockResolvedValue({ stdout: `${BASE_SHA}\n`, stderr: "" });
+    const created = createPlanningAutomationRun();
+    const startPlanner = vi.fn(async () => ({ run: created.run }));
+    await reconcileFleetAutomation(40, {
+      db: db(),
+      startPlanner,
+      schedulerReady: () => true,
+    });
+    expect(gitMock.runGit.mock.calls[0]?.[0]).toBe(expandHome("~/repo"));
+    expect(startPlanner).toHaveBeenCalledOnce();
   });
 });

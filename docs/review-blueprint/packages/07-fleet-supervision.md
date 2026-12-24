@@ -5,76 +5,18 @@
 
 - **Package key:** `fleet-supervision`
 - **Scope:** Fleet: supervisor, automation, verification, capabilities.
-- **Tasks:** 2 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −970 lines
+- **Tasks:** 1 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −970 lines
 
 ## Task index
 
 | ID                     | Type      | Severity | Title                                                                                                              | Lines removed |
 | ---------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-supervision-B2` | bug       | medium   | Fleet cannot resolve the base commit of a repository saved as ~/path, so its runs never proceed                    |             0 |
 | `fleet-supervision-B3` | bug       | medium   | A lasting automation failure writes a new event and bumps the run every 5 seconds                                  |             0 |
 | `fleet-supervision-D1` | dead-code | high     | Remove the supervisor recommendation write path, which nothing calls                                               |           690 |
 | `fleet-supervision-D2` | dead-code | medium   | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued |            80 |
 | `fleet-supervision-S1` | simplify  | medium   | Collapse the strong-confinement layer, which always evaluates to false                                             |           200 |
 
 ## Bug fixes
-
-### `fleet-supervision-B2` · Fleet cannot resolve the base commit of a repository saved as ~/path, so its runs never proceed
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/automation.ts`, `lib/fleet/scheduler.ts`, `test/fleet-automation.test.ts`
-- **Find:** in `lib/fleet/automation.ts`, the line `async function resolveFleetBaseSha(`
-- **Symbol:** `resolveFleetBaseSha`
-
-**Problem.** automation.ts:406-408 calls `runGit(target.workingDirectory, ["rev-parse", ...])` with the raw `repo.repo_path`. lib/git.ts:17-33 passes `cwd` straight to execFile and does not expand `~`. scheduler.ts:684-685 has the same omission. A `~/...` value can be stored: AllocationConsole.tsx:727-731 is a free-text path field, and app/api/dispatch/repos/route.ts:39-40 only trims it before saving. The rest of the code expects such rows: merge-readiness.ts:126 `expandHome(repo.repo_path)`, report-runtime.ts:193 `expandHome(workingDirectory)`, orchestration.ts:377, git-status.ts:464 and 571, and lib/dispatch throughout.
-
-**Failure scenario.** Under Dispatch, add a repository with the path `~/code/app` (Dispatch itself works with it), then create a Fleet run on it. Every 5 seconds the automation tick fails with `spawn git ENOENT` and returns at automation.ts:733-741. The base commit is never bound, so planning, critics, approval and start never happen; approving a four-agent run by hand also fails because automation_base_sha is NULL (service.ts:1234). A manual-review run can be approved, but the scheduler's own check then fails the same way and blocks the run as base drift.
-
-**Change.**
-
-1. lib/fleet/automation.ts: add `import { expandHome } from "@/lib/platform";` and change line 407 from `target.workingDirectory,` to `expandHome(target.workingDirectory),`.
-2. lib/fleet/scheduler.ts: add the same import and change line 685 from `workingDirectory,` to `expandHome(workingDirectory),`.
-   Do NOT expand inside runTarget or fleetRunBaseTarget: the raw path is part of the approved execution hash and must stay the same string everywhere.
-
-**Regression test.** In test/fleet-automation.test.ts add near the other mocks:
-
-```ts
-const gitMock = vi.hoisted(() => ({ runGit: vi.fn() }));
-vi.mock("@/lib/git", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/git")>()),
-  runGit: gitMock.runGit,
-}));
-```
-
-and, importing expandHome from "@/lib/platform":
-
-```ts
-it("expands a home-relative repository path before resolving the base commit", async () => {
-  db()
-    .prepare(
-      "UPDATE dispatch_repos SET repo_path = '~/repo' WHERE id = 'fleet-auto-repo'"
-    )
-    .run();
-  gitMock.runGit.mockResolvedValue({ stdout: `${BASE_SHA}\n`, stderr: "" });
-  const created = createPlanningAutomationRun();
-  const startPlanner = vi.fn(async () => ({ run: created.run }));
-  await reconcileFleetAutomation(40, {
-    db: db(),
-    startPlanner,
-    schedulerReady: () => true,
-  });
-  expect(gitMock.runGit.mock.calls[0]?.[0]).toBe(expandHome("~/repo"));
-  expect(startPlanner).toHaveBeenCalledOnce();
-});
-```
-
-The other tests in the file inject resolveBaseSha, so the mock does not affect them.
-
-**Verify.** `npm run test:unit -- test/fleet-automation.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Very low. expandHome returns every path that does not start with `~` unchanged.
-
-**Commit.** `fix(fleet-supervision): Fleet cannot resolve the base commit of a repository saved as ~/path, so its runs never pr`
 
 ### `fleet-supervision-B3` · A lasting automation failure writes a new event and bumps the run every 5 seconds
 

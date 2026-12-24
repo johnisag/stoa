@@ -10,6 +10,7 @@ import type { DispatchRepo } from "@/lib/dispatch/types";
 import type { Project } from "@/lib/db/types";
 import { runGit } from "@/lib/git";
 import { getDefaultBranch } from "@/lib/git-status";
+import { expandHome } from "@/lib/platform";
 import {
   availableFleetSlots,
   FLEET_MAX_TOTAL_WORKERS,
@@ -682,7 +683,7 @@ async function resolveFleetRunCurrentBaseSha(
     throw new Error("Fleet execution requires a repository or project target");
   }
   const result = await runGit(
-    workingDirectory,
+    expandHome(workingDirectory),
     ["rev-parse", `${baseBranch}^{commit}`],
     5000
   );
