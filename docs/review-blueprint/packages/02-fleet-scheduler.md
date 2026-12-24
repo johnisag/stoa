@@ -5,13 +5,12 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 4 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −233 lines
+- **Tasks:** 3 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
 
 ## Task index
 
 | ID                   | Type      | Severity | Title                                                                                                                                   | Lines removed |
 | -------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-scheduler-B4` | bug       | medium   | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                            |             2 |
 | `fleet-scheduler-B5` | bug       | medium   | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                          |             0 |
 | `fleet-scheduler-B6` | bug       | medium   | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart |             0 |
 | `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                    |             0 |
@@ -20,34 +19,6 @@
 | `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                            |            62 |
 
 ## Bug fixes
-
-### `fleet-scheduler-B4` · Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/session-admission.ts`, `lib/fleet/task-review.ts`, `lib/fleet/plan-review.ts`, `lib/fleet/lifecycle.ts`, `test/fleet-session-admission.test.ts`
-- **Find:** in `lib/fleet/session-admission.ts`, the line `const resources = acquireFleetRuntimeResources(db, {`
-- **Symbol:** `reserveFleetPaidSession`
-
-**Problem.** The function inserts the lease rows first and reserves cost afterwards. When the cost is refused it only marks the rows 'released'. `rg 'DELETE FROM fleet_' lib` shows that no production code ever deletes from fleet_runtime_leases. Reviewers use a new owner id per attempt (`const requestId = deps.randomId()` in task-review.ts and plan-review.ts), and a budget denial returns retryAt null, so retry_not_before stays NULL and the reviewer is tried again on the next tick. Staying pending is intended (test/fleet-task-review.test.ts 'keeps budget-denied task reviews pending and starts them after a budget increase'); the rows are not. lifecycle.ts:260-264 loads and hashes all lease rows of a run for its destructive-action previews.
-
-**Failure scenario.** A task reaches review while the remaining budget is below one reviewer reservation. All four lenses are refused on every tick: 4 x 6 = 24 rows every 5 seconds, about 415,000 rows a day for one waiting task, until someone raises the budget. The database keeps growing and cancel/cleanup previews for that run get slower and slower.
-
-**Change.**
-
-A refused reservation should leave nothing behind. Replace the releaseFleetRuntimeResources call inside `if (!cost.reserved)` (lines 146-151) with:
-
-const discard = db.prepare(`DELETE FROM fleet_runtime_leases WHERE id = ?`);
-for (const leaseId of resources.leaseIds) discard.run(leaseId);
-
-leaseIds is already returned by acquireFleetRuntimeResources and is not used anywhere else. Keep the releaseFleetRuntimeResources import; the finish path still uses it.
-
-**Regression test.** test/fleet-session-admission.test.ts: fixture(); UPDATE fleet_runs SET budget_usd = 0.01; call reserve(...); expect { admitted: false, reason: 'budget', retryAt: null } and SELECT COUNT(*) FROM fleet_runtime_leases to be 0. Today it is 6.
-
-**Verify.** `npm run test:unit -- test/fleet-session-admission.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. The rows were created in the same transaction and nobody else has seen them. No test asserts released rows after a budget denial.
-
-**Commit.** `fix(fleet-scheduler): Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second ti`
 
 ### `fleet-scheduler-B5` · 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running
 

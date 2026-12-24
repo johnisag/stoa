@@ -145,11 +145,10 @@ export function reserveFleetPaidSession(
       now: input.now,
     });
     if (!cost.reserved) {
-      releaseFleetRuntimeResources(db, {
-        ownerType: input.ownerType,
-        ownerId: input.ownerId,
-        now: input.now,
-      });
+      const discard = db.prepare(
+        `DELETE FROM fleet_runtime_leases WHERE id = ?`
+      );
+      for (const leaseId of resources.leaseIds) discard.run(leaseId);
       return { admitted: false, reason: "budget", retryAt: null };
     }
     return { admitted: true };
