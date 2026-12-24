@@ -716,21 +716,11 @@ export function finalizeFleetWorkerCost(
 }
 
 export function fleetReservationHistory(
-  db: Database.Database,
-  limit = 128
+  db: Database.Database
 ): FleetReservationHistorySample[] {
-  const boundedLimit = Number.isSafeInteger(limit)
-    ? Math.min(256, Math.max(1, limit))
-    : 128;
   return db
     .prepare(
-      `SELECT a.provider, a.model, COALESCE(t.task_type, 'task') AS taskType,
-              a.observed_cost_usd AS actualUsd,
-              CASE WHEN a.charged_tokens > 0 THEN a.charged_tokens ELSE NULL END AS actualTokens
-       FROM fleet_cost_accounts a
-       LEFT JOIN fleet_tasks t ON t.id = a.task_id
-       WHERE a.terminal_at IS NOT NULL
-       ORDER BY a.updated_at DESC, a.id DESC LIMIT ?`
+      `SELECT a.provider, a.model, CASE a.owner_type WHEN 'planner' THEN 'planning' WHEN 'plan_review' THEN 'review' WHEN 'task_review' THEN 'review' WHEN 'fixer' THEN 'fix' ELSE COALESCE(t.task_type, 'implementation') END AS taskType, a.observed_cost_usd AS actualUsd, NULLIF(a.peak_input_tokens + a.peak_output_tokens + a.peak_cache_read_tokens + a.peak_cache_write_tokens, 0) AS actualTokens FROM fleet_cost_accounts a LEFT JOIN fleet_tasks t ON t.id = a.task_id WHERE a.terminal_at IS NOT NULL ORDER BY a.updated_at DESC, a.id DESC LIMIT 256`
     )
-    .all(boundedLimit) as FleetReservationHistorySample[];
+    .all() as FleetReservationHistorySample[];
 }
