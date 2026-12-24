@@ -5,13 +5,12 @@
 
 - **Package key:** `new-session-nav`
 - **Scope:** New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −235 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −235 lines
 
 ## Task index
 
 | ID                   | Type     | Severity | Title                                                                                                                                           | Lines removed |
 | -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `new-session-nav-B1` | bug      | high     | Commands dialog: Create silently overwrites an existing slash command with the same name                                                        |             0 |
 | `new-session-nav-B2` | bug      | medium   | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option |            45 |
 | `new-session-nav-B3` | bug      | medium   | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                          |             0 |
 | `new-session-nav-B4` | bug      | medium   | New Session: a late git check for a previous folder overwrites the current folder's git state                                                   |             0 |
@@ -19,37 +18,6 @@
 | `new-session-nav-S2` | simplify | medium   | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it                                            |            80 |
 
 ## Bug fixes
-
-### `new-session-nav-B1` · Commands dialog: Create silently overwrites an existing slash command with the same name
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/Commands/CommandsDialog.tsx`, `lib/skills.ts`, `test/commands-dialog.test.tsx (new)` (new)
-- **Find:** in `components/Commands/CommandsDialog.tsx`, the line `const save = async () => {`
-- **Symbol:** `save`
-
-**Problem.** `save` calls `writeSkill.mutateAsync({ provider, name, description, body })` with no check against the `skills` list the dialog has already loaded (line 44), although it tracks `editingExisting` and labels the button `{editingExisting ? "Save" : "Create"}` (line 294). On the server, `writeSkill` in lib/skills.ts:266 does a plain `fs.writeFileSync(file, buildSkillFileContent(description, body), "utf-8")`, so an existing `~/.claude/commands/<name>.md` is replaced. `rg -ln CommandsDialog test` finds only test/content-bearing-route-security.test.ts, so no test covers this.
-
-**Failure scenario.** `~/.claude/commands/review.md` exists (written by hand or earlier in Stoa). The user opens Commands, presses + (New command), types `review` and a new body, and presses Create. The old command file is replaced with no warning and no undo. Expected: the dialog refuses and points to the listed command.
-
-**Change.**
-
-In `save`, directly after `setError(null);` and before the `try`, add:
-
-const target = name.trim().replace(/^\//, "").toLowerCase();
-if (!editingExisting && skills.some((s) => s.name.toLowerCase() === target)) {
-setError(`/${target} already exists. Select it in the list to edit it.`);
-return;
-}
-
-Trimming and stripping one leading "/" mirrors `normalizeSkillName` in lib/skills.ts:61-66. The lower-case compare is needed because macOS and Windows file names are case-insensitive. Change nothing on the server.
-
-**Regression test.** New jsdom test test/commands-dialog.test.tsx. Mock `@/data/skills`: useSkillProviders -> { data: [{ id: "claude", name: "Claude Code" }] }, useSkills -> { data: [{ name: "review", description: "" }] }, useWriteSkill -> { mutateAsync: spy, isPending: false }, useDeleteSkill -> { mutateAsync: vi.fn() }, fetchSkill -> resolves { name: "review", description: "", body: "old" }. (1) Type name `/Review` and a body, click Create: the spy is not called and "already exists" is shown (today the spy is called). (2) Click /review in the list, change the body, click Save: the spy is called once.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Save on a command opened from the list (`editingExisting`) must keep overwriting. If the list has not loaded or failed to load, the check cannot see the file; that small window stays as it is today. On case-sensitive Linux, `Review` and `review` are treated as the same command, which only means a refusal with a clear message.
-
-**Commit.** `fix(new-session-nav): Commands dialog: Create silently overwrites an existing slash command with the same name`
 
 ### `new-session-nav-B2` · The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option
 
