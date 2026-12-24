@@ -103,7 +103,7 @@ else if (deniedProviders.size === deniedBefore) break;
 - **Find:** in `lib/fleet/scheduler.ts`, the line `current?.status === "running" &&`
 - **Symbol:** `launchLease`
 
-**Today.** A whitespace-normalised diff of lines 1389-1451 and 1456-1516 shows no difference except how one line is wrapped. Both clear the lease expiry, load session, worker and task, call validateFleetOwnedSession, registerFleetCostAccount and clearFleetProviderCooldown, and release git_operation. The first copy handles 'recovery already promoted this worker' and returns "idempotent"; the second is the normal path and continues with the task update and the worker_started event. Any fix in this block (two findings above touch it) has to be made twice today.
+**Today.** The idempotent and normal acceptance paths duplicate clearing the lease expiry, loading session, worker and task, calling validateFleetOwnedSession, registerFleetCostAccount and clearFleetProviderCooldown, and releasing git_operation. Both paths also re-read the live run and reject pause-and-interrupt before accepting the worker. The first copy handles 'recovery already promoted this worker' and returns "idempotent"; the second is the normal path and continues with the task update and the worker_started event. Any fix in this block has to be made twice today.
 
 **Simpler.** See the change below; it removes code and adds no new concept.
 
@@ -111,21 +111,10 @@ else if (deniedProviders.size === deniedBefore) break;
 
 **Change.**
 
-Keep the read of `current` and the COALESCE update (1358-1382). Replace 1383-1455 with:
-
-if (
-current?.status !== "running" ||
-current.spawn_request_id !== lease.spawnRequestId ||
-(current.session_id != null && current.session_id !== result.sessionId)
-) {
-return "cleanup";
-}
-}
-
-(the last brace closes `if (workerUpdate.changes !== 1)`). Leave 1456-1516 as they are; they now serve both cases. Directly after them, before the `UPDATE fleet_tasks SET status = 'running'` statement at 1517, add `if (workerUpdate.changes !== 1) return "idempotent";`. The condition is the exact negation of the old one and the statements run in the same order, so behaviour is identical.
+Keep the read of `current` and the COALESCE update. In the `workerUpdate.changes !== 1` branch, keep a guard that returns "cleanup" unless `current` is running with the same spawn request and session, and keep its `liveRun` pause-and-interrupt guard. Replace only the duplicated clear-lease-through-releaseWorkerResources block after those guards with the closing brace for the outer branch. Leave the normal path, including its own `liveRun` pause-and-interrupt guard, unchanged; it now serves both cases. Directly after the shared `releaseWorkerResources` call and before the `UPDATE fleet_tasks SET status = 'running'` statement, add `if (workerUpdate.changes !== 1) return "idempotent";`. Both pause guards must remain ahead of the shared acceptance work.
 
 **Verify.** the full gate · `npx tsc --noEmit`
 
-**Risk.** Low. Covered by 'recovers the exact owned session across the post-insert crash window' and the normal launch tests in test/fleet-scheduler.test.ts. Do this before the launch-pause and expired-lease fixes so each of them touches one place.
+**Risk.** Low. Covered by the normal launch tests, 'recovers the exact owned session across the post-insert crash window', and 'preserves pause-and-interrupt across recovery and idempotent spawn acceptance' in test/fleet-scheduler.test.ts. All three must pass unchanged.
 
 **Commit.** `refactor(fleet-scheduler): launchLease contains the same 60-line acceptance block twice`
