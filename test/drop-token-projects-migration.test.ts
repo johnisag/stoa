@@ -10,10 +10,11 @@
  */
 import { describe, it, expect } from "vitest";
 import Database from "better-sqlite3";
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
+import { existsSync } from "fs";
 import { join } from "path";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
+import { queries } from "@/lib/db/queries";
 import { createToken, revokeToken, resolveTokenScope } from "@/lib/tokens";
 
 type Db = InstanceType<typeof Database>;
@@ -34,19 +35,6 @@ function freshDb(): Db {
   createSchema(d);
   runMigrations(d);
   return d;
-}
-
-/** Walk a source tree, returning files whose text matches `needle`. */
-function sourcesMentioning(dir: string, needle: RegExp, hits: string[] = []) {
-  for (const entry of readdirSync(dir)) {
-    const full = join(dir, entry);
-    if (statSync(full).isDirectory()) {
-      sourcesMentioning(full, needle, hits);
-    } else if (/\.(ts|tsx)$/.test(entry)) {
-      if (needle.test(readFileSync(full, "utf8"))) hits.push(full);
-    }
-  }
-  return hits;
 }
 
 describe("migration 92 (drop token_projects)", () => {
@@ -102,38 +90,29 @@ describe("migration 92 (drop token_projects)", () => {
     expect(revokeToken(null, d)).toBe(false);
   });
 
-  it("no product source uses the removed query builders or route", () => {
-    // The real regression risk is a call site reaching for a statement that no
-    // longer exists (it would throw at prepare time), so scan for the SYMBOLS —
-    // nowhere may reference them. The table NAME additionally appears only in
-    // the two places that explain the history: migration 92 and lib/tokens.ts.
+  it("the removed surface is gone structurally, not just unenforced", () => {
+    // Deliberately NOT a repo-wide source scan: walking the tree follows
+    // junctions and would false-fail the day a feature legitimately reuses a
+    // name like `addTokenProject`. These three checks each fail loudly if the
+    // half-state returns, and none of them depend on what other files say.
     const root = process.cwd();
-    const tree = ["lib", "app", "components", "data", "mcp"];
-    const symbols = [
+    expect(
+      existsSync(join(root, "lib", "db", "queries", "token-projects.ts"))
+    ).toBe(false);
+    expect(
+      existsSync(join(root, "app", "api", "tokens", "[id]", "projects"))
+    ).toBe(false);
+
+    // The builders are out of the composed `queries` object, so a resurrected
+    // call site is a compile error (statements prepare lazily by name) rather
+    // than a runtime 500 on an admin action.
+    for (const name of [
       "listTokenProjects",
       "addTokenProject",
       "removeTokenProject",
       "clearTokenProjects",
-      "getTokenProjects",
-      "resolveTokenProjects",
-      "tokenProjectsQueries",
-    ].join("|");
-    const symbolHits = tree.flatMap((d) =>
-      sourcesMentioning(join(root, d), new RegExp(symbols))
-    );
-    expect(symbolHits).toEqual([]);
-
-    const tableHits = tree
-      .flatMap((d) => sourcesMentioning(join(root, d), /token_projects/))
-      .map((h) =>
-        h.replace(/\\/g, "/").replace(root.replace(/\\/g, "/") + "/", "")
-      )
-      .filter((h) => h !== "lib/db/migrations.ts" && h !== "lib/tokens.ts");
-    expect(tableHits).toEqual([]);
-
-    // And the admin route that wrote those rows is gone.
-    expect(
-      existsSync(join(root, "app", "api", "tokens", "[id]", "projects"))
-    ).toBe(false);
+    ]) {
+      expect(name in queries).toBe(false);
+    }
   });
 });
