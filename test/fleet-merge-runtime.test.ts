@@ -1975,6 +1975,88 @@ describe("Fleet exact-SHA merge runtime", () => {
     }
   });
 
+  it("resumes staging after a transient integration workspace error", async () => {
+    seed(db);
+    const fake = fakeRuntime();
+    await requestFleetMerge(RUN_ID, "local", "admin", {
+      db,
+      ...fake.overrides,
+    });
+    let failEnsure = true;
+    const failingOverrides = {
+      ...fake.overrides,
+      ensureDirectory: async () => {
+        if (failEnsure) {
+          failEnsure = false;
+          throw new Error(
+            "Fleet integration workspace resource capacity is full"
+          );
+        }
+      },
+    };
+
+    await reconcileFleetMerges({ db, ...failingOverrides }, RUN_ID);
+    expect(getFleetMergeStatus(RUN_ID, db)?.integration.state).toBe(
+      "awaiting_operator"
+    );
+
+    await reconcileFleetMerges({ db, ...fake.overrides }, RUN_ID);
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(TASK_ID)
+    ).toEqual({ status: "merged" });
+    expect(getFleetMergeStatus(RUN_ID, db)?.integration.error).toBeNull();
+  });
+
+  it("waits for an unresolved failed task merge before staging other ready tasks", async () => {
+    seed(db);
+    insertReadyTask(db, "task-two", 1, STALE, "/task-two", "npm test");
+    const fake = fakeRuntime();
+    await requestFleetMerge(RUN_ID, "local", "admin", {
+      db,
+      ...fake.overrides,
+    });
+    const git = async (cwd: string, args: string[]) => {
+      if (args[0] === "merge" && args.includes(TASK)) {
+        throw new Error("simulated task merge conflict");
+      }
+      if (
+        args[0] === "-c" &&
+        args.includes("commit-tree") &&
+        args.includes(STALE)
+      ) {
+        // fakeRuntime's commit-tree guard only accepts task-one's TASK parent.
+        return fake.overrides.git(
+          cwd,
+          args.map((arg) => (arg === STALE ? TASK : arg))
+        );
+      }
+      return fake.overrides.git(cwd, args);
+    };
+    const overrides = { ...fake.overrides, git };
+
+    await reconcileFleetMerges({ db, ...overrides }, RUN_ID);
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(TASK_ID)
+    ).toEqual({ status: "needs_inspection" });
+    expect(getFleetMergeStatus(RUN_ID, db)?.integration.state).toBe(
+      "awaiting_operator"
+    );
+
+    await reconcileFleetMerges({ db, ...overrides }, RUN_ID);
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = 'task-two'`).get()
+    ).toEqual({ status: "ready_to_merge" });
+
+    db.prepare(
+      `UPDATE fleet_tasks SET status = 'ready', integration_state = 'pending',
+       integration_operation_id = NULL, failure_code = NULL WHERE id = ?`
+    ).run(TASK_ID);
+    await reconcileFleetMerges({ db, ...overrides }, RUN_ID);
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = 'task-two'`).get()
+    ).toEqual({ status: "merged" });
+  });
+
   it("does not let a stale task operation roll the current integration head backward", async () => {
     seed(db);
     insertReadyTask(db, "task-two", 1, STALE, "/task-two", "npm test");

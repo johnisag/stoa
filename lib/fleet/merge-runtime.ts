@@ -5643,6 +5643,25 @@ async function reconcileOneMerge(
       const task = candidates.find((item) =>
         readiness?.readyTaskIds.includes(item.id)
       );
+      // The workspace was just revalidated. Resume staging unless a failed merge is
+      // still waiting for the operator.
+      if (
+        run.integration_state === "awaiting_operator" &&
+        !candidates.some(
+          (item) =>
+            item.status === "needs_inspection" &&
+            item.integration_state === "failed"
+        )
+      ) {
+        const now = deps.now().toISOString();
+        deps.db
+          .prepare(
+            `UPDATE fleet_runs SET integration_state = 'integrating',
+             integration_error = NULL, integration_updated_at = ?, updated_at = ?
+             WHERE id = ? AND integration_state = 'awaiting_operator'`
+          )
+          .run(now, now, run.id);
+      }
       if (task) await integrateTask(deps, run, task);
       return;
     }
