@@ -123,7 +123,11 @@ interface SessionCardProps {
   onSelect?: (id: string) => void;
   onOpenInTab?: (id: string) => void;
   onMove?: (id: string, groupPath: string) => void;
-  onMoveToProject?: (id: string, projectId: string) => void;
+  onMoveToProject?: (
+    id: string,
+    projectId: string | null,
+    workingDirectory?: string
+  ) => void;
   onFork?: (id: string) => void;
   onSummarize?: (id: string) => void;
   onDelete?: (id: string) => void;
@@ -614,7 +618,7 @@ function SessionCardComponent({
               Auto mode
             </MenuItem>
           )}
-        {onMoveToProject && projects.length > 0 && (
+        {onMoveToProject && (session.project_id || projects.length > 0) && (
           <MenuSub>
             <MenuSubTrigger className={MENU_ITEM}>
               <FolderInput className="mr-2 h-3 w-3" />
@@ -627,11 +631,28 @@ function SessionCardComponent({
                   <MenuItem
                     key={project.id}
                     className={MENU_ITEM}
-                    onClick={() => onMoveToProject(session.id, project.id)}
+                    onClick={() =>
+                      onMoveToProject(
+                        session.id,
+                        project.id,
+                        project.working_directory
+                      )
+                    }
                   >
                     {project.name}
                   </MenuItem>
                 ))}
+              {session.project_id && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem
+                    className={MENU_ITEM}
+                    onClick={() => onMoveToProject(session.id, null, "~")}
+                  >
+                    Unfile and move to home
+                  </MenuItem>
+                </>
+              )}
             </MenuSubContent>
           </MenuSub>
         )}

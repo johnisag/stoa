@@ -252,25 +252,32 @@ export function useMoveSessionToProject() {
     mutationFn: async ({
       sessionId,
       projectId,
+      workingDirectory,
     }: {
       sessionId: string;
-      projectId: string;
+      projectId: string | null;
+      workingDirectory?: string;
     }) => {
       const res = await fetch(`/api/sessions/${sessionId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId }),
+        body: JSON.stringify(
+          workingDirectory ? { projectId, workingDirectory } : { projectId }
+        ),
       });
       if (!res.ok) throw new Error("Failed to move session");
       return res.json();
     },
-    onMutate: async ({ sessionId, projectId }) => {
+    onMutate: async ({ sessionId, projectId, workingDirectory }) => {
       await queryClient.cancelQueries({ queryKey: sessionKeys.list() });
       const previous = queryClient.getQueryData<SessionsResponse>(
         sessionKeys.list()
       );
       queryClient.setQueryData<SessionsResponse>(sessionKeys.list(), (old) =>
-        patchSessionInCache(old, sessionId, { project_id: projectId })
+        patchSessionInCache(old, sessionId, {
+          project_id: projectId,
+          ...(workingDirectory ? { working_directory: workingDirectory } : {}),
+        })
       );
       return { previous };
     },

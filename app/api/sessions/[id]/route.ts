@@ -338,6 +338,16 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         ? (getProject(requestedProjectId) ?? null)
         : null;
     if (body.workingDirectory !== undefined) {
+      if (
+        typeof body.workingDirectory !== "string" ||
+        !body.workingDirectory.trim() ||
+        body.workingDirectory.includes("\0")
+      ) {
+        return NextResponse.json(
+          { error: "workingDirectory must be a valid path" },
+          { status: 400 }
+        );
+      }
       // A session that moves to another project in the same request has its
       // new folder judged by the project it moves to, not the one it leaves.
       if (hasProjectUpdate && !unfileRequested && !targetProject) {

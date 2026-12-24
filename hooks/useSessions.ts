@@ -56,8 +56,16 @@ export function useSessions() {
   );
 
   const moveSessionToProject = useCallback(
-    async (sessionId: string, projectId: string) => {
-      await moveToProjectMutation.mutateAsync({ sessionId, projectId });
+    async (
+      sessionId: string,
+      projectId: string | null,
+      workingDirectory?: string
+    ) => {
+      await moveToProjectMutation.mutateAsync({
+        sessionId,
+        projectId,
+        workingDirectory,
+      });
     },
     [moveToProjectMutation]
   );

@@ -50,7 +50,11 @@ interface ProjectsSectionProps {
   onOpenTerminal?: (projectId: string) => void;
   onSelectSession: (sessionId: string) => void;
   onOpenSessionInTab?: (sessionId: string) => void;
-  onMoveSession?: (sessionId: string, projectId: string) => void;
+  onMoveSession?: (
+    sessionId: string,
+    projectId: string | null,
+    workingDirectory?: string
+  ) => void;
   onForkSession?: (sessionId: string) => void;
   onSummarize?: (sessionId: string) => void;
   onDeleteSession?: (sessionId: string) => void;

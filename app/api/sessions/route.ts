@@ -462,7 +462,11 @@ export async function POST(request: NextRequest) {
       isProjectWorktreeAttach && scopedProject
         ? scopedProject.working_directory
         : workingDirectory;
-    if (typeof cwdInput !== "string" || cwdInput.includes("\0")) {
+    if (
+      typeof cwdInput !== "string" ||
+      !cwdInput.trim() ||
+      cwdInput.includes("\0")
+    ) {
       return NextResponse.json(
         { error: "workingDirectory must be a valid path" },
         { status: 400 }
@@ -470,11 +474,10 @@ export async function POST(request: NextRequest) {
     }
     let cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
 
-    const model = resolveModelForAgent(
-      agentType,
+    const requestedModelValue =
       (typeof requestedModel === "string" && requestedModel.trim()) ||
-        project?.default_model
-    );
+      project?.default_model;
+    let model = resolveModelForAgent(agentType, requestedModelValue);
 
     // Clamp at the write boundary: a free-text-agent model is passed through
     // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
@@ -540,6 +543,17 @@ export async function POST(request: NextRequest) {
         }
       }
     }
+
+    // Automatic adoption inherits the existing project's defaults just like an
+    // explicit pick; a newly created row already carries the requested default.
+    model = resolveModelForAgent(
+      agentType,
+      requestedModelValue || effectiveProject?.default_model
+    );
+    if (model && !isSafeModel(model)) {
+      return rejectAfterRegistration(`Invalid model: ${model}`, 400);
+    }
+
     if (!cwdCheck.allowed) {
       // A project-less session may sit under the home folder or in a folder Stoa
       // already knows. Reaching here means the folder could not register itself:
@@ -898,7 +912,7 @@ export async function POST(request: NextRequest) {
     const session = queries.getSession(db).get(id) as Session;
 
     // Get project's initial prompt if available
-    const projectInitialPrompt = project?.initial_prompt?.trim();
+    const projectInitialPrompt = effectiveProject?.initial_prompt?.trim();
     const sessionInitialPrompt = initialPrompt?.trim();
 
     // Cache-aware launch (#12): the worktree/workspace boundary NOTE is SPLIT — its

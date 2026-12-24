@@ -315,6 +315,30 @@ describe("POST /api/sessions working directory", () => {
     expect(count).toBe(1);
   });
 
+  it("inherits defaults and prompt from an automatically adopted project", async () => {
+    const sub = path.join(projectRoot, "defaults");
+    mkdirSync(sub);
+    holder.db
+      .prepare(
+        "UPDATE projects SET default_model = 'opus', initial_prompt = ? WHERE id = 'proj1'"
+      )
+      .run("Run the project checks");
+
+    const response = await POST(
+      request({
+        name: "Inherited defaults",
+        projectId: null,
+        workingDirectory: sub,
+        useTmux: false,
+      })
+    );
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.session.project_id).toBe("proj1");
+    expect(body.session.model).toBe("opus");
+    expect(body.initialPrompt).toContain("Run the project checks");
+  });
+
   it("does not register a folder for a shell session", async () => {
     // Open Terminal is a window onto a folder, not an agent choosing a workspace,
     // so it must not materialize a project. It keeps the pre-existing rule: a
@@ -420,6 +444,25 @@ describe("POST /api/sessions working directory", () => {
     );
     expect(bound.status).toBe(400);
     expect(queries.getAllSessions(holder.db).all()).toHaveLength(0);
+  });
+
+  it("rejects an empty cwd even when the server runs inside home", async () => {
+    const previous = process.cwd();
+    process.chdir(holder.home);
+    try {
+      const response = await POST(
+        request({
+          name: "Empty cwd",
+          projectId: null,
+          workingDirectory: "",
+          useTmux: false,
+        })
+      );
+      expect(response.status).toBe(400);
+      expect(queries.getAllSessions(holder.db).all()).toHaveLength(0);
+    } finally {
+      process.chdir(previous);
+    }
   });
 
   it("rolls back auto-registration when later validation rejects the request", async () => {

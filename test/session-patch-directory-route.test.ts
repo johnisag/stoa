@@ -223,6 +223,22 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     expect(session.working_directory).toBe(realpathSync(homeProject));
   });
 
+  it("rejects an empty cwd even when the server runs inside home", async () => {
+    addSession("loose", holder.home, null);
+    const previous = process.cwd();
+    process.chdir(holder.home);
+    try {
+      const response = await patch("loose", { workingDirectory: "" });
+      expect(response.status).toBe(400);
+      const row = holder.db
+        .prepare("SELECT working_directory FROM sessions WHERE id = 'loose'")
+        .get() as { working_directory: string };
+      expect(row.working_directory).toBe(holder.home);
+    } finally {
+      process.chdir(previous);
+    }
+  });
+
   it("rejects a regular file even when it is inside home", async () => {
     const file = path.join(holder.home, "cwd.txt");
     writeFileSync(file, "not a directory");
