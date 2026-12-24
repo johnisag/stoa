@@ -9,18 +9,18 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-scheduler-B1` | bug | high | recovery_required is cleared only at process start, so a run left unresolved by recovery (or by a failed worker kill) stays locked until the next restart | 6 |
-| `fleet-scheduler-B2` | bug | high | Dependents blocked by a failed upstream never become ready again, even after the upstream is retried and merged | 0 |
-| `fleet-scheduler-B3` | bug | medium | A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission | 70 |
-| `fleet-scheduler-B4` | bug | medium | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick | 2 |
-| `fleet-scheduler-B5` | bug | medium | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running | 0 |
-| `fleet-scheduler-B6` | bug | medium | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart | 0 |
-| `fleet-scheduler-B7` | bug | medium | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free | 0 |
-| `fleet-scheduler-D1` | dead-code | medium | Paid-session admission still supports a 'supervisor' owner that nothing launches any more | 89 |
-| `fleet-scheduler-D2` | dead-code | medium | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave | 80 |
-| `fleet-scheduler-S1` | simplify | medium | launchLease contains the same 60-line acceptance block twice | 62 |
+| ID                   | Type      | Severity | Title                                                                                                                                                              | Lines removed |
+| -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
+| `fleet-scheduler-B1` | bug       | high     | recovery_required is cleared only at process start, so a run left unresolved by recovery (or by a failed worker kill) stays locked until the next restart          |             6 |
+| `fleet-scheduler-B2` | bug       | high     | Dependents blocked by a failed upstream never become ready again, even after the upstream is retried and merged                                                    |             0 |
+| `fleet-scheduler-B3` | bug       | medium   | A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission |            70 |
+| `fleet-scheduler-B4` | bug       | medium   | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                                                       |             2 |
+| `fleet-scheduler-B5` | bug       | medium   | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                                                     |             0 |
+| `fleet-scheduler-B6` | bug       | medium   | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart                            |             0 |
+| `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                                               |             0 |
+| `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                                                          |            89 |
+| `fleet-scheduler-D2` | dead-code | medium   | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave                                     |            80 |
+| `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                                                       |            62 |
 
 ## Bug fixes
 
@@ -37,7 +37,7 @@
 
 **Change.**
 
-1) In reconcileFleetRuns replace `await reconcilePendingCleanup(deps);` (line 3476) with `await recoverFleetRuns(deps, { markActive: false });`. recoverFleetRuns already begins with reconcilePendingCleanup, and with no flagged run it is one extra SELECT. 2) Delete the unused export recoverFleetRun (3752-3757). Do not change the 503 on resume (pinned by test/fleet-service.test.ts). An unresolved run stays paused, but its flag clears once the lease has expired, so Resume works.
+1. In reconcileFleetRuns replace `await reconcilePendingCleanup(deps);` (line 3476) with `await recoverFleetRuns(deps, { markActive: false });`. recoverFleetRuns already begins with reconcilePendingCleanup, and with no flagged run it is one extra SELECT. 2) Delete the unused export recoverFleetRun (3752-3757). Do not change the 503 on resume (pinned by test/fleet-service.test.ts). An unresolved run stays paused, but its flag clears once the lease has expired, so Resume works.
 
 **Regression test.** test/fleet-scheduler.test.ts: addRun(); one task with status 'leasing', current_attempt 1, lease_expires_at '2026-08-01T12:01:00.000Z'; one worker with status 'spawning', the same lease and no session. `await recoverFleetRuns(deps)` (now 12:00:00) leaves the run paused with recovery_required 1. Then `await reconcileFleetRuns({ ...deps, now: () => new Date('2026-08-01T12:01:01.000Z') })` must give recovery_required 0, worker failed/recovery_expired and task ready. Today the flag stays 1.
 
@@ -63,7 +63,7 @@
 In leaseOne, directly after `const admissionNowIso = now().toISOString();` (line 996) and before the candidates SELECT, add one statement:
 
 db.prepare(
-  `UPDATE fleet_tasks SET status = 'ready', failure_code = NULL, ended_at = NULL, updated_at = ?
+`UPDATE fleet_tasks SET status = 'ready', failure_code = NULL, ended_at = NULL, updated_at = ?
    WHERE fleet_run_id = ? AND status = 'blocked' AND failure_code = 'dependency_failed'
      AND NOT EXISTS (
        SELECT 1 FROM fleet_task_dependencies d
@@ -147,11 +147,11 @@ leaseIds is already returned by acquireFleetRuntimeResources and is not used any
 
 **Change.**
 
-1) In the acceptance transaction, right after the `if (workerUpdate.changes !== 1) { ... }` block (ends at line 1455), add:
+1. In the acceptance transaction, right after the `if (workerUpdate.changes !== 1) { ... }` block (ends at line 1455), add:
 
 const liveRun = queries.getFleetRun(deps.db).get(lease.run.id) as FleetRunRow | undefined;
 if (liveRun?.status === "paused" && liveRun.pause_mode === "pause-and-interrupt") {
-  return queueLaunchCleanup("run_interrupted_during_launch");
+return queueLaunchCleanup("run_interrupted_during_launch");
 }
 
 The existing 'cleanup' branch then stops the session, settles the budget and moves the task to needs_inspection, so it can be retried after a resume. 2) In the stop-failed branch of that same block (1614-1655) add, when `!canceled`, the same `UPDATE fleet_tasks SET status = 'needs_inspection', failure_code = 'recovery_late_spawn', ...` that the success branch runs at 1594-1600. Without it a failed stop leaves the task in 'leasing' for good.
@@ -205,10 +205,10 @@ Remember providers refused in this wave and carry on with the rest. (1) Add a fo
 const leases: LeasedTask[] = [];
 const deniedProviders = new Set<string>();
 while (true) {
-  const deniedBefore = deniedProviders.size;
-  const lease = leaseOne(deps, runId, caseInsensitivePaths, deniedProviders);
-  if (lease) leases.push(lease);
-  else if (deniedProviders.size === deniedBefore) break;
+const deniedBefore = deniedProviders.size;
+const lease = leaseOne(deps, runId, caseInsensitivePaths, deniedProviders);
+if (lease) leases.push(lease);
+else if (deniedProviders.size === deniedBefore) break;
 }
 
 **Regression test.** test/fleet-scheduler.test.ts: addRun({ concurrency: 6 }); task 1 with agent_type set to 'claude' (before schedulerDeps() computes the hashes); task 2 with the default codex; insert four reserved fleet_runtime_leases rows with owner_type 'task_review', resource_type 'provider', resource_key 'claude', units 1. Expect reconcileFleetRun to be 1, task 2 to be running and task 1 still ready. Today it returns 0.
@@ -234,7 +234,7 @@ while (true) {
 
 **Change.**
 
-1) Line 18: `type PaidSessionOwner = Exclude<FleetCostOwnerType, "worker" | "supervisor">;`. 2) Delete PAID_SESSION_ADVISORY_LEASE_TYPES (27-31). 3) Reduce the filter at 112-119 to `.filter((resource) => input.ownerType !== "fixer" || PAID_SESSION_CORE_LEASE_TYPES.has(resource.kind))`. 4) Reduce expectedLeaseTypes (212-217) to `input.ownerType === "fixer" ? PAID_SESSION_CORE_LEASE_TYPES : PAID_SESSION_NEW_WORKTREE_LEASE_TYPES`. 5) Delete the test at 284-361. Leave 'supervisor' in FleetCostOwnerType and in the scheduler and service owner sets: they still settle cost accounts from older databases.
+1. Line 18: `type PaidSessionOwner = Exclude<FleetCostOwnerType, "worker" | "supervisor">;`. 2) Delete PAID_SESSION_ADVISORY_LEASE_TYPES (27-31). 3) Reduce the filter at 112-119 to `.filter((resource) => input.ownerType !== "fixer" || PAID_SESSION_CORE_LEASE_TYPES.has(resource.kind))`. 4) Reduce expectedLeaseTypes (212-217) to `input.ownerType === "fixer" ? PAID_SESSION_CORE_LEASE_TYPES : PAID_SESSION_NEW_WORKTREE_LEASE_TYPES`. 5) Delete the test at 284-361. Leave 'supervisor' in FleetCostOwnerType and in the scheduler and service owner sets: they still settle cost accounts from older databases.
 
 **Verify.** `npm run test:unit -- test/fleet-session-admission.test.ts` · `npx tsc --noEmit`
 
@@ -255,7 +255,7 @@ while (true) {
 
 **Change.**
 
-1) Delete resolveBaseBranch (650-662) and the property at line 1223; `...task` already carries the row. 2) In releaseWorkerResources type the parameter as `resourceType?: "git_operation"`, delete the runtimeType constant (298-314) and pass `resourceTypes: resourceType ? [resourceType] : undefined`; drop the then unused `FleetResourceKind` type import (line 60). 3) Delete admitFleetResourceWave with its comment from resource-admission.ts, and in test/fleet-resource-admission.test.ts delete the import (line 3) and the test 'admits only one bounded local wave from forty candidates' (100-120).
+1. Delete resolveBaseBranch (650-662) and the property at line 1223; `...task` already carries the row. 2) In releaseWorkerResources type the parameter as `resourceType?: "git_operation"`, delete the runtimeType constant (298-314) and pass `resourceTypes: resourceType ? [resourceType] : undefined`; drop the then unused `FleetResourceKind` type import (line 60). 3) Delete admitFleetResourceWave with its comment from resource-admission.ts, and in test/fleet-resource-admission.test.ts delete the import (line 3) and the test 'admits only one bounded local wave from forty candidates' (100-120).
 
 **Verify.** `npm run test:unit -- test/fleet-resource-admission.test.ts` · `npx tsc --noEmit`
 
@@ -282,13 +282,13 @@ while (true) {
 
 Keep the read of `current` and the COALESCE update (1358-1382). Replace 1383-1455 with:
 
-  if (
-    current?.status !== "running" ||
-    current.spawn_request_id !== lease.spawnRequestId ||
-    (current.session_id != null && current.session_id !== result.sessionId)
-  ) {
-    return "cleanup";
-  }
+if (
+current?.status !== "running" ||
+current.spawn_request_id !== lease.spawnRequestId ||
+(current.session_id != null && current.session_id !== result.sessionId)
+) {
+return "cleanup";
+}
 }
 
 (the last brace closes `if (workerUpdate.changes !== 1)`). Leave 1456-1516 as they are; they now serve both cases. Directly after them, before the `UPDATE fleet_tasks SET status = 'running'` statement at 1517, add `if (workerUpdate.changes !== 1) return "idempotent";`. The condition is the exact negation of the old one and the statements run in the same order, so behaviour is identical.

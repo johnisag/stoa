@@ -9,14 +9,14 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-supervision-B1` | bug | high | Approve button never enables for four-agent runs: the supervisor gate hashes tasks without their default checkout | 0 |
-| `fleet-supervision-B2` | bug | medium | Fleet cannot resolve the base commit of a repository saved as ~/path, so its runs never proceed | 0 |
-| `fleet-supervision-B3` | bug | medium | A lasting automation failure writes a new event and bumps the run every 5 seconds | 0 |
-| `fleet-supervision-D1` | dead-code | high | Remove the supervisor recommendation write path, which nothing calls | 690 |
-| `fleet-supervision-D2` | dead-code | medium | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued | 80 |
-| `fleet-supervision-S1` | simplify | medium | Collapse the strong-confinement layer, which always evaluates to false | 200 |
+| ID                     | Type      | Severity | Title                                                                                                              | Lines removed |
+| ---------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------ | ------------: |
+| `fleet-supervision-B1` | bug       | high     | Approve button never enables for four-agent runs: the supervisor gate hashes tasks without their default checkout  |             0 |
+| `fleet-supervision-B2` | bug       | medium   | Fleet cannot resolve the base commit of a repository saved as ~/path, so its runs never proceed                    |             0 |
+| `fleet-supervision-B3` | bug       | medium   | A lasting automation failure writes a new event and bumps the run every 5 seconds                                  |             0 |
+| `fleet-supervision-D1` | dead-code | high     | Remove the supervisor recommendation write path, which nothing calls                                               |           690 |
+| `fleet-supervision-D2` | dead-code | medium   | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued |            80 |
+| `fleet-supervision-S1` | simplify  | medium   | Collapse the strong-confinement layer, which always evaluates to false                                             |           200 |
 
 ## Bug fixes
 
@@ -33,33 +33,36 @@
 
 **Change.**
 
-1) lib/fleet/service.ts line 931: change `function fleetRunBaseTarget(` to `export function fleetRunBaseTarget(`.
-2) lib/fleet/supervisor.ts: add `import { fleetRunBaseTarget } from "./service";`. In buildFleetSupervisorSnapshot replace lines 793-800 with:
+1. lib/fleet/service.ts line 931: change `function fleetRunBaseTarget(` to `export function fleetRunBaseTarget(`.
+2. lib/fleet/supervisor.ts: add `import { fleetRunBaseTarget } from "./service";`. In buildFleetSupervisorSnapshot replace lines 793-800 with:
+
 ```ts
-  // Critics and approval hash tasks with the run's default checkout filled in;
-  // rows keep NULL until approval persists those defaults.
-  const target = contractTasks.some(
-    (task) => !task.working_directory || !task.base_branch
-  )
-    ? fleetRunBaseTarget(db, run)
-    : null;
-  const executionHash = contract.complete
-    ? hashFleetExecutionContract({
-        run,
-        tasks: contractTasks.map((task) => ({
-          ...task,
-          working_directory:
-            task.working_directory ?? target?.workingDirectory ?? null,
-          base_branch: task.base_branch ?? target?.baseBranch ?? null,
-        })),
-        claims: contract.claims,
-        dependencies: contract.dependencies,
-      })
-    : null;
+// Critics and approval hash tasks with the run's default checkout filled in;
+// rows keep NULL until approval persists those defaults.
+const target = contractTasks.some(
+  (task) => !task.working_directory || !task.base_branch
+)
+  ? fleetRunBaseTarget(db, run)
+  : null;
+const executionHash = contract.complete
+  ? hashFleetExecutionContract({
+      run,
+      tasks: contractTasks.map((task) => ({
+        ...task,
+        working_directory:
+          task.working_directory ?? target?.workingDirectory ?? null,
+        base_branch: task.base_branch ?? target?.baseBranch ?? null,
+      })),
+      claims: contract.claims,
+      dependencies: contract.dependencies,
+    })
+  : null;
 ```
+
 Leave `contractTasks` itself unchanged for the later taskSummary call. There is no import cycle: only capability-runtime.ts imports ./supervisor.
 
 **Regression test.** In test/fleet-automation.test.ts (its helper leaves both task fields NULL), import getFleetSupervisorSnapshot from "@/lib/fleet/supervisor" and add inside describe("reconcileFleetAutomation"):
+
 ```ts
 it("reports the plan gate complete before approval when tasks use the run's default checkout", async () => {
   const runId = createPlannedAutomationRun(false);
@@ -70,10 +73,14 @@ it("reports the plan gate complete before approval when tasks use the run's defa
   });
   insertExactCleanReviews(runId);
   expect(getFleetSupervisorSnapshot(runId, db())?.gates.planReview).toEqual({
-    required: 4, exactCleanLenses: 4, independentReviewers: 4, complete: true,
+    required: 4,
+    exactCleanLenses: 4,
+    independentReviewers: 4,
+    complete: true,
   });
 });
 ```
+
 Before the fix this returns 0/0/false.
 
 **Verify.** `npm run test:unit -- test/fleet-automation.test.ts` · `npx tsc --noEmit`
@@ -95,11 +102,12 @@ Before the fix this returns 0/0/false.
 
 **Change.**
 
-1) lib/fleet/automation.ts: add `import { expandHome } from "@/lib/platform";` and change line 407 from `target.workingDirectory,` to `expandHome(target.workingDirectory),`.
-2) lib/fleet/scheduler.ts: add the same import and change line 685 from `workingDirectory,` to `expandHome(workingDirectory),`.
-Do NOT expand inside runTarget or fleetRunBaseTarget: the raw path is part of the approved execution hash and must stay the same string everywhere.
+1. lib/fleet/automation.ts: add `import { expandHome } from "@/lib/platform";` and change line 407 from `target.workingDirectory,` to `expandHome(target.workingDirectory),`.
+2. lib/fleet/scheduler.ts: add the same import and change line 685 from `workingDirectory,` to `expandHome(workingDirectory),`.
+   Do NOT expand inside runTarget or fleetRunBaseTarget: the raw path is part of the approved execution hash and must stay the same string everywhere.
 
 **Regression test.** In test/fleet-automation.test.ts add near the other mocks:
+
 ```ts
 const gitMock = vi.hoisted(() => ({ runGit: vi.fn() }));
 vi.mock("@/lib/git", async (importOriginal) => ({
@@ -107,18 +115,29 @@ vi.mock("@/lib/git", async (importOriginal) => ({
   runGit: gitMock.runGit,
 }));
 ```
+
 and, importing expandHome from "@/lib/platform":
+
 ```ts
 it("expands a home-relative repository path before resolving the base commit", async () => {
-  db().prepare("UPDATE dispatch_repos SET repo_path = '~/repo' WHERE id = 'fleet-auto-repo'").run();
+  db()
+    .prepare(
+      "UPDATE dispatch_repos SET repo_path = '~/repo' WHERE id = 'fleet-auto-repo'"
+    )
+    .run();
   gitMock.runGit.mockResolvedValue({ stdout: `${BASE_SHA}\n`, stderr: "" });
   const created = createPlanningAutomationRun();
   const startPlanner = vi.fn(async () => ({ run: created.run }));
-  await reconcileFleetAutomation(40, { db: db(), startPlanner, schedulerReady: () => true });
+  await reconcileFleetAutomation(40, {
+    db: db(),
+    startPlanner,
+    schedulerReady: () => true,
+  });
   expect(gitMock.runGit.mock.calls[0]?.[0]).toBe(expandHome("~/repo"));
   expect(startPlanner).toHaveBeenCalledOnce();
 });
 ```
+
 The other tests in the file inject resolveBaseSha, so the mock does not affect them.
 
 **Verify.** `npm run test:unit -- test/fleet-automation.test.ts` · `npx tsc --noEmit`
@@ -141,34 +160,44 @@ The other tests in the file inject resolveBaseSha, so the mock does not affect t
 **Change.**
 
 In recordAutomationFailure replace lines 468-472 with:
+
 ```ts
-    const changed = db
-      .prepare(
-        `UPDATE fleet_runs SET automation_last_error = ?, updated_at = ?
+const changed = db
+  .prepare(
+    `UPDATE fleet_runs SET automation_last_error = ?, updated_at = ?
          WHERE id = ? AND COALESCE(automation_last_error, '') <> ?`
-      )
-      .run(message, now, run.id, message);
+  )
+  .run(message, now, run.id, message);
 ```
+
 Change nothing else. The existing `if (changed.changes !== 1)` early return then skips the authorization update and the event when the message is unchanged.
 
 **Regression test.** In test/fleet-automation.test.ts:
+
 ```ts
 it("records an unchanged automation failure once instead of on every tick", async () => {
   const runId = createPlannedAutomationRun(false);
   const overrides = {
     db: db(),
-    resolveBaseSha: vi.fn<() => Promise<string>>()
+    resolveBaseSha: vi
+      .fn<() => Promise<string>>()
       .mockResolvedValueOnce(BASE_SHA)
       .mockResolvedValue("e".repeat(40)),
     reconcilePlanReviews: vi.fn(async () => undefined),
   };
-  for (let tick = 0; tick < 4; tick++) await reconcileFleetAutomation(40, overrides);
-  expect(db().prepare(
-    `SELECT COUNT(*) AS n FROM fleet_events
+  for (let tick = 0; tick < 4; tick++)
+    await reconcileFleetAutomation(40, overrides);
+  expect(
+    db()
+      .prepare(
+        `SELECT COUNT(*) AS n FROM fleet_events
      WHERE fleet_run_id = ? AND event_type = 'automation_action_failed'`
-  ).get(runId)).toEqual({ n: 1 });
+      )
+      .get(runId)
+  ).toEqual({ n: 1 });
 });
 ```
+
 Before the fix the count is 3.
 
 **Verify.** `npm run test:unit -- test/fleet-automation.test.ts` · `npx tsc --noEmit`
@@ -192,10 +221,10 @@ Before the fix the count is 3.
 
 **Change.**
 
-1) lib/fleet/supervisor.ts: delete lines 870-1246 (isObject to the end of the file). Delete the constants FLEET_SUPERVISOR_JSON_BODY_MAX (42) and EXTERNAL_RECOMMENDATION_CAP (47). Change line 1 to `import { createHash } from "node:crypto";`. Delete the ./durable-write import (5-9) and the type imports AppendFleetSupervisorRecommendationInput and FleetExternalSupervisorAction (21-22). Keep digest, gitSha, stableHash and snapshotHash; they are still used.
-2) app/api/fleet/runs/[id]/supervisor/route.ts: delete the POST function and keep GET unchanged. Import only `NextResponse` from "next/server" and `getFleetSupervisorSnapshot` from "@/lib/fleet/supervisor"; delete the requireAdmin and readCappedJsonBody imports.
-3) lib/fleet/supervisor-types.ts: delete lines 184-203 (FleetExternalSupervisorSource, FleetExternalSupervisorAction, AppendFleetSupervisorRecommendationInput) and the kinds on lines 28-30, ending the union with `| "merge_readiness";`.
-4) test/fleet-supervisor.test.ts: delete the helpers recommendationInput (127-149) and snapshotFleetTables (151-170), the six tests on lines 319-508, and the imports they alone use: createHash, NextRequest, appendFleetSupervisorRecommendation, parseFleetSupervisorRecommendationInput, AppendFleetSupervisorRecommendationInput and postSupervisorRecommendation. Keep every other test.
+1. lib/fleet/supervisor.ts: delete lines 870-1246 (isObject to the end of the file). Delete the constants FLEET_SUPERVISOR_JSON_BODY_MAX (42) and EXTERNAL_RECOMMENDATION_CAP (47). Change line 1 to `import { createHash } from "node:crypto";`. Delete the ./durable-write import (5-9) and the type imports AppendFleetSupervisorRecommendationInput and FleetExternalSupervisorAction (21-22). Keep digest, gitSha, stableHash and snapshotHash; they are still used.
+2. app/api/fleet/runs/[id]/supervisor/route.ts: delete the POST function and keep GET unchanged. Import only `NextResponse` from "next/server" and `getFleetSupervisorSnapshot` from "@/lib/fleet/supervisor"; delete the requireAdmin and readCappedJsonBody imports.
+3. lib/fleet/supervisor-types.ts: delete lines 184-203 (FleetExternalSupervisorSource, FleetExternalSupervisorAction, AppendFleetSupervisorRecommendationInput) and the kinds on lines 28-30, ending the union with `| "merge_readiness";`.
+4. test/fleet-supervisor.test.ts: delete the helpers recommendationInput (127-149) and snapshotFleetTables (151-170), the six tests on lines 319-508, and the imports they alone use: createHash, NextRequest, appendFleetSupervisorRecommendation, parseFleetSupervisorRecommendationInput, AppendFleetSupervisorRecommendationInput and postSupervisorRecommendation. Keep every other test.
 
 **Verify.** `npm run test:unit -- test/fleet-supervisor.test.ts` · `npx tsc --noEmit`
 
@@ -217,21 +246,24 @@ Before the fix the count is 3.
 **Change.**
 
 lib/fleet/capability.ts:
-1) Delete the four names above from FLEET_CAPABILITY_ACTIONS.
-2) Delete the interface FleetCapabilityAtomicConsumption (119-124) and, in FleetCapabilityDecision, the comment and field on lines 130-134.
-3) Replace lines 407-421 with:
+
+1. Delete the four names above from FLEET_CAPABILITY_ACTIONS.
+2. Delete the interface FleetCapabilityAtomicConsumption (119-124) and, in FleetCapabilityDecision, the comment and field on lines 130-134.
+3. Replace lines 407-421 with:
+
 ```ts
-  const nextRecord = cloneRecord(record);
-  if (record.useMode === "one_use") nextRecord.consumedAtMs = nowMs;
-  return { ok: true, nextRecord };
+const nextRecord = cloneRecord(record);
+if (record.useMode === "one_use") nextRecord.consumedAtMs = nowMs;
+return { ok: true, nextRecord };
 ```
-4) Delete revokeFleetCapability with its comment (424-442).
-5) Reword header lines 8-12 to say that a persistence adapter MUST claim a one-use capability with a `consumed_at IS NULL` compare-and-set before the privileged action.
-lib/fleet/capability-runtime.ts:
-6) Delete lines 44-60 and add FLEET_CAPABILITY_ACTIONS to the import from ./capability.
-7) Replace the type DirectFleetCapabilityAction with FleetCapabilityAction on lines 439, 490, 531 and 533, and make directAction (531-535) check FLEET_CAPABILITY_ACTIONS.
-test/fleet-capability.test.ts:
-8) Delete the revokeFleetCapability import, line 87, lines 219-224 and the test on 395-400. In the test on 345-355 use `const revoked = { ...result.record, revokedAtMs: NOW + 1 };` and keep only the assertion that expects reason "revoked".
+
+4. Delete revokeFleetCapability with its comment (424-442).
+5. Reword header lines 8-12 to say that a persistence adapter MUST claim a one-use capability with a `consumed_at IS NULL` compare-and-set before the privileged action.
+   lib/fleet/capability-runtime.ts:
+6. Delete lines 44-60 and add FLEET_CAPABILITY_ACTIONS to the import from ./capability.
+7. Replace the type DirectFleetCapabilityAction with FleetCapabilityAction on lines 439, 490, 531 and 533, and make directAction (531-535) check FLEET_CAPABILITY_ACTIONS.
+   test/fleet-capability.test.ts:
+8. Delete the revokeFleetCapability import, line 87, lines 219-224 and the test on 395-400. In the test on 345-355 use `const revoked = { ...result.record, revokedAtMs: NOW + 1 };` and keep only the assertion that expects reason "revoked".
 
 **Verify.** `npm run test:unit -- test/fleet-capability.test.ts` · `npx tsc --noEmit`
 
@@ -256,13 +288,13 @@ test/fleet-capability.test.ts:
 
 **Change.**
 
-1) confinement.ts: keep only the two type imports (ApprovalMode, FleetAutomationPolicy) and two functions with their current signatures: `fleetAgentApprovalMode(policy)` with body `return policy.allowUnconfinedAgents ? "full-bypass" : "prompt";` and `fleetUnattendedAgentLaunchAllowed(policy)` with body `return policy.allowUnconfinedAgents;`. Keep a short comment that linked worktrees share writable Git metadata and provider homes hold executable configuration, so only explicit consent allows a launch.
-2) automation.ts: delete the import on line 8 and lines 64, 187, 269, 287-288, 640, 779 and 1023. Change the conditions on 77 and 216 to `if (!input.policy.allowUnconfinedAgents) {`. Replace 859-860 with `const auxiliaryLaunchAllowed = parsed.policy.allowUnconfinedAgents;`. Leave all reason strings unchanged, because they are compared on lines 786 and 1028 and in tests.
-3) plan-review.ts: delete 453-469 and 519, import fleetAgentApprovalMode from ./confinement on line 35, and use `fleetAgentApprovalMode(contract.policy)` on line 1265.
-4) task-review.ts: delete 271-277, 338, 374 and the import on line 31, import fleetAgentApprovalMode on line 37, and use it on line 1553. task-fix-runtime.ts: delete 333-339 and the import on line 27, import fleetAgentApprovalMode on line 9, and use it on line 949.
-5) Delete `requireStrongIsolation: true,` in planner.ts:905 and spawn.ts:134.
-6) orchestration.ts: delete the option (92-93) and the warning block (556-563), and shorten 552-555 to `const tentativeActive = approvalMode === "sandboxed-auto" && sandboxDecision.sandboxActive;`.
-7) Tests: reduce fleet-confinement.test.ts to one test asserting prompt/false without consent and full-bypass/true with consent. Delete plan-review.test.ts 75-95, orchestration.test.ts 633-657, the 12 `confinementAvailable` lines in fleet-automation.test.ts (268, 446, 494, 523, 530, 580, 604, 637, 683, 724, 757, 806), and lines 1062 and 1702 in the sessionless e2e test. Remove imports that become unused.
+1. confinement.ts: keep only the two type imports (ApprovalMode, FleetAutomationPolicy) and two functions with their current signatures: `fleetAgentApprovalMode(policy)` with body `return policy.allowUnconfinedAgents ? "full-bypass" : "prompt";` and `fleetUnattendedAgentLaunchAllowed(policy)` with body `return policy.allowUnconfinedAgents;`. Keep a short comment that linked worktrees share writable Git metadata and provider homes hold executable configuration, so only explicit consent allows a launch.
+2. automation.ts: delete the import on line 8 and lines 64, 187, 269, 287-288, 640, 779 and 1023. Change the conditions on 77 and 216 to `if (!input.policy.allowUnconfinedAgents) {`. Replace 859-860 with `const auxiliaryLaunchAllowed = parsed.policy.allowUnconfinedAgents;`. Leave all reason strings unchanged, because they are compared on lines 786 and 1028 and in tests.
+3. plan-review.ts: delete 453-469 and 519, import fleetAgentApprovalMode from ./confinement on line 35, and use `fleetAgentApprovalMode(contract.policy)` on line 1265.
+4. task-review.ts: delete 271-277, 338, 374 and the import on line 31, import fleetAgentApprovalMode on line 37, and use it on line 1553. task-fix-runtime.ts: delete 333-339 and the import on line 27, import fleetAgentApprovalMode on line 9, and use it on line 949.
+5. Delete `requireStrongIsolation: true,` in planner.ts:905 and spawn.ts:134.
+6. orchestration.ts: delete the option (92-93) and the warning block (556-563), and shorten 552-555 to `const tentativeActive = approvalMode === "sandboxed-auto" && sandboxDecision.sandboxActive;`.
+7. Tests: reduce fleet-confinement.test.ts to one test asserting prompt/false without consent and full-bypass/true with consent. Delete plan-review.test.ts 75-95, orchestration.test.ts 633-657, the 12 `confinementAvailable` lines in fleet-automation.test.ts (268, 446, 494, 523, 530, 580, 604, 637, 683, 724, 757, 806), and lines 1062 and 1702 in the sessionless e2e test. Remove imports that become unused.
 
 **Verify.** `npm run test:unit -- test/fleet-confinement.test.ts test/fleet-plan-review.test.ts test/fleet-automation.test.ts test/orchestration.test.ts` · `npx tsc --noEmit`
 

@@ -8,15 +8,15 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-api-B1` | bug | medium | Merge, authorize and retry POSTs hold the request open until verification ends | 0 |
-| `fleet-api-B2` | bug | medium | Superseded worker attempts and stale rendered status keep a run flagged "Needs you" | 0 |
-| `fleet-api-B3` | bug | medium | "Plan automatically" ignores the run's own planner task cap | 0 |
-| `fleet-api-D1` | dead-code | medium | NavIconButton label mode, footer variant, count badge and tooltip hint | 115 |
-| `fleet-api-S1` | simplify | medium | Use the server's response types instead of three hand-written copies | 80 |
-| `fleet-api-S2` | simplify | medium | Seven mutation hooks repeat the two helpers in the same file | 58 |
-| `fleet-api-S3` | simplify | medium | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions | 50 |
+| ID             | Type      | Severity | Title                                                                               | Lines removed |
+| -------------- | --------- | -------- | ----------------------------------------------------------------------------------- | ------------: |
+| `fleet-api-B1` | bug       | medium   | Merge, authorize and retry POSTs hold the request open until verification ends      |             0 |
+| `fleet-api-B2` | bug       | medium   | Superseded worker attempts and stale rendered status keep a run flagged "Needs you" |             0 |
+| `fleet-api-B3` | bug       | medium   | "Plan automatically" ignores the run's own planner task cap                         |             0 |
+| `fleet-api-D1` | dead-code | medium   | NavIconButton label mode, footer variant, count badge and tooltip hint              |           115 |
+| `fleet-api-S1` | simplify  | medium   | Use the server's response types instead of three hand-written copies                |            80 |
+| `fleet-api-S2` | simplify  | medium   | Seven mutation hooks repeat the two helpers in the same file                        |            58 |
+| `fleet-api-S3` | simplify  | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions      |            50 |
 
 ## Bug fixes
 
@@ -38,23 +38,23 @@
 2. Leave the `return NextResponse.json(getFleetMergeStatus(id), { status: 202 });` line after it unchanged. Do not delete the reconcile call: tests assert it, and it lets this run start while the merge tick is busy with another run.
 
 ```ts
-  // Start the merge now, but do not hold the request: verification can run for
-  // minutes. The server's merge tick continues it and the client polls.
-  void reconcileFleetMerges({}, id).catch((error) =>
-    console.error("[fleet] merge reconcile failed:", error)
-  );
+// Start the merge now, but do not hold the request: verification can run for
+// minutes. The server's merge tick continues it and the client polls.
+void reconcileFleetMerges({}, id).catch((error) =>
+  console.error("[fleet] merge reconcile failed:", error)
+);
 ```
 
 **Regression test.** In `test/fleet-merge-authorize-route.test.ts` and in `test/fleet-merge-retry-route.test.ts` add a test "answers 202 without waiting for the landing to finish":
 
 ```ts
-  it("answers 202 without waiting for the landing to finish", async () => {
-    state.reconcile.mockImplementationOnce(() => new Promise<number>(() => {}));
-    const response = await POST(request(exact), {
-      params: Promise.resolve({ id: "run-1" }),
-    });
-    expect(response.status).toBe(202);
+it("answers 202 without waiting for the landing to finish", async () => {
+  state.reconcile.mockImplementationOnce(() => new Promise<number>(() => {}));
+  const response = await POST(request(exact), {
+    params: Promise.resolve({ id: "run-1" }),
   });
+  expect(response.status).toBe(202);
+});
 ```
 
 In `test/fleet-recovery-routes.test.ts` add a test "answers 202 without waiting for the merge to finish". Start it with `mocks.requestFleetMerge.mockResolvedValueOnce({ requested: true });`, `mocks.reconcileFleetMerges.mockReturnValueOnce(new Promise(() => {}));` and `mocks.getFleetMergeStatus.mockReturnValueOnce({ readiness: {} });`, send the same request as the test "does not dispatch merge reconciliation after recovery refusal", and expect status 202. All three tests time out before the change.
@@ -98,30 +98,25 @@ In `test/fleet-recovery-routes.test.ts` add a test "answers 202 without waiting 
 ```
 
 ```ts
-  const workerAttention = attentionActive
-    ? input.workers.filter(
-        (worker) =>
-          // Only the newest attempt of a task can need the operator.
-          !input.workers.some(
-            (newer) =>
-              newer.task_id != null &&
-              newer.task_id === worker.task_id &&
-              newer.attempt > worker.attempt
-          ) &&
-          ([
-            "waiting_for_operator",
-            "failed",
-            "dead",
-            "cleanup_pending",
-          ].includes(worker.status) ||
-            (worker.status === "running" &&
-              ((worker.rendered_status != null &&
-                ["waiting", "error", "dead"].includes(
-                  worker.rendered_status
-                )) ||
-                worker.rendered_status_error != null)))
-      ).length
-    : 0;
+const workerAttention = attentionActive
+  ? input.workers.filter(
+      (worker) =>
+        // Only the newest attempt of a task can need the operator.
+        !input.workers.some(
+          (newer) =>
+            newer.task_id != null &&
+            newer.task_id === worker.task_id &&
+            newer.attempt > worker.attempt
+        ) &&
+        (["waiting_for_operator", "failed", "dead", "cleanup_pending"].includes(
+          worker.status
+        ) ||
+          (worker.status === "running" &&
+            ((worker.rendered_status != null &&
+              ["waiting", "error", "dead"].includes(worker.rendered_status)) ||
+              worker.rendered_status_error != null)))
+    ).length
+  : 0;
 ```
 
 **Regression test.** In `test/fleet-service.test.ts`, in the describe block "Fleet list attention and readiness presentation", add a test "ignores superseded worker attempts and stale rendered status". Create a draft run exactly like the test "summarizes one run plus each task and worker that needs attention" does and take `runId` and `taskId` from it. Set the run to `status = 'running', approval_state = 'approved'` and the task to `status = 'running', current_attempt = 2`. Insert two rows into `fleet_workers (id, fleet_run_id, task_id, status, provider, attempt)`: `superseded-worker` with status `failed` and attempt 1, and `current-worker` with status `running` and attempt 2. Expect `attentionCount` 0 from `listFleetRuns().find((run) => run.id === runId)` and from `getFleetRunDetail(runId)?.run.attentionCount`. Then set `current-worker` to `status = 'completed', rendered_status = 'waiting'` and expect 0 from both again. The test fails before the change (both report 1, then 2).
@@ -147,27 +142,27 @@ In `test/fleet-recovery-routes.test.ts` add a test "answers 202 without waiting 
 1. In `lib/fleet/planner.ts`, in `startFleetPlanner`, replace the Find line with the code below. `parsed` is already in scope there: it is the validated automation policy of this run.
 
 ```ts
-  const taskCap = normalizeFleetPlannerTaskCap(
-    input.taskCap ?? parsed.policy.plannerTaskCap
-  );
+const taskCap = normalizeFleetPlannerTaskCap(
+  input.taskCap ?? parsed.policy.plannerTaskCap
+);
 ```
 
 **Regression test.** In `test/fleet-planner-runtime.test.ts`, in the describe block "Fleet planner lifecycle", add:
 
 ```ts
-  it("uses the run's own planner task cap when the request names none", async () => {
-    const created = createDraftFleetRun({
-      name: "Capped plan",
-      goal: "Split the work",
-      repoId: "planner-repo",
-      provider: "codex",
-      automationPolicy: { plannerTaskCap: 12 },
-    });
-    if ("error" in created) throw new Error(created.error);
-    const started = await startFleetPlanner(created.run.run.id);
-    if ("error" in started) throw new Error(started.error);
-    expect(state.spawn.mock.calls[0]?.[0].task).toContain("at most 12");
+it("uses the run's own planner task cap when the request names none", async () => {
+  const created = createDraftFleetRun({
+    name: "Capped plan",
+    goal: "Split the work",
+    repoId: "planner-repo",
+    provider: "codex",
+    automationPolicy: { plannerTaskCap: 12 },
   });
+  if ("error" in created) throw new Error(created.error);
+  const started = await startFleetPlanner(created.run.run.id);
+  if ("error" in started) throw new Error(started.error);
+  expect(state.spawn.mock.calls[0]?.[0].task).toContain("at most 12");
+});
 ```
 
 It fails before the change because the prompt says "at most 8".

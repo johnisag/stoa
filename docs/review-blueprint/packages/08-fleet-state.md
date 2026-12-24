@@ -9,9 +9,9 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-state-B1` | bug | high | Fleet budget holds grow about 20% per generation: the live fleetReservationHistory feeds reservation-sized charges back as history, while the correct copy is private to the approval panel | 35 |
+| ID               | Type | Severity | Title                                                                                                                                                                                       | Lines removed |
+| ---------------- | ---- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-state-B1` | bug  | high     | Fleet budget holds grow about 20% per generation: the live fleetReservationHistory feeds reservation-sized charges back as history, while the correct copy is private to the approval panel |            35 |
 
 ## Bug fixes
 

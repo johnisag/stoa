@@ -9,15 +9,15 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `workflows-core-B1` | bug | critical | A workflow step whose agent finishes its turn never counts as done; after about 3h20m it is failed and its work is deleted | 0 |
-| `workflows-core-B2` | bug | high | Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new steps keep launching | 0 |
-| `workflows-core-B3` | bug | high | In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout | 0 |
-| `workflows-core-B4` | bug | high | Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout | 0 |
-| `workflows-core-B5` | bug | high | A step whose task could not be typed into the agent is reported as succeeded | 0 |
-| `workflows-core-B6` | bug | medium | A server restart while steps are launching leaves unattended workers running that nothing stops | 15 |
-| `workflows-core-B7` | bug | medium | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted | 0 |
+| ID                  | Type | Severity | Title                                                                                                                       | Lines removed |
+| ------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `workflows-core-B1` | bug  | critical | A workflow step whose agent finishes its turn never counts as done; after about 3h20m it is failed and its work is deleted  |             0 |
+| `workflows-core-B2` | bug  | high     | Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new steps keep launching               |             0 |
+| `workflows-core-B3` | bug  | high     | In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout                    |             0 |
+| `workflows-core-B4` | bug  | high     | Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout  |             0 |
+| `workflows-core-B5` | bug  | high     | A step whose task could not be typed into the agent is reported as succeeded                                                |             0 |
+| `workflows-core-B6` | bug  | medium   | A server restart while steps are launching leaves unattended workers running that nothing stops                             |            15 |
+| `workflows-core-B7` | bug  | medium   | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted |             0 |
 
 ## Bug fixes
 
@@ -38,20 +38,20 @@ In checkOutcome read the detail instead of the bare status, and acknowledge a se
 
 let detail: Awaited<ReturnType<typeof statusDetector.getStatusDetail>>;
 try {
-  detail = await statusDetector.getStatusDetail(key);
+detail = await statusDetector.getStatusDetail(key);
 } catch {
-  return "failed";
+return "failed";
 }
 switch (detail.status) {
-  // dead / error / running / idle cases stay exactly as they are
-  case "waiting":
-    // A finished turn also reads "waiting" until it is acknowledged, and nothing
-    // else acknowledges a workflow worker. Acknowledge it so the next poll reads
-    // "idle". A prompt or a rate limit on screen stays in flight.
-    if (!detail.prompt && !detail.rateLimit) statusDetector.acknowledge(key);
-    return "running";
-  default:
-    return "running";
+// dead / error / running / idle cases stay exactly as they are
+case "waiting":
+// A finished turn also reads "waiting" until it is acknowledged, and nothing
+// else acknowledges a workflow worker. Acknowledge it so the next poll reads
+// "idle". A prompt or a rate limit on screen stays in flight.
+if (!detail.prompt && !detail.rateLimit) statusDetector.acknowledge(key);
+return "running";
+default:
+return "running";
 }
 
 Do NOT return "succeeded" directly from `waiting`: a real prompt keeps reading `waiting` through checkWaitingPatterns even after acknowledge(), so only a settled turn turns into `idle`. Update the file header comment (lines 10-18) and the outcome sentences in docs/v3/workflows.md (176-178, 291-293) and docs/v3/architecture.md (the paragraph with `waiting` keeps polling).
@@ -80,15 +80,17 @@ Do NOT return "succeeded" directly from `waiting`: a real prompt keeps reading `
 Keep the map on globalThis, as the two modules above do. Replace start.ts:295-299 with:
 
 /** Live executors by run id: the cancel seam and their settle promises. Kept on
- * globalThis because server.ts (scheduled runs) and the route bundles (cancel)
- * each hold their own copy of this module. */
-const runsGlobal = globalThis as typeof globalThis & {
+
+- globalThis because server.ts (scheduled runs) and the route bundles (cancel)
+- each hold their own copy of this module. */
+  const runsGlobal = globalThis as typeof globalThis & {
   __stoaActiveWorkflowRuns?: Map<
-    string,
-    { controller: AbortController; done: Promise<void> }
-  >;
-};
-const activeRuns = (runsGlobal.__stoaActiveWorkflowRuns ??= new Map());
+  string,
+  { controller: AbortController; done: Promise<void> }
+
+> ;
+> };
+> const activeRuns = (runsGlobal.__stoaActiveWorkflowRuns ??= new Map());
 
 Nothing else changes; startPipeline (239-240) and cancelWorkflowRun (325) keep using `activeRuns`.
 
@@ -178,19 +180,19 @@ createWorktree slugifies it (limit 50 characters, so the random part is never cu
 Import WorkerSpawnError from "../orchestration". Add `requireTaskDelivery: true` to both spawnWorker calls in spawn, and wrap the existing body of spawn in try/catch:
 
 } catch (error) {
-  if (!(error instanceof WorkerSpawnError)) throw error;
-  // The agent never got its task: stop it and fail the step. The original
-  // message contains the whole task text, so it is not stored in the run.
-  if (error.sessionId) {
-    await terminateWorkflowWorker(error.sessionId, {
-      runId,
-      cleanupWorktree: true,
-      finalStatus: "failed",
-    });
-  }
-  throw new Error("the agent did not start or did not receive its task", {
-    cause: error,
-  });
+if (!(error instanceof WorkerSpawnError)) throw error;
+// The agent never got its task: stop it and fail the step. The original
+// message contains the whole task text, so it is not stored in the run.
+if (error.sessionId) {
+await terminateWorkflowWorker(error.sessionId, {
+runId,
+cleanupWorktree: true,
+finalStatus: "failed",
+});
+}
+throw new Error("the agent did not start or did not receive its task", {
+cause: error,
+});
 }
 
 The executor already turns a throw into applyStepFailedToStart. Keep the short message: that function stores `detail` without a limit, and an exec error message contains the full command. Add one sentence to the "Task delivery" bullet in docs/v3/workflows.md: a step whose task cannot be delivered fails.
@@ -217,13 +219,14 @@ The executor already turns a throw into applyStepFailedToStart. Keep the short m
 **Change.**
 
 Find leftovers by ownership instead of by snapshot. No executor is alive at startup, so every unfinished workflow worker is a leftover.
-1) lib/db/queries/workflows-kb.ts: replace listNonTerminalWorkflowRuns (95-102; its only user is run-store.ts:177) with
-  listUnfinishedWorkflowWorkers: (db: Database.Database) =>
-    getStmt(db, `SELECT id, json_extract(launch_profile_json, '$.workflowRunId') AS run_id FROM sessions WHERE session_role = 'workflow_worker' AND worker_status IN ('pending', 'running')`),
-and keep the reconciliation comment above reconcileInterruptedWorkflowRuns.
-2) run-store.ts: reduce reconcileInterruptedWorkflowRows(nowIso) to `return queries.reconcileInterruptedWorkflowRuns(db).run(nowIso, nowIso).changes;` with return type number.
-3) start.ts reconcileWorkflowRunsAtStartup: inside the existing try, store that count and read `queries.listUnfinishedWorkflowWorkers(db).all() as { id: string; run_id: string }[]`. Log only when the count is above 0, remove the early return, and for every row run the existing runInBackground + terminateWorkflowWorker(id, { runId: run_id, cleanupWorktree: false, finalStatus: "failed" }).
-terminateWorkflowWorker still verifies the stored profile and hash before it touches a session. In the "Restart" bullet of docs/v3/workflows.md replace "recorded launched workers" with "all unfinished workflow workers".
+
+1. lib/db/queries/workflows-kb.ts: replace listNonTerminalWorkflowRuns (95-102; its only user is run-store.ts:177) with
+   listUnfinishedWorkflowWorkers: (db: Database.Database) =>
+   getStmt(db, `SELECT id, json_extract(launch_profile_json, '$.workflowRunId') AS run_id FROM sessions WHERE session_role = 'workflow_worker' AND worker_status IN ('pending', 'running')`),
+   and keep the reconciliation comment above reconcileInterruptedWorkflowRuns.
+2. run-store.ts: reduce reconcileInterruptedWorkflowRows(nowIso) to `return queries.reconcileInterruptedWorkflowRuns(db).run(nowIso, nowIso).changes;` with return type number.
+3. start.ts reconcileWorkflowRunsAtStartup: inside the existing try, store that count and read `queries.listUnfinishedWorkflowWorkers(db).all() as { id: string; run_id: string }[]`. Log only when the count is above 0, remove the early return, and for every row run the existing runInBackground + terminateWorkflowWorker(id, { runId: run_id, cleanupWorktree: false, finalStatus: "failed" }).
+   terminateWorkflowWorker still verifies the stored profile and hash before it touches a session. In the "Restart" bullet of docs/v3/workflows.md replace "recorded launched workers" with "all unfinished workflow workers".
 
 **Regression test.** test/workflow-cancel.test.ts, "startup reconciliation": insert a run row with status "running" whose snapshot is the plain initRun result (sessionId null), create a worker with insertRealWorkflowWorker("worker-launching", runId, "a"), call reconcileWorkflowRunsAtStartup() and assert state.killedKeys equals [worker.tmux_name]. Today it is empty. The two existing tests in that block must still pass. In test/workflow-run-store.test.ts (183-222) assert the returned count (2, then 0 on the second call) and delete the test "reconciliation collects the exact worker session ids from the snapshot".
 
@@ -249,9 +252,9 @@ terminateWorkflowWorker still verifies the stored profile and hash before it tou
 Reset the counter when a step finishes:
 
 if (progressed) {
-  cycles = 0; // the cap is for a stuck run, not for a long one
-  emit();
-  continue;
+cycles = 0; // the cap is for a stuck run, not for a long one
+emit();
+continue;
 }
 
 In docs/v3/workflows.md change "4,000-cycle cap to end stuck runs" to "a cap of 4,000 polls without a finished step ends stuck runs".

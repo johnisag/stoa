@@ -9,14 +9,14 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `session-automation-B1` | bug | high | Rate-limit auto-resume almost never fires: the reset time is re-parsed against a fresh 'now' on every tick, so it keeps moving into the future | 0 |
-| `session-automation-B2` | bug | high | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited | 0 |
-| `session-automation-B3` | bug | high | Opus context window is capped at 200k, but Claude Code runs Opus with 1M: the meter shows 'full' and auto-compact fires at about 17% of the real window | 0 |
-| `session-automation-B4` | bug | high | Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it | 0 |
-| `session-automation-B5` | bug | medium | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session | 0 |
-| `session-automation-D1` | dead-code | medium | Fork-baseline netting of split standard/long-context token buckets can never run | 130 |
+| ID                      | Type      | Severity | Title                                                                                                                                                           | Lines removed |
+| ----------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `session-automation-B1` | bug       | high     | Rate-limit auto-resume almost never fires: the reset time is re-parsed against a fresh 'now' on every tick, so it keeps moving into the future                  |             0 |
+| `session-automation-B2` | bug       | high     | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                |             0 |
+| `session-automation-B3` | bug       | high     | Opus context window is capped at 200k, but Claude Code runs Opus with 1M: the meter shows 'full' and auto-compact fires at about 17% of the real window         |             0 |
+| `session-automation-B4` | bug       | high     | Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it                                           |             0 |
+| `session-automation-B5` | bug       | medium   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session |             0 |
+| `session-automation-D1` | dead-code | medium   | Fork-baseline netting of split standard/long-context token buckets can never run                                                                                |           130 |
 
 ## Bug fixes
 
@@ -39,43 +39,53 @@ The 5-minute fallback does not help: `input.resetAtMs ?? (...)` uses it only whe
 
 Keep the first parsed reset per session for as long as the notice stays on screen. Change only lib/status-detector.ts.
 
-1) Add a field next to `lastStatuses`:
+1. Add a field next to `lastStatuses`:
+
 ```ts
   // First parsed reset per session while its limit notice stays on screen. The
   // notice is static text: re-parsing it against a later "now" would push the
   // reset into the future forever.
   private rateLimitResets = new Map<string, number>();
 ```
-2) In getStatusDetail, after `const { status, content } = await this.evaluate(sessionName);`:
+
+2. In getStatusDetail, after `const { status, content } = await this.evaluate(sessionName);`:
+
 ```ts
-    const rateLimit = detectRateLimit(content);
-    if (!rateLimit) {
-      this.rateLimitResets.delete(sessionName);
-    } else if (rateLimit.resetAt != null) {
-      const first = this.rateLimitResets.get(sessionName) ?? rateLimit.resetAt;
-      this.rateLimitResets.set(sessionName, first);
-      rateLimit.resetAt = first;
-    }
+const rateLimit = detectRateLimit(content);
+if (!rateLimit) {
+  this.rateLimitResets.delete(sessionName);
+} else if (rateLimit.resetAt != null) {
+  const first = this.rateLimitResets.get(sessionName) ?? rateLimit.resetAt;
+  this.rateLimitResets.set(sessionName, first);
+  rateLimit.resetAt = first;
+}
 ```
-and return `rateLimit` instead of `rateLimit: detectRateLimit(content)`.
-3) In cleanup(), prune the map like the others:
+
+and return `rateLimit` instead of `rateLimit: detectRateLimit(content)`. 3) In cleanup(), prune the map like the others:
+
 ```ts
-    for (const [name] of this.rateLimitResets) {
-      if (!this.sessionExists(name)) this.rateLimitResets.delete(name);
-    }
+for (const [name] of this.rateLimitResets) {
+  if (!this.sessionExists(name)) this.rateLimitResets.delete(name);
+}
 ```
+
 Do not change lib/rate-limit.ts for this finding. Do not pass a first-seen time as nowMs instead: that would break notices whose countdown text updates.
 
 **Regression test.** test/status-detector-screen.test.ts, describe 'getStatusDetail — status + last line from a single capture'. The file already mocks capture and uses fake timers; use a far-future date so the clock never goes backwards:
+
 ```ts
 it("keeps the first parsed reset while the same limit notice stays on screen", async () => {
   const name = "unit-rl-anchor";
   const reset = new Date(2040, 0, 1, 15, 0, 0).getTime();
   vi.setSystemTime(reset - 60_000);
   screens.set(name, "Claude usage limit reached. Try again at 3pm.\n");
-  expect((await statusDetector.getStatusDetail(name)).rateLimit?.resetAt).toBe(reset);
+  expect((await statusDetector.getStatusDetail(name)).rateLimit?.resetAt).toBe(
+    reset
+  );
   vi.setSystemTime(reset + 5_000);
-  expect((await statusDetector.getStatusDetail(name)).rateLimit?.resetAt).toBe(reset); // before the fix: 3pm the next day
+  expect((await statusDetector.getStatusDetail(name)).rateLimit?.resetAt).toBe(
+    reset
+  ); // before the fix: 3pm the next day
   screens.set(name, "> \n");
   vi.advanceTimersByTime(5_000);
   expect((await statusDetector.getStatusDetail(name)).rateLimit).toBeNull();
@@ -107,7 +117,8 @@ I ran the proposed patch from a scratch copy. All of the notices above are detec
 
 Two additions in lib/rate-limit.ts.
 
-1) In LIMIT_PATTERNS, directly after the 'Generic "you've hit/reached your … limit"' entry (after line 40):
+1. In LIMIT_PATTERNS, directly after the 'Generic "you've hit/reached your … limit"' entry (after line 40):
+
 ```ts
   // Claude Code's current wording: "You've hit your 5-hour limit · resets 3pm".
   {
@@ -115,14 +126,18 @@ Two additions in lib/rate-limit.ts.
     reason: "usage limit reached",
   },
 ```
-2) In parseAbsoluteReset, add one alternative to the `const m =` chain, between the existing first regex and the `(resetCued ? ... : null)` fallback:
+
+2. In parseAbsoluteReset, add one alternative to the `const m =` chain, between the existing first regex and the `(resetCued ? ... : null)` fallback:
+
 ```ts
     // "resets 3pm" / "resets 12:30pm": no "at", so am/pm is mandatory.
     /\bresets?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(text) ||
 ```
+
 The capture groups are the same (hour, minutes, am/pm), so the rest of the function is unchanged. Apply together with the finding that keeps the first parsed reset; without it auto-resume still will not fire.
 
 **Regression test.** test/rate-limit.test.ts, describe('detectRateLimit'):
+
 ```ts
 it("detects Claude Code's current wording and its 'resets 3pm' time", () => {
   for (const s of [
@@ -137,6 +152,7 @@ it("detects Claude Code's current wording and its 'resets 3pm' time", () => {
   expect(detectRateLimit("You've hit your fast limit")).toBeNull();
 });
 ```
+
 All existing cases must stay unchanged.
 
 **Verify.** `npm run test:unit -- test/rate-limit.test.ts` · `npx tsc --noEmit`
@@ -165,11 +181,13 @@ test/context-window.test.ts:12 does expect 200_000 for 'opus', but as a sample v
 **Change.**
 
 In lib/context-window.ts replace lines 26-27 with:
+
 ```ts
   // Claude Code runs Opus with its full 1M window; Sonnet and Haiku keep the
   // conservative 200k.
   { match: /opus/i, window: 1_000_000 },
 ```
+
 Leave the sonnet and haiku rows as they are. In test/context-window.test.ts line 12 change the expected value for "opus" from 200_000 to 1_000_000. No other test uses an Opus window (test/agent-monitor.test.ts uses claude-sonnet-4-6).
 
 **Regression test.** test/context-window.test.ts: `expect(contextWindowFor("opus")).toBe(1_000_000);` and `expect(contextWindowFor("claude-opus-4-7")).toBe(1_000_000);` (both return 200_000 today). Keep the Sonnet and Haiku expectations at 200_000.
@@ -200,6 +218,7 @@ The number is acted on, not only shown: lib/fleet/scheduler.ts:176-181 persists 
 **Change.**
 
 Data change only. In lib/pricing.ts replace the three Claude rows (lines 74-85) with six. The first match wins, so each `-4` row must come before the bare tier row:
+
 ```ts
   // 4.x ids keep their own list price; bare aliases follow the current 5.x models.
   { match: /opus-4/i, price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
@@ -209,6 +228,7 @@ Data change only. In lib/pricing.ts replace the three Claude rows (lines 74-85) 
   { match: /haiku-4/i, price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
   { match: /haiku/i, price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 } },
 ```
+
 (run prettier on the file). In the header comment change 'cache read ≈ 0.1× input' to 'cache read ≈ 0.05-0.1× input'. Update test/pricing.test.ts as listed under regression_test. Tests that use claude-sonnet-4-6 keep their numbers (test/agent-monitor.test.ts:72, test/session-cost.test.ts, test/pricing.test.ts:64-68 and 151-157).
 
 **Regression test.** test/pricing.test.ts: line 14 opus -> 4; line 15 sonnet -> 2; line 16 haiku -> 0.1; line 18 claude-opus-4-8 -> 5; line 19 claude-sonnet-4-6 stays 3; line 20 anthropic/claude-haiku-4.5 -> 1. In 'prices cache read + write at their discounted/premium rates' (lines 71-76, claude-opus-4-8) change the comment and expected total from 20.25 to 6.75 (0.50 + 6.25). The changed assertions fail against today's table.
@@ -237,28 +257,38 @@ I ran the patched function from a scratch copy: turn of 170000, then boundary po
 **Change.**
 
 In parseClaudeTranscriptUsage insert directly before the comment `// Only assistant turns carry the authoritative per-turn usage; gating on` (line 91):
+
 ```ts
-    // /compact shrinks the window, but the next assistant turn (and its usage)
-    // may be hours away: take the post-compact size from the boundary entry.
-    if (entry?.subtype === "compact_boundary" && !entry.isSidechain) {
-      contextTokens = entry.compactMetadata?.postTokens || 0;
-    }
+// /compact shrinks the window, but the next assistant turn (and its usage)
+// may be hours away: take the post-compact size from the boundary entry.
+if (entry?.subtype === "compact_boundary" && !entry.isSidechain) {
+  contextTokens = entry.compactMetadata?.postTokens || 0;
+}
 ```
+
 The assistant gate on the next line then skips the entry as before. Do not change lib/auto-compact.ts; its cooldown and cap stay as backstops.
 
 **Regression test.** test/session-cost.test.ts, describe('parseClaudeTranscriptUsage (#42 — single-pass core)'), using the existing usageLine helper:
+
 ```ts
 it("takes the post-compact size from a compact_boundary until the next turn", () => {
-  const turn = usageLine("m1", { cache_read_input_tokens: 170_000, output_tokens: 1 });
+  const turn = usageLine("m1", {
+    cache_read_input_tokens: 170_000,
+    output_tokens: 1,
+  });
   const boundary = JSON.stringify({
     type: "system",
     subtype: "compact_boundary",
     isSidechain: false,
     compactMetadata: { preTokens: 170_000, postTokens: 21_000 },
   });
-  expect(parseClaudeTranscriptUsage([turn, boundary].join("\n")).contextTokens).toBe(21_000);
+  expect(
+    parseClaudeTranscriptUsage([turn, boundary].join("\n")).contextTokens
+  ).toBe(21_000);
   const next = usageLine("m2", { input_tokens: 30_000 });
-  expect(parseClaudeTranscriptUsage([turn, boundary, next].join("\n")).contextTokens).toBe(30_000);
+  expect(
+    parseClaudeTranscriptUsage([turn, boundary, next].join("\n")).contextTokens
+  ).toBe(30_000);
 });
 ```
 
@@ -280,24 +310,26 @@ it("takes the post-compact size from a compact_boundary until the next turn", ()
 **What is dead.** Fork-baseline netting of split standard/long-context token buckets can never run.
 
 **Proof.** netForkUsageBuckets does work only when a session has BOTH split buckets and a fork baseline.
+
 - Split buckets come only from Codex: parseCodexRolloutUsage is the only producer of standardTokens/longContextTokens, and USAGE_READERS has only claude and codex.
 - A baseline exists only on Claude forks: fork_cost_baseline is written only through queries.updateSessionForkBaseline, in app/api/sessions/[id]/fork/route.ts:135 and app/api/sessions/[id]/snapshots/[seq]/fork/route.ts:152, both only for forkMode 'native' and from readClaudeSessionUsage. lib/fork.ts:31-36 returns 'native' only when supportsFork is true, which only the claude provider has (lib/providers/registry.ts:116). test/fork.test.ts:31-32 locks claude 'native' and codex 'scrollback'.
 - No query changes the agent_type of an existing session.
-Without a baseline the function returns its inputs, and the summed `tokens` equals usage.tokens, because lib/codex-usage.ts:415-416 builds tokens as standard + long.
+  Without a baseline the function returns its inputs, and the summed `tokens` equals usage.tokens, because lib/codex-usage.ts:415-416 builds tokens as standard + long.
 - The `longContext` flag is read only by the last return of computeUsageCostUsd, which is reached only when there are no split buckets, i.e. for Claude, where the flag is never set.
 
 **Change.**
 
 lib/session-cost.ts:
+
 - Delete `longContext?: boolean;` from UsageReading (line 57).
 - Delete TOKEN_KEYS and netForkUsageBuckets (lines 301-330).
 - computeUsageCostUsd: remove the fifth parameter `usage` and end with `return computeCostUsd(tokens, model);`.
 - Replace lines 397-422 (rawStandardTokens through the end of the `const tokens = ...` expression) with `const tokens = netForkUsage(usage?.tokens ?? ZERO_USAGE, baseline);`.
 - In the returned object use `costUsd: computeUsageCostUsd(model, usage?.standardTokens ?? null, usage?.longContextTokens ?? null, tokens)`, `standardTokens: usage?.standardTokens` and `longContextTokens: usage?.longContextTokens`.
-lib/codex-usage.ts: delete `longContext?: boolean;` (line 20) and the `longContext:` property (lines 424-429).
-test/session-cost.test.ts: delete the test 'nets a fork baseline across Codex standard and long-context buckets' (lines 517-574) and the two remaining `longContext: true,` fixture lines (478, 509).
-test/codex-usage.test.ts lines 119-120 and 129-130: replace `.longContext).toBe(false)` with `.longContextTokens.input).toBe(0)` and `.longContext).toBe(true)` with `.longContextTokens.input).toBe(300_000)`.
-Keep netForkUsage, parseForkBaseline, addCosts, and the `longContext` option in lib/pricing.ts, which is still used to price the long bucket.
+  lib/codex-usage.ts: delete `longContext?: boolean;` (line 20) and the `longContext:` property (lines 424-429).
+  test/session-cost.test.ts: delete the test 'nets a fork baseline across Codex standard and long-context buckets' (lines 517-574) and the two remaining `longContext: true,` fixture lines (478, 509).
+  test/codex-usage.test.ts lines 119-120 and 129-130: replace `.longContext).toBe(false)` with `.longContextTokens.input).toBe(0)` and `.longContext).toBe(true)` with `.longContextTokens.input).toBe(300_000)`.
+  Keep netForkUsage, parseForkBaseline, addCosts, and the `longContext` option in lib/pricing.ts, which is still used to price the long bucket.
 
 **Verify.** `npm run test:unit -- test/session-cost.test.ts test/codex-usage.test.ts` · `npx tsc --noEmit`
 

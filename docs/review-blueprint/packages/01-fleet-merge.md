@@ -9,13 +9,13 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-merge-B1` | bug | high | A landing that fails at the GitHub push or PR step can never be retried, abandoned or canceled | 1 |
-| `fleet-merge-B2` | bug | high | The per-run merge lock is private to each module copy, so the server tick breaks a merge started from the API route | 0 |
-| `fleet-merge-B3` | bug | high | After one failed task merge or a transient workspace error, staging never resumes | 0 |
-| `fleet-merge-B4` | bug | medium | A rejected push or failed `gh pr create` is shown as "external action completed" and retried every 5 seconds | 8 |
-| `fleet-merge-S1` | simplify | medium | Landing retry and landing abandon are copies of each other up to the last step | 88 |
+| ID               | Type     | Severity | Title                                                                                                               | Lines removed |
+| ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-merge-B1` | bug      | high     | A landing that fails at the GitHub push or PR step can never be retried, abandoned or canceled                      |             1 |
+| `fleet-merge-B2` | bug      | high     | The per-run merge lock is private to each module copy, so the server tick breaks a merge started from the API route |             0 |
+| `fleet-merge-B3` | bug      | high     | After one failed task merge or a transient workspace error, staging never resumes                                   |             0 |
+| `fleet-merge-B4` | bug      | medium   | A rejected push or failed `gh pr create` is shown as "external action completed" and retried every 5 seconds        |             8 |
+| `fleet-merge-S1` | simplify | medium   | Landing retry and landing abandon are copies of each other up to the last step                                      |            88 |
 
 ## Bug fixes
 
@@ -39,13 +39,13 @@ Because `merge_requested_at` is already set, pause is refused (lib/fleet/service
 Delete line 4056 and replace the query with:
 
 const operation = db
-  .prepare(
-    `SELECT * FROM fleet_merge_operations
+.prepare(
+`SELECT * FROM fleet_merge_operations
      WHERE fleet_run_id = ? AND state = 'failed'
        AND operation_type IN ('local_finalize','github_push','github_pr','github_merge')
      ORDER BY created_at DESC, id DESC LIMIT 1`
-  )
-  .get(runId) as FleetMergeOperationRow | undefined;
+)
+.get(runId) as FleetMergeOperationRow | undefined;
 
 Nothing else changes. The push and PR operations are created with `target: "github_pr"` and `baseSha: run.integration_head_sha`, so they pass the existing checks at 4109-4119. The retry and abandon UPDATEs select by operation id, not by type.
 
@@ -81,7 +81,7 @@ Replace line 5515 with a Set stored on globalThis, following the recovery-gate p
 // Route bundles and server.ts each load their own copy of this module, so the
 // per-run guard must be process-wide (pattern: recovery-gate.ts).
 const mergeGlobal = globalThis as typeof globalThis & {
-  __stoaFleetMergeLocks?: Set<string>;
+__stoaFleetMergeLocks?: Set<string>;
 };
 const mergeLocks = (mergeGlobal.__stoaFleetMergeLocks ??= new Set<string>());
 
@@ -117,20 +117,20 @@ In the `if (readiness.readyTaskIds.length > 0) {` branch, directly before `if (t
 // The workspace was just revalidated. Resume staging unless a failed merge is
 // still waiting for the operator.
 if (
-  run.integration_state === "awaiting_operator" &&
-  !candidates.some(
-    (item) =>
-      item.status === "needs_inspection" && item.integration_state === "failed"
-  )
+run.integration_state === "awaiting_operator" &&
+!candidates.some(
+(item) =>
+item.status === "needs_inspection" && item.integration_state === "failed"
+)
 ) {
-  const now = deps.now().toISOString();
-  deps.db
-    .prepare(
-      `UPDATE fleet_runs SET integration_state = 'integrating',
+const now = deps.now().toISOString();
+deps.db
+.prepare(
+`UPDATE fleet_runs SET integration_state = 'integrating',
        integration_error = NULL, integration_updated_at = ?, updated_at = ?
        WHERE id = ? AND integration_state = 'awaiting_operator'`
-    )
-    .run(now, now, run.id);
+)
+.run(now, now, run.id);
 }
 
 This edits the same block as the 'interrupted merge first' finding. The two are independent and can be applied in either order.
@@ -186,6 +186,7 @@ Keep the other calls to `leaveExternallyCompletedOperationRecoverable` (3031, 34
 - **Symbol:** `retryFailedFleetLanding / abandonDivergedFleetLanding`
 
 **Today.** These blocks are duplicated line for line:
+
 - input validation: 4862-4876 and 5051-5065
 - the nine-part comparison of the recovery status with `expected`, written four times: 4877-4894, 4952-4966, 5067-5084 and 5164-5178
 - target resolution and the authoritative ref read: 4896-4939 and 5107-5150; the only difference is the word 'terminal' in one error message

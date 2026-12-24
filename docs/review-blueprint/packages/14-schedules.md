@@ -9,11 +9,11 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `schedules-B1` | bug | high | Editing a task to a different action kind keeps the old action_kind, so the task breaks and disables itself | 15 |
-| `schedules-B2` | bug | high | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00' | 0 |
-| `schedules-S1` | simplify | medium | One schedule error mapper is copied into six route files | 90 |
+| ID             | Type     | Severity | Title                                                                                                                                          | Lines removed |
+| -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `schedules-B1` | bug      | high     | Editing a task to a different action kind keeps the old action_kind, so the task breaks and disables itself                                    |            15 |
+| `schedules-B2` | bug      | high     | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00' |             0 |
+| `schedules-S1` | simplify | medium   | One schedule error mapper is copied into six route files                                                                                       |            90 |
 
 ## Bug fixes
 
@@ -26,16 +26,17 @@
 
 **Problem.** The UPDATE sets name, session_id, prompt, target_json, recurrence, schedule_json, timezone, missed_policy, next_run_at, action_hash, version and enabled, but NOT action_kind. `rg action_kind` shows the only writer is the INSERT createScheduleV2 (plus migration DDL). actionFromRow (lib/schedule-definition.ts:331-347) and handlerForScheduleRow (lib/schedule-targets.ts:551) both decide by row.action_kind, so the row is read back as the OLD kind with the NEW target. The edit is reachable: TaskFormDialog.tsx:268-295 shows the 'What it does' Select in edit mode and buildWriteBody always sends `action`. The retired-assistant diagnostic (lib/schedule-targets.ts:233) even tells operators to 'edit the task to another action', which can never work today. No test PATCHes a different kind.
 
-**Failure scenario.** Edit a send_prompt task into 'New session' and save. The row keeps action_kind='send_prompt' with session_id='' and prompt='' (toParsed blanks both for other kinds), so the PATCH response already reads {kind:'send_prompt', sessionId:'', prompt:''}. At the next due tick preflight finds no session '' and the task is disabled with 'target session  missing or non-interactive'. Expected: it creates the session. Same for every other kind change, including repairing a retired assistant_turn task.
+**Failure scenario.** Edit a send_prompt task into 'New session' and save. The row keeps action_kind='send_prompt' with session_id='' and prompt='' (toParsed blanks both for other kinds), so the PATCH response already reads {kind:'send_prompt', sessionId:'', prompt:''}. At the next due tick preflight finds no session '' and the task is disabled with 'target session missing or non-interactive'. Expected: it creates the session. Same for every other kind change, including repairing a retired assistant_turn task.
 
 **Change.**
 
 Part 1 (the bug):
+
 1. lib/db/queries/schedules.ts:37 - change `target_json = ?,` to `target_json = ?, action_kind = ?,`.
 2. lib/schedule-service.ts - in updateScheduledTask's `.run(...)` add `merged.action.kind,` on a new line directly after `merged.targetJson,` (line 165).
 
-Part 2 (required together with part 1, otherwise an occurrence still running under the old kind is never settled): judge an occurrence by its own snapshot.
-3. lib/schedule-definition.ts - directly after actionFromRow add:
+Part 2 (required together with part 1, otherwise an occurrence still running under the old kind is never settled): judge an occurrence by its own snapshot. 3. lib/schedule-definition.ts - directly after actionFromRow add:
+
 ```ts
 /** The action THIS occurrence ran (the task may have been edited since). */
 export function actionFromRun(
@@ -43,11 +44,10 @@ export function actionFromRun(
   row: ScheduleRow
 ): ScheduleAction | null {
   const snapshot = safeJson(run.definition_snapshot);
-  return (
-    (snapshot?.action as ScheduleAction | undefined) ?? actionFromRow(row)
-  );
+  return (snapshot?.action as ScheduleAction | undefined) ?? actionFromRow(row);
 }
 ```
+
 4. lib/schedule-progression.ts - import actionFromRun instead of actionFromRow; replace lines 135-136 with `const action = actionFromRun(run, row);`; delete line 204 (`if (!isLongRunningKind(row.action_kind)) continue;`; the status gate at line 178 already limits this to running/waiting_approval); drop the isLongRunningKind import.
 5. lib/schedule-targets.ts - delete the now unused isLongRunningKind (557-563).
 6. lib/schedule-manual.ts, cancelScheduleOccurrence - put `const action = actionFromRun(run, row); if (!action) fieldError("stored action is corrupt");` before line 334, change line 334 to `if (action.kind === "create_session") {`, delete the old lines 348-349. In the send_prompt branch replace lines 356-363 with `const index = listQueue(action.sessionId).indexOf(action.prompt);` and line 367 with `removeAt(action.sessionId, index, action.prompt);`. Delete snapshotAction (298-309). Keep the actionFromRow import (runScheduledTaskNow uses it).
@@ -68,7 +68,7 @@ export function actionFromRun(
 - **Find:** in `lib/schedule-definition.ts`, the line `if (schedule && recurrence) {`
 - **Symbol:** `mergeScheduleUpdate`
 
-**Problem.** createSchedule (lib/scheduler.ts:142-176) stores a one-shot with recurrence NULL and schedule_json NULL. That is the default shape of the MCP schedule_create tool ('re-run the tests in 1 hour'; recurrence: "Omit (or pass 'once') for a single run"). The Tasks UI always sends {enabled, version} for Pause/Enable (data/schedules/queries.ts:221-228), and `version` routes the PATCH to updateScheduledTask -> mergeScheduleUpdate, where `if (!schedule && !recurrence) fieldError("a task needs a schedule rule or a legacy recurrence")` fires although the body never touched the cadence. An MCP `action` body with recurrence 'once' is stored the same way (parseRecurrence('once') returns null), so its paused proposal can never be enabled. In lib/schedule-form.ts:207 legacyRecurrence becomes null for these rows and nothing else is prefilled, so the edit form keeps the emptyTaskForm default (daily 09:00); describeCadence (309-311) renders 'Legacy  cadence'. No test covers a NULL/NULL row on the v2 path.
+**Problem.** createSchedule (lib/scheduler.ts:142-176) stores a one-shot with recurrence NULL and schedule_json NULL. That is the default shape of the MCP schedule_create tool ('re-run the tests in 1 hour'; recurrence: "Omit (or pass 'once') for a single run"). The Tasks UI always sends {enabled, version} for Pause/Enable (data/schedules/queries.ts:221-228), and `version` routes the PATCH to updateScheduledTask -> mergeScheduleUpdate, where `if (!schedule && !recurrence) fieldError("a task needs a schedule rule or a legacy recurrence")` fires although the body never touched the cadence. An MCP `action` body with recurrence 'once' is stored the same way (parseRecurrence('once') returns null), so its paused proposal can never be enabled. In lib/schedule-form.ts:207 legacyRecurrence becomes null for these rows and nothing else is prefilled, so the edit form keeps the emptyTaskForm default (daily 09:00); describeCadence (309-311) renders 'Legacy cadence'. No test covers a NULL/NULL row on the v2 path.
 
 **Failure scenario.** An agent calls schedule_create with prompt + runAt in 1 hour. In Tasks the operator clicks Pause: 422 'a task needs a schedule rule or a legacy recurrence', and the prompt still fires. If the operator opens Edit and only renames it, the saved body carries {kind:'daily',hour:9,minute:0} and the one-shot becomes a task that fires every day.
 
@@ -76,6 +76,7 @@ export function actionFromRun(
 
 1. lib/schedule-definition.ts:544 - only enforce the rule when the body touches the cadence: `if (!schedule && !recurrence && (scheduleIn || recurrenceIn)) {`.
 2. lib/schedule-form.ts, formFromSchedule - after the closing brace of `if (rule) { ... }` (line 248) add:
+
 ```ts
   else if (!form.legacyRecurrence) {
     // A legacy one-shot stores neither a rule nor a recurrence.
@@ -87,6 +88,7 @@ export function actionFromRun(
     form.onceTime = local?.time ?? "09:00";
   }
 ```
+
 3. lib/schedule-form.ts:309-312 - replace with `if (!rule) return def.recurrence ? \`Legacy ${def.recurrence} cadence\` : "Once";`.
 
 **Regression test.** test/scheduler-v2.test.ts: `const s = createSchedule({ sessionId: 'sess-1', prompt: 'p', runAt: iso(T0 + HOUR), nowMs: T0 }); const paused = updateScheduledTask(s.id, { enabled: false, version: 1 }, T0 + 1);` expect paused.enabled 0 and paused.next_run_at === iso(T0 + HOUR); then updateScheduledTask(s.id, { enabled: true }, T0 + 2).enabled is 1. Also expect updateScheduledTask(s.id, { schedule: null }, T0 + 3) to throw a ScheduleValidationError with status 422. test/schedule-form.test.ts: formFromSchedule(makeSchedule({ schedule: null, recurrence: null, timezone: 'UTC', nextRunAt: '2027-06-01T10:30:00.000Z' })) gives scheduleKind 'once', onceDate '2027-06-01', onceTime '10:30'; describeCadence(makeSchedule({ schedule: null, recurrence: null })) is 'Once'.
@@ -115,6 +117,7 @@ export function actionFromRun(
 **Change.**
 
 1. lib/schedule-errors.ts: add `import { NextResponse } from "next/server";`, move class ScheduleOverlapError here unchanged from lib/schedule-manual.ts:72-81, and add once:
+
 ```ts
 /** Map a schedule error to its HTTP response; null = not ours (500). */
 export function scheduleErrorResponse(error: unknown): NextResponse | null {
@@ -143,6 +146,7 @@ export function scheduleErrorResponse(error: unknown): NextResponse | null {
   return null;
 }
 ```
+
 2. In the five routes delete the local errorResponse, import scheduleErrorResponse from '@/lib/schedule-errors' and call it instead; drop the error-class imports that become unused.
 3. In [id]/runs/route.ts replace lines 30-35 with `const mapped = scheduleErrorResponse(error); if (mapped) return mapped;`.
 4. lib/schedule-manual.ts: import ScheduleOverlapError from './schedule-errors'.

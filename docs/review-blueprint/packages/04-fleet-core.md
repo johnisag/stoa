@@ -9,13 +9,13 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-core-B1` | bug | critical | Fleet can never stop its own agent sessions: stopFleetSession always throws | 6 |
-| `fleet-core-B2` | bug | high | An operator retry of a launched task always fails because the new attempt inherits the old branch name | 3 |
-| `fleet-core-B3` | bug | medium | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever | 5 |
-| `fleet-core-S1` | simplify | high | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction | 198 |
-| `fleet-core-S2` | simplify | high | Delete the unused remote-executor layer around worker launch | 105 |
+| ID              | Type     | Severity | Title                                                                                                                     | Lines removed |
+| --------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-core-B1` | bug      | critical | Fleet can never stop its own agent sessions: stopFleetSession always throws                                               |             6 |
+| `fleet-core-B2` | bug      | high     | An operator retry of a launched task always fails because the new attempt inherits the old branch name                    |             3 |
+| `fleet-core-B3` | bug      | medium   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                   |             5 |
+| `fleet-core-S1` | simplify | high     | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |           198 |
+| `fleet-core-S2` | simplify | high     | Delete the unused remote-executor layer around worker launch                                                              |           105 |
 
 ## Bug fixes
 
@@ -35,22 +35,22 @@
 Stop through the session backend directly instead of the interactive-only helper. Replace the body of lib/fleet/stop.ts: remove the `killWorker` import and keep the other three imports.
 
 export async function stopFleetSession(
-  sessionId: string,
-  finalStatus: "completed" | "failed" = "failed"
+sessionId: string,
+finalStatus: "completed" | "failed" = "failed"
 ): Promise<boolean> {
-  const db = getDb();
-  const session = queries.getSession(db).get(sessionId) as Session | undefined;
-  if (!session) return true;
-  const backend = getSessionBackend();
-  const key = backendKeyForSession(session);
-  try {
-    await backend.kill(key).catch(() => undefined);
-    if (await backend.exists(key)) return false;
-  } catch {
-    return false;
-  }
-  queries.updateWorkerStatus(db).run(finalStatus, sessionId);
-  return true;
+const db = getDb();
+const session = queries.getSession(db).get(sessionId) as Session | undefined;
+if (!session) return true;
+const backend = getSessionBackend();
+const key = backendKeyForSession(session);
+try {
+await backend.kill(key).catch(() => undefined);
+if (await backend.exists(key)) return false;
+} catch {
+return false;
+}
+queries.updateWorkerStatus(db).run(finalStatus, sessionId);
+return true;
 }
 
 This does the same work killWorker did with cleanupWorktree=false (backend kill, then worker status). Do NOT loosen killWorker or its role guard. No caller needs to change: they all already handle `false`.
@@ -77,9 +77,10 @@ This does the same work killWorker did with cleanupWorktree=false (backend kill,
 **Change.**
 
 Make both edits together.
-1) lib/fleet/spawn.ts: fleetWorkerFeatureName must not read task.branch_name. Its whole body becomes: return `fleet-${input.run.id.slice(0, 8)}-${input.task.id.slice(0, 8)}-${input.attempt}`;
-2) lib/fleet/scheduler.ts:1298, in the "prepared" transaction: change `UPDATE fleet_tasks SET base_sha = ? WHERE id = ?` to `UPDATE fleet_tasks SET base_sha = ?, branch_name = NULL WHERE id = ?`. The bound values do not change.
-Do not change retryFleetTask.
+
+1. lib/fleet/spawn.ts: fleetWorkerFeatureName must not read task.branch_name. Its whole body becomes: return `fleet-${input.run.id.slice(0, 8)}-${input.task.id.slice(0, 8)}-${input.attempt}`;
+2. lib/fleet/scheduler.ts:1298, in the "prepared" transaction: change `UPDATE fleet_tasks SET base_sha = ? WHERE id = ?` to `UPDATE fleet_tasks SET base_sha = ?, branch_name = NULL WHERE id = ?`. The bound values do not change.
+   Do not change retryFleetTask.
 
 **Regression test.** In test/fleet-scheduler.test.ts: `const runId = addRun(); const taskId = addTask(runId, "lib/a.ts", 1);`, then `UPDATE fleet_tasks SET current_attempt = 1, branch_name = 'feature/fleet-attempt-1' WHERE id = ?`, then `await reconcileFleetRun(runId, schedulerDeps())`. Expect the task status "running", its branch_name to match /-2$/, and the worker status "running". Before the fix the worker is cleaned up and the task is needs_inspection.
 
@@ -103,9 +104,10 @@ Do not change retryFleetTask.
 **Change.**
 
 Drop the task-path comparison. Ownership is still proven by the worker row path, hasExactWorkerLease, the session path, the Stoa worktree root and the main-repo check.
-1) In evaluateCleanupCandidate delete the line `!candidate.task_worktree_path ||` (653) and the condition `|| normalizeWorktreePath(candidate.task_worktree_path) !== normalizedTarget` (656). Change the reason text to "worker worktree record differs".
-2) Delete `task_worktree_path: string | null;` from CleanupCandidate (469).
-3) Remove the matching column from all four UNION arms so the column counts stay equal: line 506, delete `t.worktree_path AS task_worktree_path,`; line 520, `v.worktree_path, NULL, NULL, v.project_path,` becomes `v.worktree_path, NULL, v.project_path,`; line 528, `v.reviewer_worktree_path, NULL, NULL, v.project_path,` becomes `v.reviewer_worktree_path, NULL, v.project_path,`; line 537, `f.worktree_path, w.worktree_path, t.worktree_path,` becomes `f.worktree_path, w.worktree_path,`. Keep the fleet_tasks joins; other columns use them.
+
+1. In evaluateCleanupCandidate delete the line `!candidate.task_worktree_path ||` (653) and the condition `|| normalizeWorktreePath(candidate.task_worktree_path) !== normalizedTarget` (656). Change the reason text to "worker worktree record differs".
+2. Delete `task_worktree_path: string | null;` from CleanupCandidate (469).
+3. Remove the matching column from all four UNION arms so the column counts stay equal: line 506, delete `t.worktree_path AS task_worktree_path,`; line 520, `v.worktree_path, NULL, NULL, v.project_path,` becomes `v.worktree_path, NULL, v.project_path,`; line 528, `v.reviewer_worktree_path, NULL, NULL, v.project_path,` becomes `v.reviewer_worktree_path, NULL, v.project_path,`; line 537, `f.worktree_path, w.worktree_path, t.worktree_path,` becomes `f.worktree_path, w.worktree_path,`. Keep the fleet_tasks joins; other columns use them.
 
 **Regression test.** In test/fleet-lifecycle.test.ts: addRun(); addOwnedWorktree(); then set task-1's worktree_path to a second path under getWorktreesDir(), and insert worker-2 (attempt 2, completed) with that path plus a matching 'worktree' lease. `previewFleetCleanup("run-1", lifecycleDeps())` must list both paths in `eligible` and return an empty `skipped`. Before the fix, attempt 1's path is in `skipped`.
 
@@ -155,9 +157,9 @@ Keep every helper's name and signature and replace only its body, so no call sit
 
 **Change.**
 
-1) Delete lib/fleet/executor.ts.
-2) lib/fleet/scheduler.ts: delete line 41 (`import { executeFleetWorker } from "./executor";`) and change line 154 to `spawn: overrides.spawn ?? spawnFleetWorker,`. spawnFleetWorker is already imported from "./spawn" at line 38.
-3) test/fleet-analytics-executor.test.ts: delete the describe block "Fleet worker executor adapter" (125-187), the imports at lines 13-17, and the now unused `vi` import (line 8). Keep the analytics tests.
+1. Delete lib/fleet/executor.ts.
+2. lib/fleet/scheduler.ts: delete line 41 (`import { executeFleetWorker } from "./executor";`) and change line 154 to `spawn: overrides.spawn ?? spawnFleetWorker,`. spawnFleetWorker is already imported from "./spawn" at line 38.
+3. test/fleet-analytics-executor.test.ts: delete the describe block "Fleet worker executor adapter" (125-187), the imports at lines 13-17, and the now unused `vi` import (line 8). Keep the analytics tests.
 
 **Verify.** `npm run test:unit -- test/fleet-analytics-executor.test.ts` · `npx tsc --noEmit`
 

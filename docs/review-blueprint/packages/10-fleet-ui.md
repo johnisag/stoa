@@ -9,11 +9,11 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-ui-B1` | bug | high | Attention queue reports "Claim drift" for every task whose approved claim is a directory | 0 |
-| `fleet-ui-B2` | bug | medium | A refused "Cancel and clean" or "Clean worktrees" shows no error and can never succeed until the preview is reloaded | 0 |
-| `fleet-ui-B3` | bug | medium | One failed background poll replaces the run page with an error and discards unsaved edits | 0 |
+| ID            | Type | Severity | Title                                                                                                                | Lines removed |
+| ------------- | ---- | -------- | -------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-ui-B1` | bug  | high     | Attention queue reports "Claim drift" for every task whose approved claim is a directory                             |             0 |
+| `fleet-ui-B2` | bug  | medium   | A refused "Cancel and clean" or "Clean worktrees" shows no error and can never succeed until the preview is reloaded |             0 |
+| `fleet-ui-B3` | bug  | medium   | One failed background poll replaces the run page with an error and discards unsaved edits                            |             0 |
 
 ## Bug fixes
 
@@ -30,12 +30,14 @@
 
 **Change.**
 
-1) Add `import { fleetClaimsConflict } from "@/lib/fleet/conflicts";` next to the other `@/lib/fleet/*` imports. 2) Replace only the filter at lines 473-475 with:
+1. Add `import { fleetClaimsConflict } from "@/lib/fleet/conflicts";` next to the other `@/lib/fleet/*` imports. 2) Replace only the filter at lines 473-475 with:
+
 ```ts
-    const addedClaims = task.actualFileClaims.filter(
-      (path) => !fleetClaimsConflict(task.fileClaims, [path])
-    );
+const addedClaims = task.actualFileClaims.filter(
+  (path) => !fleetClaimsConflict(task.fileClaims, [path])
+);
 ```
+
 Leave the rest of the block unchanged. Do not import lib/fleet/git-state.ts here: it is server-only.
 
 **Regression test.** Extend test/fleet-management-view.test.tsx: copy the setup of "distinguishes every documented attention category" (l.2383), but give the drifting task `fileClaims: ["src/fleet"]` and `actualFileClaims: ["src/fleet/view.tsx"]`. Assert that `attention-items` contains no text matching /unapproved actual claim/. The existing case (`fileClaims: []`, `actualFileClaims: ["src/unplanned.ts"]`) must still show "Claim drift"; it does, because an empty claim list never matches.
@@ -59,7 +61,8 @@ Leave the rest of the block unchanged. Do not import lib/fleet/git-state.ts here
 
 **Change.**
 
-1) Replace the catch body in `handleDestructiveAction` with:
+1. Replace the catch body in `handleDestructiveAction` with:
+
 ```ts
     } catch {
       // The server refuses a stale digest: load the new targets and ask again.
@@ -69,7 +72,8 @@ Leave the rest of the block unchanged. Do not import lib/fleet/git-state.ts here
         : cleanupPreview.refetch());
     }
 ```
-2) In the `error` prop of `<DestructiveFleetActionDialog>` put the mutation error first: `(cancelRun.error?.message ?? cancellationPreview.error?.message ?? null)` for cancel-and-clean and `(cleanupRun.error?.message ?? cleanupPreview.error?.message ?? null)` for cleanup. No other change is needed: the dialog renders `error` above the preview without disabling the confirm button, and `resetLifecycleErrors()` already clears old errors when the dialog opens and at the start of the handler.
+
+2. In the `error` prop of `<DestructiveFleetActionDialog>` put the mutation error first: `(cancelRun.error?.message ?? cancellationPreview.error?.message ?? null)` for cancel-and-clean and `(cleanupRun.error?.message ?? cleanupPreview.error?.message ?? null)` for cleanup. No other change is needed: the dialog renders `error` above the preview without disabling the confirm button, and `resetLifecycleErrors()` already clears old errors when the dialog opens and at the start of the handler.
 
 **Regression test.** Extend test/fleet-management-view.test.tsx. Add hoisted `cancellationRefetch: vi.fn()` and `cancelError: null as Error | null`; return `refetch: state.cancellationRefetch` from the `useFleetCancellationPreview` mock (and a `refetch: vi.fn()` from `useFleetCleanupPreview`), and `error: state.cancelError` from `useCancelFleetRun`. Reuse the setup of "shows exact destructive-cancel impact and requires the typed run id" (l.1205) with `state.cancelMutation.mockRejectedValueOnce(new Error("destructive targets changed"))` and `state.cancelError` set. Type the run id, confirm, then assert: refetch was called, the dialog is still open, the confirmation input is empty, and the message is inside the dialog.
 

@@ -9,18 +9,18 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `projects-devservers-B1` | bug | high | Dev servers are identified by port: Stop/Start/Remove can kill a browser or another project's server, while the real server can survive | 50 |
-| `projects-devservers-B2` | bug | high | Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011 | 0 |
-| `projects-devservers-B3` | bug | high | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written | 0 |
-| `projects-devservers-B4` | bug | medium | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates | 60 |
-| `projects-devservers-B5` | bug | medium | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI | 0 |
-| `projects-devservers-B6` | bug | medium | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them | 0 |
-| `projects-devservers-B7` | bug | medium | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder | 0 |
-| `projects-devservers-D1` | dead-code | high | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries | 180 |
-| `projects-devservers-D2` | dead-code | high | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes | 180 |
-| `projects-devservers-S1` | simplify | medium | lib/projects.ts assembles 'project with its children' in three hand-written copies | 60 |
+| ID                       | Type      | Severity | Title                                                                                                                                                | Lines removed |
+| ------------------------ | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `projects-devservers-B1` | bug       | high     | Dev servers are identified by port: Stop/Start/Remove can kill a browser or another project's server, while the real server can survive              |            50 |
+| `projects-devservers-B2` | bug       | high     | Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011                                                                            |             0 |
+| `projects-devservers-B3` | bug       | high     | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written |             0 |
+| `projects-devservers-B4` | bug       | medium   | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                                 |            60 |
+| `projects-devservers-B5` | bug       | medium   | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                     |             0 |
+| `projects-devservers-B6` | bug       | medium   | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                            |             0 |
+| `projects-devservers-B7` | bug       | medium   | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder     |             0 |
+| `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries                              |           180 |
+| `projects-devservers-D2` | dead-code | high     | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes                             |           180 |
+| `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                                   |            60 |
 
 ## Bug fixes
 
@@ -31,10 +31,7 @@
 - **Find:** in `lib/dev-servers.ts`, the line `async function isPortInUse(port: number): Promise<boolean> {`
 - **Symbol:** `stopServer / checkNodeStatus / getPidOnPort`
 
-**Problem.** 1) `getPidOnPort` (93-122) runs `execFileAsync("lsof", ["-i", `:${port}`, "-t"])` and uses the FIRST line. Without a LISTEN filter, lsof also lists every CLIENT of the port, lowest pid first. Measured on macOS with a client (pid 11083) connected to a server (pid 11085): `lsof -i :39417 -t` printed 11083, then 11085, so Stoa would signal the client.
-2) `stopServer` (435-446) then runs unconditionally: `for (const port of ports) { const pid = await getPidOnPort(port); if (pid) { try { process.kill(pid, "SIGTERM");`. This also runs for a row that is already stopped, because `restartServer` (457) and `removeServer` (484) call stopServer first, and the card's Start button is `onRestartDevServer` (ProjectsSection.tsx:518-522).
-3) `checkNodeStatus` (131-143) adopts whoever holds the port: `queries.updateDevServerPid(db).run(pid, "running", server.id); return "running";`. Port collisions are normal: `detectNodeServer` (547) records `let port = 3000; // default` for every script without an explicit port.
-4) The real server is missed: only `server.pid` is signalled, which is npm (POSIX) or cmd.exe (Windows). Measured with the same spawn options (detached, shell:false) and the script `node -e 0 && node srv.js`: after SIGTERM to the npm pid the listener was still alive; after `process.kill(-pid, ...)` it was gone. For Windows, lib/platform.ts:123-135 already documents that killing only the wrapper orphans its descendants and exports `killTreeArgs` for that. ask, claude-oneshot, the pty session and verification use it; dev servers do not.
+**Problem.** 1) `getPidOnPort` (93-122) runs `execFileAsync("lsof", ["-i", `:${port}`, "-t"])` and uses the FIRST line. Without a LISTEN filter, lsof also lists every CLIENT of the port, lowest pid first. Measured on macOS with a client (pid 11083) connected to a server (pid 11085): `lsof -i :39417 -t` printed 11083, then 11085, so Stoa would signal the client. 2) `stopServer` (435-446) then runs unconditionally: `for (const port of ports) { const pid = await getPidOnPort(port); if (pid) { try { process.kill(pid, "SIGTERM");`. This also runs for a row that is already stopped, because `restartServer` (457) and `removeServer` (484) call stopServer first, and the card's Start button is `onRestartDevServer` (ProjectsSection.tsx:518-522). 3) `checkNodeStatus` (131-143) adopts whoever holds the port: `queries.updateDevServerPid(db).run(pid, "running", server.id); return "running";`. Port collisions are normal: `detectNodeServer` (547) records `let port = 3000; // default` for every script without an explicit port. 4) The real server is missed: only `server.pid` is signalled, which is npm (POSIX) or cmd.exe (Windows). Measured with the same spawn options (detached, shell:false) and the script `node -e 0 && node srv.js`: after SIGTERM to the npm pid the listener was still alive; after `process.kill(-pid, ...)` it was gone. For Windows, lib/platform.ts:123-135 already documents that killing only the wrapper orphans its descendants and exports `killTreeArgs` for that. ask, claude-oneshot, the pty session and verification use it; dev servers do not.
 No test covers stopServer or getServerStatus. The dev-server tests only cover buildServerEnv and resolveDevServerSpawn.
 
 **Failure scenario.** (a) Project A has a stopped `npm run dev` card (port 3000). Project B's dev server runs on 3000 with a browser tab open. The user clicks Start or Remove on A's card -> stopServer(A) looks up port 3000 and SIGTERMs the browser's network process or B's server. It should touch nothing. (b) While B holds the port, A's card can flip to Running on the next poll; Stop then kills B. (c) A Vite project is recorded with the default port 3000 but really listens on 5173. On Windows, and on POSIX with a compound script, Stop kills only the wrapper: the card says Stopped while the server keeps running. The whole tree should die.
@@ -44,9 +41,11 @@ No test covers stopServer or getServerStatus. The dev-server tests only cover bu
 Track a node dev server only by the process Stoa started; delete the port-to-pid logic.
 
 lib/dev-servers.ts:
+
 - In the ./platform import, remove `isPortInUse as portInUse` and add `killTreeArgs`.
 - Delete lines 87-122 (`isPortInUse` wrapper and `getPidOnPort`).
 - Replace checkNodeStatus (124-146) with:
+
 ```ts
 // Check Node.js server status. Only the process Stoa started counts: another
 // process on the same port is not this server.
@@ -56,7 +55,9 @@ async function checkNodeStatus(server: DevServer): Promise<DevServerStatus> {
   return (await isPidRunning(server.pid)) ? "running" : "stopped";
 }
 ```
+
 - Add above stopServer:
+
 ```ts
 // npm, its shell and the real server are separate processes: killing only the
 // recorded pid leaves the server running, so kill the whole tree.
@@ -78,6 +79,7 @@ async function killServerTree(pid: number): Promise<void> {
   }
 }
 ```
+
 - In stopServer, replace `if (!server) return;` with `if (!server || server.status === "stopped" || server.status === "failed") return;` (such a row owns no process). Replace the whole `else { if (server.pid) {...} // Also check ports ... }` block (420-447) with `else if (server.pid) { await killServerTree(server.pid); }`. Keep the docker branch and the final updateDevServerStatus("stopped").
 
 lib/db/queries/infra.ts: delete `updateDevServerPid` (31-35); its only caller is gone.
@@ -105,14 +107,16 @@ lib/listening-ports.ts: reword the header comment (3-4 and 9-11), which refers t
 **Change.**
 
 In buildServerEnv, directly before `if (port !== undefined) {` (line 247), add:
+
 ```ts
-  if (windows) {
-    // These two configure Stoa's own server (scripts/stoa.js starts it with
-    // NODE_ENV=production and its PORT); a dev server must not inherit them.
-    delete env.NODE_ENV;
-    delete env.PORT;
-  }
+if (windows) {
+  // These two configure Stoa's own server (scripts/stoa.js starts it with
+  // NODE_ENV=production and its PORT); a dev server must not inherit them.
+  delete env.NODE_ENV;
+  delete env.PORT;
+}
 ```
+
 Use `delete`; do not assign undefined, because the existing test asserts `"PORT" in env` is false when no port is requested. Leave the POSIX branch unchanged.
 
 **Regression test.** Extend the Windows describe in test/bugfix-b002.test.ts: with parentEnv containing NODE_ENV: "production" and PORT: "3011", buildServerEnv({ windows: true, ... }) without a port returns an env where `"NODE_ENV" in env` and `"PORT" in env` are both false; with port 5173, env.PORT is "5173". SystemRoot, ComSpec and PATHEXT must still survive.
@@ -138,9 +142,10 @@ Nothing heals it: refetchOnWindowFocus is false (lib/query-client.ts:7), the pro
 
 **Change.**
 
-1) Delete lines 497-500 (the comment and the devServerKeys invalidation).
-2) Replace the import `import { devServerKeys } from "@/data/dev-servers";` with `import { projectKeys } from "@/data/projects/keys";`. Import from the /keys file, not the "@/data/projects" barrel: test/project-settings-removed-agent.test.tsx mocks the barrel with only useUpdateProject.
-3) Change the finally block to:
+1. Delete lines 497-500 (the comment and the devServerKeys invalidation).
+2. Replace the import `import { devServerKeys } from "@/data/dev-servers";` with `import { projectKeys } from "@/data/projects/keys";`. Import from the /keys file, not the "@/data/projects" barrel: test/project-settings-removed-agent.test.tsx mocks the barrel with only useUpdateProject.
+3. Change the finally block to:
+
 ```ts
     } finally {
       // useUpdateProject refetched the project before the dev servers, startup
@@ -149,6 +154,7 @@ Nothing heals it: refetchOnWindowFocus is false (lib/query-client.ts:7), the pro
       setIsLoading(false);
     }
 ```
+
 Using finally also refreshes the list after a partly failed save.
 
 **Regression test.** Extend test/project-settings-removed-agent.test.tsx: return the QueryClient from mount(), spy on client.invalidateQueries, add a dev server through the dialog (Add, name, command), click Save Changes. Assert that invalidateQueries was called with { queryKey: ["projects", "list"] } and that this call happened after the POST to /api/projects/<id>/dev-servers (compare mock.invocationCallOrder). Today only ["dev-servers", "list"] is invalidated.
@@ -174,71 +180,73 @@ Retry: the loops run in order and a created row keeps `isNew: true` in state. Wh
 **Change.**
 
 Replace lines 367-495 (the three loops) with the block below. It is about 60 lines shorter. Rows with isNew and isDeleted at the same time cannot exist, because the remove handlers drop new rows entirely.
+
 ```ts
-      // Save one child row. A refusal stops here and shows the server's reason;
-      // a DELETE of a row that is already gone counts as done.
-      const base = `/api/projects/${project.id}`;
-      const save = async (method: string, path: string, body?: object) => {
-        const res = await fetch(`${base}/${path}`, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          body: body && JSON.stringify(body),
-        });
-        const data = await res.json().catch(() => null);
-        if (!res.ok && !(method === "DELETE" && res.status === 404)) {
-          throw new Error(data?.error || "Failed to save project settings");
-        }
-        return data;
-      };
+// Save one child row. A refusal stops here and shows the server's reason;
+// a DELETE of a row that is already gone counts as done.
+const base = `/api/projects/${project.id}`;
+const save = async (method: string, path: string, body?: object) => {
+  const res = await fetch(`${base}/${path}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok && !(method === "DELETE" && res.status === 404)) {
+    throw new Error(data?.error || "Failed to save project settings");
+  }
+  return data;
+};
 
-      // A created row takes its real id at once, so a retry after a later error
-      // updates it instead of creating it again.
-      for (const ds of devServers) {
-        const body = {
-          name: ds.name.trim(),
-          type: ds.type,
-          command: ds.command.trim(),
-          port: ds.port || null,
-          portEnvVar: ds.portEnvVar || undefined,
-        };
-        if (ds.isDeleted) {
-          await save("DELETE", `dev-servers/${ds.id}`);
-        } else if (!ds.isNew) {
-          await save("PATCH", `dev-servers/${ds.id}`, body);
-        } else if (body.name && body.command) {
-          const { devServer } = await save("POST", "dev-servers", body);
-          updateDevServer(ds.id, { id: devServer.id, isNew: false });
-        }
-      }
+// A created row takes its real id at once, so a retry after a later error
+// updates it instead of creating it again.
+for (const ds of devServers) {
+  const body = {
+    name: ds.name.trim(),
+    type: ds.type,
+    command: ds.command.trim(),
+    port: ds.port || null,
+    portEnvVar: ds.portEnvVar || undefined,
+  };
+  if (ds.isDeleted) {
+    await save("DELETE", `dev-servers/${ds.id}`);
+  } else if (!ds.isNew) {
+    await save("PATCH", `dev-servers/${ds.id}`, body);
+  } else if (body.name && body.command) {
+    const { devServer } = await save("POST", "dev-servers", body);
+    updateDevServer(ds.id, { id: devServer.id, isNew: false });
+  }
+}
 
-      for (const sc of startupCommands) {
-        const body = { name: sc.name.trim(), command: sc.command.trim() };
-        if (sc.isDeleted) {
-          await save("DELETE", `startup-commands/${sc.id}`);
-        } else if (!sc.isNew) {
-          await save("PATCH", `startup-commands/${sc.id}`, body);
-        } else if (body.name && body.command) {
-          const { startupCommand } = await save("POST", "startup-commands", body);
-          updateStartupCommand(sc.id, { id: startupCommand.id, isNew: false });
-        }
-      }
+for (const sc of startupCommands) {
+  const body = { name: sc.name.trim(), command: sc.command.trim() };
+  if (sc.isDeleted) {
+    await save("DELETE", `startup-commands/${sc.id}`);
+  } else if (!sc.isNew) {
+    await save("PATCH", `startup-commands/${sc.id}`, body);
+  } else if (body.name && body.command) {
+    const { startupCommand } = await save("POST", "startup-commands", body);
+    updateStartupCommand(sc.id, { id: startupCommand.id, isNew: false });
+  }
+}
 
-      for (const repo of repositories) {
-        const body = {
-          name: repo.name.trim(),
-          path: repo.path.trim(),
-          isPrimary: repo.isPrimary,
-        };
-        if (repo.isDeleted) {
-          await save("DELETE", `repositories/${repo.id}`);
-        } else if (!repo.isNew) {
-          await save("PATCH", `repositories/${repo.id}`, body);
-        } else if (body.name && body.path) {
-          const { repository } = await save("POST", "repositories", body);
-          updateRepository(repo.id, { id: repository.id, isNew: false });
-        }
-      }
+for (const repo of repositories) {
+  const body = {
+    name: repo.name.trim(),
+    path: repo.path.trim(),
+    isPrimary: repo.isPrimary,
+  };
+  if (repo.isDeleted) {
+    await save("DELETE", `repositories/${repo.id}`);
+  } else if (!repo.isNew) {
+    await save("PATCH", `repositories/${repo.id}`, body);
+  } else if (body.name && body.path) {
+    const { repository } = await save("POST", "repositories", body);
+    updateRepository(repo.id, { id: repository.id, isNew: false });
+  }
+}
 ```
+
 The existing catch block already shows err.message in the dialog.
 
 **Regression test.** Extend test/project-settings-removed-agent.test.tsx with a fetch mock. (1) POST /dev-servers returns 400 { error: "Shell metacharacter not allowed in command: &" }: the message is rendered and onSave is not called. (2) POST /dev-servers returns { devServer: { id: "pds_1" } } and POST /startup-commands returns 400 the first time and 201 the second: after clicking Save twice there is exactly one POST to /dev-servers, followed by a PATCH to /dev-servers/pds_1.
@@ -266,32 +274,39 @@ Client: useCreateDevServer throws a fixed `new Error("Failed to create dev serve
 **Change.**
 
 lib/dev-servers.ts:
-1) spawnDockerService: remove the try/catch so a compose error rejects. Also use `const cwd = expandHome(workingDirectory);` for both execFileAsync calls, as spawnNodeServer already does (legacy project rows can still store `~/...`).
-2) spawnNodeServer: right after `const child = spawn(...)` add
+
+1. spawnDockerService: remove the try/catch so a compose error rejects. Also use `const cwd = expandHome(workingDirectory);` for both execFileAsync calls, as spawnNodeServer already does (legacy project rows can still store `~/...`).
+2. spawnNodeServer: right after `const child = spawn(...)` add
+
 ```ts
-  // A launch failure (folder gone, not executable) arrives as an async 'error'
-  // event: reject so the caller marks the row failed.
-  const launchFailed = new Promise<never>((_, reject) =>
-    child.once("error", reject)
-  );
+// A launch failure (folder gone, not executable) arrives as an async 'error'
+// event: reject so the caller marks the row failed.
+const launchFailed = new Promise<never>((_, reject) =>
+  child.once("error", reject)
+);
 ```
+
 and replace the 500 ms wait with
+
 ```ts
-  await Promise.race([
-    launchFailed,
-    new Promise((resolve) => setTimeout(resolve, 500)),
-  ]);
+await Promise.race([
+  launchFailed,
+  new Promise((resolve) => setTimeout(resolve, 500)),
+]);
 ```
-3) restartServer: wrap the "Re-start with same config" if/else in the same handler startServer uses: `try { ... } catch (error) { queries.updateDevServerStatus(db).run("failed", id); throw error; }`.
-4) getServerStatus: add as first line `if (server.status === "failed") return "failed"; // until the next Start`.
+
+3. restartServer: wrap the "Re-start with same config" if/else in the same handler startServer uses: `try { ... } catch (error) { queries.updateDevServerStatus(db).run("failed", id); throw error; }`.
+4. getServerStatus: add as first line `if (server.status === "failed") return "failed"; // until the next Start`.
 
 data/dev-servers/queries.ts, useCreateDevServer:
+
 ```ts
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        throw new Error(data?.error || "Failed to create dev server");
-      }
+if (!res.ok) {
+  const data = await res.json().catch(() => null);
+  throw new Error(data?.error || "Failed to create dev server");
+}
 ```
+
 and change onSuccess to onSettled in useCreateDevServer and useRestartDevServer, so the failed card appears at once (an empty server list is not polled).
 
 **Regression test.** In test/dev-server-lifecycle.test.ts (in-memory DB as in test/startup-commands-routes.test.ts): (1) startServer({ type: "docker", command: "no-such-service", workingDirectory: <empty temp dir that is the project folder> }) rejects, and getAllServers() then reports "failed". This works with or without the docker CLI, because both cases fail. (2) A stopped node row whose working_directory does not exist, command `node -v`: restartServer(id) rejects and the row is "failed". Today (1) resolves as running, and (2) resolves and raises an unhandled 'error' event.
@@ -316,12 +331,14 @@ and change onSuccess to onSettled in useCreateDevServer and useRestartDevServer,
 **Change.**
 
 In app/api/projects/[id]/route.ts add the imports `import { db, queries, type DevServer } from "@/lib/db";` and `import { removeServer } from "@/lib/dev-servers";`. In DELETE, between `const { id } = await params;` and `const deleted = deleteProject(id);`, insert:
+
 ```ts
-    // deleteProject only deletes the dev-server rows. Stop the processes first,
-    // or they keep running with nothing left in Stoa to stop them.
-    const servers = queries.getDevServersByProject(db).all(id) as DevServer[];
-    await Promise.allSettled(servers.map((s) => removeServer(s.id)));
+// deleteProject only deletes the dev-server rows. Stop the processes first,
+// or they keep running with nothing left in Stoa to stop them.
+const servers = queries.getDevServersByProject(db).all(id) as DevServer[];
+await Promise.allSettled(servers.map((s) => removeServer(s.id)));
 ```
+
 Update the DELETE entry in docs/api.md (120-122): running dev servers are stopped, then instances and configs are deleted.
 
 **Regression test.** New test/project-delete-route.test.ts using the in-memory DB swap from test/startup-commands-routes.test.ts and `vi.mock("@/lib/dev-servers", () => ({ removeServer: vi.fn(async () => {}) }))`: insert a project and two dev_servers rows, call DELETE, and assert removeServer was called with both ids and the project row is gone. For an unknown id: 404 and removeServer not called.
@@ -347,11 +364,12 @@ Folder: the dialog validates only the name (349-352) and sends workingDirectory 
 **Change.**
 
 lib/projects.ts:
+
 - CreateDevServerOptions: `port?: number | null;`
 - updateProjectDevServer: replace `updates.port ?? existing.port,` with `updates.port !== undefined ? updates.port : existing.port,`
 - updateProject: replace the condition `updates.working_directory !== undefined` with `updates.working_directory?.trim()`, so a blank value keeps the stored folder.
-app/api/projects/[id]/dev-servers/[dsId]/route.ts: change the body type to `port?: number | null;`.
-components/Projects/ProjectSettingsDialog.tsx: in the PATCH body (401) send `port: ds.port || null`. This is already part of the replacement block in the settings-save finding.
+  app/api/projects/[id]/dev-servers/[dsId]/route.ts: change the body type to `port?: number | null;`.
+  components/Projects/ProjectSettingsDialog.tsx: in the PATCH body (401) send `port: ds.port || null`. This is already part of the replacement block in the settings-save finding.
 
 **Regression test.** Extend test/project-register.test.ts (it already has the in-memory DB and real temp folders): createProject with one dev server on port 3000. updateProjectDevServer(dsId, { port: null }) returns port null; updateProjectDevServer(dsId, { name: "x" }) on a server with a port keeps the port; updateProject(id, { name: "n", working_directory: "" }) keeps the original working_directory.
 
@@ -373,6 +391,7 @@ components/Projects/ProjectSettingsDialog.tsx: in the PATCH body (401) send `por
 **What is dead.** Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries.
 
 **Proof.** Repo-wide `rg -n -w <name> .` (app, lib, components, mcp, scripts, test, docs):
+
 - assignPort, getSessionPort: only their definitions in lib/ports.ts.
 - getServersByProject, cleanupOrphanedServers: only their definitions in lib/dev-servers.ts. getAllServers already refreshes stale statuses.
 - updateProjectOrder, deleteProjectRepositories: only their definitions in lib/db/queries/projects.ts. Repositories are removed by ON DELETE CASCADE.
@@ -383,13 +402,13 @@ components/Projects/ProjectSettingsDialog.tsx: in the PATCH body (401) send `por
 
 **Change.**
 
-1) lib/ports.ts: delete the isPortInUse wrapper (15-24) and import directly with `import { isPortInUse } from "./platform";`. Delete assignPort (61-72), releasePort (74-82) and getSessionPort (84-93). Drop `export` from getAssignedPorts.
-2) app/api/sessions/[id]/route.ts: delete the import on line 18 and the block 650-653. Delete the `vi.mock("@/lib/ports", ...)` line in test/session-delete-route.test.ts:36 and test/backend-key-boundary.test.ts:68.
-3) lib/dev-servers.ts: delete getServersByProject (193-210) and cleanupOrphanedServers (622-633). Keep the query getDevServersByProject; the project-deletion fix uses it.
-4) Delete the files app/api/projects/[id]/detect/route.ts and app/api/projects/[id]/notes/route.ts. Delete listNotesForProject in lib/notes.ts (107-114) and in lib/db/queries/workflows-kb.ts (149-153).
-5) app/api/dev-servers/[id]/route.ts: delete the GET handler (5-33) and the imports only it uses (`db, queries, DevServer` and `getServerStatus`). Keep DELETE. Then drop `export` from getServerStatus in lib/dev-servers.ts.
-6) lib/db/queries/projects.ts: delete updateProjectOrder (59-60) and deleteProjectRepositories (149-150).
-7) lib/projects.ts: delete the randomUUID import (8) and `initialPrompt?: string;` in CreateProjectOptions (55), and pass `null` instead of `opts.initialPrompt || null` (153).
+1. lib/ports.ts: delete the isPortInUse wrapper (15-24) and import directly with `import { isPortInUse } from "./platform";`. Delete assignPort (61-72), releasePort (74-82) and getSessionPort (84-93). Drop `export` from getAssignedPorts.
+2. app/api/sessions/[id]/route.ts: delete the import on line 18 and the block 650-653. Delete the `vi.mock("@/lib/ports", ...)` line in test/session-delete-route.test.ts:36 and test/backend-key-boundary.test.ts:68.
+3. lib/dev-servers.ts: delete getServersByProject (193-210) and cleanupOrphanedServers (622-633). Keep the query getDevServersByProject; the project-deletion fix uses it.
+4. Delete the files app/api/projects/[id]/detect/route.ts and app/api/projects/[id]/notes/route.ts. Delete listNotesForProject in lib/notes.ts (107-114) and in lib/db/queries/workflows-kb.ts (149-153).
+5. app/api/dev-servers/[id]/route.ts: delete the GET handler (5-33) and the imports only it uses (`db, queries, DevServer` and `getServerStatus`). Keep DELETE. Then drop `export` from getServerStatus in lib/dev-servers.ts.
+6. lib/db/queries/projects.ts: delete updateProjectOrder (59-60) and deleteProjectRepositories (149-150).
+7. lib/projects.ts: delete the randomUUID import (8) and `initialPrompt?: string;` in CreateProjectOptions (55), and pass `null` instead of `opts.initialPrompt || null` (153).
 
 **Verify.** `npm run test:unit -- test/session-delete-route.test.ts test/backend-key-boundary.test.ts` · `npx tsc --noEmit`
 
@@ -407,6 +426,7 @@ components/Projects/ProjectSettingsDialog.tsx: in the PATCH body (401) send `por
 **What is dead.** Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes.
 
 **Proof.** Repo-wide searches:
+
 - DevServersSection: only its definition and the re-export in components/DevServers/index.ts:2. ProjectServersRow took over the sidebar.
 - DevServerCard `projectName`: passed only by DevServersSection.tsx:79. The other user (ProjectsSection.tsx:515-531) does not pass it.
 - Barrels: "@/components/DevServers" is imported only for ServerLogsModal (SessionList/index.tsx:4, ProjectsView/index.tsx:22); DevServerCard and StartServerDialog are always imported from their own files. ProjectCard is never imported from "@/components/Projects".
@@ -417,14 +437,17 @@ components/Projects/ProjectSettingsDialog.tsx: in the PATCH body (401) send `por
 
 **Change.**
 
-1) Delete components/DevServers/DevServersSection.tsx. Reduce components/DevServers/index.ts to the ServerLogsModal export.
-2) DevServerCard.tsx: remove projectName from the props type (23), the destructuring (72) and the JSX block (133-138).
-3) hooks/useDevServersManager.ts: keep only
+1. Delete components/DevServers/DevServersSection.tsx. Reduce components/DevServers/index.ts to the ServerLogsModal export.
+2. DevServerCard.tsx: remove projectName from the props type (23), the destructuring (72) and the JSX block (133-138).
+3. hooks/useDevServersManager.ts: keep only
+
 ```ts
 import { useState, useCallback } from "react";
 import { useCreateDevServer } from "@/data/dev-servers";
 
-interface CreateDevServerOptions { /* unchanged */ }
+interface CreateDevServerOptions {
+  /* unchanged */
+}
 
 export function useDevServersManager() {
   const [startDevServerProjectId, setStartDevServerProjectId] = useState<
@@ -452,10 +475,11 @@ export function useDevServersManager() {
   };
 }
 ```
-4) ProjectCard.tsx: remove onClick and onOpenInEditor (props type, destructuring, `onClick?.();`, the 'Open in editor' item 152-157, the FolderOpen import). Change handleClick to take no parameter.
-5) components/Projects/index.ts: remove the ProjectCard export.
-6) NewProjectDialog.types.ts: delete DevServerConfig (10-17).
-7) data/projects/queries.ts: remove agentType and defaultModel from useUpdateProject (destructuring, type, body). Reduce the useCreateProject argument type to { name, workingDirectory }. Remove `devServers: [],` in useNewProjectForm.ts:103.
+
+4. ProjectCard.tsx: remove onClick and onOpenInEditor (props type, destructuring, `onClick?.();`, the 'Open in editor' item 152-157, the FolderOpen import). Change handleClick to take no parameter.
+5. components/Projects/index.ts: remove the ProjectCard export.
+6. NewProjectDialog.types.ts: delete DevServerConfig (10-17).
+7. data/projects/queries.ts: remove agentType and defaultModel from useUpdateProject (destructuring, type, body). Reduce the useCreateProject argument type to { name, workingDirectory }. Remove `devServers: [],` in useNewProjectForm.ts:103.
 
 **Verify.** the full gate · `npx tsc --noEmit`
 
@@ -481,6 +505,7 @@ export function useDevServersManager() {
 **Change.**
 
 Add one private function next to withBooleans and use it in all three places:
+
 ```ts
 /** A project with its dev servers, startup commands and repositories. */
 function withChildren(project: Project): ProjectWithRepositories {
@@ -496,12 +521,13 @@ function withChildren(project: Project): ProjectWithRepositories {
   };
 }
 ```
+
 - getProject: `const project = queries.getProject(db).get(id) as Project | undefined; return project && withBooleans(project);`
 - getProjectWithDevServers: `const project = getProject(id); return project && withChildren(project);`
 - getAllProjects: `return (queries.getAllProjects(db).all() as Project[]).map(withBooleans);`
 - getAllProjectsWithDevServers: `return getAllProjects().map(withChildren);`
 - createProject: keep the insert loop, but delete the `devServers` array, the `devServers.push({...})` block (175-184) and the hand-built return (188-195); end with `return withChildren(getProject(id) as Project);`.
-Keep every exported name and return type.
+  Keep every exported name and return type.
 
 **Verify.** the full gate · `npx tsc --noEmit`
 

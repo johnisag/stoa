@@ -9,12 +9,12 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `views-secondary-B1` | bug | high | Activity view stays on Loading in the 24h/7d/30d windows and refetches in an endless loop | 0 |
-| `views-secondary-B2` | bug | high | Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works | 0 |
-| `views-secondary-B3` | bug | medium | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened | 60 |
-| `views-secondary-B4` | bug | medium | Cost panel "By provider" lists models and session-name fragments instead of providers | 40 |
+| ID                   | Type | Severity | Title                                                                                                             | Lines removed |
+| -------------------- | ---- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
+| `views-secondary-B1` | bug  | high     | Activity view stays on Loading in the 24h/7d/30d windows and refetches in an endless loop                         |             0 |
+| `views-secondary-B2` | bug  | high     | Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works |             0 |
+| `views-secondary-B3` | bug  | medium   | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened         |            60 |
+| `views-secondary-B4` | bug  | medium   | Cost panel "By provider" lists models and session-name fragments instead of providers                             |            40 |
 
 ## Bug fixes
 
@@ -34,16 +34,19 @@ The loop only ends if a response lands in the same millisecond as the render, wh
 **Change.**
 
 In components/views/ActivityView/index.tsx only:
+
 1. Line 10: `import { useState } from "react";` -> `import { useMemo, useState } from "react";`
 2. Replace line 116 with:
+
 ```ts
-  // Fixed per window choice: a new Date.now() on every render would be a new
-  // query key every time, so the query would restart forever.
-  const since = useMemo(
-    () => (win.days != null ? Date.now() - win.days * DAY : undefined),
-    [win]
-  );
+// Fixed per window choice: a new Date.now() on every render would be a new
+// query key every time, so the query would restart forever.
+const since = useMemo(
+  () => (win.days != null ? Date.now() - win.days * DAY : undefined),
+  [win]
+);
 ```
+
 `win` is an element of the module-level WINDOWS array, so its reference is stable. Do not change data/audit/keys.ts.
 
 **Regression test.** New file test/activity-view.test.tsx starting with `// @vitest-environment jsdom`. Stub global fetch with a vi.fn that WAITS about 20 ms (setTimeout) and then returns JSON `{ events: [{ id: 1, session_key: "k", session_name: "Alpha", event_type: "input_enter", payload: null, created_at: Date.now() }], total: 1, limit: 200, offset: 0 }`. Render `<QueryClientProvider client={new QueryClient()}><ActivityView /></QueryClientProvider>` (no TooltipProvider needed). Assert `await screen.findByText("Alpha")`, wait 100 ms, then `expect(fetchMock).toHaveBeenCalledTimes(1)`. The delay matters: with an instantly resolving stub the broken code can show the row by luck. With a 20 ms stub the current code made 64 requests in 1.5 s and never showed the row.
@@ -71,17 +74,19 @@ Run in jsdom with Zulu waiting, Beta running, Alpha idle. Today: all dots are `b
 
 1. components/Pane/index.tsx: add the line `sessionStatuses={sessionStatuses}` directly after `sessions={sessions}` in both `<LiveWallView` (about line 685) and `<AgentMonitorView` (about line 693).
 2. components/views/AgentMonitorView/index.tsx: add `import type { SessionStatus } from "@/components/views/types";`; add `sessionStatuses` to the destructured props and `sessionStatuses?: Record<string, SessionStatus>;` to their type; replace line 56 with:
+
 ```ts
-  const rows = buildMonitorRows(
-    sessions,
-    data?.sessions ?? {},
-    Object.fromEntries(
-      Object.entries(sessionStatuses ?? {}).map(([id, s]) => [id, s.status])
-    )
-  );
+const rows = buildMonitorRows(
+  sessions,
+  data?.sessions ?? {},
+  Object.fromEntries(
+    Object.entries(sessionStatuses ?? {}).map(([id, s]) => [id, s.status])
+  )
+);
 ```
+
 3. components/views/LiveWallView/index.tsx: add the same import and the same optional prop; change the map type to `Record<SessionStatus["status"], string>` and add `dead: "bg-muted-foreground/30",`; change line 132 to `STATUS_DOT[sessionStatuses?.[s.id]?.status ?? s.status]`.
-Do not touch lib/agent-monitor.ts.
+   Do not touch lib/agent-monitor.ts.
 
 **Regression test.** New test/agent-monitor-view.test.tsx (`// @vitest-environment jsdom`). vi.mock "@/hooks/useSessionCosts" and "@/hooks/useMonitorProcesses" to return `{ data: undefined }`. Render AgentMonitorView with sessions Alpha and Zulu, both `status: "idle"`, and `sessionStatuses={{ <zuluId>: { sessionName: "z", status: "waiting" } }}`. Expect the first `button[title^="Open "]` to be "Open Zulu" and its dot to have class `bg-amber-500`. Second case for LiveWallView: mock "@/hooks/useBackendType" to return "pty", "@/components/MiniTerminal" to render null and "@/hooks/useWakeLock" to a no-op; give the sessions a tmux_name; expect Zulu's dot to have `bg-amber-500`. Both fail today.
 
@@ -106,10 +111,12 @@ Reproduced in jsdom at phone width: open a task whose run is active, go back, ru
 **Change.**
 
 Delete the client-side copy and use the server field.
+
 1. TasksView/index.tsx: delete the `latestRunByTask` and `activeByTask` states with their comment and `anyActive` (lines 61-70); line 71 becomes `const listQuery = useSchedulesQuery();`; delete `handleRunsSeen` (108-125); in `handleRemoved` delete both map cleanups (130-141) and the now unused `taskId` parameter; delete both `onRunsSeen={handleRunsSeen}` lines (206, 267) and the props on 224-225; remove the unused imports `ScheduleOccurrence` and `isOccurrenceActive`.
 2. TaskDetail.tsx: delete the `onRunsSeen` prop (59-60, 86) and its effect (99-102). Keep the `useEffect` and `ScheduleOccurrence` imports, both are still used.
 3. TaskList.tsx: delete the props `latestRunByTask` and `activeByTask` (25-29, 75-76), the `ScheduleOccurrence` import and line 151; `LastOutcome` takes only `schedule` and uses `const status = schedule.lastOccurrenceStatus;`; line 201 becomes `<LastOutcome schedule={s} />`; import the value `SCHEDULE_ACTIVE_RUN_STATUSES` from "@/lib/schedule-contract"; the condition on line 202 becomes `{s.lastOccurrenceStatus && SCHEDULE_ACTIVE_RUN_STATUSES.includes(s.lastOccurrenceStatus) ? (` and line 204 uses `occurrenceStatusLabel(s.lastOccurrenceStatus)`.
 4. data/schedules/queries.ts: import `SCHEDULE_ACTIVE_RUN_STATUSES`; make `useSchedulesQuery()` parameterless, drop its `enabled,` line and use:
+
 ```ts
     refetchInterval: (query) =>
       flattenSchedulePages(query.state.data).some(
@@ -120,6 +127,7 @@ Delete the client-side copy and use the server field.
         ? 5000
         : 30_000,
 ```
+
 In `useCancelScheduleOccurrence.onSuccess` also add `void qc.invalidateQueries({ queryKey: scheduleKeys.list() });`, as `useRunScheduleNow` does.
 Keep `refetchOnWindowFocus: true` and `refetchOnReconnect: true`: a test greps the source for them.
 

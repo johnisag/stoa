@@ -9,10 +9,10 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `files-notes-B1` | bug | medium | Folder picker mangles sibling home folders (/home/johnson becomes ~son): the live toTildePath lacks the B013 fix, which only exists in an unused component | 0 |
-| `files-notes-D1` | dead-code | high | components/DirectoryPicker.tsx is an unused second folder picker (422 lines) | 406 |
+| ID               | Type      | Severity | Title                                                                                                                                                      | Lines removed |
+| ---------------- | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `files-notes-B1` | bug       | medium   | Folder picker mangles sibling home folders (/home/johnson becomes ~son): the live toTildePath lacks the B013 fix, which only exists in an unused component |             0 |
+| `files-notes-D1` | dead-code | high     | components/DirectoryPicker.tsx is an unused second folder picker (422 lines)                                                                               |           406 |
 
 ## Bug fixes
 
@@ -23,7 +23,7 @@
 - **Find:** in `hooks/useHomePath.ts`, the line `const toTildePath = useCallback(`
 - **Symbol:** `useHomePath / toTildePath`
 
-**Problem.** Live copy: `if (homePath && absolutePath.startsWith(homePath)) { return "~" + absolutePath.slice(homePath.length); }`, with no separator check. Fixed and tested copy: components/DirectoryPicker.tsx:392-402, whose comment says the boundary check "prevents sibling prefixes like \"/home/johnson\" from being mangled to \"~son\"". test/bugfix-b013.test.ts imports it from "@/components/DirectoryPicker", a component nothing renders. The live copy is used by components/NewSessionDialog/index.tsx:217 `form.setWorkingDirectory(toTildePath(path))` and components/Projects/DirectoryField.tsx:30, both fed by FolderPicker, which can browse the whole host filesystem. expandHome (lib/platform.ts:80-87) only expands "~", "~/" and "~\\".
+**Problem.** Live copy: `if (homePath && absolutePath.startsWith(homePath)) { return "~" + absolutePath.slice(homePath.length); }`, with no separator check. Fixed and tested copy: components/DirectoryPicker.tsx:392-402, whose comment says the boundary check "prevents sibling prefixes like \"/home/johnson\" from being mangled to \"~~son\"". test/bugfix-b013.test.ts imports it from "@/components/DirectoryPicker", a component nothing renders. The live copy is used by components/NewSessionDialog/index.tsx:217 `form.setWorkingDirectory(toTildePath(path))` and components/Projects/DirectoryField.tsx:30, both fed by FolderPicker, which can browse the whole host filesystem. expandHome (lib/platform.ts:80-87) only expands "~~", "~~/" and "~~\\".
 
 **Failure scenario.** Home is /home/john and the user picks /home/johnson/app in New Session or a project directory field. The field becomes `~son/app`, which expandHome does not expand, so the session or project gets a directory that does not exist.
 

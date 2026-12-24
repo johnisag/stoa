@@ -9,13 +9,13 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-review-B1` | bug | high | A review lane that ends without a session leaves its task in 'reviewing' forever | 0 |
-| `fleet-review-B2` | bug | high | Pausing a run (operator or budget auto-pause) throws away its in-flight reviews and fixes | 0 |
-| `fleet-review-B3` | bug | medium | A failed backend probe is treated as a dead reviewer or fixer | 0 |
-| `fleet-review-B4` | bug | medium | Two review tasks that wait for budget block reviews of every other run | 0 |
-| `fleet-review-S1` | simplify | medium | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other | 105 |
+| ID                | Type     | Severity | Title                                                                                                                     | Lines removed |
+| ----------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-review-B1` | bug      | high     | A review lane that ends without a session leaves its task in 'reviewing' forever                                          |             0 |
+| `fleet-review-B2` | bug      | high     | Pausing a run (operator or budget auto-pause) throws away its in-flight reviews and fixes                                 |             0 |
+| `fleet-review-B3` | bug      | medium   | A failed backend probe is treated as a dead reviewer or fixer                                                             |             0 |
+| `fleet-review-B4` | bug      | medium   | Two review tasks that wait for budget block reviews of every other run                                                    |             0 |
+| `fleet-review-S1` | simplify | medium   | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other |           105 |
 
 ## Bug fixes
 
@@ -41,27 +41,30 @@ No existing test expects a task to stay in 'reviewing' because of a lane without
 **Change.**
 
 In finalizeReviews:
+
 1. In the first `if` (2330-2337) keep only the lens check and the terminal-state check. Delete the two reviewer_session_id conditions (2333-2334).
 2. Replace 2339-2344 with:
+
 ```ts
-  const rejected = rows.filter((row) => row.verdict !== "clean");
-  if (rejected.length > 0) {
-    // `error` is set only when a lane ended without a usable review, so there
-    // is no finding a fixer could resolve.
-    const reason =
-      automaticFixReason(deps, contract) ??
-      (rejected.every((row) => row.error) ? rejected[0].error : null);
-    return reason
-      ? markReviewNeedsInspection(deps, contract, reason)
-      : queueAutomaticFix(deps, contract, rows);
-  }
-  if (
-    rows.some((row) => !row.reviewer_session_id) ||
-    new Set(rows.map((row) => row.reviewer_session_id)).size !== rows.length
-  ) {
-    return false;
-  }
+const rejected = rows.filter((row) => row.verdict !== "clean");
+if (rejected.length > 0) {
+  // `error` is set only when a lane ended without a usable review, so there
+  // is no finding a fixer could resolve.
+  const reason =
+    automaticFixReason(deps, contract) ??
+    (rejected.every((row) => row.error) ? rejected[0].error : null);
+  return reason
+    ? markReviewNeedsInspection(deps, contract, reason)
+    : queueAutomaticFix(deps, contract, rows);
+}
+if (
+  rows.some((row) => !row.reviewer_session_id) ||
+  new Set(rows.map((row) => row.reviewer_session_id)).size !== rows.length
+) {
+  return false;
+}
 ```
+
 The distinct-session requirement stays in force on the only path that reaches ready_to_merge.
 
 **Regression test.** test/fleet-task-review.test.ts: `const { db } = setupDb({ automaticFixes: true }); const harness = runtime(db); harness.spawnReview.mockRejectedValueOnce(new Error("Fleet worker requires an isolated worktree"));` then reconcile twice with `{ maxTasks: 1 }`. Assert that fleet_tasks has status 'needs_inspection' and fix_error 'Fleet worker requires an isolated worktree', and that harness.spawnFix was not called. Today the status stays 'reviewing'.
@@ -90,23 +93,28 @@ Scope today: lanes and fixes without a session (waiting for budget, capacity or 
 **Change.**
 
 1. Reviews orphan query, replace 2453-2454 with:
+
 ```sql
            r.id IS NULL OR
            r.status NOT IN ('running','reviewing','merging','paused') OR
            r.desired_state NOT IN ('running','paused') OR
            (r.status = 'paused' AND tr.state = 'cleanup_pending')
 ```
-(the last line keeps today's cleanup of already finished lanes during a pause).
-2. Fixes orphan query, replace 2491-2492 with:
+
+(the last line keeps today's cleanup of already finished lanes during a pause). 2. Fixes orphan query, replace 2491-2492 with:
+
 ```sql
            r.id IS NULL OR
            r.status NOT IN ('running','reviewing','merging','paused') OR
            r.desired_state NOT IN ('running','paused')
 ```
+
 3. Fix query in reconcileFleetTaskReviews, add after line 2550:
+
 ```sql
              AND (run.status <> 'paused' OR fix.state = 'cleanup_pending')
 ```
+
 Nothing else changes: listReviewCandidates already ignores paused runs, and on resume pollRunningReview and pollRunningFix read the result file before they look at the deadline.
 
 **Regression test.** test/fleet-task-review.test.ts, two cases. (1) Set budget_usd = 0.1 and reconcile (four pending lanes). Set the run to status/desired_state 'paused' and reconcile: still four 'pending' lanes. Set it back to 'running' with budget_usd = 10 and reconcile twice: the task is 'ready_to_merge'. (2) setupDb({ automaticFixes: true }) with one changes_requested lane: reconcile three times so the fixer is running, set the run paused, reconcile with a stopSession spy: the fix row is still 'running', the task is 'fixing', and the spy was not called. Resume and reconcile: the task is 'verifying'.
@@ -135,12 +143,14 @@ In pollRunningFix (task-fix-runtime.ts:1615-1631) `alive = false` skips the 'sti
 **Change.**
 
 In defaultSessionExists change the catch to:
+
 ```ts
   } catch {
     // A failed probe does not prove that the session died; retry next tick.
     return true;
   }
 ```
+
 No caller changes.
 
 **Regression test.** test/fleet-task-review.test.ts (import getSessionBackend from '@/lib/session-backend'): launch four lanes with one reconcile. Then use `vi.spyOn(getSessionBackend(), "exists").mockRejectedValue(new Error("host request timeout"))` and reconcile again with `{ ...harness.deps, sessionExists: undefined, stopSession, readResult: async () => ({ ok: false as const, error: "missing", missing: true }) }`, where stopSession is a vi.fn returning true. Assert that stopSession was not called and that all four rows are still 'running'. Restore the spy in a finally block.
@@ -165,6 +175,7 @@ No caller changes.
 **Change.**
 
 Order by the last lane activity instead of the task timestamp. Replace line 793 with:
+
 ```sql
        ORDER BY COALESCE(
            (SELECT MAX(tr.updated_at) FROM fleet_task_reviews tr
@@ -172,6 +183,7 @@ Order by the last lane activity instead of the task timestamp. Replace line 793 
            t.updated_at
          ) ASC, t.sort_order ASC, t.id ASC
 ```
+
 Each refused launch already writes the lane's updated_at, so waiting tasks move to the back. Running lanes are not touched while they are polled, so tasks with running reviewers keep their place as today.
 
 **Regression test.** test/fleet-task-review.test.ts: copy the five fixture rows to a second run by reading each row, changing the ids and inserting it again (fleet_runs 'run-2'; fleet_tasks 'task-2' with verification_id 'verification-2', verification_artifact_id 'verification-result-2' and updated_at '2026-01-01T00:01:00.000Z'; fleet_workers 'worker-2'; fleet_verifications 'verification-2'; fleet_artifacts 'verification-result-2'). Set budget_usd = 0.1 on run-1 only and reconcile twice with `{ maxTasks: 1 }`. Assert that spawnReview was called four times, each with contract.candidate.fleet_run_id 'run-2'. Today it is never called.
@@ -199,7 +211,7 @@ Each refused launch already writes the lane's updated_at, so waiting tasks move 
 
 **Change.**
 
-1) Export `artifact` from task-fix-runtime.ts, import it in task-review.ts, delete task-review.ts:807-850. 2) Export `defaultSessionExists` and `approvalModeForReview` from plan-review.ts and delete the task-review.ts copies (271-290); at task-review.ts:1553 call `approvalModeForReview`. 3) In plan-review.ts export `sessionOwnedByAnotherFleetAccount` with an extra input field `ownerType: "plan_review" | "task_review" | "fixer"`, bound as a SQL parameter (`owner_type = ?`), delete the other two copies, and pass ownerType at plan-review 661, 962, 1205, 1525, 1557; task-review 510, 1242, 1490, 1827, 1862; task-fix-runtime 284, 658, 861, 1224. 4) Replace the three `...SessionWasActivated` functions with one exported from plan-review.ts, `fleetSessionWasActivated(db, runId, ownerType, ownerId)`, and call it at plan-review 1023, task-review 1318 and task-fix-runtime 326 with `row.fleet_run_id` and `row.request_id` (`latest` in the fixer). Leave task-fix-runtime's own `approvalMode` (333) and planner.ts alone.
+1. Export `artifact` from task-fix-runtime.ts, import it in task-review.ts, delete task-review.ts:807-850. 2) Export `defaultSessionExists` and `approvalModeForReview` from plan-review.ts and delete the task-review.ts copies (271-290); at task-review.ts:1553 call `approvalModeForReview`. 3) In plan-review.ts export `sessionOwnedByAnotherFleetAccount` with an extra input field `ownerType: "plan_review" | "task_review" | "fixer"`, bound as a SQL parameter (`owner_type = ?`), delete the other two copies, and pass ownerType at plan-review 661, 962, 1205, 1525, 1557; task-review 510, 1242, 1490, 1827, 1862; task-fix-runtime 284, 658, 861, 1224. 4) Replace the three `...SessionWasActivated` functions with one exported from plan-review.ts, `fleetSessionWasActivated(db, runId, ownerType, ownerId)`, and call it at plan-review 1023, task-review 1318 and task-fix-runtime 326 with `row.fleet_run_id` and `row.request_id` (`latest` in the fixer). Leave task-fix-runtime's own `approvalMode` (333) and planner.ts alone.
 
 **Verify.** the full gate · `npx tsc --noEmit`
 

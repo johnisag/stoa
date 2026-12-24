@@ -9,14 +9,14 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `new-session-nav-B1` | bug | high | Commands dialog: Create silently overwrites an existing slash command with the same name | 0 |
-| `new-session-nav-B2` | bug | medium | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option | 45 |
-| `new-session-nav-B3` | bug | medium | New Session: Create is live again for 300 ms after success, so a double-click creates a second session | 0 |
-| `new-session-nav-B4` | bug | medium | New Session: a late git check for a previous folder overwrites the current folder's git state | 0 |
-| `new-session-nav-S1` | simplify | medium | The settings menu's 'only wired items show' filter can never filter anything | 110 |
-| `new-session-nav-S2` | simplify | medium | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it | 80 |
+| ID                   | Type     | Severity | Title                                                                                                                                           | Lines removed |
+| -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `new-session-nav-B1` | bug      | high     | Commands dialog: Create silently overwrites an existing slash command with the same name                                                        |             0 |
+| `new-session-nav-B2` | bug      | medium   | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option |            45 |
+| `new-session-nav-B3` | bug      | medium   | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                          |             0 |
+| `new-session-nav-B4` | bug      | medium   | New Session: a late git check for a previous folder overwrites the current folder's git state                                                   |             0 |
+| `new-session-nav-S1` | simplify | medium   | The settings menu's 'only wired items show' filter can never filter anything                                                                    |           110 |
+| `new-session-nav-S2` | simplify | medium   | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it                                            |            80 |
 
 ## Bug fixes
 
@@ -37,8 +37,8 @@ In `save`, directly after `setError(null);` and before the `try`, add:
 
 const target = name.trim().replace(/^\//, "").toLowerCase();
 if (!editingExisting && skills.some((s) => s.name.toLowerCase() === target)) {
-  setError(`/${target} already exists. Select it in the list to edit it.`);
-  return;
+setError(`/${target} already exists. Select it in the list to edit it.`);
+return;
 }
 
 Trimming and stripping one leading "/" mirrors `normalizeSkillName` in lib/skills.ts:61-66. The lower-case compare is needed because macOS and Windows file names are case-insensitive. Change nothing on the server.
@@ -110,7 +110,7 @@ Line 497 only: `isLoading: createSession.isPending || createSession.isSuccess,`.
 
 **Change.**
 
-1) Signature: `const checkGitRepo = useCallback(async (path: string, signal: AbortSignal) => {`. 2) Add `signal,` to the fetch options. 3) Directly after `const data = await res.json();` add `if (signal.aborted) return;`. 4) As the first line inside `catch {` add `if (signal.aborted) return;`. 5) Leave `finally { setCheckingGit(false); }` as it is. 6) Effect body: `const controller = new AbortController(); const timer = setTimeout(() => { checkGitRepo(trimmedDirectory, controller.signal); }, 500); return () => { clearTimeout(timer); controller.abort(); };`.
+1. Signature: `const checkGitRepo = useCallback(async (path: string, signal: AbortSignal) => {`. 2) Add `signal,` to the fetch options. 3) Directly after `const data = await res.json();` add `if (signal.aborted) return;`. 4) As the first line inside `catch {` add `if (signal.aborted) return;`. 5) Leave `finally { setCheckingGit(false); }` as it is. 6) Effect body: `const controller = new AbortController(); const timer = setTimeout(() => { checkGitRepo(trimmedDirectory, controller.signal); }, 500); return () => { clearTimeout(timer); controller.abort(); };`.
 
 **Regression test.** test/new-session-project.test.tsx with vi.useFakeTimers() and a fetch stub that returns one deferred response per body.path. Set the directory to /work/parent, advance 500 ms, set it to /work/parent/repo, advance 500 ms. Resolve the repo first ({ isGitRepo: true, branches: ["main"], defaultBranch: "main" }), then the parent ({ isGitRepo: false, subRepos: [{ path: "/work/parent/repo", name: "repo" }] }). Expect gitInfo.isGitRepo and useWorktree to stay true (both false today).
 

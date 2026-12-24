@@ -9,17 +9,17 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `app-shell-B1` | bug | high | Launch deep links never work: ?session= always says "Session not found", and ?action=board/live-wall/tasks is overwritten by the saved panes | 0 |
-| `app-shell-B2` | bug | high | Unsaved edits in the Files view are discarded silently when the pane switches tab or session | 0 |
-| `app-shell-B3` | bug | medium | Shell drawer stays in the previous session's folder while its header shows the new one | 0 |
-| `app-shell-B4` | bug | medium | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session | 0 |
-| `app-shell-B5` | bug | medium | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane | 0 |
-| `app-shell-B6` | bug | medium | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent | 0 |
-| `app-shell-S1` | simplify | high | Delete useDrawerAnimation and the always-true `open` prop of the three drawers | 155 |
-| `app-shell-S2` | simplify | high | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user | 140 |
-| `app-shell-S3` | simplify | medium | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once | 80 |
+| ID             | Type     | Severity | Title                                                                                                                                        | Lines removed |
+| -------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `app-shell-B1` | bug      | high     | Launch deep links never work: ?session= always says "Session not found", and ?action=board/live-wall/tasks is overwritten by the saved panes |             0 |
+| `app-shell-B2` | bug      | high     | Unsaved edits in the Files view are discarded silently when the pane switches tab or session                                                 |             0 |
+| `app-shell-B3` | bug      | medium   | Shell drawer stays in the previous session's folder while its header shows the new one                                                       |             0 |
+| `app-shell-B4` | bug      | medium   | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                             |             0 |
+| `app-shell-B5` | bug      | medium   | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane     |             0 |
+| `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent                          |             0 |
+| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                                               |           155 |
+| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                                    |           140 |
+| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                                                        |            80 |
 
 ## Bug fixes
 
@@ -40,10 +40,11 @@ The query is then stripped with history.replaceState, so a reload does not help.
 **Change.**
 
 In the effect at 757-786:
+
 1. Replace `if (appActionHandledRef.current) return;` with `if (!sessionsLoaded || appActionHandledRef.current) return;` (`sessionsLoaded` is defined at line 290; by the time the async session list arrives, PaneProvider has restored the saved panes, so `focusedPaneId` is the pane on screen).
 2. Replace the body of the `parsed.action === "open-session"` branch with:
-`const session = sessions.find((s) => s.id === parsed.sessionId); if (!session) { toast.error("Session not found"); } else { const target = viewOpenTarget(getPaneData(focusedPaneId), session.id, false); if (target.kind === "show") switchTab(focusedPaneId, target.tab.id); else void openSessionInNewTab(session); }`
-(all of these are already in scope). Do NOT call handleSelectSession/attachToSession here: the restored tab's terminal registers only when its socket connects, so attachToSession would just toast "Terminal still connecting", and it would race the tab's own `tmux attach`. openSessionInNewTab waits up to 5 s for its own tab's terminal.
+   `const session = sessions.find((s) => s.id === parsed.sessionId); if (!session) { toast.error("Session not found"); } else { const target = viewOpenTarget(getPaneData(focusedPaneId), session.id, false); if (target.kind === "show") switchTab(focusedPaneId, target.tab.id); else void openSessionInNewTab(session); }`
+   (all of these are already in scope). Do NOT call handleSelectSession/attachToSession here: the restored tab's terminal registers only when its socket connects, so attachToSession would just toast "Terminal still connecting", and it would race the tab's own `tmux attach`. openSessionInNewTab waits up to 5 s for its own tab's terminal.
 3. Replace the dependency array `[]` with `[sessionsLoaded]`, keep the eslint-disable line, and update the comment at 751-755 ("mount-only, no deps" becomes "once, when the first session list is in").
 
 **Regression test.** test/pane-ui-wiring.test.ts (source contracts, uses its `source`/`squash` helpers): add a test that app/page.tsx contains squash("if (!sessionsLoaded || appActionHandledRef.current) return;") and squash("}, [sessionsLoaded]);"). Both fail today.

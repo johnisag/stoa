@@ -9,16 +9,16 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `dispatch-core-B1` | bug | high | The review verdict is not tied to the reviewed commit: old approvals pass a rebased PR, and any push after approval blocks the merge for good | 0 |
-| `dispatch-core-B2` | bug | high | Fixers never count as finished: a fixer is 'done' only when its session disappears, but the agents are interactive and never exit | 0 |
-| `dispatch-core-B3` | bug | high | Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy | 0 |
-| `dispatch-core-B4` | bug | high | The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up | 0 |
-| `dispatch-core-B5` | bug | high | Retry can never succeed for a worker that died or was reaped, because its branch still exists | 0 |
-| `dispatch-core-B6` | bug | medium | Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block | 40 |
-| `dispatch-core-B7` | bug | medium | A pre-warmed worktree starts the worker from an old base commit | 0 |
-| `dispatch-core-S1` | simplify | medium | Issue intake has two methods that do the same thing, plus a class file that only forwards | 75 |
+| ID                 | Type     | Severity | Title                                                                                                                                                 | Lines removed |
+| ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `dispatch-core-B1` | bug      | high     | The review verdict is not tied to the reviewed commit: old approvals pass a rebased PR, and any push after approval blocks the merge for good         |             0 |
+| `dispatch-core-B2` | bug      | high     | Fixers never count as finished: a fixer is 'done' only when its session disappears, but the agents are interactive and never exit                     |             0 |
+| `dispatch-core-B3` | bug      | high     | Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy |             0 |
+| `dispatch-core-B4` | bug      | high     | The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up                                                        |             0 |
+| `dispatch-core-B5` | bug      | high     | Retry can never succeed for a worker that died or was reaped, because its branch still exists                                                         |             0 |
+| `dispatch-core-B6` | bug      | medium   | Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block             |            40 |
+| `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                                                                                       |             0 |
+| `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                             |            75 |
 
 ## Bug fixes
 
@@ -37,9 +37,9 @@
 
 **Change.**
 
-1) In resetReviewAfterRebase add `fix_rounds = fix_rounds + 1` to the SET list, so old markers no longer match, and say so in its comment.
-2) In reviewGatePass, directly after `const verdict = await aggregatePanelVerdict(...)` and BEFORE the caching `if`, insert: `if (d.review_decision && d.review_sha && !d.fixer_session_id && verdict.headRefOid && verdict.headRefOid !== d.review_sha && !isAlive(d.ci_fixer_session_id) && !isAlive(d.rebase_fixer_session_id)) { queries.resetReviewAfterRebase(db).run(d.id); continue; }`.
-Apply both edits together: the second without the first would let old approvals pass the moved head. Land this BEFORE or together with the 'fixers never finish' fix below, because that fix makes hole A happen without any human action.
+1. In resetReviewAfterRebase add `fix_rounds = fix_rounds + 1` to the SET list, so old markers no longer match, and say so in its comment.
+2. In reviewGatePass, directly after `const verdict = await aggregatePanelVerdict(...)` and BEFORE the caching `if`, insert: `if (d.review_decision && d.review_sha && !d.fixer_session_id && verdict.headRefOid && verdict.headRefOid !== d.review_sha && !isAlive(d.ci_fixer_session_id) && !isAlive(d.rebase_fixer_session_id)) { queries.resetReviewAfterRebase(db).run(d.id); continue; }`.
+   Apply both edits together: the second without the first would let old approvals pass the moved head. Land this BEFORE or together with the 'fixers never finish' fix below, because that fix makes hole A happen without any human action.
 
 **Regression test.** No test covers reviewGatePass today. Extend test/dispatch-reconciler.test.ts (real SQLite): (1) resetReviewAfterRebase clears the review columns and raises fix_rounds by 1. (2) With aggregatePanelVerdict partially mocked to return headRefOid 'B' for a pr_open row APPROVED at 'A', reviewGatePass() leaves review_decision NULL and fix_rounds + 1. (3) With headRefOid 'A' the row is unchanged.
 

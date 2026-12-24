@@ -9,20 +9,20 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `git-ui-B1` | bug | high | Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog with the existing DiffView | 560 |
-| `git-ui-B2` | bug | high | Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"] | 20 |
-| `git-ui-B3` | bug | high | Commit & Push never shows the push result: the form hides itself as soon as the commit lands | 8 |
-| `git-ui-B4` | bug | medium | The refresh button on the History tab does not reload the commits | 4 |
-| `git-ui-B5` | bug | medium | A failed Create PR, Stage all or Unstage all shows nothing to the user | 0 |
-| `git-ui-B6` | bug | medium | Git drawer treats a failed stage, unstage or discard as done | 0 |
-| `git-ui-B7` | bug | medium | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to | 0 |
-| `git-ui-D1` | dead-code | high | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear | 480 |
-| `git-ui-D2` | dead-code | high | PRCreationModal can never open: nothing sets showPRModal to true | 295 |
-| `git-ui-D3` | dead-code | medium | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff | 195 |
-| `git-ui-D4` | dead-code | medium | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option | 145 |
-| `git-ui-S1` | simplify | medium | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule | 70 |
+| ID          | Type      | Severity | Title                                                                                                                                | Lines removed |
+| ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
+| `git-ui-B1` | bug       | high     | Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog with the existing DiffView                |           560 |
+| `git-ui-B2` | bug       | high     | Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"] |            20 |
+| `git-ui-B3` | bug       | high     | Commit & Push never shows the push result: the form hides itself as soon as the commit lands                                         |             8 |
+| `git-ui-B4` | bug       | medium   | The refresh button on the History tab does not reload the commits                                                                    |             4 |
+| `git-ui-B5` | bug       | medium   | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                               |             0 |
+| `git-ui-B6` | bug       | medium   | Git drawer treats a failed stage, unstage or discard as done                                                                         |             0 |
+| `git-ui-B7` | bug       | medium   | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                    |             0 |
+| `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                                        |           480 |
+| `git-ui-D2` | dead-code | high     | PRCreationModal can never open: nothing sets showPRModal to true                                                                     |           295 |
+| `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                                              |           195 |
+| `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                                   |           145 |
+| `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule                               |            70 |
 
 ## Bug fixes
 
@@ -41,11 +41,12 @@ The dialog (459 lines) is the only user of `@monaco-editor/react` and `monaco-ed
 **Change.**
 
 In components/GitDrawer/index.tsx:
+
 1. Delete the `next/dynamic` import, the `FileEditDialog` dynamic import (48-60), the `selectedFile` state (170-172) and the FileEditDialog JSX (509-526). Make `onOpenFile` a required prop.
 2. Add `import { DiffView } from "@/components/DiffViewer/DiffModal";` and `const [deletedDiff, setDeletedDiff] = useState<{ path: string; diff: string } | null>(null);`.
 3. New async handleFileClick: if `file.status !== "deleted"`, call `onOpenFile(file)` and return. Otherwise build `new URLSearchParams({ path: "repoPath" in file && file.repoPath ? file.repoPath : primaryRepoPath, file: file.path, staged: String(file.staged) })`, fetch `/api/git/status?${params}`, throw if `!res.ok`, then `setDeletedDiff({ path: file.path, diff: (await res.json()).diff })`. In the catch call `toast.error("Failed to load the diff")`.
 4. Render, next to the discard dialog, `<Dialog open={!!deletedDiff} onOpenChange={(o) => !o && setDeletedDiff(null)}><DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl"><DialogHeader><DialogTitle>Deleted file</DialogTitle><DialogDescription>{deletedDiff?.path}</DialogDescription></DialogHeader>{deletedDiff && <DiffView diff={deletedDiff.diff} fileName={deletedDiff.path} />}</DialogContent></Dialog>` (Dialog parts are already imported).
-Then delete components/GitDrawer/FileEditDialog.tsx and app/api/git/file-content/route.ts. Run `npm uninstall @monaco-editor/react monaco-editor` and remove the `dompurify` line from `overrides`. In test/use-escape-to-close.test.tsx delete the FileEditDialog row (123-126). In test/content-bearing-route-security.test.ts delete the getGitFileContent import and its two assertions.
+   Then delete components/GitDrawer/FileEditDialog.tsx and app/api/git/file-content/route.ts. Run `npm uninstall @monaco-editor/react monaco-editor` and remove the `dompurify` line from `overrides`. In test/use-escape-to-close.test.tsx delete the FileEditDialog row (123-126). In test/content-bearing-route-security.test.ts delete the getGitFileContent import and its two assertions.
 
 **Regression test.** Add test/git-drawer-deleted-file.test.tsx (jsdom). Mock "@/data/git/queries" so useGitStatus returns one unstaged file `{path:"gone.ts",status:"deleted",staged:false}`. Stub fetch to return `{diff}` with a `-const gone = 1;` line. Click the row, then assert the fetch URL starts with /api/git/status and contains file=gone.ts, that "const gone = 1;" is rendered, and that /api/files/content was never requested.
 
@@ -92,11 +93,12 @@ Keep one query. In data/worktrees/queries.ts change the hook to `export function
 **Change.**
 
 In components/GitPanel/CommitForm.tsx:
+
 1. Add `import { toast } from "sonner";` (already used by GitPanel and GitDrawer; the Toaster is mounted in app/layout.tsx).
 2. In `handlePush` replace `setError(data.error || "Push failed")` with `toast.error(data.error || "Push failed")`, replace the `if (data.pushed) ... else ...` block with `toast.success(data.pushed ? "Pushed successfully!" : data.message || "Already up to date")`, and in its catch replace `setError("Failed to push")` with `toast.error("Failed to push")`.
 3. In `handleCommit` replace `setSuccess("Committed successfully!")` with `toast.success("Committed successfully!")`.
 4. Delete the `success` state (37), the three `setSuccess(null)` calls (47, 76, 111) and the success paragraph (225-226).
-Keep the `error` state for generate and commit failures: files are still staged then, so the form is visible.
+   Keep the `error` state for generate and commit failures: files are still staged then, so the form is visible.
 
 **Regression test.** No test renders CommitForm today (searched test/). Add test/commit-form-push-feedback.test.tsx (jsdom, `vi.mock("sonner")` as in test/desktop-tab-bar.test.tsx:27). Stub fetch so /api/git/commit returns 200 and /api/git/push returns 500 `{error:"rejected"}`. Render with stagedCount=1 and an onCommit that rerenders with stagedCount=0, type a message, click `Commit & Push`, and assert `toast.error` was called with "rejected".
 
@@ -191,10 +193,11 @@ Separately, GitDrawer passes `groupByRepo={isMultiRepo}` to FileChanges (475, 48
 **Change.**
 
 In components/GitPanel/index.tsx:
+
 1. After `primaryRepoPath` (183) add: `const historyPath = repositories.some((r) => r.path === workingDirectory) ? workingDirectory : primaryRepoPath;`. In single-repo mode `repositories` is empty and primaryRepoPath equals workingDirectory, so nothing changes. If the session has cd'd into one of the repos, that repo's history is still shown.
 2. Pass it to CommitHistory: `<CommitHistory workingDirectory={historyPath} />`.
 3. Add `groupByRepo={isMultiRepo}` to the three `<FileChanges>` elements of the mobile layout.
-If MobileGitPanel has not been folded into GitPanel yet, pass both values down as props.
+   If MobileGitPanel has not been folded into GitPanel yet, pass both values down as props.
 
 **Regression test.** Add test/git-panel-multi-repo.test.tsx (jsdom, window.innerWidth = 400). Mock "@/data/git/queries" with two repos that each have package.json unstaged, and mock ./CommitHistory to print its `workingDirectory`. Assert both repo names are rendered on Changes, and that after clicking History the printed path is the primary repo's path, not the workspace root.
 
@@ -224,13 +227,14 @@ CommitHistory is rendered only by GitPanel, so its side-by-side layout (124-173)
 
 Do the PRCreationModal removal first, then:
 A. components/GitPanel/index.tsx
+
 1. Delete the desktop returns (499-695), the resize state (211-214) and `handleMouseDown` (385-409).
 2. Fold MobileGitPanel in: replace the `if (isMobile) { return <MobileGitPanel ... /> }` block (458-497) with the body of MobileGitPanel (767-937) and delete MobileGitPanelProps and MobileGitPanel (698-938). It has no hooks, so this is a pure move. Rename its props to the locals: refreshing -> isRefetching; onTabChange -> setActiveTab; onRefresh -> handleRefresh; onFileClick -> handleFileClick; onStage/onUnstage/onStageAll/onUnstageAll/onDiscard -> handleStage/handleUnstage/handleStageAll/handleUnstageAll/handleDiscard; onBack -> () => setSelectedFile(null); creatingPR -> createPRMutation.isPending; onCreatePR -> () => createPRMutation.mutate(); commitDirectory/commitBranch/commitRepoName/multipleReposStaged -> the expressions passed today at 469-474; onCommit -> the arrow at 487-491.
 3. Delete `loadingDiff` (state, both setters, the spinner branch 814-818), `onFileSelect`, `SelectedFile.repoPath`, `isMobile` and the imports that become unused (useCallback, useRef, useViewport, Plus, Minus, FileCode).
-B. CommitHistory.tsx: delete 124-173 and useViewport, change `if (isMobile && selectedFile)` to `if (selectedFile)`, return the plain list unconditionally, and stop passing `selectedFile` to CommitItem.
-C. CommitItem.tsx: delete the `selectedFile` prop and FileRow's `isSelected`.
-D. FileChanges.tsx: delete `isFileSelected`, `selectedPath`, `selectedRepoPath` and FileItem's `isSelected` (keep the `bg-background hover:bg-accent/50` classes).
-E. test/bugfix-b020.test.ts: delete the B024 describe, its import and its header comment. Keep B020.
+   B. CommitHistory.tsx: delete 124-173 and useViewport, change `if (isMobile && selectedFile)` to `if (selectedFile)`, return the plain list unconditionally, and stop passing `selectedFile` to CommitItem.
+   C. CommitItem.tsx: delete the `selectedFile` prop and FileRow's `isSelected`.
+   D. FileChanges.tsx: delete `isFileSelected`, `selectedPath`, `selectedRepoPath` and FileItem's `isSelected` (keep the `bg-background hover:bg-accent/50` classes).
+   E. test/bugfix-b020.test.ts: delete the B024 describe, its import and its header comment. Keep B020.
 
 **Verify.** `npm run test:unit -- test/bugfix-b020.test.ts` · `npx tsc --noEmit`
 
@@ -253,7 +257,7 @@ E. test/bugfix-b020.test.ts: delete the B024 describe, its import and its header
 
 1. Delete components/PRCreationModal.tsx.
 2. In components/GitPanel/index.tsx delete the import (22), the `showPRModal` state (122), the desktop modal JSX (687-693), the props `showPRModal`, `onShowPRModal` and `onClosePRModal` where they are passed (467, 492, 493), typed (705, 733, 734) and destructured (744, 763, 764), and the mobile modal JSX (929-935).
-Keep useCreatePR and the Create PR buttons: they are the live flow.
+   Keep useCreatePR and the Create PR buttons: they are the live flow.
 
 **Verify.** the full gate · `npx tsc --noEmit`
 

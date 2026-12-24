@@ -9,18 +9,18 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `session-api-B1` | bug | critical | Deleting a session force-removes its worktree while another session still works in it | 5 |
-| `session-api-B2` | bug | high | Status poll stores another session's Claude conversation id when two sessions share a folder | 60 |
-| `session-api-B3` | bug | high | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line | 40 |
-| `session-api-B4` | bug | high | Renaming a worktree session deletes its pushed branch and leaves branch_name stale | 20 |
-| `session-api-B5` | bug | high | Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues | 0 |
-| `session-api-B6` | bug | high | A renamed live session disappears from status, notifications, the queue and the auto features | 0 |
-| `session-api-B7` | bug | medium | Session summaries never read the Claude transcript, only the last 500 screen lines | 45 |
-| `session-api-B8` | bug | medium | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks | 0 |
-| `session-api-B9` | bug | medium | The "Stop the agent before rewinding" check can never fire | 0 |
-| `session-api-D1` | dead-code | high | Three session routes nothing calls: /pr, /preview and /events | 515 |
+| ID               | Type      | Severity | Title                                                                                                  | Lines removed |
+| ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
+| `session-api-B1` | bug       | critical | Deleting a session force-removes its worktree while another session still works in it                  |             5 |
+| `session-api-B2` | bug       | high     | Status poll stores another session's Claude conversation id when two sessions share a folder           |            60 |
+| `session-api-B3` | bug       | high     | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line |            40 |
+| `session-api-B4` | bug       | high     | Renaming a worktree session deletes its pushed branch and leaves branch_name stale                     |            20 |
+| `session-api-B5` | bug       | high     | Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues  |             0 |
+| `session-api-B6` | bug       | high     | A renamed live session disappears from status, notifications, the queue and the auto features          |             0 |
+| `session-api-B7` | bug       | medium   | Session summaries never read the Claude transcript, only the last 500 screen lines                     |            45 |
+| `session-api-B8` | bug       | medium   | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks           |             0 |
+| `session-api-B9` | bug       | medium   | The "Stop the agent before rewinding" check can never fire                                             |             0 |
+| `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events                                          |           515 |
 
 ## Bug fixes
 
@@ -44,6 +44,7 @@ The sibling reclaim route already refuses this case: `Worktree is in use by a se
 1. Import `normalizeWorktreePath` from "@/lib/worktrees".
 
 2. Just above line 655 (after commitConductorSessionDeletion, so the deleted rows are already gone) add:
+
 ```ts
 // Keep a folder that a remaining session still works in (a "Fresh start", or
 // a session started there). It stays reclaimable from the Worktrees view.
@@ -59,6 +60,7 @@ const stillUsed = (dir: string) => {
 3. Line 670 becomes `if (stoaChildren.length > 0 && !stillUsed(workspaceDir)) {`.
 
 4. Replace the two duplicated cleanup blocks (678-712) with one loop:
+
 ```ts
 for (const owner of [claimedSession, ...deletionPlan.interactiveWorkers]) {
   const worktreePath = owner.worktree_path;
@@ -111,6 +113,7 @@ In status/route.ts:
 1. Once per poll build `const takenClaudeIds = new Set((queries.getAllSessions(db).all() as Session[]).map((s) => s.claude_session_id).filter((v): v is string => Boolean(v)));`.
 
 2. Line 329, start from the stored id for Claude:
+
 ```ts
 let claudeSessionId =
   resolvedSessionIds.get(id) ??
@@ -156,6 +159,7 @@ Separately, the row is inserted at 378 before `await backend.create(...)` at 418
 Apply after the shared-queue fix ("Prompts queued through the API are never delivered"); this relies on it.
 
 1. Replace lines 427-447 with the delivery that fork/route.ts:108 uses:
+
 ```ts
 if (sendContext) {
   // The status ticker delivers it at the session's first idle turn.
@@ -165,6 +169,7 @@ if (sendContext) {
   );
 }
 ```
+
 Import enqueuePrompt from "@/lib/prompt-queue".
 
 2. Delete waitForClaudeReady and sendToTmux (174-201).
@@ -197,6 +202,7 @@ There is also no guard for a worktree switched to another branch. deleteWorktree
 **Change.**
 
 1. In [id]/route.ts replace the body of the `try` at 278-291 (import `remoteBranchExists` from "@/lib/git"):
+
 ```ts
 const currentBranch = await getCurrentBranch(existing.worktree_path);
 const newBranchName = generateBranchName(body.name);
@@ -241,6 +247,7 @@ The repo already works around this in two places: lib/agent-updates-server.ts:66
 **Change.**
 
 In lib/prompt-queue.ts replace line 9 with the pattern from lib/fleet/recovery-gate.ts:
+
 ```ts
 // On globalThis: the route bundles and server.ts each load their own copy of
 // this module, and the ticker must see what the routes queued
@@ -250,6 +257,7 @@ const shared = globalThis as typeof globalThis & {
 };
 const queues = (shared.__stoaPromptQueues ??= new Map<string, string[]>());
 ```
+
 Correct the header comment to match. Nothing else changes. `seenClientKeys` is used only by the queue route, so it can stay module-local.
 
 **Regression test.** In test/prompt-queue.test.ts: `vi.resetModules(); const routeCopy = await import("../lib/prompt-queue"); vi.resetModules(); const serverCopy = await import("../lib/prompt-queue"); routeCopy.enqueuePrompt("a", "from a route"); expect(serverCopy.hasAnyQueued()).toBe(true); expect(serverCopy.dequeuePrompt("a")).toBe("from a route"); expect(routeCopy.listQueue("a")).toEqual([]);`. It fails before the fix because the second copy is empty.
@@ -278,6 +286,7 @@ The repo already handles this elsewhere. lib/agent-updates-server.ts:152-153: "R
 **Change.**
 
 status/route.ts: import `backendKeyForSession`, move `const db = getDb();` above line 290, and resolve rows first:
+
 ```ts
 const rowsByKey = new Map(
   (queries.getAllSessions(db).all() as Session[]).map(
@@ -295,6 +304,7 @@ const sessionRow =
 const agentType =
   sessionRow?.agent_type ?? getAgentTypeFromSessionName(sessionName);
 ```
+
 The isGenericSessionLaunchAllowed check below stays, so internal rows stay hidden. The row's agent_type must win over the name: a Claude session renamed "codex fix" would otherwise read as Codex.
 
 lib/session-status.ts: keep the rows it already reads. Build `const idByKey = new Map(rows.map((s) => [backendKeyForSession(s), s.id]))`, filter with `(idByKey.has(name) || MANAGED.test(name)) && !protectedBackendKeys.has(name)`, and use `id: idByKey.get(name) ?? getSessionIdFromName(name)`.
@@ -323,6 +333,7 @@ The comments promise otherwise (203: "Claude's JSONL when available, else the te
 **Change.**
 
 Replace the Claude branch of readConversation (210-221) with:
+
 ```ts
 let conversation: string | null = null;
 if (session.agent_type === "claude" && session.claude_session_id) {
@@ -334,6 +345,7 @@ if (session.agent_type === "claude" && session.claude_session_id) {
   if (raw) conversation = parseClaudeTranscript(raw).slice(-200_000);
 }
 ```
+
 Keep the scrollback fallback below it. Delete getClaudeSessionId, encodeProjectPath and readClaudeSessionHistory (115-150) and the imports they leave unused: readFileSync/existsSync, join, homedir, claudeProjectDirName and findClaudeProjectDir. The `.slice` cap is required, because parseClaudeTranscript has no size limit.
 
 **Regression test.** GET summarize with a Claude row whose claude_session_id is set, `readClaudeTranscriptRaw` mocked to return a small JSONL, and `backend.capture` returning different text. Expect runClaudeOneshot to receive the transcript text and capture not to be called. Second case: readClaudeTranscriptRaw returns null, and the capture text is used.
@@ -360,6 +372,7 @@ That loop runs in `ORDER BY updated_at DESC` order and swallows errors (`// Cont
 **Change.**
 
 1. Accept keys owned by the interactive rows:
+
 ```ts
 const genericKeys = new Set(genericSessions.map(backendKeyForSession));
 const tmuxSessions = sessions.filter(
@@ -371,6 +384,7 @@ const tmuxSessions = sessions.filter(
 ```
 
 2. Replace the delete loop (53-60) with passes that repeat while they make progress:
+
 ```ts
 let deletedFromDb = 0;
 let remaining = genericSessions;
@@ -412,12 +426,14 @@ The UI relies on this check: "block it (the route enforces this too)" (component
 **Change.**
 
 Ask the live status instead of the column:
+
 ```ts
 const { status } = await statusDetector.getStatusDetail(
   backendKeyForSession(session)
 );
 if (status === "running") {
 ```
+
 Import `statusDetector` from "@/lib/status-detector" and `backendKeyForSession` from "@/lib/providers/registry". The rest of the block stays the same.
 
 **Regression test.** New route test with statusDetector and restoreSnapshot mocked, and the row's status left at the default "idle". getStatusDetail returning "running" gives 409 and restoreSnapshot is not called. "idle" and "dead" give 200 and call restoreSnapshot.
@@ -444,6 +460,7 @@ Import `statusDetector` from "@/lib/status-detector" and `backendKeyForSession` 
 A search for template-literal paths ending in /pr, /preview or /events in app, components, data, hooks, lib, mcp, public, scripts and server.ts finds only the Fleet approvals preview and the /ws/events socket. docs/ and README.md do not mention the three routes, while docs/api.md does document /read, /wait and /send-keys.
 
 Replacements in use:
+
 - PRs go through /api/git/pr (PRCreationModal.tsx:83, data/git/queries.ts:180).
 - The activity view uses /api/audit, which supports `?session=` (data/audit/queries.ts:41,71).
 

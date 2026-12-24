@@ -9,13 +9,13 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-approvals-B1` | bug | high | A successful worker kill leaks host-wide runtime slots and reserved tokens, and never closes the worker's cost account | 3 |
-| `fleet-approvals-B2` | bug | high | Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task) | 2 |
-| `fleet-approvals-B3` | bug | high | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session | 0 |
-| `fleet-approvals-B4` | bug | high | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever | 0 |
-| `fleet-approvals-S1` | simplify | medium | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice | 84 |
+| ID                   | Type     | Severity | Title                                                                                                                         | Lines removed |
+| -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-approvals-B1` | bug      | high     | A successful worker kill leaks host-wide runtime slots and reserved tokens, and never closes the worker's cost account        |             3 |
+| `fleet-approvals-B2` | bug      | high     | Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task) |             2 |
+| `fleet-approvals-B3` | bug      | high     | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session                                 |             0 |
+| `fleet-approvals-B4` | bug      | high     | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever                      |             0 |
+| `fleet-approvals-S1` | simplify | medium   | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice                       |            84 |
 
 ## Bug fixes
 

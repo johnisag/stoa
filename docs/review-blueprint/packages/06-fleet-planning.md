@@ -9,15 +9,15 @@
 
 ## Task index
 
-| ID | Type | Severity | Title | Lines removed |
-| --- | --- | --- | --- | ---: |
-| `fleet-planning-B1` | bug | high | Automatic planning can never launch on macOS/Linux: the planner result path is built with Windows separators | 0 |
-| `fleet-planning-B2` | bug | high | File claims containing [ ] (Next.js routes such as app/api/[id]/route.ts) are rejected or cut in half | 0 |
-| `fleet-planning-B3` | bug | medium | One planner that throws stops polling of all later planners and all Fleet automation | 0 |
-| `fleet-planning-B4` | bug | medium | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree | 0 |
-| `fleet-planning-B5` | bug | medium | A repository registered as ~/path leaves the planner in cleanup_pending forever | 0 |
-| `fleet-planning-D1` | dead-code | medium | Delete the six exported Fleet*SourceInput types that nothing imports | 76 |
-| `fleet-planning-S1` | simplify | medium | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times | 65 |
+| ID                  | Type      | Severity | Title                                                                                                                              | Lines removed |
+| ------------------- | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-planning-B1` | bug       | high     | Automatic planning can never launch on macOS/Linux: the planner result path is built with Windows separators                       |             0 |
+| `fleet-planning-B2` | bug       | high     | File claims containing [ ] (Next.js routes such as app/api/[id]/route.ts) are rejected or cut in half                              |             0 |
+| `fleet-planning-B3` | bug       | medium   | One planner that throws stops polling of all later planners and all Fleet automation                                               |             0 |
+| `fleet-planning-B4` | bug       | medium   | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree |             0 |
+| `fleet-planning-B5` | bug       | medium   | A repository registered as ~/path leaves the planner in cleanup_pending forever                                                    |             0 |
+| `fleet-planning-D1` | dead-code | medium   | Delete the six exported Fleet*SourceInput types that nothing imports                                                               |            76 |
+| `fleet-planning-S1` | simplify  | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times                          |            65 |
 
 ## Bug fixes
 
