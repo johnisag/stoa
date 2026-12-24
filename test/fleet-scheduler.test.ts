@@ -2014,6 +2014,53 @@ describe("fleet scheduler", () => {
     ).toBe(1);
   });
 
+  it("clears recovery_required on reconcile once an unresolved spawn lease expires", async () => {
+    const runId = addRun();
+    const taskId = addTask(runId, "lib/a.ts", 1);
+    db.prepare(
+      `UPDATE fleet_tasks SET status = 'leasing', current_attempt = 1,
+       lease_expires_at = '2026-08-01T12:01:00.000Z' WHERE id = ?`
+    ).run(taskId);
+    db.prepare(
+      `INSERT INTO fleet_workers
+       (id, fleet_run_id, task_id, status, provider, attempt, spawn_request_id,
+        lease_expires_at, reservation_usd)
+       VALUES ('unresolved-worker', ?, ?, 'spawning', 'codex', 1,
+               'unresolved-request', '2026-08-01T12:01:00.000Z', 0.25)`
+    ).run(runId, taskId);
+    const deps = schedulerDeps();
+
+    await recoverFleetRuns(deps);
+    expect(
+      db
+        .prepare(
+          `SELECT status, recovery_required FROM fleet_runs WHERE id = ?`
+        )
+        .get(runId)
+    ).toEqual({ status: "paused", recovery_required: 1 });
+
+    await reconcileFleetRuns({
+      ...deps,
+      now: () => new Date("2026-08-01T12:01:01.000Z"),
+    });
+
+    expect(
+      db
+        .prepare(`SELECT recovery_required FROM fleet_runs WHERE id = ?`)
+        .get(runId)
+    ).toEqual({ recovery_required: 0 });
+    expect(
+      db
+        .prepare(
+          `SELECT status, terminal_cause FROM fleet_workers WHERE fleet_run_id = ?`
+        )
+        .get(runId)
+    ).toEqual({ status: "failed", terminal_cause: "recovery_expired" });
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(taskId)
+    ).toEqual({ status: "ready" });
+  });
+
   it("does not retry an expired final attempt and accounts committed budget", async () => {
     const runId = addRun({ recovery: 1 });
     const taskId = addTask(runId, "lib/a.ts", 1);
