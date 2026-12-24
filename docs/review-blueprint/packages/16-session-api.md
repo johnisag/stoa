@@ -11,7 +11,6 @@
 
 | ID               | Type      | Severity | Title                                                                                                  | Lines removed |
 | ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
-| `session-api-B1` | bug       | critical | Deleting a session force-removes its worktree while another session still works in it                  |             5 |
 | `session-api-B2` | bug       | high     | Status poll stores another session's Claude conversation id when two sessions share a folder           |            60 |
 | `session-api-B3` | bug       | high     | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line |            40 |
 | `session-api-B4` | bug       | high     | Renaming a worktree session deletes its pushed branch and leaves branch_name stale                     |            20 |
@@ -23,67 +22,6 @@
 | `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events                                          |           515 |
 
 ## Bug fixes
-
-### `session-api-B1` · Deleting a session force-removes its worktree while another session still works in it
-
-- **Severity:** critical · **Confidence:** high
-- **Files:** `app/api/sessions/[id]/route.ts`, `lib/worktrees.ts`, `app/api/sessions/[id]/summarize/route.ts`, `app/api/worktrees/route.ts`, `test/session-delete-route.test.ts`
-- **Find:** in `app/api/sessions/[id]/route.ts`, the line `if (claimedSession.worktree_paths) {`
-- **Symbol:** `DELETE`
-
-**Problem.** Lines 681-694: `if (claimedSession.worktree_path && isStoaWorktree(claimedSession.worktree_path))` leads straight to `await deleteWorktree(worktreePath, mainRepoPath ?? path.dirname(worktreePath), false)`. Nothing checks other sessions. The worker loop (697-712) and `removeWorkspace(workspaceDir, stoaChildren)` (670-675) behave the same. deleteWorktree runs `git worktree remove <path> --force`, then falls back to `fs.promises.rm(worktreePath, { recursive: true, force: true })` (lib/worktrees.ts:181-206).
-
-A second session in the same folder is easy to get. "Fresh start" (components/SessionCard.tsx:499-512) inserts the new row with the original's pane cwd, `null, // no parent - fresh start`, and no worktree_path (summarize/route.ts:378-390). The 409 that protects sessions with forks therefore does not apply.
-
-The sibling reclaim route already refuses this case: `Worktree is in use by a session — delete the session first` (app/api/worktrees/route.ts:162-171). No test pins the removal: test/session-delete-route.test.ts mocks `isStoaWorktree: () => false`.
-
-**Failure scenario.** 1) Session S has its own worktree W. 2) The user picks "Fresh start" on S, which creates "S (fresh)" running in W. 3) The user deletes the old S. DELETE force-removes W under the running fresh session, so every uncommitted change is lost and the agent sits in a deleted directory. The same happens to any session whose working directory is W or a folder inside it, and to multi-repo workspaces.
-
-**Change.**
-
-1. Import `normalizeWorktreePath` from "@/lib/worktrees".
-
-2. Just above line 655 (after commitConductorSessionDeletion, so the deleted rows are already gone) add:
-
-```ts
-// Keep a folder that a remaining session still works in (a "Fresh start", or
-// a session started there). It stays reclaimable from the Worktrees view.
-const stillUsed = (dir: string) => {
-  const root = normalizeWorktreePath(dir);
-  return (queries.getAllSessions(db).all() as Session[]).some((s) => {
-    const cwd = normalizeWorktreePath(s.working_directory);
-    return cwd === root || cwd.startsWith(root + path.sep);
-  });
-};
-```
-
-3. Line 670 becomes `if (stoaChildren.length > 0 && !stillUsed(workspaceDir)) {`.
-
-4. Replace the two duplicated cleanup blocks (678-712) with one loop:
-
-```ts
-for (const owner of [claimedSession, ...deletionPlan.interactiveWorkers]) {
-  const worktreePath = owner.worktree_path;
-  if (!worktreePath || !isStoaWorktree(worktreePath) || stillUsed(worktreePath))
-    continue;
-  runInBackground(async () => {
-    const mainRepoPath = await getMainRepoPath(worktreePath);
-    await deleteWorktree(
-      worktreePath,
-      mainRepoPath ?? path.dirname(worktreePath),
-      false
-    );
-  }, `cleanup-worktree-${owner.id}`);
-}
-```
-
-**Regression test.** In test/session-delete-route.test.ts make the mocks usable: `isStoaWorktree: (p) => p.startsWith("/wt/")`, `normalizeWorktreePath: (p) => p`, `getMainRepoPath: async () => "/repo"`, `deleteWorktree: state.deleteWorktree`, and `runInBackground: (task) => task()`. Case 1: S has worktree_path and working_directory `/wt/feat`, and a second row has working_directory `/wt/feat`. DELETE S returns 200 and deleteWorktree is NOT called. Case 2: only S exists, and deleteWorktree is called with (`/wt/feat`, `/repo`, false).
-
-**Verify.** `npm run test:unit -- test/session-delete-route.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. A kept worktree is not removed later when the second session is deleted, because that row has no worktree_path. It then shows as an orphan in the Worktrees view and can be reclaimed there. `stillUsed` is only called for Stoa worktrees, so the existing mocks in the two test files that import this route are unaffected.
-
-**Commit.** `fix(session-api): Deleting a session force-removes its worktree while another session still works in it`
 
 ### `session-api-B2` · Status poll stores another session's Claude conversation id when two sessions share a folder
 

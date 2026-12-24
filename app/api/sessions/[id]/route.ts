@@ -13,6 +13,7 @@ import {
   deleteWorktree,
   isStoaWorktree,
   getMainRepoPath,
+  normalizeWorktreePath,
 } from "@/lib/worktrees";
 import { removeWorkspace } from "@/lib/multi-repo-worktree";
 import { releasePort } from "@/lib/ports";
@@ -652,6 +653,16 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       releasePort(id);
     }
 
+    // Keep a folder that a remaining session still works in (a "Fresh start", or
+    // a session started there). It stays reclaimable from the Worktrees view.
+    const stillUsed = (dir: string) => {
+      const root = normalizeWorktreePath(dir);
+      return (queries.getAllSessions(db).all() as Session[]).some((s) => {
+        const cwd = normalizeWorktreePath(s.working_directory);
+        return cwd === root || cwd.startsWith(root + path.sep);
+      });
+    };
+
     // Multi-repo workspace session: tear down EVERY worktree this session created
     // (one per picked sub-repo), unregistering each from its parent repo, then
     // remove the workspace dir. Background + best-effort, like the single case.
@@ -667,7 +678,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       // Only reclaim worktrees Stoa created (under ~/.stoa/worktrees).
       const stoaChildren = childPaths.filter((p) => isStoaWorktree(p));
       const workspaceDir = claimedSession.working_directory;
-      if (stoaChildren.length > 0) {
+      if (stoaChildren.length > 0 && !stillUsed(workspaceDir)) {
         runInBackground(
           () => removeWorkspace(workspaceDir, stoaChildren),
           `cleanup-workspace-${id}`
@@ -675,14 +686,14 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       }
     }
 
-    // Clean up worktree in background (non-blocking). Fall back to the worktree's
-    // parent dir when the owning repo can't be resolved (a broken worktree) so a
-    // dead worktree is still removed rather than silently skipped.
-    if (
-      claimedSession.worktree_path &&
-      isStoaWorktree(claimedSession.worktree_path)
-    ) {
-      const worktreePath = claimedSession.worktree_path; // Capture for closure
+    for (const owner of [claimedSession, ...deletionPlan.interactiveWorkers]) {
+      const worktreePath = owner.worktree_path;
+      if (
+        !worktreePath ||
+        !isStoaWorktree(worktreePath) ||
+        stillUsed(worktreePath)
+      )
+        continue;
       runInBackground(async () => {
         const mainRepoPath = await getMainRepoPath(worktreePath);
         await deleteWorktree(
@@ -690,25 +701,7 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
           mainRepoPath ?? path.dirname(worktreePath),
           false
         );
-      }, `cleanup-worktree-${id}`);
-    }
-
-    // Also cleanup worker worktrees in background
-    if (deletionPlan.interactiveWorkers.length > 0) {
-      for (const worker of deletionPlan.interactiveWorkers) {
-        if (worker.worktree_path && isStoaWorktree(worker.worktree_path)) {
-          const worktreePath = worker.worktree_path; // Capture for closure
-          const workerId = worker.id; // Capture ID for task name
-          runInBackground(async () => {
-            const mainRepoPath = await getMainRepoPath(worktreePath);
-            await deleteWorktree(
-              worktreePath,
-              mainRepoPath ?? path.dirname(worktreePath),
-              false
-            );
-          }, `cleanup-worker-worktree-${workerId}`);
-        }
-      }
+      }, `cleanup-worktree-${owner.id}`);
     }
 
     return NextResponse.json({ success: true });

@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   clearQueue: vi.fn((_id: string) => {}),
   deleteChannels: vi.fn((_id: string) => 0),
   deleteSchedules: vi.fn((_id: string) => 0),
+  deleteWorktree: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/db", async (importOriginal) => {
@@ -28,9 +29,10 @@ vi.mock("@/lib/session-backend", () => ({
 vi.mock("@/lib/orchestration", () => ({ killWorker: state.workerKill }));
 vi.mock("@/lib/projects", () => ({ getProject: () => null }));
 vi.mock("@/lib/worktrees", () => ({
-  deleteWorktree: vi.fn(),
-  isStoaWorktree: () => false,
-  getMainRepoPath: vi.fn(),
+  deleteWorktree: state.deleteWorktree,
+  isStoaWorktree: (p: string) => p.startsWith("/wt/"),
+  normalizeWorktreePath: (p: string) => p,
+  getMainRepoPath: async () => "/repo",
 }));
 vi.mock("@/lib/multi-repo-worktree", () => ({ removeWorkspace: vi.fn() }));
 vi.mock("@/lib/ports", () => ({ releasePort: vi.fn() }));
@@ -39,7 +41,9 @@ vi.mock("@/lib/git", () => ({
   getCurrentBranch: vi.fn(),
   renameBranch: vi.fn(),
 }));
-vi.mock("@/lib/async-operations", () => ({ runInBackground: vi.fn() }));
+vi.mock("@/lib/async-operations", () => ({
+  runInBackground: (task: () => unknown) => task(),
+}));
 vi.mock("@/lib/mcp-config", () => ({ removeConductorMarker: vi.fn() }));
 vi.mock("@/lib/prompt-queue", () => ({ clearQueue: state.clearQueue }));
 vi.mock("@/lib/channels", () => ({
@@ -116,6 +120,8 @@ beforeEach(() => {
   state.clearQueue.mockClear();
   state.deleteChannels.mockClear();
   state.deleteSchedules.mockClear();
+  state.deleteWorktree.mockReset();
+  state.deleteWorktree.mockResolvedValue(undefined);
 });
 
 describe("DELETE /api/sessions/[id] conductor boundary", () => {
@@ -256,5 +262,43 @@ describe("DELETE /api/sessions/[id] conductor boundary", () => {
     expect(db().prepare(`SELECT id FROM sessions`).all()).toEqual([
       { id: "conductor" },
     ]);
+  });
+
+  it("keeps a worktree that a remaining session still works in", async () => {
+    addSession({ id: "original" });
+    addSession({ id: "fresh" });
+    db()
+      .prepare(
+        `UPDATE sessions SET worktree_path = '/wt/feat', working_directory = '/wt/feat' WHERE id = 'original'`
+      )
+      .run();
+    db()
+      .prepare(
+        `UPDATE sessions SET working_directory = '/wt/feat' WHERE id = 'fresh'`
+      )
+      .run();
+
+    const response = await remove("original");
+
+    expect(response.status).toBe(200);
+    expect(state.deleteWorktree).not.toHaveBeenCalled();
+  });
+
+  it("deletes the worktree when no remaining session works in it", async () => {
+    addSession({ id: "solo" });
+    db()
+      .prepare(
+        `UPDATE sessions SET worktree_path = '/wt/feat', working_directory = '/wt/feat' WHERE id = 'solo'`
+      )
+      .run();
+
+    const response = await remove("solo");
+
+    expect(response.status).toBe(200);
+    expect(state.deleteWorktree).toHaveBeenCalledWith(
+      "/wt/feat",
+      "/repo",
+      false
+    );
   });
 });
