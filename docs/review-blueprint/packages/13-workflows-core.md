@@ -5,52 +5,18 @@
 
 - **Package key:** `workflows-core`
 - **Scope:** Workflows: pipeline engine, generation, saved workflows, command layer.
-- **Tasks:** 5 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
+- **Tasks:** 4 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
 
 ## Task index
 
 | ID                  | Type | Severity | Title                                                                                                                       | Lines removed |
 | ------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `workflows-core-B3` | bug  | high     | In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout                    |             0 |
 | `workflows-core-B4` | bug  | high     | Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout  |             0 |
 | `workflows-core-B5` | bug  | high     | A step whose task could not be typed into the agent is reported as succeeded                                                |             0 |
 | `workflows-core-B6` | bug  | medium   | A server restart while steps are launching leaves unattended workers running that nothing stops                             |            15 |
 | `workflows-core-B7` | bug  | medium   | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted |             0 |
 
 ## Bug fixes
-
-### `workflows-core-B3` · In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/pipeline/default-deps.ts`, `test/pipeline-default-deps.test.ts`, `docs/v3/workflows.md`
-- **Find:** in `lib/pipeline/default-deps.ts`, the line `workingDirectory: step.workingDirectory || spec.workingDirectory,`
-- **Symbol:** `defaultExecutorDeps.spawn`
-
-**Problem.** The `useWorktree: true` call passes no base branch, so spawnWorker uses `baseBranch = "main"` (lib/orchestration.ts:354). addWorktreeWithBranch tries only `origin/main`, `refs/heads/main` and `main`, then throws (lib/worktrees.ts:147-167). spawnWorker catches it, logs "Failed to create worktree:" and continues ("Generic orchestration preserves its historical source-checkout fallback", lib/orchestration.ts:455-463) with the source checkout as cwd and worktree_path null. readOutput then returns nothing: `if (!result.worktreePath) return "";` (default-deps.ts:95). Other worktree creators resolve the real default branch first: lib/multi-repo-worktree.ts:120 `const baseBranch = await getDefaultBranch(repoPath);`, lib/fleet/service.ts:951, lib/fleet/planner.ts:480.
-
-**Failure scenario.** A project whose default branch is `master`, `develop` or `trunk`, with no `main`. Start a workflow with parallel steps: up to four agents with approvals bypassed edit the user's own working tree at the same time, and every `{{steps.x.output}}` resolves to an empty string. Expected: each step gets its own worktree based on the repository's default branch.
-
-**Change.**
-
-In default-deps.ts add `import { getDefaultBranch } from "../git";` (the async version). Before the second spawnWorker call add:
-
-const workingDirectory = step.workingDirectory || spec.workingDirectory;
-
-and in that call pass `workingDirectory,` plus:
-
-// Not a git repository: getDefaultBranch rejects and spawnWorker keeps its
-// documented fallback to the working directory.
-baseBranch: await getDefaultBranch(workingDirectory).catch(() => "main"),
-
-Leave the `useWorktree: false` call for shared steps alone. Do not add requireWorktree: running in a folder that is not a git repository is documented behavior. In docs/v3/workflows.md:273 replace `baseBranch: "main"` with "based on the repository's default branch".
-
-**Regression test.** test/pipeline-default-deps.test.ts: mock `@/lib/git` with `getDefaultBranch: vi.fn(async () => "master")`. Assert spawnWorker receives `baseBranch: "master"`. Then make the mock reject and assert `baseBranch: "main"` and that spawn still resolves.
-
-**Verify.** `npm run test:unit -- test/pipeline-default-deps.test.ts` · `npx tsc --noEmit`
-
-**Risk.** A repository that has a `main` branch but whose origin/HEAD points elsewhere now bases steps on its default branch, the same as the New Session dialog and Fleet. The new await sits before spawnWorker only, so launch order does not change.
-
-**Commit.** `fix(workflows-core): In a repository without a main branch, every workflow step runs unattended in the user's l`
 
 ### `workflows-core-B4` · Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout
 

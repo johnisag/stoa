@@ -23,6 +23,7 @@
 import path from "path";
 import { readFile } from "fs/promises";
 import { spawnWorker, terminateWorkflowWorker } from "../orchestration";
+import { getDefaultBranch } from "../git";
 import { statusDetector } from "../status-detector";
 import { getProvider } from "../providers";
 import { sessionKey } from "../providers/registry";
@@ -69,13 +70,19 @@ export function defaultExecutorDeps(runId: string): ExecutorDeps {
         });
         return { sessionId: session.id, worktreePath: sharedWorktreePath };
       }
+      const workingDirectory = step.workingDirectory || spec.workingDirectory;
       const session = await spawnWorker({
         workflowOwner: { runId, stepId: step.id },
         task: step.task,
-        workingDirectory: step.workingDirectory || spec.workingDirectory,
+        workingDirectory,
         agentType: step.agent,
         model: step.model,
         useWorktree: true,
+        // Not a git repository: getDefaultBranch rejects and spawnWorker keeps its
+        // documented fallback to the working directory.
+        baseBranch: await getDefaultBranch(workingDirectory).catch(
+          () => "main"
+        ),
       });
       // First "shared" step: remember its worktree + owner so later shared steps
       // reuse it and so the reap never deletes it out from under them.

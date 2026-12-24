@@ -38,6 +38,10 @@ const backend = vi.hoisted(() => ({
 vi.mock("@/lib/session-backend", () => ({
   getSessionBackend: () => backend,
 }));
+
+const getDefaultBranchMock = vi.hoisted(() => vi.fn(async () => "master"));
+
+vi.mock("@/lib/git", () => ({ getDefaultBranch: getDefaultBranchMock }));
 vi.mock("@/lib/orchestration", () => ({
   spawnWorker: spawnWorkerMock,
   terminateWorkflowWorker: terminateWorkerMock,
@@ -89,6 +93,8 @@ beforeEach(() => {
   getStatusDetailMock.mockClear();
   acknowledgeMock.mockClear();
   terminateWorkerMock.mockClear();
+  getDefaultBranchMock.mockClear();
+  getDefaultBranchMock.mockImplementation(async () => "master");
 });
 
 describe("defaultExecutorDeps.spawn", () => {
@@ -156,6 +162,30 @@ describe("defaultExecutorDeps.spawn", () => {
         useWorktree: false,
         workingDirectory: "/wt/shared",
       })
+    );
+  });
+
+  it("bases worktrees on the repository's default branch, falling back to main when unknown", async () => {
+    getDefaultBranchMock.mockResolvedValueOnce("master");
+    const deps = defaultExecutorDeps(RUN_ID);
+    await deps.spawn(step, spec);
+    expect(getDefaultBranchMock).toHaveBeenCalledWith("/repo");
+    expect(spawnWorkerMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workingDirectory: "/repo",
+        useWorktree: true,
+        baseBranch: "master",
+      })
+    );
+
+    getDefaultBranchMock.mockRejectedValueOnce(
+      new Error("not a git repository")
+    );
+    await expect(deps.spawn(step, spec)).resolves.toMatchObject({
+      sessionId: "worker-1",
+    });
+    expect(spawnWorkerMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ baseBranch: "main" })
     );
   });
 });
