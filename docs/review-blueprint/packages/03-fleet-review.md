@@ -11,69 +11,12 @@
 
 | ID                | Type     | Severity | Title                                                                                                                     | Lines removed |
 | ----------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-review-B1` | bug      | high     | A review lane that ends without a session leaves its task in 'reviewing' forever                                          |             0 |
 | `fleet-review-B2` | bug      | high     | Pausing a run (operator or budget auto-pause) throws away its in-flight reviews and fixes                                 |             0 |
 | `fleet-review-B3` | bug      | medium   | A failed backend probe is treated as a dead reviewer or fixer                                                             |             0 |
 | `fleet-review-B4` | bug      | medium   | Two review tasks that wait for budget block reviews of every other run                                                    |             0 |
 | `fleet-review-S1` | simplify | medium   | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other |           105 |
 
 ## Bug fixes
-
-### `fleet-review-B1` · A review lane that ends without a session leaves its task in 'reviewing' forever
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/task-review.ts`, `test/fleet-task-review.test.ts`
-- **Find:** in `lib/fleet/task-review.ts`, the line `function finalizeReviews(`
-- **Symbol:** `finalizeReviews`
-
-**Problem.** finalizeReviews returns false before it looks at any verdict when a lane has no session id: `new Set(rows.map((row) => row.reviewer_session_id)).size !== rows.length || rows.some((row) => !row.reviewer_session_id)` (2333-2334). Lanes can legitimately end as `changes_requested` with reviewer_session_id = '':
-(a) spawnWorker throws the plain Error "Fleet worker requires an isolated worktree" for any `git worktree add` failure (lib/orchestration.ts:455-460). That text does not match TRANSIENT_LAUNCH_ERROR (lib/fleet/auxiliary-retry.ts:10), so startReview calls queueReviewResult without a retry (1935-1943).
-(b) A server restart before the session row exists ends in "task reviewer launch could not be recovered" (2098-2105).
-(c) A pause retires pending lanes (see the pause finding).
-The lane is never recreated: ensureReviewSlots uses INSERT OR IGNORE and the table is UNIQUE (task_id, attempt, head_sha, verification_id, verification_evidence_hash, policy_hash, lens) (lib/db/schema.ts:1822-1825). No operator action helps: RETRYABLE_TASK_STATES (lib/fleet/operator-actions.ts:37-42) does not contain 'reviewing', and 'Reconcile review' runs this same function. Only cancelling the whole run ends it. The stuck task also keeps the oldest t.updated_at, so it permanently holds one of the two slots of `candidates.slice(0, maxTasks)` (2581). Two such tasks stop reviews for every Fleet run.
-
-Same branch, second effect: `row.error` is non-null exactly when a lane produced no usable review (every queueReviewResult call passes `error` except the genuine verdict at 2062-2066). With automatic fixes on, a lane that crashed or timed out is handed to queueAutomaticFix. The paid fixer then receives the synthetic blocker "Code review could not establish clean evidence" and the instruction "Create at least one new commit", although no reviewer found a defect.
-
-No existing test expects a task to stay in 'reviewing' because of a lane without a session.
-
-**Failure scenario.** Four lanes launch and one `git worktree add` fails. That lane is stored as changes_requested with the error 'Fleet worker requires an isolated worktree' and no session; the other three finish clean. Every later tick returns false, the task stays 'reviewing', the run never completes and no error is shown on the task. Expected: the task goes to needs_inspection with the lane's error, where the operator can retry it.
-
-**Change.**
-
-In finalizeReviews:
-
-1. In the first `if` (2330-2337) keep only the lens check and the terminal-state check. Delete the two reviewer_session_id conditions (2333-2334).
-2. Replace 2339-2344 with:
-
-```ts
-const rejected = rows.filter((row) => row.verdict !== "clean");
-if (rejected.length > 0) {
-  // `error` is set only when a lane ended without a usable review, so there
-  // is no finding a fixer could resolve.
-  const reason =
-    automaticFixReason(deps, contract) ??
-    (rejected.every((row) => row.error) ? rejected[0].error : null);
-  return reason
-    ? markReviewNeedsInspection(deps, contract, reason)
-    : queueAutomaticFix(deps, contract, rows);
-}
-if (
-  rows.some((row) => !row.reviewer_session_id) ||
-  new Set(rows.map((row) => row.reviewer_session_id)).size !== rows.length
-) {
-  return false;
-}
-```
-
-The distinct-session requirement stays in force on the only path that reaches ready_to_merge.
-
-**Regression test.** test/fleet-task-review.test.ts: `const { db } = setupDb({ automaticFixes: true }); const harness = runtime(db); harness.spawnReview.mockRejectedValueOnce(new Error("Fleet worker requires an isolated worktree"));` then reconcile twice with `{ maxTasks: 1 }`. Assert that fleet_tasks has status 'needs_inspection' and fix_error 'Fleet worker requires an isolated worktree', and that harness.spawnFix was not called. Today the status stays 'reviewing'.
-
-**Verify.** `npm run test:unit -- test/fleet-task-review.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Keep automaticFixReason first: the test 'turns reviewer mutation into an exact-head blocker when fixes are disabled' expects fix_error 'automatic fixes are disabled'. Behaviour change to be aware of: with automatic fixes on, a task whose only non-clean lanes crashed or timed out now waits for inspection instead of using a fix round. If any lane has a real verdict, the fixer is still queued as today. To keep today's fixer launch for crashed lanes, use `!row.reviewer_session_id` in place of `row.error`. Check with npm run test:unit -- test/fleet-task-review.test.ts test/fleet-sessionless-epic-e2e.test.ts.
-
-**Commit.** `fix(fleet-review): A review lane that ends without a session leaves its task in 'reviewing' forever`
 
 ### `fleet-review-B2` · Pausing a run (operator or budget auto-pause) throws away its in-flight reviews and fixes
 

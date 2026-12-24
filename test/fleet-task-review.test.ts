@@ -774,6 +774,27 @@ describe("Fleet exact-SHA task review and automatic fix runtime", () => {
     expect(restarted.spawnReview).toHaveBeenCalledTimes(4);
   });
 
+  it("sends a review lane that ends without a session to needs_inspection", async () => {
+    const { db } = setupDb({ automaticFixes: true });
+    const harness = runtime(db);
+    harness.spawnReview.mockRejectedValueOnce(
+      new Error("Fleet worker requires an isolated worktree")
+    );
+
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+
+    expect(
+      db
+        .prepare(`SELECT status, fix_error FROM fleet_tasks WHERE id = ?`)
+        .get(TASK_ID)
+    ).toEqual({
+      status: "needs_inspection",
+      fix_error: "Fleet worker requires an isolated worktree",
+    });
+    expect(harness.spawnFix).not.toHaveBeenCalled();
+  });
+
   it("falls back across all review lanes and the fixer without leaking a foreign model", async () => {
     const { db } = setupDb({ automaticFixes: true });
     db.prepare(

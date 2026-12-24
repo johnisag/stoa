@@ -2329,18 +2329,27 @@ function finalizeReviews(
   const byLens = new Map(rows.map((row) => [row.lens, row]));
   if (
     !FLEET_PLAN_REVIEW_LENSES.every((lens) => byLens.has(lens)) ||
-    rows.some((row) => !["clean", "changes_requested"].includes(row.state)) ||
-    new Set(rows.map((row) => row.reviewer_session_id)).size !== rows.length ||
-    rows.some((row) => !row.reviewer_session_id)
+    rows.some((row) => !["clean", "changes_requested"].includes(row.state))
   ) {
     return false;
   }
   const candidate = contract.candidate;
-  if (rows.some((row) => row.verdict !== "clean")) {
-    const reason = automaticFixReason(deps, contract);
+  const rejected = rows.filter((row) => row.verdict !== "clean");
+  if (rejected.length > 0) {
+    // `error` is set only when a lane ended without a usable review, so there
+    // is no finding a fixer could resolve.
+    const reason =
+      automaticFixReason(deps, contract) ??
+      (rejected.every((row) => row.error) ? rejected[0].error : null);
     return reason
       ? markReviewNeedsInspection(deps, contract, reason)
       : queueAutomaticFix(deps, contract, rows);
+  }
+  if (
+    rows.some((row) => !row.reviewer_session_id) ||
+    new Set(rows.map((row) => row.reviewer_session_id)).size !== rows.length
+  ) {
+    return false;
   }
   const nowIso = deps.now().toISOString();
   const changed = deps.db
