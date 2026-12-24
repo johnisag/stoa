@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   enqueuePrompt,
   enqueuePromptIdempotent,
@@ -61,6 +61,17 @@ describe("prompt-queue", () => {
     expect(hasAnyQueued()).toBe(false);
     enqueuePrompt("a", "x");
     expect(hasAnyQueued()).toBe(true);
+  });
+
+  it("shares queues across separate module instances (route bundle vs server.ts)", async () => {
+    vi.resetModules();
+    const routeCopy = await import("../lib/prompt-queue");
+    vi.resetModules();
+    const serverCopy = await import("../lib/prompt-queue");
+    routeCopy.enqueuePrompt("a", "from a route");
+    expect(serverCopy.hasAnyQueued()).toBe(true);
+    expect(serverCopy.dequeuePrompt("a")).toBe("from a route");
+    expect(routeCopy.listQueue("a")).toEqual([]);
   });
 
   describe("removeAt", () => {

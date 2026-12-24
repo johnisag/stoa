@@ -1,12 +1,19 @@
 /**
- * In-memory per-session prompt queue. Lives in the server process and is shared
- * by the Next API routes and the status ticker (same process). Type the next
- * tasks while an agent works; the ticker dispatches them one at a time as the
- * session goes idle. Queues are transient by design — drained quickly as the
- * agent settles — so they're not persisted across a server restart.
+ * In-memory per-session prompt queue. Lives on globalThis so the Next API
+ * routes and the status ticker share it even when they load separate module
+ * instances (see below). Type the next tasks while an agent works; the ticker
+ * dispatches them one at a time as the session goes idle. Queues are transient
+ * by design — drained quickly as the agent settles — so they're not persisted
+ * across a server restart.
  */
 
-const queues = new Map<string, string[]>();
+// On globalThis: the route bundles and server.ts each load their own copy of
+// this module, and the ticker must see what the routes queued
+// (pattern: lib/fleet/recovery-gate.ts).
+const shared = globalThis as typeof globalThis & {
+  __stoaPromptQueues?: Map<string, string[]>;
+};
+const queues = (shared.__stoaPromptQueues ??= new Map<string, string[]>());
 
 /** Append a prompt to a session's queue; returns the updated queue. */
 export function enqueuePrompt(sessionId: string, text: string): string[] {
