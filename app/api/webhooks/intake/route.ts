@@ -135,6 +135,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unknown repo" }, { status: 404 });
   }
 
+  // Anyone can open an issue, so apply the repo's label filter here too. A
+  // comma-separated filter needs every label, like `gh issue list --label`. An
+  // issue labelled later is picked up by the reconciler's own filtered query.
+  if (isGitHub) {
+    const wanted = (repo.label_filter ?? "")
+      .split(",")
+      .map((l) => l.trim().toLowerCase())
+      .filter(Boolean);
+    const present = new Set(task.labels?.map((l) => l.toLowerCase()));
+    if (!wanted.every((l) => present.has(l))) {
+      return NextResponse.json({ ok: true, ignored: true });
+    }
+  }
+
   // 9. Insert the dispatch row.
   const id = randomUUID();
   const nowIso = new Date().toISOString();
