@@ -26,6 +26,7 @@ import {
 import type { ContextTone } from "@/lib/context-window";
 import { cn } from "@/lib/utils";
 import type { Session } from "@/lib/db";
+import type { SessionStatus } from "@/components/views/types";
 
 const STATUS_DOT: Record<string, string> = {
   running: "bg-blue-500",
@@ -43,17 +44,25 @@ const TONE_BAR: Record<ContextTone, string> = {
 
 export function AgentMonitorView({
   sessions,
+  sessionStatuses,
   onOpenSession,
   onClose,
 }: {
   sessions: Session[];
+  sessionStatuses?: Record<string, SessionStatus>;
   onOpenSession?: (sessionId: string) => void;
   onClose?: () => void;
 }) {
   // Reuse the existing cost/usage estimate (Claude transcripts today); a session
   // with no estimate shows zeroes + "—" via buildMonitorRows.
   const { data } = useSessionCosts();
-  const rows = buildMonitorRows(sessions, data?.sessions ?? {});
+  const rows = buildMonitorRows(
+    sessions,
+    data?.sessions ?? {},
+    Object.fromEntries(
+      Object.entries(sessionStatuses ?? {}).map(([id, s]) => [id, s.status])
+    )
+  );
   // Fleet-wide prompt-cache hit rate + $ saved (#12) — how much re-sent context is
   // served from the cheap ~0.1× cache across the fleet, and the estimated dollars that
   // saved vs. full input price. null (hidden) until there's data.
