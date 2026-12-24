@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **88 tasks in 21 packages**: 53 bug fixes
-(0 critical, 7 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
-an estimated 5543 lines.
+The result is **87 tasks in 21 packages**: 52 bug fixes
+(0 critical, 6 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+an estimated 4983 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -134,12 +134,12 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      2 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      3 |         1 |        0 |                455 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      2 |         1 |        0 |                130 |
-| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      7 |         4 |        1 |               1185 |
+| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      6 |         4 |        1 |                625 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      6 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **53** |    **15** |   **20** |           **5543** |
+|     | **Total**                                                                                                             | **52** |    **15** |   **20** |           **4983** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`git-ui-B1`](packages/18-git-ui.md)                           | Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog with the existing DiffView                                              | high       |
 | high     | [`git-ui-B2`](packages/18-git-ui.md)                           | Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"]                               | high       |
 | high     | [`git-ui-B3`](packages/18-git-ui.md)                           | Commit & Push never shows the push result: the form hides itself as soon as the commit lands                                                                       | high       |
 | high     | [`projects-devservers-B2`](packages/20-projects-devservers.md) | Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011                                                                                          | high       |
@@ -244,7 +243,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `app/api/dispatch/dispatches/[id]/route.ts`: [`dispatch-ui-B5`](packages/12-dispatch-ui.md)
 - `app/api/dispatch/repos/[id]/open-issues/route.ts`: [`dispatch-ui-B5`](packages/12-dispatch-ui.md)
 - `app/api/sessions/[id]/route.ts`: [`session-api-B8`](packages/16-session-api.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
-- `components/GitDrawer/index.tsx`: [`git-ui-B1`](packages/18-git-ui.md), [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
+- `components/GitDrawer/index.tsx`: [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
 - `components/Pane/index.tsx`: [`app-shell-B3`](packages/21-app-shell.md), [`app-shell-B4`](packages/21-app-shell.md), [`app-shell-B5`](packages/21-app-shell.md), [`app-shell-B6`](packages/21-app-shell.md), [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
 - `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B2`](packages/10-fleet-ui.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
 - `docs/api.md`: [`projects-devservers-B6`](packages/20-projects-devservers.md)

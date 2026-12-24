@@ -127,7 +127,6 @@ vi.mock("@/lib/workspace-session", () => ({
   ],
 }));
 
-import { GET as getGitFileContent } from "@/app/api/git/file-content/route";
 import { GET as getGitStatusRoute } from "@/app/api/git/status/route";
 import { GET as getCommitDiff } from "@/app/api/git/history/[hash]/diff/route";
 import { GET as getCommitDetail } from "@/app/api/git/history/[hash]/route";
@@ -163,14 +162,6 @@ beforeEach(() => {
 describe("content-bearing GET observer boundaries", () => {
   it("protects Git file and diff contents while retaining status metadata", async () => {
     await expectAdminRequired(
-      await getGitFileContent(
-        request(
-          "/api/git/file-content?path=/workspace/repo&file=a.ts",
-          "observer"
-        )
-      )
-    );
-    await expectAdminRequired(
       await getGitStatusRoute(
         request("/api/git/status?path=/workspace/repo&file=a.ts", "observer")
       )
@@ -204,16 +195,6 @@ describe("content-bearing GET observer boundaries", () => {
       (
         await getGitStatusRoute(
           request("/api/git/status?path=/workspace/repo", "observer")
-        )
-      ).status
-    ).toBe(200);
-    expect(
-      (
-        await getGitFileContent(
-          request(
-            "/api/git/file-content?path=/workspace/repo&file=a.ts",
-            "admin"
-          )
         )
       ).status
     ).toBe(200);
