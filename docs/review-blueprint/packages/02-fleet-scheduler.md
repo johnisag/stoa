@@ -5,45 +5,21 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 5 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −303 lines
+- **Tasks:** 4 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −233 lines
 
 ## Task index
 
-| ID                   | Type      | Severity | Title                                                                                                                                                              | Lines removed |
-| -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-scheduler-B3` | bug       | medium   | A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission |            70 |
-| `fleet-scheduler-B4` | bug       | medium   | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                                                       |             2 |
-| `fleet-scheduler-B5` | bug       | medium   | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                                                     |             0 |
-| `fleet-scheduler-B6` | bug       | medium   | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart                            |             0 |
-| `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                                               |             0 |
-| `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                                                          |            89 |
-| `fleet-scheduler-D2` | dead-code | medium   | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave                                     |            80 |
-| `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                                                       |            62 |
+| ID                   | Type      | Severity | Title                                                                                                                                   | Lines removed |
+| -------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-scheduler-B4` | bug       | medium   | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                            |             2 |
+| `fleet-scheduler-B5` | bug       | medium   | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                          |             0 |
+| `fleet-scheduler-B6` | bug       | medium   | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart |             0 |
+| `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                    |             0 |
+| `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                               |            89 |
+| `fleet-scheduler-D2` | dead-code | medium   | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave          |            80 |
+| `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                            |            62 |
 
 ## Bug fixes
-
-### `fleet-scheduler-B3` · A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/scheduler.ts`, `lib/fleet/admission.ts`, `lib/fleet/resource-runtime.ts`, `test/fleet-runtime-pure.test.ts`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/scheduler.ts`, the line `const localActive = db`
-- **Symbol:** `leaseOne / availableFleetSlots`
-
-**Problem.** localActive sums the reserved 'pty' rows of all runs and is compared with this run's resourceLimits.pty (978-982, 991). providerActive counts workers of all runs and is compared with this run's resourceLimits.providerCaps (1041-1048). The authoritative check says the opposite: 'A run's configured limits constrain only that run' (comment in acquireFleetRuntimeResources, which evaluates run usage against run limits and host usage against host defaults separately). Both limits are editable per run ('PTY slots', provider caps). Lines 1053-1071 then compute the same differences again through availableFleetSlots. Inside this transaction that second check can never fail, because the conditions at 989-994 and the find predicate have just proven every term to be at least 1. `rg availableFleetSlots` finds only this call and test/fleet-runtime-pure.test.ts.
-
-**Failure scenario.** Run A has two workers running. Run B is created with 'PTY slots' = 2. leaseOne for B sees 2 >= 2 and returns null on every tick, so B launches nothing until A drops below two workers, although the host has four free slots. A provider cap of claude=1 on B is starved the same way by one claude worker of A.
-
-**Change.**
-
-Leave run limits to acquireFleetRuntimeResources, which already enforces both scopes: (1) delete the localActive query (978-982) and the condition `localActive.n + plannersActive >= resourceLimits.pty ||` (991); (2) at line 1048 use `providerConcurrencyCap(candidateProvider)` without the run's caps, so it stays a host-level pre-filter; (3) delete the second check, lines 1053-1071, and keep `const effectiveProvider` at 1052; (4) remove availableFleetSlots from the scheduler import and delete it from lib/fleet/admission.ts (20-42); (5) in test/fleet-runtime-pure.test.ts remove the import (line 3) and the two assertions (46-65).
-
-**Regression test.** test/fleet-scheduler.test.ts: runs 'busy' and 'small' with one ready task each; set resource_limits_json = '{"pty":1}' on 'small' before schedulerDeps(). `reconcileFleetRun('busy', deps)` returns 1, then `reconcileFleetRun('small', deps)` must also return 1. Today it returns 0.
-
-**Verify.** `npm run test:unit -- test/fleet-runtime-pure.test.ts test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. The host caps (6 PTY, provider defaults) are still enforced from fleet_runtime_leases. The removed legacy PTY count currently hides the expired-lease bug reported below for workers, so land both together. 'counts active planners against worker provider capacity' keeps passing (two planners against a host cap of 2).
-
-**Commit.** `fix(fleet-scheduler): A run's own PTY and provider limits are compared with host-wide usage, so a run with a low`
 
 ### `fleet-scheduler-B4` · Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick
 

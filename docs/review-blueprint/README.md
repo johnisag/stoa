@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **65 tasks in 19 packages**: 30 bug fixes
-(0 critical, 0 high, 30 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
-an estimated 4907 lines.
+The result is **64 tasks in 19 packages**: 29 bug fixes
+(0 critical, 0 high, 29 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+an estimated 4837 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -119,7 +119,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | #   | Package                                                                                                               |   Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | -----: | --------: | -------: | -----------------: |
 | 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |      0 |         0 |        1 |                 80 |
-| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      5 |         2 |        1 |                231 |
+| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      4 |         2 |        1 |                161 |
 | 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |      2 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |      1 |         0 |        2 |                300 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |      0 |         0 |        1 |                 79 |
@@ -137,7 +137,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **30** |    **15** |   **20** |           **4907** |
+|     | **Total**                                                                                                             | **29** |    **15** |   **20** |           **4837** |
 
 ## Bug fixes by severity
 
@@ -145,38 +145,37 @@ Severity scale: **critical** = security hole, data loss, or server crash or
 hang; **high** = wrong behavior in a common flow; **medium** = wrong behavior in
 an edge case; **low** = rare and cosmetic.
 
-| Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
-| -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| medium   | [`fleet-core-B3`](packages/04-fleet-core.md)                   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                                                            | high       |
-| medium   | [`fleet-planning-B3`](packages/06-fleet-planning.md)           | One planner that throws stops polling of all later planners and all Fleet automation                                                                               | high       |
-| medium   | [`fleet-planning-B4`](packages/06-fleet-planning.md)           | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree                                 | high       |
-| medium   | [`fleet-planning-B5`](packages/06-fleet-planning.md)           | A repository registered as ~/path leaves the planner in cleanup_pending forever                                                                                    | high       |
-| medium   | [`fleet-review-B3`](packages/03-fleet-review.md)               | A failed backend probe is treated as a dead reviewer or fixer                                                                                                      | high       |
-| medium   | [`fleet-review-B4`](packages/03-fleet-review.md)               | Two review tasks that wait for budget block reviews of every other run                                                                                             | high       |
-| medium   | [`fleet-scheduler-B3`](packages/02-fleet-scheduler.md)         | A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission | high       |
-| medium   | [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md)         | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                                                       | high       |
-| medium   | [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md)         | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                                                     | high       |
-| medium   | [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md)         | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart                            | high       |
-| medium   | [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md)         | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                                               | high       |
-| medium   | [`git-ui-B4`](packages/18-git-ui.md)                           | The refresh button on the History tab does not reload the commits                                                                                                  | high       |
-| medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                                             | high       |
-| medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                                       | high       |
-| medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                                  | high       |
-| medium   | [`new-session-nav-B2`](packages/22-new-session-nav.md)         | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option                    | high       |
-| medium   | [`new-session-nav-B3`](packages/22-new-session-nav.md)         | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                                             | high       |
-| medium   | [`new-session-nav-B4`](packages/22-new-session-nav.md)         | New Session: a late git check for a previous folder overwrites the current folder's git state                                                                      | high       |
-| medium   | [`projects-devservers-B4`](packages/20-projects-devservers.md) | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                                               | high       |
-| medium   | [`projects-devservers-B5`](packages/20-projects-devservers.md) | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                                   | high       |
-| medium   | [`projects-devservers-B6`](packages/20-projects-devservers.md) | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                                          | high       |
-| medium   | [`projects-devservers-B7`](packages/20-projects-devservers.md) | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder                   | high       |
-| medium   | [`session-api-B7`](packages/16-session-api.md)                 | Session summaries never read the Claude transcript, only the last 500 screen lines                                                                                 | high       |
-| medium   | [`session-api-B8`](packages/16-session-api.md)                 | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks                                                                       | high       |
-| medium   | [`session-api-B9`](packages/16-session-api.md)                 | The "Stop the agent before rewinding" check can never fire                                                                                                         | high       |
-| medium   | [`session-automation-B5`](packages/17-session-automation.md)   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session    | high       |
-| medium   | [`views-secondary-B3`](packages/15-views-secondary.md)         | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened                                                          | high       |
-| medium   | [`views-secondary-B4`](packages/15-views-secondary.md)         | Cost panel "By provider" lists models and session-name fragments instead of providers                                                                              | high       |
-| medium   | [`workflows-core-B6`](packages/13-workflows-core.md)           | A server restart while steps are launching leaves unattended workers running that nothing stops                                                                    | high       |
-| medium   | [`workflows-core-B7`](packages/13-workflows-core.md)           | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted                                        | high       |
+| Severity | ID                                                             | Title                                                                                                                                                           | Confidence |
+| -------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| medium   | [`fleet-core-B3`](packages/04-fleet-core.md)                   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                                                         | high       |
+| medium   | [`fleet-planning-B3`](packages/06-fleet-planning.md)           | One planner that throws stops polling of all later planners and all Fleet automation                                                                            | high       |
+| medium   | [`fleet-planning-B4`](packages/06-fleet-planning.md)           | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree                              | high       |
+| medium   | [`fleet-planning-B5`](packages/06-fleet-planning.md)           | A repository registered as ~/path leaves the planner in cleanup_pending forever                                                                                 | high       |
+| medium   | [`fleet-review-B3`](packages/03-fleet-review.md)               | A failed backend probe is treated as a dead reviewer or fixer                                                                                                   | high       |
+| medium   | [`fleet-review-B4`](packages/03-fleet-review.md)               | Two review tasks that wait for budget block reviews of every other run                                                                                          | high       |
+| medium   | [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md)         | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                                                    | high       |
+| medium   | [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md)         | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                                                  | high       |
+| medium   | [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md)         | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart                         | high       |
+| medium   | [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md)         | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                                            | high       |
+| medium   | [`git-ui-B4`](packages/18-git-ui.md)                           | The refresh button on the History tab does not reload the commits                                                                                               | high       |
+| medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                                          | high       |
+| medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                                    | high       |
+| medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                               | high       |
+| medium   | [`new-session-nav-B2`](packages/22-new-session-nav.md)         | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option                 | high       |
+| medium   | [`new-session-nav-B3`](packages/22-new-session-nav.md)         | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                                          | high       |
+| medium   | [`new-session-nav-B4`](packages/22-new-session-nav.md)         | New Session: a late git check for a previous folder overwrites the current folder's git state                                                                   | high       |
+| medium   | [`projects-devservers-B4`](packages/20-projects-devservers.md) | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                                            | high       |
+| medium   | [`projects-devservers-B5`](packages/20-projects-devservers.md) | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                                | high       |
+| medium   | [`projects-devservers-B6`](packages/20-projects-devservers.md) | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                                       | high       |
+| medium   | [`projects-devservers-B7`](packages/20-projects-devservers.md) | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder                | high       |
+| medium   | [`session-api-B7`](packages/16-session-api.md)                 | Session summaries never read the Claude transcript, only the last 500 screen lines                                                                              | high       |
+| medium   | [`session-api-B8`](packages/16-session-api.md)                 | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks                                                                    | high       |
+| medium   | [`session-api-B9`](packages/16-session-api.md)                 | The "Stop the agent before rewinding" check can never fire                                                                                                      | high       |
+| medium   | [`session-automation-B5`](packages/17-session-automation.md)   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session | high       |
+| medium   | [`views-secondary-B3`](packages/15-views-secondary.md)         | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened                                                       | high       |
+| medium   | [`views-secondary-B4`](packages/15-views-secondary.md)         | Cost panel "By provider" lists models and session-name fragments instead of providers                                                                           | high       |
+| medium   | [`workflows-core-B6`](packages/13-workflows-core.md)           | A server restart while steps are launching leaves unattended workers running that nothing stops                                                                 | high       |
+| medium   | [`workflows-core-B7`](packages/13-workflows-core.md)           | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted                                     | high       |
 
 ## Largest removals
 
@@ -231,8 +230,8 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/operator-actions.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/plan-review.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/planner.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-B3`](packages/06-fleet-planning.md), [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-planning-B5`](packages/06-fleet-planning.md), [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/resource-runtime.ts`: [`fleet-scheduler-B3`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/scheduler.ts`: [`fleet-scheduler-B3`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-scheduler-D2`](packages/02-fleet-scheduler.md), [`fleet-scheduler-S1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
+- `lib/fleet/resource-runtime.ts`: [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
+- `lib/fleet/scheduler.ts`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-scheduler-D2`](packages/02-fleet-scheduler.md), [`fleet-scheduler-S1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
 - `lib/fleet/service.ts`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-B5`](packages/06-fleet-planning.md)
 - `lib/fleet/session-admission.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-scheduler-D1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/spawn.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
