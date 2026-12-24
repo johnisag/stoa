@@ -11,7 +11,6 @@
 
 | ID                  | Type | Severity | Title                                                                                                                       | Lines removed |
 | ------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `workflows-core-B1` | bug  | critical | A workflow step whose agent finishes its turn never counts as done; after about 3h20m it is failed and its work is deleted  |             0 |
 | `workflows-core-B2` | bug  | high     | Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new steps keep launching               |             0 |
 | `workflows-core-B3` | bug  | high     | In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout                    |             0 |
 | `workflows-core-B4` | bug  | high     | Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout  |             0 |
@@ -20,49 +19,6 @@
 | `workflows-core-B7` | bug  | medium   | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted |             0 |
 
 ## Bug fixes
-
-### `workflows-core-B1` · A workflow step whose agent finishes its turn never counts as done; after about 3h20m it is failed and its work is deleted
-
-- **Severity:** critical · **Confidence:** high
-- **Files:** `lib/pipeline/default-deps.ts`, `test/pipeline-default-deps.test.ts`, `docs/v3/workflows.md`, `docs/v3/architecture.md`
-- **Find:** in `lib/pipeline/default-deps.ts`, the line `async checkOutcome(`
-- **Symbol:** `defaultExecutorDeps.checkOutcome`
-
-**Problem.** checkOutcome completes a step only on `idle`: `case "idle": return seenRunning.has(sessionId) ? "succeeded" : "running";`, and keeps `case "waiting": default: return "running";`. But a finished turn never reads `idle`. lib/status-detector.ts:505-509 sets `tracker.acknowledged = false` on every busy screen, and once the screen settles getIdleOrWaiting returns `tracker.acknowledged ? "idle" : "waiting"` (406-408). Only acknowledge() (546-549) sets it back. `rg 'acknowledge\('` finds one production caller: server.ts:740 through lib/status-tick.ts:244. It runs only for a session with a queued prompt, and computeManagedStatuses (lib/session-status.ts:34-55) filters out every non-interactive role, so a `workflow_worker` is never acknowledged. The repo states this meaning itself in lib/auto-steer.ts:284-290: "a finished turn and a permission prompt are both \"waiting\"". The unit tests mock the detector (test/pipeline-default-deps.test.ts:28-30), so the gap is invisible there. Traced by reading the code; not run.
-
-**Failure scenario.** Start any workflow. Step A's agent shows its busy screen, finishes its turn and writes STOA_OUTPUT.md. From then on every poll reads `waiting`, so A stays `running` and its dependents never start. After 4000 polls x 3 s the executor calls forceTerminate("timed out waiting for completion"), A becomes `failed`, reapWorkers asks for worktree cleanup, and deleteWorktree removes the worktree and force-deletes its `feature/` branch, so the finished work is lost. Expected: A succeeds a few seconds after its turn ends and the dependents launch.
-
-**Change.**
-
-In checkOutcome read the detail instead of the bare status, and acknowledge a settled turn:
-
-let detail: Awaited<ReturnType<typeof statusDetector.getStatusDetail>>;
-try {
-detail = await statusDetector.getStatusDetail(key);
-} catch {
-return "failed";
-}
-switch (detail.status) {
-// dead / error / running / idle cases stay exactly as they are
-case "waiting":
-// A finished turn also reads "waiting" until it is acknowledged, and nothing
-// else acknowledges a workflow worker. Acknowledge it so the next poll reads
-// "idle". A prompt or a rate limit on screen stays in flight.
-if (!detail.prompt && !detail.rateLimit) statusDetector.acknowledge(key);
-return "running";
-default:
-return "running";
-}
-
-Do NOT return "succeeded" directly from `waiting`: a real prompt keeps reading `waiting` through checkWaitingPatterns even after acknowledge(), so only a settled turn turns into `idle`. Update the file header comment (lines 10-18) and the outcome sentences in docs/v3/workflows.md (176-178, 291-293) and docs/v3/architecture.md (the paragraph with `waiting` keeps polling).
-
-**Regression test.** test/pipeline-default-deps.test.ts: change the detector mock to `{ getStatusDetail, acknowledge }`, with `prompt` and `rateLimit` added to the hoisted state (default null). Assert: (1) running, then waiting without a prompt -> acknowledge called with "claude-worker-1" and the outcome is "running"; then idle -> "succeeded". (2) waiting with a prompt -> acknowledge never called. (3) waiting with a rate limit -> acknowledge never called. Add one test that uses the REAL statusDetector with a mocked `@/lib/session-backend` and fake timers (style of test/status-detector-screen.test.ts): a busy screen ("esc to interrupt"), then a settled screen, polled every 3 s, must reach "succeeded" within a few polls. Today it stays "running" forever.
-
-**Verify.** `npm run test:unit -- test/pipeline-default-deps.test.ts` · `npx tsc --noEmit`
-
-**Risk.** The return value for `waiting` does not change, so the existing test "treats waiting as still running" must still pass. A final message that looks like a prompt or a rate-limit notice still keeps the step in flight, as today. A TUI prompt the detector does not recognize at all would now read as finished. Run test/pipeline-default-deps.test.ts, test/pipeline-outputs.test.ts and test/status-detector-screen.test.ts.
-
-**Commit.** `fix(workflows-core): A workflow step whose agent finishes its turn never counts as done; after about 3h20m it i`
 
 ### `workflows-core-B2` · Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new steps keep launching
 

@@ -12,7 +12,10 @@
  * observed it actually WORKING (a `running` status) and THEN going `idle` — a
  * freshly spawned agent can briefly read `idle` at its prompt before the turn
  * starts, so treating the first `idle` as success would green-light a step that
- * did nothing. Richer, truth-grounded outcomes (did the worker open/merge a
+ * did nothing. A finished turn also reads `waiting` (nothing acknowledges a
+ * workflow worker), so a `waiting` detail with no prompt or rate limit is
+ * acknowledged — `waiting` itself still returns `running` and a later poll
+ * reads `idle`. Richer, truth-grounded outcomes (did the worker open/merge a
  * PR?) are a tracked follow-up that builds on the merge-signal reconciliation —
  * see docs/ROADMAP.md.
  */
@@ -113,14 +116,14 @@ export function defaultExecutorDeps(runId: string): ExecutorDeps {
         session.tmux_name ||
         sessionKey({ kind: "agent", provider: provider.id, id: sessionId });
 
-      let status: string;
+      let detail: Awaited<ReturnType<typeof statusDetector.getStatusDetail>>;
       try {
-        status = await statusDetector.getStatus(key);
+        detail = await statusDetector.getStatusDetail(key);
       } catch {
         return "failed";
       }
 
-      switch (status) {
+      switch (detail.status) {
         case "dead":
         case "error":
           return "failed";
@@ -132,9 +135,13 @@ export function defaultExecutorDeps(runId: string): ExecutorDeps {
           // Done only if we've previously seen it working; otherwise it's the
           // brief at-prompt idle right after spawn — keep waiting.
           return seenRunning.has(sessionId) ? "succeeded" : "running";
-        // "waiting" (mid-turn prompt the worker's auto-approve will clear) is
-        // still in flight.
         case "waiting":
+          // A finished turn also reads "waiting" until it is acknowledged, and nothing
+          // else acknowledges a workflow worker. Acknowledge it so the next poll reads
+          // "idle". A prompt or a rate limit on screen stays in flight.
+          if (!detail.prompt && !detail.rateLimit)
+            statusDetector.acknowledge(key);
+          return "running";
         default:
           return "running";
       }

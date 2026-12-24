@@ -175,7 +175,9 @@ counted and never runs during a run.
   and auto-accept on-screen trust prompts. A CLI bypass flag is emitted only where
   the provider has `autoApproveFlag`; harnesses without one (Kilo Code, Prime
   Agent, FreeHand) launch without it and can pause on a TUI prompt. `waiting`
-  screen status counts as still running, never failure.
+  screen status counts as still running, never failure; a `waiting` with no
+  detected prompt or rate limit (a finished turn) is acknowledged so a later
+  poll reads `idle` and succeeds.
 
 ## Specification generation (draft-only)
 
@@ -290,9 +292,11 @@ files to fit limits:
   names so they don't overwrite a shared `STOA_OUTPUT.md`.
 - **Outcome detection and skips:** `checkOutcome` polls rendered-screen status:
   `dead`/`error` → `failed`; `idle` → `succeeded` only after seen `running`;
-  `waiting` or pre-work `idle` stay running. A failed step cascades `skipped` to
-  dependents. Poll interval is 3 s with a 4,000-cycle cap to end stuck runs. Run
-  `succeeded` reflects screen status, not test verification.
+  `waiting` stays running (acknowledged when it has no prompt or rate limit so a
+  settled turn later reads `idle`), and pre-work `idle` stays running. A failed
+  step cascades `skipped` to dependents. Poll interval is 3 s with a 4,000-cycle
+  cap to end stuck runs. Run `succeeded` reflects screen status, not test
+  verification.
 
 ## Run persistence, cancel, and restart
 
