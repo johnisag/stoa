@@ -4053,14 +4053,14 @@ function inspectFailedLandingRecovery(
     return unavailableFinalVerificationRetry();
   }
   const target = run.merge_target;
-  const operationType = target === "local" ? "local_finalize" : "github_merge";
   const operation = db
     .prepare(
       `SELECT * FROM fleet_merge_operations
-       WHERE fleet_run_id = ? AND operation_type = ? AND state = 'failed'
+       WHERE fleet_run_id = ? AND state = 'failed'
+         AND operation_type IN ('local_finalize','github_push','github_pr','github_merge')
        ORDER BY created_at DESC, id DESC LIMIT 1`
     )
-    .get(runId, operationType) as FleetMergeOperationRow | undefined;
+    .get(runId) as FleetMergeOperationRow | undefined;
   if (!operation) return unavailableFinalVerificationRetry();
 
   const tasks = queries.listFleetTasksForRun(db).all(runId) as FleetTaskRow[];
