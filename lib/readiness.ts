@@ -133,7 +133,7 @@ export function computeOnboardingSteps(i: OnboardingInputs): OnboardingStep[] {
       done: i.hasProjects,
       detail: i.hasProjects
         ? "Project ready"
-        : "Create a project in the New Session dialog — that's where you pick the folder your agent works in.",
+        : "Pick the folder your agent works in when you start a session — Stoa registers that folder as a project on its own.",
     },
     {
       id: "remote-access",

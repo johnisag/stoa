@@ -12,6 +12,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import {
   db,
+  getDb,
   queries,
   type Project,
   type ProjectDevServer,
@@ -22,7 +23,15 @@ import {
 } from "./db";
 import { resolveModelForAgent, isSafeModel } from "./model-catalog";
 import type { AgentType } from "./providers";
-import { expandHome, isWindows, resolveBinary } from "./platform";
+import {
+  baseName,
+  expandHome,
+  homeDir,
+  isWindows,
+  resolveBinary,
+  stoaHomeDir,
+} from "./platform";
+import { normalizeCheckout } from "./worktree-conflict";
 
 const execFileAsync = promisify(execFile);
 
@@ -198,6 +207,205 @@ export function getProject(id: string): Project | undefined {
     expanded: Boolean(project.expanded),
     is_uncategorized: Boolean(project.is_uncategorized),
   };
+}
+
+/**
+ * The folder key that decides "this folder already has a project".
+ *
+ * Deliberately NOT a SQLite UNIQUE constraint: "same folder" is a cross-platform
+ * notion — a leading `~`, `\` versus `/`, a trailing slash and (on Windows) the
+ * drive-letter case all name one directory, and the session sandbox compares
+ * REALPATHS (`resolveRealSandboxedPath`), which SQL cannot express. A unique
+ * index would look like a guarantee while missing every case that matters.
+ *
+ * `normalizeCheckout` is the same key the New Session dialog already uses to
+ * derive a project from a typed directory (`lib/project-folder.ts`), so the
+ * client's idea of "that folder" and the server's cannot drift apart.
+ */
+export function projectFolderKey(dir: string): string {
+  return normalizeCheckout(dir, {
+    homeDir: homeDir(),
+    caseInsensitive: isWindows,
+  });
+}
+
+/**
+ * The folder a path REALLY is: `~` expanded, symlinks/junctions followed. For a
+ * path that does not exist yet, the nearest existing ancestor is resolved and the
+ * remainder re-attached, so the result always carries the canonical spelling of the
+ * part of the path that is real. Preserves native case and separators — this is
+ * what gets stored and shown; comparisons use `canonicalFolderId` below.
+ *
+ * Exported because the session routes need the SAME canonicalization: a project
+ * row's root and the session's stored cwd must be spelled identically, or the
+ * project-bound sandbox check diverges from the folder that was registered.
+ */
+export function canonicalFolderPath(dir: string): string {
+  const expanded = expandHome(dir);
+  try {
+    return fs.realpathSync(expanded);
+  } catch {
+    // The leaf may simply not exist yet. Resolve the nearest EXISTING ancestor
+    // and re-attach the remainder — falling back to the whole lexical string would
+    // hand comparisons an unalias'd spelling on macOS (/var vs /private/var) and
+    // let a not-yet-created folder under ~/.stoa slip past the refusal rules.
+    const missing: string[] = [];
+    let parent = expanded;
+    for (;;) {
+      const next = path.dirname(parent);
+      if (next === parent) return expanded;
+      missing.unshift(path.basename(parent));
+      parent = next;
+      try {
+        return path.join(fs.realpathSync(parent), ...missing);
+      } catch {
+        // keep walking up
+      }
+    }
+  }
+}
+
+/**
+ * A folder's comparison identity: canonical path, then lexical normalization
+ * (separators, trailing slash, and case on Windows).
+ *
+ * The sandbox authorizes by REALPATH (`resolveRealSandboxedWritePath`
+ * canonicalizes before it compares), so a purely lexical key cannot decide "same
+ * folder": macOS exposes `/var` through `/private/var`, a checkout may be a
+ * symlink, and Windows uses junctions. Each alias would otherwise mint its own
+ * project row for one directory — the exact duplicate this feature exists to
+ * prevent.
+ */
+function canonicalFolderId(dir: string): string {
+  return projectFolderKey(canonicalFolderPath(dir));
+}
+
+/** SQLite stores booleans as integers; every read projects them back. */
+function withBooleans(project: Project): Project {
+  return {
+    ...project,
+    expanded: Boolean(project.expanded),
+    is_uncategorized: Boolean(project.is_uncategorized),
+  };
+}
+
+/** The refusal rules, applied to one already-normalized folder id. */
+function idIsRefused(id: string): boolean {
+  if (!id) return true;
+  // A volume root ("/", "C:") would make the project's workspace the entire
+  // filesystem, so no folder beneath it could ever be refused. The drive form is
+  // only a root on Windows — on POSIX a bare "C:" is an ordinary directory name.
+  if (id === "/" || (isWindows && /^[a-z]:$/i.test(id))) return true;
+  // Compare CANONICAL home and Stoa-home here. The ids reaching this function are
+  // realpath-resolved, and macOS exposes /var through /private/var — so comparing
+  // them against an unresolved `~/.stoa` spelling silently stopped refusing
+  // Stoa's own tree on that platform (caught by CI, invisible on Windows/Linux).
+  if (id === canonicalFolderId(homeDir())) return true;
+  const stoa = canonicalFolderId(stoaHomeDir());
+  return id === stoa || id.startsWith(stoa + "/");
+}
+
+/**
+ * Folders that must never become projects.
+ *
+ * The home folder would make a project-bound session's sandbox home-wide, and
+ * everything under `~/.stoa` is Stoa's own tree: `repo`, `logs`, `guardrails`,
+ * and above all `worktrees`, where every Fleet / Dispatch / worker session lives.
+ * Registering those would mint a junk project per session and turn the sidebar
+ * into scratch noise, so such folders stay project-less exactly as today.
+ *
+ * Judged on BOTH spellings: `~/link -> ~/.stoa/worktrees/x` is harmless by its
+ * lexical name and dangerous by its real one, so an alias that lands inside
+ * Stoa's tree is refused too.
+ */
+export function isRegistrableFolder(dir: string): boolean {
+  return (
+    !idIsRefused(projectFolderKey(dir)) && !idIsRefused(canonicalFolderId(dir))
+  );
+}
+
+export interface EnsureProjectOptions {
+  /** The session's resolved folder; stored as the project root verbatim. */
+  directory: string;
+  /** Display label; defaults to the folder's own name. */
+  name?: string;
+  agentType?: AgentType;
+  defaultModel?: string | null;
+}
+
+/**
+ * The project for `directory`, created on first use.
+ *
+ * This is what makes a folder and a project the same thing in practice: pick a
+ * directory, the row appears, and the next session in that folder is filed under
+ * it automatically — no "New project" step, no naming ceremony, and no 403
+ * telling someone to register a folder they are already standing in.
+ *
+ * Returns null when the folder is not registrable, so the caller keeps today's
+ * project-less behavior. Idempotent under concurrency: lookup and insert share
+ * one IMMEDIATE transaction, and an existing row keeps the name and defaults the
+ * user gave it — a later session never rewrites a curated project.
+ *
+ * An existing project is matched by the DEEPEST folder that CONTAINS `directory`
+ * (so `repo/packages/ui` belongs to `repo` rather than growing a shadow row), and
+ * the comparison is canonical on both sides, which is what collapses `/var/…` and
+ * `/private/var/…` into one folder. The stored root is the canonical path, so a
+ * row always names the directory the sandbox will authorize.
+ *
+ * Returns null (and writes nothing) for a folder that cannot be registered:
+ * refused identity, or a path that does not exist.
+ */
+export function ensureProjectForDirectory(
+  opts: EnsureProjectOptions
+): Project | null {
+  const target = canonicalFolderPath(opts.directory);
+  const id = projectFolderKey(target);
+  if (idIsRefused(id) || !fs.existsSync(target)) return null;
+  const d = getDb();
+
+  // Canonicalize every candidate folder BEFORE the write transaction opens.
+  // `realpathSync` is a blocking filesystem call, and better-sqlite3 is fully
+  // synchronous: holding the IMMEDIATE write lock across it (one stalled SMB share
+  // or disconnected mapped drive can block for the OS timeout) would stall every
+  // other writer AND the event loop. The window this opens — a row created by a
+  // concurrent request between the read and the insert — is closed by the
+  // filesystem-free re-check inside the transaction below.
+  const rows = queries.getAllProjects(d).all() as Project[];
+  let best: Project | null = null;
+  let bestLen = -1;
+  for (const project of rows) {
+    if (project.is_uncategorized) continue;
+    const root = canonicalFolderId(project.working_directory);
+    if (
+      root &&
+      (id === root || id.startsWith(root + "/")) &&
+      root.length > bestLen
+    ) {
+      best = project;
+      bestLen = root.length;
+    }
+  }
+  if (best) return withBooleans(best);
+
+  const name = (opts.name ?? "").trim() || baseName(target) || target;
+  const tx = d.transaction((): Project | null => {
+    const fresh = queries.getAllProjects(d).all() as Project[];
+    for (const project of fresh) {
+      if (project.is_uncategorized) continue;
+      const root = projectFolderKey(project.working_directory);
+      if (root && (id === root || id.startsWith(root + "/"))) {
+        return withBooleans(project);
+      }
+    }
+    const created = createProject({
+      name,
+      workingDirectory: target,
+      agentType: opts.agentType,
+      defaultModel: opts.defaultModel ?? undefined,
+    });
+    return getProject(created.id) ?? null;
+  });
+  return tx.immediate();
 }
 
 /**

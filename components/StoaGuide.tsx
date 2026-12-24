@@ -140,6 +140,12 @@ const COCKPIT: Item[] = [
       "Flags when two sessions share a working directory and could clobber each other's edits — isolate one in a worktree.",
   },
   {
+    icon: FolderOpen,
+    title: "Projects",
+    blurb:
+      "A project is the folder your agent works in. Start a session in an ordinary folder and Stoa registers it, so the next session in that folder files under the same name — there is nothing to create first. Folders Stoa runs from itself are left out. A project's settings then hold what belongs to the folder: its default agent and model, dev servers, startup commands, repositories and guardrails.",
+  },
+  {
     icon: Server,
     title: "Dev servers",
     blurb: "Start and stop Node.js and Docker servers per project.",

@@ -1,7 +1,14 @@
 import path from "path";
+import { existsSync } from "fs";
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, queries, type Session } from "@/lib/db";
-import { getProject } from "@/lib/projects";
+import { getDb, queries, type Project, type Session } from "@/lib/db";
+import {
+  canonicalFolderPath,
+  ensureProjectForDirectory,
+  getProject,
+  isRegistrableFolder,
+} from "@/lib/projects";
+import { isInteractiveSessionRole } from "@/lib/session-role";
 import {
   deleteWorktree,
   isStoaWorktree,
@@ -326,10 +333,53 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
             bound: !targetProject.is_uncategorized,
           }
         : { root: projectRoot, bound: projectBound };
-      const { allowed, resolved } = await resolveRealSandboxedPath(
+      let { allowed, resolved } = await resolveRealSandboxedPath(
         body.workingDirectory,
         [judgedBy.root]
       );
+      // Session creation now files a session under the project for its folder
+      // (ensureProjectForDirectory). Without the same rule here, that filing would
+      // strand the session: a project-bound folder edit is confined to the project,
+      // so the very first auto-registration would make every later move a 403.
+      // Re-judge a refused move against the DESTINATION folder's own project, and
+      // only when that is safe:
+      //   • never when the caller named a target project — the explicit move below
+      //     must keep refusing a folder outside the project it names, which is what
+      //     stops a caller satisfying the guard for A and relocating to B;
+      //   • only an interactive session: the launch-profile immutability trigger
+      //     aborts any project_id change on a server-owned row;
+      //   • never a worktree/workspace session, whose stored paths carry their own
+      //     Git-ownership invariants;
+      //   • never a folder that does not exist.
+      let movedProject: Project | null = null;
+      // Canonical first: the stored cwd and the adopted project root must be
+      // spelled identically, or a later project-bound check diverges over a link.
+      const target = canonicalFolderPath(expandHome(body.workingDirectory));
+      if (
+        !allowed &&
+        !targetProject &&
+        isInteractiveSessionRole(existing) &&
+        !existing.worktree_path &&
+        !existing.worktree_paths &&
+        existsSync(target) &&
+        isRegistrableFolder(target)
+      ) {
+        const candidate = ensureProjectForDirectory({ directory: target });
+        // Authorize the folder the session is MOVING TO against the adopted
+        // project, and keep it as the cwd. Resolving the project root against
+        // itself always passes, which would silently park the session at the
+        // parent project instead of the subfolder the user chose.
+        const retry = candidate
+          ? await resolveRealSandboxedPath(target, [
+              canonicalFolderPath(candidate.working_directory),
+            ])
+          : null;
+        if (candidate && retry?.allowed) {
+          allowed = true;
+          resolved = retry.resolved;
+          movedProject = candidate;
+        }
+      }
       if (!allowed) {
         return NextResponse.json(
           {
@@ -343,6 +393,12 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       updates.push("working_directory = ?");
       values.push(resolved);
       resolvedWorkingDirectory = resolved;
+      if (movedProject) {
+        // Re-file with the folder, so the sidebar bucket, dev servers and
+        // guardrails follow the project that now owns the session.
+        updates.push("project_id = ?");
+        values.push(movedProject.id);
+      }
     }
     if (body.systemPrompt !== undefined) {
       if (

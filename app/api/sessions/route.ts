@@ -21,7 +21,12 @@ import { createWorkspace } from "@/lib/multi-repo-worktree";
 import { setupWorktree, type SetupResult } from "@/lib/env-setup";
 import { findAvailablePort } from "@/lib/ports";
 import { runInBackground } from "@/lib/async-operations";
-import { getProject } from "@/lib/projects";
+import {
+  canonicalFolderPath,
+  ensureProjectForDirectory,
+  getProject,
+  isRegistrableFolder,
+} from "@/lib/projects";
 import {
   ensureProviderMcpConfig,
   buildCodexOrchestrationArgs,
@@ -445,10 +450,84 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    const cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
+    let cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
+
+    const model = resolveModelForAgent(
+      agentType,
+      (typeof requestedModel === "string" && requestedModel.trim()) ||
+        project?.default_model
+    );
+
+    // Clamp at the write boundary: a free-text-agent model is passed through
+    // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
+    // (an empty/default model is fine — the agent uses its own default). Hoisted
+    // above the registration below so THIS rejection cannot leave a project row
+    // behind; the settings-file and prompt-length rejections further down still
+    // can, which is a hygiene limit (admin-only, caller-named folder), not a
+    // widening of reach.
+    if (model && !isSafeModel(model)) {
+      return NextResponse.json(
+        { error: `Invalid model: ${model}` },
+        { status: 400 }
+      );
+    }
+
+    // A folder the user pointed a session at IS their project: on first use it
+    // registers itself, so a checkout outside the home folder starts without the
+    // "add it as a project" detour. Deliberately narrow:
+    //   • only for a create that selected no project (an explicit pick wins);
+    //   • never an existing-worktree attach — that path is validated against its
+    //     own repository by Git, and re-homing it here would fuse two independent
+    //     ownership rules into one change;
+    //   • never a shell session (Open Terminal files under a project already);
+    //   • only a folder that really exists, and never one inside Stoa's own tree:
+    //     `isRegistrableFolder` refuses `~/.stoa` (where every worktree lives), the
+    //     home folder, whose project would be a home-wide sandbox, and volume
+    //     roots — judged on the folder's REAL path too, so a link or junction that
+    //     lands inside Stoa's tree is refused rather than registered.
+    // The session KEEPS the folder it asked for: the adopted row is only where it
+    // is filed. Authorizing the project root against itself would always pass and
+    // would silently run a session in `repo` because the user picked
+    // `repo/packages/ui`.
+    // Filing is all this changes: a new row has no defaults, prompt or startup
+    // commands to inherit, and an existing one is never rewritten. Registering a
+    // folder the caller named is not a widening of reach — an admin can already
+    // create any project through POST /api/projects — but it must never authorize a
+    // folder the caller did not name, which is why identity is checked canonically.
+    let effectiveProject = scopedProject;
+    let effectiveProjectId = projectId;
+    if (!scopedProject && !isExistingWorktreeAttach && agentType !== "shell") {
+      // Derived from what the CALLER named, never from `cwdCheck.resolved`: a
+      // refused check can return the nearest EXISTING ancestor, and registering
+      // that would file and launch a session in a folder nobody asked for.
+      const target = canonicalFolderPath(cwdInput);
+      if (existsSync(target) && isRegistrableFolder(target)) {
+        const auto = ensureProjectForDirectory({
+          directory: target,
+          agentType,
+          defaultModel: model,
+        });
+        if (auto) {
+          // Authorize the caller's folder against the adopted root CANONICALLY.
+          // The stored spelling of a curated row is whatever its creator passed
+          // (and fixtures/older rows may be an alias), while `resolveProjectPath`
+          // gates lexically first — on macOS, where /var is /private/var, that
+          // mismatch refused every adoption.
+          const bound = await resolveProjectPath(target, {
+            working_directory: canonicalFolderPath(auto.working_directory),
+          });
+          if (bound.allowed) {
+            effectiveProject = auto;
+            effectiveProjectId = auto.id;
+            cwdCheck = bound;
+          }
+        }
+      }
+    }
     if (!cwdCheck.allowed) {
-      // A project-less session may sit under the home folder or in a folder
-      // Stoa already knows; anywhere else has to be registered first.
+      // A project-less session may sit under the home folder or in a folder Stoa
+      // already knows. Reaching here means the folder could not register itself:
+      // a shell session, an existing-worktree attach, or a path that doesn't exist.
       return NextResponse.json(
         {
           error: scopedProject
@@ -461,22 +540,6 @@ export async function POST(request: NextRequest) {
     if (!existsSync(cwdCheck.resolved)) {
       return NextResponse.json(
         { error: `workingDirectory does not exist: ${workingDirectory}` },
-        { status: 400 }
-      );
-    }
-
-    const model = resolveModelForAgent(
-      agentType,
-      (typeof requestedModel === "string" && requestedModel.trim()) ||
-        project?.default_model
-    );
-
-    // Clamp at the write boundary: a free-text-agent model is passed through
-    // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
-    // (an empty/default model is fine — the agent uses its own default).
-    if (model && !isSafeModel(model)) {
-      return NextResponse.json(
-        { error: `Invalid model: ${model}` },
         { status: 400 }
       );
     }
@@ -540,7 +603,18 @@ export async function POST(request: NextRequest) {
       for (const r of workspaceRepos) {
         const repoCheck = await resolveProjectPath(
           String(r.path),
-          scopedProject ?? null
+          // Compared canonically: picked repo paths arrive in the caller's spelling
+          // (the repo scan joins onto the lexical directory) while an adopted root
+          // may be canonical, and `resolveProjectPath` gates lexically before it
+          // realpaths — so on macOS, or under any symlinked root, an aliased
+          // comparison refused folders that genuinely are inside the project.
+          effectiveProject
+            ? {
+                working_directory: canonicalFolderPath(
+                  effectiveProject.working_directory
+                ),
+              }
+            : null
         );
         if (!repoCheck.allowed) {
           return NextResponse.json(
@@ -576,8 +650,8 @@ export async function POST(request: NextRequest) {
       // Attach to an existing worktree: it's already on disk (with its files +
       // branch + installed deps), so skip createWorktree and setupWorktree —
       // just point the session at it and allocate a dev-server port.
-      const repositoryRoot = scopedProject
-        ? scopedProject.working_directory
+      const repositoryRoot = effectiveProject
+        ? effectiveProject.working_directory
         : cwdCheck.resolved;
       const resolved = await resolveExistingWorktreeAttach(
         existingWorktreePath,
@@ -616,7 +690,9 @@ export async function POST(request: NextRequest) {
         // run safe-exec'd after deps install. Fetched here (setupWorktree is
         // deliberately DB-free) and captured for the background task.
         const capturedStartupCommands = (
-          queries.getProjectStartupCommands(db).all(projectId) as Array<{
+          queries
+            .getProjectStartupCommands(db)
+            .all(effectiveProjectId) as Array<{
             name: string;
             command: string;
           }>
@@ -660,7 +736,7 @@ export async function POST(request: NextRequest) {
         sanitizedGroupPath,
         agentType,
         autoApprove ? 1 : 0, // SQLite stores booleans as integers
-        projectId
+        effectiveProjectId
       );
 
       if (settingsFilePath) {
