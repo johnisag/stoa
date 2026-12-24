@@ -15,12 +15,20 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
 import { tmpDir } from "@/lib/platform";
+import { SYSTEM_PROMPT_MAX_LENGTH } from "@/lib/api-security";
 
 const holder = vi.hoisted(() => ({
   db: null as unknown as Database.Database,
@@ -66,6 +74,19 @@ vi.mock("@/lib/api-security", async (importOriginal) => {
   };
 });
 
+vi.mock("@/lib/multi-repo-worktree", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/multi-repo-worktree")>();
+  return {
+    ...actual,
+    createWorkspace: vi.fn(async ({ rootPath }: { rootPath: string }) => ({
+      workspacePath: path.join(rootPath, ".stoa-workspace"),
+      worktrees: [],
+      errors: [],
+    })),
+  };
+});
+
 import { queries, type Session } from "@/lib/db";
 import { POST } from "@/app/api/sessions/route";
 
@@ -78,11 +99,8 @@ function request(body: unknown): NextRequest {
 }
 
 const realProjects = () =>
-  (
-    holder.db
-      .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
-      .get() as { n: number }
-  ).n;
+  (holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as { n: number })
+    .n;
 
 /** Best-effort directory link; false where the platform refuses one. */
 function trySymlink(target: string, link: string): boolean {
@@ -127,13 +145,7 @@ beforeEach(() => {
   queries
     .createProject(holder.db)
     .run("proj1", "Project", projectRoot, "claude", "sonnet", null, 1);
-  holder.db
-    .prepare(
-      `INSERT INTO projects
-       (id, name, working_directory, is_uncategorized, sort_order)
-       VALUES ('uncategorized', 'Uncategorized', '~', 1, 999999)`
-    )
-    .run();
+  // Only the explicit project above exists; there is no placeholder seed.
 });
 
 afterEach(() => {
@@ -168,6 +180,14 @@ describe("POST /api/sessions project id", () => {
     );
     const uncategorized = await POST(
       request({
+        name: "Legacy",
+        projectId: "uncategorized",
+        workingDirectory: projectRoot,
+        useTmux: false,
+      })
+    );
+    const omitted = await POST(
+      request({
         name: "Default",
         workingDirectory: projectRoot,
         useTmux: false,
@@ -179,6 +199,7 @@ describe("POST /api/sessions project id", () => {
     // the server agreeing with it, not a new rule.
     expect((await none.json()).session.project_id).toBe("proj1");
     expect((await uncategorized.json()).session.project_id).toBe("proj1");
+    expect((await omitted.json()).session.project_id).toBe("proj1");
     // …and no path stores the placeholder id, which the seed row used to allow.
     const rows = holder.db
       .prepare("SELECT project_id FROM sessions")
@@ -261,9 +282,9 @@ describe("POST /api/sessions working directory", () => {
     const b = (await second.json()).session.project_id;
     expect(b).toBe(a);
     const count = (
-      holder.db
-        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
-        .get() as { n: number }
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
     ).n;
     // proj1 + the one auto row — a folder never mints a project per session.
     expect(count).toBe(2);
@@ -287,9 +308,9 @@ describe("POST /api/sessions working directory", () => {
     // asked for — adoption must not rewrite the session's cwd to the root.
     expect(session.working_directory).toBe(realpathSync(sub));
     const count = (
-      holder.db
-        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
-        .get() as { n: number }
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
     ).n;
     expect(count).toBe(1);
   });
@@ -309,9 +330,9 @@ describe("POST /api/sessions working directory", () => {
     );
     expect(response.status).toBe(403);
     const count = (
-      holder.db
-        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
-        .get() as { n: number }
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
     ).n;
     expect(count).toBe(1); // proj1 only — nothing registered for the shell
   });
@@ -344,9 +365,9 @@ describe("POST /api/sessions working directory", () => {
     // registration must never invent a project for a folder that isn't there.
     expect([400, 403]).toContain(response.status);
     const count = (
-      holder.db
-        .prepare("SELECT COUNT(*) n FROM projects WHERE is_uncategorized = 0")
-        .get() as { n: number }
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
     ).n;
     expect(count).toBe(1); // proj1 only
   });
@@ -369,6 +390,113 @@ describe("POST /api/sessions working directory", () => {
     );
     expect([400, 403]).toContain(response.status);
     expect(realProjects()).toBe(before);
+  });
+
+  it("rejects empty paths and regular files without registering them", async () => {
+    const file = path.join(fixtureRoot, "file.txt");
+    writeFileSync(file, "not a directory");
+    for (const workingDirectory of ["", file]) {
+      const response = await POST(
+        request({
+          name: "Invalid cwd",
+          projectId: null,
+          workingDirectory,
+          useTmux: false,
+        })
+      );
+      expect([400, 403]).toContain(response.status);
+      expect(realProjects()).toBe(1);
+    }
+
+    const insideFile = path.join(projectRoot, "allowed-file.txt");
+    writeFileSync(insideFile, "still not a directory");
+    const bound = await POST(
+      request({
+        name: "File inside project",
+        projectId: "proj1",
+        workingDirectory: insideFile,
+        useTmux: false,
+      })
+    );
+    expect(bound.status).toBe(400);
+    expect(queries.getAllSessions(holder.db).all()).toHaveLength(0);
+  });
+
+  it("rolls back auto-registration when later validation rejects the request", async () => {
+    const badSettings = await POST(
+      request({
+        name: "Bad settings",
+        projectId: null,
+        workingDirectory: looseRoot,
+        settingsFile: "../outside.json",
+        useTmux: false,
+      })
+    );
+    expect(badSettings.status).toBe(400);
+    expect(realProjects()).toBe(1);
+
+    const oversized = await POST(
+      request({
+        name: "Oversized",
+        projectId: null,
+        workingDirectory: looseRoot,
+        systemPrompt: "x".repeat(SYSTEM_PROMPT_MAX_LENGTH + 1),
+        useTmux: false,
+      })
+    );
+    expect(oversized.status).toBe(400);
+    expect(realProjects()).toBe(1);
+  });
+
+  it("accepts an aliased workspace repo inside a canonical project root", async () => {
+    const repo = path.join(projectRoot, "repo-a");
+    mkdirSync(repo);
+    const alias = path.join(fixtureRoot, "project-alias");
+    if (!trySymlink(projectRoot, alias)) return;
+    holder.db
+      .prepare("UPDATE projects SET working_directory = ? WHERE id = 'proj1'")
+      .run(realpathSync(projectRoot));
+
+    const response = await POST(
+      request({
+        name: "Aliased workspace",
+        projectId: "proj1",
+        workingDirectory: alias,
+        featureName: "workspace",
+        workspaceRepos: [{ path: path.join(alias, "repo-a"), name: "repo-a" }],
+        useTmux: false,
+      })
+    );
+    expect(response.status).toBe(201);
+    expect((await response.json()).session.project_id).toBe("proj1");
+  });
+
+  it("rolls back registration when a workspace repo is outside or malformed", async () => {
+    const outside = await POST(
+      request({
+        name: "Outside workspace",
+        projectId: null,
+        workingDirectory: looseRoot,
+        featureName: "workspace",
+        workspaceRepos: [{ path: foreignRoot, name: "foreign" }],
+        useTmux: false,
+      })
+    );
+    expect(outside.status).toBe(403);
+    expect(realProjects()).toBe(1);
+
+    const malformed = await POST(
+      request({
+        name: "Malformed workspace",
+        projectId: null,
+        workingDirectory: looseRoot,
+        featureName: "workspace",
+        workspaceRepos: [null],
+        useTmux: false,
+      })
+    );
+    expect(malformed.status).toBe(400);
+    expect(realProjects()).toBe(1);
   });
 
   it("accepts a project-less session in a registered root", async () => {

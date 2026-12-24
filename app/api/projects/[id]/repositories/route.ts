@@ -40,13 +40,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    if (project.is_uncategorized) {
-      return NextResponse.json(
-        { error: "Cannot add repositories to Uncategorized project" },
-        { status: 400 }
-      );
-    }
-
     const body = await request.json();
     const { name, path, isPrimary } = body;
 

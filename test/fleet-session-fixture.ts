@@ -39,7 +39,7 @@ export function insertFleetOwnedSession(
        worktree_path, branch_name, base_branch, conductor_session_id,
        fleet_ownership_key, approval_mode, session_role,
        launch_profile_json, launch_profile_hash
-     ) VALUES (?, ?, ?, 'running', ?, ?, 'sessions', ?, 'uncategorized', 1,
+     ) VALUES (?, ?, ?, 'running', ?, ?, 'sessions', ?, NULL, 1,
        ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     input.sessionId,

@@ -84,11 +84,6 @@ function makeForm(agentType: AgentType) {
     isWorkspace: false,
     allSubReposSelected: false,
     toggleAllSubRepos: vi.fn(),
-    showNewProject: false,
-    setShowNewProject: vi.fn(),
-    newProjectName: "",
-    setNewProjectName: vi.fn(),
-    creatingProject: false,
     advancedOpen: false,
     setAdvancedOpen: vi.fn(),
     showDirectoryPicker: false,
@@ -102,7 +97,6 @@ function makeForm(agentType: AgentType) {
     handleAgentTypeChange: vi.fn(),
     handleUseTmuxChange: vi.fn(),
     handleSubmit: vi.fn(),
-    handleCreateProject: vi.fn(),
     handleClose: vi.fn(),
   } as unknown as ReturnType<typeof useNewSessionForm>;
 }
@@ -158,5 +152,16 @@ describe("NewSessionDialog — removed launch-prompt and orchestration controls"
     renderDialog();
     expect(screen.queryByLabelText(/Enable orchestration/)).toBeNull();
     expect(screen.queryByText(/spawn_worker/)).toBeNull();
+  });
+
+  it("shows no inline project creation or Uncategorized option in Project", () => {
+    formState.current = makeForm("claude");
+    renderDialog();
+    expect(
+      screen.queryByRole("button", { name: /create new project/i })
+    ).toBeNull();
+    expect(screen.queryByPlaceholderText("Project name")).toBeNull();
+    expect(screen.queryByText(/uncategorized/i)).toBeNull();
+    expect(screen.getByText("Automatic (from working folder)")).toBeTruthy();
   });
 });

@@ -60,7 +60,6 @@ const project = {
   initial_prompt: null,
   expanded: false,
   sort_order: 0,
-  is_uncategorized: false,
   created_at: "",
   updated_at: "",
 };
@@ -122,7 +121,10 @@ const generated = {
 
 type HandlerResponse = { status: number; body: unknown };
 
-function baseFetch(over: Record<string, HandlerResponse> = {}) {
+function baseFetch(
+  over: Record<string, HandlerResponse> = {},
+  projectsList: (typeof project)[] = [project]
+) {
   return vi.fn(async (url: string, init?: RequestInit) => {
     if (over[url]) return respond(over[url]);
     if (url.startsWith("/api/saved-workflows")) {
@@ -144,7 +146,7 @@ function baseFetch(over: Record<string, HandlerResponse> = {}) {
       });
     }
     if (url.startsWith("/api/projects"))
-      return respond({ status: 200, body: { projects: [project] } });
+      return respond({ status: 200, body: { projects: projectsList } });
     if (url.startsWith("/api/worktrees"))
       return respond({ status: 200, body: { worktrees: [] } });
     if (url === "/api/command/generate-workflow/manifest")
@@ -178,8 +180,11 @@ function Harness({ intake }: { intake: PendingDesignerRequest | null }) {
   );
 }
 
-function renderBuilder(intake: PendingDesignerRequest | null = null) {
-  vi.stubGlobal("fetch", baseFetch());
+function renderBuilder(
+  intake: PendingDesignerRequest | null = null,
+  projectsList: (typeof project)[] = [project]
+) {
+  vi.stubGlobal("fetch", baseFetch({}, projectsList));
   const view = render(<Harness intake={intake} />, {
     wrapper: createWrapper(),
   });
@@ -438,5 +443,27 @@ describe("WorkflowBuilder (designer)", () => {
     // Generation-only: nothing started — no run, no start review.
     expect(screen.queryByText("Start run")).toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("Project context picker lists every project", async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const first = {
+      ...project,
+      id: "p0",
+      name: "First folder",
+    };
+    renderBuilder(null, [first, project]);
+    await screen.findByRole("region", { name: "Workflow builder" });
+    fireEvent.click(screen.getByText("Settings"));
+    const label = screen.getByText("Project context")
+      .parentElement as HTMLElement;
+    fireEvent.click(within(label).getByRole("combobox"));
+    await waitFor(() =>
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "No project",
+        "First folder",
+        "stoa",
+      ])
+    );
   });
 });

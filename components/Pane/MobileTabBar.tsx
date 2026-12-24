@@ -245,7 +245,7 @@ export function MobileTabBar({
           >
             <span className="truncate text-sm font-medium">
               {session?.name || "No session"}
-              {projectName && projectName !== "Uncategorized" && (
+              {projectName && (
                 <span className="text-muted-foreground font-normal">
                   {" "}
                   [{projectName}]
@@ -304,7 +304,7 @@ export function MobileTabBar({
                     aria-label="Auto-approve on"
                   />
                 )}
-                {sessionProject && sessionProject.name !== "Uncategorized" && (
+                {sessionProject && (
                   <span className="text-muted-foreground text-xs">
                     [{sessionProject.name}]
                   </span>

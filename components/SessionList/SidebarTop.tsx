@@ -6,7 +6,6 @@ import {
   Columns3,
   FolderKanban,
   FolderOpen,
-  FolderPlus,
   GitBranch,
   MoreHorizontal,
   PanelLeftClose,
@@ -40,7 +39,6 @@ export interface SidebarTopProps {
   onOpenRuns?: () => void;
   onOpenProjects?: () => void;
   onNewSession?: () => void;
-  onNewProject: () => void;
   onOpenProject: () => void;
   onCloneFromGithub: () => void;
   onKillAll: () => void;
@@ -102,7 +100,6 @@ export function SidebarTop({
   onOpenRuns,
   onOpenProjects,
   onNewSession,
-  onNewProject,
   onOpenProject,
   onCloneFromGithub,
   onKillAll,
@@ -207,7 +204,7 @@ export function SidebarTop({
                   <button
                     type="button"
                     aria-label="Projects and sessions"
-                    title="New project, open project, clone, kill all"
+                    title="Open project, clone, kill all"
                     className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 absolute top-1/2 right-1 inline-flex h-11 w-11 shrink-0 -translate-y-1/2 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
                   >
                     <MoreHorizontal className="h-3.5 w-3.5" />
@@ -222,13 +219,6 @@ export function SidebarTop({
                     fn?.(); // runs just before Radix focuses the trigger. Do NOT call preventDefault.
                   }}
                 >
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={defer(onNewProject)}
-                  >
-                    <FolderPlus className="h-4 w-4" />
-                    New project
-                  </DropdownMenuItem>
                   <DropdownMenuItem
                     className={MENU_ITEM}
                     onSelect={defer(onOpenProject)}

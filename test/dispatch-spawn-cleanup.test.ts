@@ -78,7 +78,7 @@ describe("spawnWorktreeWorker", () => {
   it("deletes the inserted sessions row when backend create throws", async () => {
     const target: WorktreeSpawnTarget = {
       agentType: "claude",
-      projectId: "uncategorized",
+      projectId: null,
       baseBranch: "main",
       worktreePath: "/wt/test",
       branchName: "feature/test",

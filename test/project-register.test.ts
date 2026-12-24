@@ -23,7 +23,14 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "fs";
 import path from "path";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
@@ -33,6 +40,7 @@ const holder = vi.hoisted(() => ({
   home: "",
   code: "",
   root: "",
+  stoaHome: "",
 }));
 
 vi.mock("@/lib/db", async (importOriginal) => {
@@ -60,12 +68,14 @@ vi.mock("@/lib/platform", async (importOriginal) => {
       p === "~" || p.startsWith("~/") || p.startsWith("~\\")
         ? holder.home + p.slice(1)
         : p,
-    stoaHomeDir: () => path.join(holder.home, ".stoa"),
+    stoaHomeDir: () => holder.stoaHome || path.join(holder.home, ".stoa"),
   };
 });
 
 import { tmpDir } from "@/lib/platform";
+import { queries, type Project } from "@/lib/db";
 import {
+  deleteUnusedAutoProject,
   ensureProjectForDirectory,
   isRegistrableFolder,
   projectFolderKey,
@@ -97,6 +107,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  holder.stoaHome = "";
   holder.root = mkdtempSync(path.join(tmpDir(), "stoa-register-"));
   holder.home = path.join(holder.root, "home");
   holder.code = path.join(holder.home, "code");
@@ -106,8 +117,34 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   if (holder.root) rmSync(holder.root, { recursive: true, force: true });
 });
+
+function projectFixture(id: string, workingDirectory: string): Project {
+  return {
+    id,
+    name: id,
+    working_directory: workingDirectory,
+    agent_type: "claude",
+    default_model: "sonnet",
+    initial_prompt: null,
+    expanded: false,
+    sort_order: 1,
+    created_at: "2026-01-01",
+    updated_at: "2026-01-01",
+  };
+}
+
+function mockRowsAfterFirstScan(rows: Project[]): void {
+  let scan = 0;
+  vi.spyOn(queries, "getAllProjects").mockImplementation(
+    () =>
+      ({
+        all: () => (++scan === 1 ? [] : rows),
+      }) as unknown as ReturnType<typeof queries.getAllProjects>
+  );
+}
 
 describe("projectFolderKey", () => {
   it("ignores a trailing separator", () => {
@@ -184,11 +221,11 @@ describe("ensureProjectForDirectory", () => {
       agentType: "hermes",
       defaultModel: "k3.1-pro",
     });
-    expect(project).not.toBeNull();
-    expect(project?.name).toBe("ideas");
+    expect(project?.created).toBe(true);
+    expect(project?.project.name).toBe("ideas");
     // Stored canonical: the row names the directory the sandbox will authorize.
-    expect(project?.working_directory).toBe(realpathSync(dir));
-    expect(project?.agent_type).toBe("hermes");
+    expect(project?.project.working_directory).toBe(realpathSync(dir));
+    expect(project?.project.agent_type).toBe("hermes");
     expect(projectCount()).toBe(1);
   });
 
@@ -200,7 +237,8 @@ describe("ensureProjectForDirectory", () => {
       directory: dir + path.sep,
       agentType: "claude",
     });
-    expect(second?.id).toBe(first?.id);
+    expect(second?.project.id).toBe(first?.project.id);
+    expect(second?.created).toBe(false);
     expect(projectCount()).toBe(1);
   });
 
@@ -213,8 +251,8 @@ describe("ensureProjectForDirectory", () => {
     if (!trySymlink(real, link)) return;
     const viaReal = ensureProjectForDirectory({ directory: real });
     const viaLink = ensureProjectForDirectory({ directory: link });
-    expect(viaLink?.id).toBe(viaReal?.id);
-    expect(viaLink?.working_directory).toBe(realpathSync(real));
+    expect(viaLink?.project.id).toBe(viaReal?.project.id);
+    expect(viaLink?.project.working_directory).toBe(realpathSync(real));
     expect(projectCount()).toBe(1);
   });
 
@@ -232,9 +270,9 @@ describe("ensureProjectForDirectory", () => {
       agentType: "codex",
       defaultModel: "gpt-5.5",
     });
-    expect(again?.name).toBe("My Workspace");
-    expect(again?.agent_type).toBe("hermes");
-    expect(again?.default_model).toBe("k3.1-pro");
+    expect(again?.project.name).toBe("My Workspace");
+    expect(again?.project.agent_type).toBe("hermes");
+    expect(again?.project.default_model).toBe("k3.1-pro");
     expect(projectCount()).toBe(1);
   });
 
@@ -261,34 +299,96 @@ describe("ensureProjectForDirectory", () => {
     mkdirSync(childDir, { recursive: true });
     ensureProjectForDirectory({ directory: parent });
     const child = ensureProjectForDirectory({ directory: childDir });
-    expect(child?.name).toBe("mono");
+    expect(child?.project.name).toBe("mono");
     expect(projectCount()).toBe(1);
   });
 
-  it("skips the Uncategorized placeholder rather than filing into it", () => {
-    // The seed row's folder is "~", which would otherwise be the deepest match
-    // for any path under home and swallow every session.
-    holder.db
-      .prepare(
-        `INSERT INTO projects (id, name, working_directory, is_uncategorized, sort_order)
-         VALUES ('uncategorized', 'Uncategorized', '~', 1, 999999)`
-      )
-      .run();
-    const dir = path.join(holder.code, "solo");
-    mkdirSync(dir);
-    const made = ensureProjectForDirectory({ directory: dir });
-    expect(made?.id).not.toBe("uncategorized");
-    expect(made?.working_directory).toBe(realpathSync(dir));
+  it("rejects blank paths and regular files without writing a row", () => {
+    expect(ensureProjectForDirectory({ directory: "" })).toBeNull();
+    const file = path.join(holder.code, "not-a-folder.txt");
+    writeFileSync(file, "plain text");
+    expect(ensureProjectForDirectory({ directory: file })).toBeNull();
+    expect(projectCount()).toBe(0);
   });
 
-  it("does not leave a row behind when the name has to fall back", () => {
-    // baseName() of a filesystem root is empty; the row must still be created
-    // with a usable label rather than an empty name. (Roots are refused earlier,
-    // so this exercises the fallback path for a folder named like a dotdir.)
-    const dir = path.join(holder.code, ".hidden");
+  it("protects default ~/.stoa even with a custom configured Stoa home", () => {
+    const custom = path.join(holder.code, "custom-state");
+    mkdirSync(custom);
+    holder.stoaHome = custom;
+    const protectedWorktree = path.join(
+      holder.home,
+      ".stoa",
+      "worktrees",
+      "session"
+    );
+    mkdirSync(protectedWorktree);
+    expect(
+      ensureProjectForDirectory({ directory: protectedWorktree })
+    ).toBeNull();
+    expect(projectCount()).toBe(0);
+  });
+
+  it("refuses a UNC share root on Windows", () => {
+    if (process.platform === "win32") {
+      expect(isRegistrableFolder("\\\\nas\\share")).toBe(false);
+    }
+  });
+
+  it("rolls back only an unused auto-created row", () => {
+    const dir = path.join(holder.code, "rollback");
     mkdirSync(dir);
-    const made = ensureProjectForDirectory({ directory: dir });
-    expect(made?.name).toBeTruthy();
-    expect(made?.working_directory).toBe(realpathSync(dir));
+    const first = ensureProjectForDirectory({ directory: dir });
+    expect(first?.created).toBe(true);
+    expect(deleteUnusedAutoProject(first!.project.id)).toBe(true);
+    expect(projectCount()).toBe(0);
+
+    const second = ensureProjectForDirectory({ directory: dir })!;
+    queries
+      .createSession(holder.db)
+      .run(
+        "claimed",
+        "claimed",
+        "claude-claimed",
+        dir,
+        null,
+        "sonnet",
+        null,
+        "sessions",
+        "claude",
+        0,
+        second.project.id
+      );
+    expect(deleteUnusedAutoProject(second.project.id)).toBe(false);
+    expect(projectCount()).toBe(1);
+  });
+
+  it("canonicalizes a concurrent row inserted after the first scan", () => {
+    const real = path.join(holder.code, "race-real");
+    const child = path.join(real, "child");
+    const alias = path.join(holder.code, "race-alias");
+    mkdirSync(child, { recursive: true });
+    if (!trySymlink(real, alias)) return;
+    mockRowsAfterFirstScan([projectFixture("concurrent", alias)]);
+
+    const result = ensureProjectForDirectory({ directory: child });
+    expect(result?.project.id).toBe("concurrent");
+    expect(result?.created).toBe(false);
+    expect(projectCount()).toBe(0);
+  });
+
+  it("chooses the deepest concurrent row, not the first sorted row", () => {
+    const parent = path.join(holder.code, "race-parent");
+    const child = path.join(parent, "nested");
+    const leaf = path.join(child, "leaf");
+    mkdirSync(leaf, { recursive: true });
+    mockRowsAfterFirstScan([
+      projectFixture("parent", parent),
+      projectFixture("child", child),
+    ]);
+
+    const result = ensureProjectForDirectory({ directory: leaf });
+    expect(result?.project.id).toBe("child");
+    expect(result?.created).toBe(false);
+    expect(projectCount()).toBe(0);
   });
 });

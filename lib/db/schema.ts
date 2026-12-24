@@ -852,7 +852,6 @@ export function createSchema(db: Database.Database): void {
       verify_command TEXT,
       expanded INTEGER NOT NULL DEFAULT 1,
       sort_order INTEGER NOT NULL DEFAULT 0,
-      is_uncategorized INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -2134,10 +2133,6 @@ export function createSchema(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON checkpoints(session_id, seq);
     CREATE INDEX IF NOT EXISTS idx_checkpoints_parent ON checkpoints(parent_checkpoint_id);
-
-    -- Default Uncategorized project
-    INSERT OR IGNORE INTO projects (id, name, working_directory, is_uncategorized, sort_order)
-    VALUES ('uncategorized', 'Uncategorized', '~', 1, 999999);
   `);
 
   // createSchema also runs before migrations when opening an existing database.

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { existsSync, realpathSync } from "fs";
+import { existsSync, realpathSync, statSync } from "fs";
 import { randomUUID } from "crypto";
 import { getDb, queries, type Session, type Group } from "@/lib/db";
 import { isValidAgentType, type AgentType } from "@/lib/providers";
@@ -23,6 +23,7 @@ import { findAvailablePort } from "@/lib/ports";
 import { runInBackground } from "@/lib/async-operations";
 import {
   canonicalFolderPath,
+  deleteUnusedAutoProject,
   ensureProjectForDirectory,
   getProject,
   isRegistrableFolder,
@@ -370,6 +371,24 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  let autoCreatedProjectId: string | null = null;
+  const rollbackAutoProject = () => {
+    if (!autoCreatedProjectId) return;
+    try {
+      deleteUnusedAutoProject(autoCreatedProjectId);
+    } catch (error) {
+      console.error(
+        "Failed to roll back automatic project registration:",
+        error
+      );
+    }
+    autoCreatedProjectId = null;
+  };
+  const rejectAfterRegistration = (error: string, status: number) => {
+    rollbackAutoProject();
+    return NextResponse.json({ error }, { status });
+  };
+
   try {
     const db = getDb();
 
@@ -383,7 +402,7 @@ export async function POST(request: NextRequest) {
       claudeSessionId = null,
       agentType: rawAgentType = "claude",
       autoApprove = false,
-      projectId: rawProjectId = "uncategorized",
+      projectId: rawProjectId = null,
       // Worktree options
       useWorktree = false,
       featureName = null,
@@ -405,8 +424,9 @@ export async function POST(request: NextRequest) {
       // (`--settings`); the default or absent value passes no flag.
       settingsFile: requestedSettingsFile = null,
     } = body;
-    // A blank id is no project: storing "" would fail the project foreign key.
-    const projectId = rawProjectId || null;
+    // Blank and legacy Uncategorized values both mean "derive it from the folder".
+    const projectId =
+      !rawProjectId || rawProjectId === "uncategorized" ? null : rawProjectId;
 
     // Validate agent type
     const agentType: AgentType = isValidAgentType(rawAgentType)
@@ -429,9 +449,7 @@ export async function POST(request: NextRequest) {
     const hasExistingWorktreePath =
       existingWorktreePath !== null && existingWorktreePath !== undefined;
     const isExistingWorktreeAttach = useWorktree && hasExistingWorktreePath;
-    // Uncategorized is the projectless bucket: its stored `~` is not the
-    // repository the user selected in the dialog.
-    const scopedProject = project?.is_uncategorized ? null : project;
+    const scopedProject = project;
     const isProjectWorktreeAttach =
       isExistingWorktreeAttach && Boolean(scopedProject);
 
@@ -460,11 +478,8 @@ export async function POST(request: NextRequest) {
 
     // Clamp at the write boundary: a free-text-agent model is passed through
     // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
-    // (an empty/default model is fine — the agent uses its own default). Hoisted
-    // above the registration below so THIS rejection cannot leave a project row
-    // behind; the settings-file and prompt-length rejections further down still
-    // can, which is a hygiene limit (admin-only, caller-named folder), not a
-    // widening of reach.
+    // (an empty/default model is fine — the agent uses its own default). This
+    // stays above registration so this rejection has no filesystem/DB side effect.
     if (model && !isSafeModel(model)) {
       return NextResponse.json(
         { error: `Invalid model: ${model}` },
@@ -502,24 +517,25 @@ export async function POST(request: NextRequest) {
       // that would file and launch a session in a folder nobody asked for.
       const target = canonicalFolderPath(cwdInput);
       if (existsSync(target) && isRegistrableFolder(target)) {
-        const auto = ensureProjectForDirectory({
+        const ensured = ensureProjectForDirectory({
           directory: target,
           agentType,
           defaultModel: model,
         });
-        if (auto) {
+        if (ensured) {
+          const auto = ensured.project;
+          if (ensured.created) autoCreatedProjectId = auto.id;
           // Authorize the caller's folder against the adopted root CANONICALLY.
-          // The stored spelling of a curated row is whatever its creator passed
-          // (and fixtures/older rows may be an alias), while `resolveProjectPath`
-          // gates lexically first — on macOS, where /var is /private/var, that
-          // mismatch refused every adoption.
+          // The shared realpath sandbox accepts legacy alias-spelled roots too.
           const bound = await resolveProjectPath(target, {
-            working_directory: canonicalFolderPath(auto.working_directory),
+            working_directory: auto.working_directory,
           });
           if (bound.allowed) {
             effectiveProject = auto;
             effectiveProjectId = auto.id;
             cwdCheck = bound;
+          } else {
+            rollbackAutoProject();
           }
         }
       }
@@ -528,19 +544,23 @@ export async function POST(request: NextRequest) {
       // A project-less session may sit under the home folder or in a folder Stoa
       // already knows. Reaching here means the folder could not register itself:
       // a shell session, an existing-worktree attach, or a path that doesn't exist.
-      return NextResponse.json(
-        {
-          error: scopedProject
-            ? "workingDirectory is outside the project workspace"
-            : "workingDirectory is outside your home folder and projects. Add it as a project to start a session there",
-        },
-        { status: 403 }
+      return rejectAfterRegistration(
+        scopedProject
+          ? "workingDirectory is outside the project workspace"
+          : "workingDirectory is outside your home folder and known projects",
+        403
       );
     }
     if (!existsSync(cwdCheck.resolved)) {
-      return NextResponse.json(
-        { error: `workingDirectory does not exist: ${workingDirectory}` },
-        { status: 400 }
+      return rejectAfterRegistration(
+        `workingDirectory does not exist: ${workingDirectory}`,
+        400
+      );
+    }
+    if (!statSync(cwdCheck.resolved).isDirectory()) {
+      return rejectAfterRegistration(
+        `workingDirectory is not a directory: ${workingDirectory}`,
+        400
       );
     }
 
@@ -549,7 +569,7 @@ export async function POST(request: NextRequest) {
       requestedSettingsFile
     );
     if (!settingsFile.ok) {
-      return NextResponse.json({ error: settingsFile.error }, { status: 400 });
+      return rejectAfterRegistration(settingsFile.error, 400);
     }
     // A fork requested through this route resumes the parent's conversation
     // natively, so it keeps the parent's file unless the request sends a value
@@ -569,9 +589,9 @@ export async function POST(request: NextRequest) {
       typeof systemPrompt === "string" &&
       systemPrompt.length > SYSTEM_PROMPT_MAX_LENGTH
     ) {
-      return NextResponse.json(
-        { error: "systemPrompt exceeds maximum length" },
-        { status: 400 }
+      return rejectAfterRegistration(
+        "systemPrompt exceeds maximum length",
+        400
       );
     }
 
@@ -601,27 +621,22 @@ export async function POST(request: NextRequest) {
       // agent works across the subfolders (one branch/PR per repo).
       // Validate each picked repo path is inside the project workspace.
       for (const r of workspaceRepos) {
+        if (!r || typeof r.path !== "string" || !r.path.trim()) {
+          return rejectAfterRegistration(
+            "workspaceRepos entries must include a repository path",
+            400
+          );
+        }
         const repoCheck = await resolveProjectPath(
-          String(r.path),
-          // Compared canonically: picked repo paths arrive in the caller's spelling
-          // (the repo scan joins onto the lexical directory) while an adopted root
-          // may be canonical, and `resolveProjectPath` gates lexically before it
-          // realpaths — so on macOS, or under any symlinked root, an aliased
-          // comparison refused folders that genuinely are inside the project.
+          r.path,
           effectiveProject
-            ? {
-                working_directory: canonicalFolderPath(
-                  effectiveProject.working_directory
-                ),
-              }
+            ? { working_directory: effectiveProject.working_directory }
             : null
         );
         if (!repoCheck.allowed) {
-          return NextResponse.json(
-            {
-              error: `workspace repo path is outside the project workspace: ${r.path}`,
-            },
-            { status: 403 }
+          return rejectAfterRegistration(
+            `workspace repo path is outside the project workspace: ${r.path}`,
+            403
           );
         }
       }
@@ -641,9 +656,9 @@ export async function POST(request: NextRequest) {
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unknown error";
-        return NextResponse.json(
-          { error: `Failed to create workspace: ${message}` },
-          { status: 400 }
+        return rejectAfterRegistration(
+          `Failed to create workspace: ${message}`,
+          400
         );
       }
     } else if (isExistingWorktreeAttach) {
@@ -658,10 +673,7 @@ export async function POST(request: NextRequest) {
         repositoryRoot
       );
       if (!resolved.ok) {
-        return NextResponse.json(
-          { error: resolved.error },
-          { status: resolved.status }
-        );
+        return rejectAfterRegistration(resolved.error, resolved.status);
       }
       worktreePath = resolved.path;
       branchName = resolved.branch;
@@ -714,9 +726,9 @@ export async function POST(request: NextRequest) {
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unknown error";
-        return NextResponse.json(
-          { error: `Failed to create worktree: ${message}` },
-          { status: 400 }
+        return rejectAfterRegistration(
+          `Failed to create worktree: ${message}`,
+          400
         );
       }
     }
@@ -767,15 +779,15 @@ export async function POST(request: NextRequest) {
       insertResult = "inserted";
     }
     if (insertResult === "attached") {
-      return NextResponse.json(
-        { error: "Worktree is already attached to another session" },
-        { status: 409 }
+      return rejectAfterRegistration(
+        "Worktree is already attached to another session",
+        409
       );
     }
     if (insertResult === "missing") {
-      return NextResponse.json(
-        { error: `Worktree no longer exists: ${existingWorktreePath}` },
-        { status: 400 }
+      return rejectAfterRegistration(
+        `Worktree no longer exists: ${existingWorktreePath}`,
+        400
       );
     }
 
@@ -868,14 +880,14 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         if (err instanceof McpConfigSetupError) {
           queries.deleteSession(db).run(id);
-          return NextResponse.json({ error: err.message }, { status: 503 });
+          return rejectAfterRegistration(err.message, 503);
         }
         if (err instanceof McpConfigConflictError) {
           // Never leave a launchable session that could inherit another
           // conductor's MCP identity. The generated/attached worktree remains
           // recoverable; only the not-yet-launched session row is rolled back.
           queries.deleteSession(db).run(id);
-          return NextResponse.json({ error: err.message }, { status: 409 });
+          return rejectAfterRegistration(err.message, 409);
         }
         console.error("Failed to write orchestration MCP config:", err);
       }
@@ -953,6 +965,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(response, { status: 201 });
   } catch (error) {
+    rollbackAutoProject();
     console.error("Error creating session:", error);
     return NextResponse.json(
       { error: "Failed to create session" },

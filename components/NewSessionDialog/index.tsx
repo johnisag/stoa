@@ -34,7 +34,6 @@ export function NewSessionDialog({
   selectedProjectId,
   onClose,
   onCreated,
-  onCreateProject,
 }: NewSessionDialogProps) {
   const [showHelp, setShowHelp] = useState(false);
   const { toTildePath } = useHomePath();
@@ -45,7 +44,6 @@ export function NewSessionDialog({
     selectedProjectId,
     onCreated,
     onClose,
-    onCreateProject,
   });
 
   return (
@@ -173,14 +171,6 @@ export function NewSessionDialog({
                 projectId={form.projectId}
                 onProjectChange={form.handleProjectChange}
                 workingDirectory={form.trimmedDirectory}
-                agentType={form.agentType}
-                showNewProject={form.showNewProject}
-                onShowNewProjectChange={form.setShowNewProject}
-                newProjectName={form.newProjectName}
-                onNewProjectNameChange={form.setNewProjectName}
-                creatingProject={form.creatingProject}
-                onCreateProject={form.handleCreateProject}
-                canCreateProject={!!onCreateProject}
               />
 
               <AdvancedSettings

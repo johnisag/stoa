@@ -499,7 +499,7 @@ function AddRepoForm() {
   // ── source picker ── (auto-fill path/slug/branch instead of typing them)
   const projectsQ = useProjectsQuery();
   const resolve = useResolveSource();
-  const projects = (projectsQ.data ?? []).filter((p) => !p.is_uncategorized);
+  const projects = projectsQ.data ?? [];
   const [source, setSource] = useState<
     "manual" | "project" | "scan" | "github"
   >("manual");

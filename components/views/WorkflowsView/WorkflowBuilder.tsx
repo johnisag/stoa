@@ -900,13 +900,11 @@ export function WorkflowBuilder({
                     <SelectItem value="none">
                       <span className="text-muted-foreground">No project</span>
                     </SelectItem>
-                    {projects
-                      .filter((p) => !p.is_uncategorized)
-                      .map((project) => (
-                        <SelectItem key={project.id} value={project.id}>
-                          {project.name}
-                        </SelectItem>
-                      ))}
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.name}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </label>

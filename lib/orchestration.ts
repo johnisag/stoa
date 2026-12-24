@@ -517,7 +517,7 @@ export async function spawnWorker(
       model,
       "sessions", // group_path
       agentType,
-      "uncategorized", // project_id
+      null, // project_id
       worktreePath,
       worktreePath ? actualBranchName : null,
       worktreePath ? actualBaseBranch : null,

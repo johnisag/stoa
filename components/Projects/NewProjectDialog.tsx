@@ -9,27 +9,10 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Link, GitBranch, FolderPlus, Check } from "lucide-react";
-import type { AgentType } from "@/lib/providers";
-import {
-  FREEHAND_MODEL_PLACEHOLDER,
-  getModelOptions,
-  IN_SESSION_MODEL_NOTE,
-  isFreeTextModelAgent,
-  picksModelInSession,
-} from "@/lib/model-catalog";
-import { CodexModelInput } from "@/components/CodexModelInput";
 import { useNewProjectForm } from "./hooks/useNewProjectForm";
 import type { NewProjectDialogProps } from "./NewProjectDialog.types";
-import { AGENT_OPTIONS, CLONE_STEP } from "./NewProjectDialog.types";
-import { DevServersSection } from "./DevServersSection";
+import { CLONE_STEP } from "./NewProjectDialog.types";
 import { DirectoryField } from "./DirectoryField";
 import {
   CreatingOverlay,
@@ -44,16 +27,10 @@ const cloneSteps: StepConfig[] = [
 
 export function NewProjectDialog({
   open,
-  mode = "new",
   onClose,
   onCreated,
 }: NewProjectDialogProps) {
-  const form = useNewProjectForm(mode, onClose, onCreated);
-  const modelOptions = getModelOptions(form.agentType);
-  const selectedModelLabel =
-    modelOptions.find((option) => option.value === form.defaultModel)?.label ||
-    "Select a model";
-  const { agentType, handleAgentTypeChange } = form;
+  const form = useNewProjectForm(onClose, onCreated);
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && form.handleClose()}>
@@ -67,139 +44,48 @@ export function NewProjectDialog({
           />
         )}
         <DialogHeader>
-          <DialogTitle>
-            {form.isCloneMode ? "Clone from GitHub" : "New Project"}
-          </DialogTitle>
+          <DialogTitle>Clone from GitHub</DialogTitle>
         </DialogHeader>
 
         <form onSubmit={form.handleSubmit} className="space-y-4">
-          {/* GitHub URL (clone mode only) */}
-          {form.isCloneMode && (
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Repository URL</label>
-              <div className="relative">
-                <Input
-                  value={form.githubUrl}
-                  onChange={(e) => form.handleGithubUrlChange(e.target.value)}
-                  placeholder="https://github.com/user/repo"
-                  autoFocus
-                />
-                <Link className="text-muted-foreground absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2" />
-              </div>
+          {/* GitHub URL */}
+          <div className="space-y-2">
+            <label className="text-sm font-medium">Repository URL</label>
+            <div className="relative">
+              <Input
+                value={form.githubUrl}
+                onChange={(e) => form.handleGithubUrlChange(e.target.value)}
+                placeholder="https://github.com/user/repo"
+                autoFocus
+              />
+              <Link className="text-muted-foreground absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2" />
             </div>
-          )}
+          </div>
 
           {/* Project Name */}
           <div className="space-y-2">
             <label className="text-sm font-medium">
               Project Name
-              {form.isCloneMode && (
-                <span className="text-muted-foreground ml-1 font-normal">
-                  (optional, derived from URL)
-                </span>
-              )}
+              <span className="text-muted-foreground ml-1 font-normal">
+                (optional, derived from URL)
+              </span>
             </label>
             <Input
               value={form.name}
               onChange={(e) => form.setName(e.target.value)}
-              placeholder={
-                form.isCloneMode
-                  ? "auto-detected from URL"
-                  : "my-awesome-project"
-              }
-              autoFocus={!form.isCloneMode}
+              placeholder="auto-detected from URL"
             />
           </div>
 
-          {/* Working Directory */}
+          {/* Destination directory */}
           <DirectoryField
-            label={form.isCloneMode ? "Clone Into" : "Working Directory"}
+            label="Clone Into"
             value={form.workingDirectory}
             onChange={form.setWorkingDirectory}
             checkingDir={form.checkingDir}
             isGitRepo={form.isGitRepo}
             recentDirs={form.recentDirs}
           />
-
-          {/* Agent Type */}
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Default Agent</label>
-            <Select
-              value={form.agentType}
-              onValueChange={(v) => form.handleAgentTypeChange(v as AgentType)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="max-h-[40vh] overflow-y-auto">
-                {AGENT_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Default Model */}
-          <div className="space-y-2">
-            <label className="text-sm font-medium">Default Model</label>
-            {picksModelInSession(form.agentType) ? (
-              <p className="text-muted-foreground text-xs">
-                {IN_SESSION_MODEL_NOTE}
-              </p>
-            ) : isFreeTextModelAgent(form.agentType) ? (
-              // Dynamic-model agents (e.g. Codex, Hermes): free-text instead of
-              // a list. Blank selects Stoa's/provider's trusted default.
-              form.agentType === "codex" ? (
-                <CodexModelInput
-                  value={form.defaultModel}
-                  onChange={form.setDefaultModel}
-                  placeholder="Model ID or custom provider/model — blank for Codex's configured default"
-                />
-              ) : (
-                <Input
-                  value={form.defaultModel}
-                  onChange={(e) => form.setDefaultModel(e.target.value)}
-                  placeholder={
-                    form.agentType === "freehand"
-                      ? FREEHAND_MODEL_PLACEHOLDER
-                      : "e.g. kimi-k3 or provider/model — blank for the trusted default"
-                  }
-                />
-              )
-            ) : (
-              <Select
-                key={form.agentType}
-                value={form.defaultModel}
-                onValueChange={form.setDefaultModel}
-              >
-                <SelectTrigger>
-                  <SelectValue>{selectedModelLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {modelOptions.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
-          {/* Dev Servers (hidden in clone mode) */}
-          {!form.isCloneMode && (
-            <DevServersSection
-              devServers={form.devServers}
-              isDetecting={form.isDetecting}
-              workingDirectory={form.workingDirectory}
-              onDetect={form.detectDevServers}
-              onAdd={form.addDevServer}
-              onRemove={form.removeDevServer}
-              onUpdate={form.updateDevServer}
-            />
-          )}
 
           {form.error && <p className="text-sm text-red-500">{form.error}</p>}
 
@@ -212,9 +98,7 @@ export function NewProjectDialog({
                 ? "Cloning..."
                 : form.isPending
                   ? "Creating..."
-                  : form.isCloneMode
-                    ? "Clone & Create"
-                    : "Create Project"}
+                  : "Clone & Create"}
             </Button>
           </DialogFooter>
         </form>

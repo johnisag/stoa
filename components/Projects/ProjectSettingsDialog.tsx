@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import {
   Dialog,
   DialogContent,
@@ -34,21 +34,9 @@ import { useUpdateProject } from "@/data/projects";
 import { useQueryClient } from "@tanstack/react-query";
 import { devServerKeys } from "@/data/dev-servers";
 import { repositoryKeys } from "@/data/repositories";
-import { getProvider, type AgentType } from "@/lib/providers";
+import { getProvider } from "@/lib/providers";
 import { getProviderDefinition } from "@/lib/providers/registry";
 import { baseName } from "@/lib/path-display";
-import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
-import { CodexModelInput } from "@/components/CodexModelInput";
-import {
-  getDefaultModelForAgent,
-  getModelOptions,
-  FREEHAND_MODEL_PLACEHOLDER,
-  IN_SESSION_MODEL_NOTE,
-  isSupportedModelForAgent,
-  isFreeTextModelAgent,
-  nextModelOnAgentChange,
-  picksModelInSession,
-} from "@/lib/model-catalog";
 import type {
   ProjectWithRepositories,
   DetectedDevServer,
@@ -97,10 +85,6 @@ export function ProjectSettingsDialog({
 }: ProjectSettingsDialogProps) {
   const [name, setName] = useState("");
   const [workingDirectory, setWorkingDirectory] = useState("");
-  const [agentType, setAgentType] = useState<AgentType>("claude");
-  const [defaultModel, setDefaultModel] = useState(
-    getDefaultModelForAgent("claude")
-  );
   const [initialPrompt, setInitialPrompt] = useState("");
   const [verifyCommand, setVerifyCommand] = useState("");
   const [devServers, setDevServers] = useState<DevServerConfig[]>([]);
@@ -118,25 +102,12 @@ export function ProjectSettingsDialog({
 
   const updateProject = useUpdateProject();
   const queryClient = useQueryClient();
-  const modelOptions = getModelOptions(agentType);
-  const selectedModelLabel =
-    modelOptions.find((option) => option.value === defaultModel)?.label ||
-    "Select a model";
 
   // Initialize form when project changes
   useEffect(() => {
     if (project) {
       setName(project.name);
       setWorkingDirectory(project.working_directory);
-      // A project may name an agent Stoa no longer has (Cline): fall back to
-      // Claude, since the provider lookups while rendering throw on it.
-      const agent = getProvider(project.agent_type).id;
-      setAgentType(agent);
-      setDefaultModel(
-        isSupportedModelForAgent(agent, project.default_model)
-          ? project.default_model
-          : getDefaultModelForAgent(agent)
-      );
       setInitialPrompt(project.initial_prompt || "");
       setVerifyCommand(project.verify_command || "");
       setDevServers(
@@ -383,13 +354,13 @@ export function ProjectSettingsDialog({
 
     setIsLoading(true);
     try {
-      // Update project settings using mutation (properly invalidates cache)
+      // Update project settings using mutation (properly invalidates cache).
+      // Agent/model defaults are chosen in New Session, so omit them here: the
+      // partial update leaves the project's stored defaults untouched.
       await updateProject.mutateAsync({
         projectId: project.id,
         name: name.trim(),
         workingDirectory,
-        agentType,
-        defaultModel,
         initialPrompt: initialPrompt.trim() || null,
         verifyCommand: verifyCommand.trim() || null,
       });
@@ -559,14 +530,13 @@ export function ProjectSettingsDialog({
   const visibleStartupCommands = startupCommands.filter((sc) => !sc.isDeleted);
   const visibleRepositories = repositories.filter((repo) => !repo.isDeleted);
 
-  const handleAgentTypeChange = useCallback((value: AgentType) => {
-    setAgentType(value);
-    // Reset the model across the static/free-text boundary so a static model
-    // name can't leak into a free-text agent's field (and vice versa).
-    setDefaultModel((current) => nextModelOnAgentChange(value, current));
-  }, []);
-
   if (!project) return null;
+
+  // Read-only provider for the Initial Prompt note: getProvider falls back to
+  // Claude for a removed agent (e.g. Cline), so the definition lookup is safe.
+  const promptProvider = getProviderDefinition(
+    getProvider(project.agent_type).id
+  );
 
   return (
     <>
@@ -600,73 +570,6 @@ export function ProjectSettingsDialog({
               />
             </div>
 
-            {/* Agent Type */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Default Agent</label>
-              <Select
-                value={agentType}
-                onValueChange={(v) => handleAgentTypeChange(v as AgentType)}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="max-h-[40vh] overflow-y-auto">
-                  {AGENT_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Default Model */}
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Default Model</label>
-              {picksModelInSession(agentType) ? (
-                <p className="text-muted-foreground text-xs">
-                  {IN_SESSION_MODEL_NOTE}
-                </p>
-              ) : isFreeTextModelAgent(agentType) ? (
-                // Dynamic-model agents (e.g. Codex, Hermes): free-text instead
-                // of a list. Blank selects Stoa's/provider's trusted default.
-                agentType === "codex" ? (
-                  <CodexModelInput
-                    value={defaultModel}
-                    onChange={setDefaultModel}
-                    placeholder="Model ID or custom provider/model — blank for Codex's configured default"
-                  />
-                ) : (
-                  <Input
-                    value={defaultModel}
-                    onChange={(e) => setDefaultModel(e.target.value)}
-                    placeholder={
-                      agentType === "freehand"
-                        ? FREEHAND_MODEL_PLACEHOLDER
-                        : "e.g. kimi-k3 or provider/model — blank for the trusted default"
-                    }
-                  />
-                )
-              ) : (
-                <Select
-                  key={agentType}
-                  value={defaultModel}
-                  onValueChange={setDefaultModel}
-                >
-                  <SelectTrigger>
-                    <SelectValue>{selectedModelLabel}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {modelOptions.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
-
             {/* Initial Prompt */}
             <div className="space-y-2">
               <label className="text-sm font-medium">Initial Prompt</label>
@@ -681,13 +584,12 @@ export function ProjectSettingsDialog({
                 This prompt will be automatically prepended to all new sessions
                 created in this project.
               </p>
-              {getProviderDefinition(agentType).supportsInitialPrompt ===
-                false && (
+              {promptProvider.supportsInitialPrompt === false && (
                 <p className="text-muted-foreground text-xs">
-                  Note: {getProviderDefinition(agentType).name} doesn&apos;t
-                  accept a launch prompt yet — sessions started with it will
-                  wait for your first message in the terminal. The prompt is
-                  kept for prompt-capable agents.
+                  Note: {promptProvider.name} doesn&apos;t accept a launch
+                  prompt yet — sessions started with it will wait for your first
+                  message in the terminal. The prompt is kept for prompt-capable
+                  agents.
                 </p>
               )}
             </div>

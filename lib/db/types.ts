@@ -89,7 +89,6 @@ export interface Project {
   verify_command?: string | null;
   expanded: boolean;
   sort_order: number;
-  is_uncategorized: boolean;
   created_at: string;
   updated_at: string;
 }

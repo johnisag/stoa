@@ -39,7 +39,7 @@ import { slugify, generateBranchName } from "@/lib/git";
 
 function db() {
   const d = new Database(":memory:");
-  createSchema(d); // base tables + checkpoints + the seeded "uncategorized" project
+  createSchema(d); // base tables + checkpoints; no seeded placeholder project
   runMigrations(d); // idempotent — mirrors real init
   return d;
 }
@@ -59,7 +59,7 @@ function seedSession(d: Database.Database, id: string, cwd = "/repo") {
       "sessions",
       "claude",
       0,
-      "uncategorized"
+      null
     );
 }
 

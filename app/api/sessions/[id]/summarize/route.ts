@@ -387,7 +387,7 @@ export async function POST(
         session.group_path,
         agentType,
         autoApprove ? 1 : 0,
-        session.project_id || "uncategorized"
+        session.project_id || null
       );
       // The fresh session continues the original's work, so it keeps the
       // original's provider backend (claude --settings <file>).

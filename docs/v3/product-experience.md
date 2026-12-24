@@ -96,7 +96,7 @@ occurrences of the retired assistant-turn kind remain readable.
 | **Workflows** | User-authored visual definitions               | Saved workflow list and New workflow  |
 | **Sessions**  | Interactive and historical agent sessions      | Existing project-grouped session list |
 | **Runs**      | Workflow/Fleet/Dispatch execution evidence     | Attention-first run list and detail   |
-| **Projects**  | Repository context and defaults                | Existing project management           |
+| **Projects**  | Folder context and project settings            | Folder-registered project list        |
 
 **Insights**, **Agents**, audit, sharing, and application settings remain in the
 single **Settings & tools** menu. V3 MUST NOT create a second destination registry
@@ -121,6 +121,11 @@ Stoa tab sanitizes to a blank terminal tab.
   hover/focus.
 - Sessions remain grouped by project.
 - The footer retains exactly one **Settings & tools** menu.
+- Projects come from folders: a session started in an ordinary folder registers
+  that folder as its project automatically. The **New session** overflow menu
+  holds **Open project**, **Clone from GitHub**, and **Kill all sessions** — there
+  is no **New project** menu entry or button, and empty states lead to **New
+  session**.
 
 ### 3.3 My Stoa page
 
@@ -249,6 +254,15 @@ controls remain progressive disclosures and MUST NOT refill the space with equal
 prominent options. (The former orchestration and ad hoc Initial Prompt controls
 were removed in the 2026-12-22 simplification — see the index's product
 decisions.)
+
+**New Session is the only agent/model editing surface.** The New Session project
+selector lists registered projects plus an automatic folder-derived state (no
+`Uncategorized` option and no inline project creation); choosing a project fills
+its working folder, and editing the folder re-derives the project from it. Project
+Settings no longer renders or submits `agentType`/`defaultModel` — partial updates
+preserve the project's stored defaults — and Open project omits them on create so
+server defaults apply. Clone from GitHub is the only remaining NewProjectDialog
+mode (URL, destination, optional derived name, and progress).
 
 ## 7. Claude Code settings-file selection
 

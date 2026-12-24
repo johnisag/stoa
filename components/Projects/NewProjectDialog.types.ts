@@ -1,7 +1,3 @@
-import type { AgentType } from "@/lib/providers";
-
-export { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
-
 export const CLONE_STEP = {
   IDLE: "idle",
   CLONING: "cloning",
@@ -22,7 +18,6 @@ export interface DevServerConfig {
 
 export interface NewProjectDialogProps {
   open: boolean;
-  mode?: "new" | "clone";
   onClose: () => void;
   onCreated: (projectId: string) => void;
 }

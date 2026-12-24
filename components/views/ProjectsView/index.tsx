@@ -1,7 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertCircle, FolderKanban, FolderPlus, Plus, X } from "lucide-react";
+import {
+  AlertCircle,
+  FolderKanban,
+  FolderOpen,
+  FolderPlus,
+  GitBranch,
+  Plus,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ProjectSectionSkeleton } from "@/components/ui/skeleton";
@@ -25,7 +33,7 @@ import type { SessionStatus } from "@/components/views/types";
 /**
  * The Projects destination (V3 §3.1): the existing project-management surface
  * (ProjectsSection — repository list, defaults, per-project actions) hosted in
- * a full pane, with its New project / Open project / Clone from GitHub actions.
+ * a full pane, with its Open project and Clone from GitHub actions.
  * Composes the same query hooks and mutations the sidebar's session list uses
  * (React Query dedupes them) — no new project backend.
  */
@@ -95,10 +103,8 @@ export function ProjectsView({
     [sessions, sessionStatuses, sessionsData?.homeDir, sessionsData?.isWindows]
   );
 
-  // Local-dialog state: the same New project / Open project / Clone actions the
-  // sidebar's "Projects and sessions" menu offers, wired to their dialogs.
-  const [newProjectMode, setNewProjectMode] = useState<"new" | "clone">("new");
-  const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
+  // Local-dialog state for Open project and Clone from GitHub.
+  const [showCloneDialog, setShowCloneDialog] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [editingProject, setEditingProject] =
     useState<ProjectWithRepositories | null>(null);
@@ -125,18 +131,24 @@ export function ProjectsView({
             </span>
           )}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           <Button
             variant="outline"
             size="sm"
-            onClick={() => {
-              setNewProjectMode("new");
-              setShowNewProjectDialog(true);
-            }}
+            onClick={() => setShowFolderPicker(true)}
             className="h-11 md:h-8"
           >
-            <Plus className="h-4 w-4" />
-            New project
+            <FolderOpen className="h-4 w-4" />
+            Open project
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowCloneDialog(true)}
+            className="h-11 md:h-8"
+          >
+            <GitBranch className="h-4 w-4" />
+            Clone from GitHub
           </Button>
           {onClose && (
             <Button
@@ -180,58 +192,59 @@ export function ProjectsView({
           {!isInitialLoading &&
             !hasError &&
             sessions.length === 0 &&
-            projects.length <= 1 && (
+            projects.length === 0 && (
               <div className="flex flex-col items-center justify-center px-4 py-12">
                 <FolderPlus className="text-muted-foreground/50 mb-3 h-10 w-10" />
                 <p className="text-muted-foreground mb-4 text-center text-sm">
-                  Create a project to organize your sessions
+                  Start a session in a folder — Stoa registers its project
+                  automatically
                 </p>
                 <Button
-                  onClick={() => {
-                    setNewProjectMode("new");
-                    setShowNewProjectDialog(true);
-                  }}
+                  onClick={() => onNewSessionInProject?.("")}
+                  disabled={!onNewSessionInProject}
                   className="gap-2"
                 >
                   <Plus className="h-4 w-4" />
-                  New Project
+                  New session
                 </Button>
               </div>
             )}
 
-          {!isInitialLoading && !hasError && projects.length > 0 && (
-            <ProjectsSection
-              projects={projects}
-              sessions={sessions}
-              groups={groups}
-              activeSessionId={activeSessionId}
-              sessionStatuses={sessionStatuses}
-              conflictCounts={conflictCounts}
-              summarizingSessionId={mutations.summarizingSessionId}
-              devServers={devServers}
-              onToggleProject={mutations.handleToggleProject}
-              onEditProject={(projectId) => {
-                const project = projects.find((p) => p.id === projectId);
-                if (project) setEditingProject(project);
-              }}
-              onDeleteProject={mutations.handleDeleteProject}
-              onRenameProject={mutations.handleRenameProject}
-              onNewSession={onNewSessionInProject}
-              onOpenTerminal={onOpenTerminal}
-              onSelectSession={onSelectSession}
-              onOpenSessionInTab={onOpenSessionInTab}
-              onMoveSession={mutations.handleMoveSessionToProject}
-              onForkSession={mutations.handleForkSession}
-              onSummarize={mutations.handleSummarize}
-              onDeleteSession={mutations.handleDeleteSession}
-              onRenameSession={mutations.handleRenameSession}
-              onStartDevServer={onStartDevServer}
-              onStopDevServer={mutations.handleStopDevServer}
-              onRestartDevServer={mutations.handleRestartDevServer}
-              onRemoveDevServer={mutations.handleRemoveDevServer}
-              onViewDevServerLogs={setLogsServerId}
-            />
-          )}
+          {!isInitialLoading &&
+            !hasError &&
+            (projects.length > 0 || sessions.length > 0) && (
+              <ProjectsSection
+                projects={projects}
+                sessions={sessions}
+                groups={groups}
+                activeSessionId={activeSessionId}
+                sessionStatuses={sessionStatuses}
+                conflictCounts={conflictCounts}
+                summarizingSessionId={mutations.summarizingSessionId}
+                devServers={devServers}
+                onToggleProject={mutations.handleToggleProject}
+                onEditProject={(projectId) => {
+                  const project = projects.find((p) => p.id === projectId);
+                  if (project) setEditingProject(project);
+                }}
+                onDeleteProject={mutations.handleDeleteProject}
+                onRenameProject={mutations.handleRenameProject}
+                onNewSession={onNewSessionInProject}
+                onOpenTerminal={onOpenTerminal}
+                onSelectSession={onSelectSession}
+                onOpenSessionInTab={onOpenSessionInTab}
+                onMoveSession={mutations.handleMoveSessionToProject}
+                onForkSession={mutations.handleForkSession}
+                onSummarize={mutations.handleSummarize}
+                onDeleteSession={mutations.handleDeleteSession}
+                onRenameSession={mutations.handleRenameSession}
+                onStartDevServer={onStartDevServer}
+                onStopDevServer={mutations.handleStopDevServer}
+                onRestartDevServer={mutations.handleRestartDevServer}
+                onRemoveDevServer={mutations.handleRemoveDevServer}
+                onViewDevServerLogs={setLogsServerId}
+              />
+            )}
         </div>
       </ScrollArea>
 
@@ -244,10 +257,9 @@ export function ProjectsView({
       )}
 
       <NewProjectDialog
-        open={showNewProjectDialog}
-        mode={newProjectMode}
-        onClose={() => setShowNewProjectDialog(false)}
-        onCreated={() => setShowNewProjectDialog(false)}
+        open={showCloneDialog}
+        onClose={() => setShowCloneDialog(false)}
+        onCreated={() => setShowCloneDialog(false)}
       />
 
       {showFolderPicker && (
@@ -260,9 +272,6 @@ export function ProjectsView({
               {
                 name,
                 workingDirectory: path,
-                agentType: "claude",
-                defaultModel: "sonnet",
-                devServers: [],
               },
               {
                 onSuccess: () => setShowFolderPicker(false),

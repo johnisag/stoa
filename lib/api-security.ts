@@ -455,14 +455,16 @@ export async function resolveRealSandboxedPath(
   inputPath: string,
   roots: string[]
 ): Promise<SandboxResult> {
-  const lexical = resolveSandboxedPath(inputPath, roots);
-  if (!lexical.allowed) return lexical;
+  const resolved = path.resolve(expandHome(inputPath));
+  if (isProtectedStoaAuthorityPath(resolved)) {
+    return { allowed: false, resolved };
+  }
 
   let realInput: string;
   try {
-    realInput = await fs.promises.realpath(lexical.resolved);
+    realInput = await fs.promises.realpath(resolved);
   } catch {
-    return { allowed: false, resolved: lexical.resolved };
+    return { allowed: false, resolved };
   }
   if (isProtectedStoaAuthorityPath(realInput)) {
     return { allowed: false, resolved: realInput };
@@ -475,10 +477,9 @@ export async function resolveRealSandboxedPath(
       );
       if (isProtectedStoaAuthorityPath(realRoot)) continue;
       if (isUnderRoot(realInput, realRoot)) {
-        // Preserve the verified caller path. Returning the canonical target here
-        // would break later lexical project-boundary checks for projects that are
-        // intentionally registered through a symlink/junction alias.
-        return { allowed: true, resolved: lexical.resolved };
+        // Preserve the verified caller path; callers may intentionally display
+        // and store a project alias rather than its canonical target.
+        return { allowed: true, resolved };
       }
     } catch {
       // Stale/missing roots cannot authorize an existing target.
@@ -499,11 +500,13 @@ export async function resolveRealSandboxedWritePath(
   inputPath: string,
   roots: string[]
 ): Promise<SandboxResult> {
-  const lexical = resolveSandboxedPath(inputPath, roots);
-  if (!lexical.allowed) return lexical;
+  const resolved = path.resolve(expandHome(inputPath));
+  if (isProtectedStoaAuthorityPath(resolved)) {
+    return { allowed: false, resolved };
+  }
 
   try {
-    const realInput = await fs.promises.realpath(lexical.resolved);
+    const realInput = await fs.promises.realpath(resolved);
     if (isProtectedStoaAuthorityPath(realInput)) {
       return { allowed: false, resolved: realInput };
     }
@@ -516,7 +519,7 @@ export async function resolveRealSandboxedWritePath(
           !isProtectedStoaAuthorityPath(realRoot) &&
           isUnderRoot(realInput, realRoot)
         ) {
-          return { allowed: true, resolved: lexical.resolved };
+          return { allowed: true, resolved };
         }
       } catch {
         // A stale root cannot authorize an existing write target.
@@ -525,11 +528,11 @@ export async function resolveRealSandboxedWritePath(
     return { allowed: false, resolved: realInput };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      return { allowed: false, resolved: lexical.resolved };
+      return { allowed: false, resolved };
     }
   }
 
-  let parent = path.dirname(lexical.resolved);
+  let parent = path.dirname(resolved);
   while (true) {
     try {
       const realParent = await fs.promises.realpath(parent);
@@ -545,7 +548,7 @@ export async function resolveRealSandboxedWritePath(
             !isProtectedStoaAuthorityPath(realRoot) &&
             isUnderRoot(realParent, realRoot)
           ) {
-            return { allowed: true, resolved: lexical.resolved };
+            return { allowed: true, resolved };
           }
         } catch {
           // Missing/stale roots cannot authorize a new target.

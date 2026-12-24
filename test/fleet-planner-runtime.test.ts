@@ -209,7 +209,7 @@ beforeEach(() => {
     DELETE FROM fleet_runs;
     DELETE FROM sessions;
     DELETE FROM dispatch_repos;
-    DELETE FROM projects WHERE id <> 'uncategorized';
+    DELETE FROM projects;
   `);
   queries
     .createProject(db())

@@ -18,13 +18,6 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
 
-    if (project.is_uncategorized) {
-      return NextResponse.json(
-        { error: "Cannot add startup commands to Uncategorized project" },
-        { status: 400 }
-      );
-    }
-
     const parsed = await parseJsonBody<{
       name?: string;
       command?: string;

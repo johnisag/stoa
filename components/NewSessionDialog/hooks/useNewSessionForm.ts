@@ -37,11 +37,6 @@ interface UseNewSessionFormOptions {
   selectedProjectId?: string;
   onCreated: (sessionId: string) => void;
   onClose: () => void;
-  onCreateProject?: (
-    name: string,
-    workingDirectory: string,
-    agentType: AgentType
-  ) => Promise<string | null>;
 }
 
 export function useNewSessionForm({
@@ -50,7 +45,6 @@ export function useNewSessionForm({
   selectedProjectId,
   onCreated,
   onClose,
-  onCreateProject,
 }: UseNewSessionFormOptions) {
   // React Query mutation
   const createSession = useCreateSession();
@@ -111,9 +105,6 @@ export function useNewSessionForm({
   }, []);
 
   // UI state
-  const [showNewProject, setShowNewProject] = useState(false);
-  const [newProjectName, setNewProjectName] = useState("");
-  const [creatingProject, setCreatingProject] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [showDirectoryPicker, setShowDirectoryPicker] = useState(false);
 
@@ -237,14 +228,14 @@ export function useNewSessionForm({
       seededRef.current = false;
       return;
     }
-    // An empty list is still loading: the seeded Uncategorized row always exists.
+    // An empty list is still loading: seed once real projects arrive.
     if (seededRef.current || projects.length === 0) return;
     const requested = selectedProjectId
       ? projects.find((p) => p.id === selectedProjectId)
-      : projects.find((p) => !p.is_uncategorized);
+      : projects[0];
     seededRef.current = true;
-    // A requested id that is gone, or the Uncategorized placeholder, is no project.
-    if (requested && !requested.is_uncategorized) {
+    // A requested id that is gone is no project.
+    if (requested) {
       setProjectId(requested.id);
       setWorkingDirectoryRaw(requested.working_directory);
       // A project may name an agent Stoa no longer has (Cline): fall back
@@ -286,7 +277,7 @@ export function useNewSessionForm({
       setProjectId(newProjectId);
       if (newProjectId) {
         const project = projects.find((p) => p.id === newProjectId);
-        if (project && !project.is_uncategorized) {
+        if (project) {
           setWorkingDirectoryRaw(project.working_directory);
           // A project may name an agent Stoa no longer has (Cline): fall back
           // to Claude, since every provider lookup below throws on it.
@@ -392,9 +383,7 @@ export function useNewSessionForm({
         name: name.trim() || undefined,
         workingDirectory: trimmedDirectory,
         // Only a project the list still holds: the server rejects any other id.
-        projectId:
-          projects.find((p) => p.id === projectId && !p.is_uncategorized)?.id ??
-          null,
+        projectId: projects.find((p) => p.id === projectId)?.id ?? null,
         model: resolvedModel,
         agentType,
         settingsFile: agentType === "claude" ? settingsFile.trim() : null,
@@ -440,26 +429,6 @@ export function useNewSessionForm({
     );
   };
 
-  const handleCreateProject = async () => {
-    if (!newProjectName.trim() || !onCreateProject || trimmedDirectory === "~")
-      return;
-    setCreatingProject(true);
-    try {
-      const newId = await onCreateProject(
-        newProjectName.trim(),
-        trimmedDirectory,
-        agentType
-      );
-      if (newId) {
-        setProjectId(newId);
-        setShowNewProject(false);
-        setNewProjectName("");
-      }
-    } finally {
-      setCreatingProject(false);
-    }
-  };
-
   const resetForm = () => {
     setName("");
     setWorkingDirectoryRaw("~");
@@ -472,8 +441,6 @@ export function useNewSessionForm({
     setSelectedSubRepos([]);
     setExistingWorktreePath("");
     setExistingWorktreeBranch("");
-    setShowNewProject(false);
-    setNewProjectName("");
     setCreationStep("creating");
     createSession.reset();
   };
@@ -489,7 +456,7 @@ export function useNewSessionForm({
     setName,
     workingDirectory,
     setWorkingDirectory,
-    // The folder as the server should see it (for the inline project create).
+    // The folder as the server should see it (no surrounding spaces).
     trimmedDirectory,
     projectId,
     agentType,
@@ -522,11 +489,6 @@ export function useNewSessionForm({
     allSubReposSelected,
     toggleAllSubRepos,
     // UI
-    showNewProject,
-    setShowNewProject,
-    newProjectName,
-    setNewProjectName,
-    creatingProject,
     advancedOpen,
     setAdvancedOpen,
     showDirectoryPicker,
@@ -543,7 +505,6 @@ export function useNewSessionForm({
     handleAgentTypeChange,
     handleUseTmuxChange,
     handleSubmit,
-    handleCreateProject,
     handleClose,
   };
 }

@@ -1,9 +1,10 @@
 import path from "path";
-import { existsSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries, type Project, type Session } from "@/lib/db";
 import {
   canonicalFolderPath,
+  deleteUnusedAutoProject,
   ensureProjectForDirectory,
   getProject,
   isRegistrableFolder,
@@ -155,9 +156,23 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     workingDirectory?: string;
     systemPrompt?: string;
     groupPath?: string;
-    projectId?: string;
+    projectId?: string | null;
   }>(request);
   if (!parsed.ok) return parsed.response;
+
+  let autoCreatedProjectId: string | null = null;
+  const rollbackAutoProject = () => {
+    if (!autoCreatedProjectId) return;
+    try {
+      deleteUnusedAutoProject(autoCreatedProjectId);
+    } catch (error) {
+      console.error(
+        "Failed to roll back automatic project registration:",
+        error
+      );
+    }
+    autoCreatedProjectId = null;
+  };
 
   try {
     const { id } = await params;
@@ -189,10 +204,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const projectRoot = project
       ? expandHome(project.working_directory)
       : expandHome("~");
-    // Only a real project confines the session to its folder. With none, or
-    // with the Uncategorized placeholder (whose folder is "~"), this route
+    // Only a real project confines the session to its folder. An unfiled session
     // admits the home folder alone — narrower than session creation.
-    const projectBound = Boolean(project && !project.is_uncategorized);
+    const projectBound = Boolean(project);
 
     // Build update query dynamically based on provided fields
     const updates: string[] = [];
@@ -312,27 +326,31 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
     // The folder this request installs, once it has passed its check.
     let resolvedWorkingDirectory: string | undefined;
-    // The project a move goes to, looked up once; null when none was asked
-    // for, or the id is not a string (the move then answers "not found").
+    // Blank/null and the legacy placeholder id explicitly request no project.
+    // Other ids must name a real project; an explicit choice never auto-registers.
+    const hasProjectUpdate = body.projectId !== undefined;
+    const requestedProjectId =
+      body.projectId === "uncategorized" ? null : body.projectId;
+    const unfileRequested =
+      requestedProjectId === null || requestedProjectId === "";
     const targetProject =
-      typeof body.projectId === "string"
-        ? (getProject(body.projectId) ?? null)
+      typeof requestedProjectId === "string" && requestedProjectId
+        ? (getProject(requestedProjectId) ?? null)
         : null;
     if (body.workingDirectory !== undefined) {
       // A session that moves to another project in the same request has its
       // new folder judged by the project it moves to, not the one it leaves.
-      if (body.projectId !== undefined && !targetProject) {
+      if (hasProjectUpdate && !unfileRequested && !targetProject) {
         return NextResponse.json(
           { error: "Project not found" },
           { status: 400 }
         );
       }
       const judgedBy = targetProject
-        ? {
-            root: expandHome(targetProject.working_directory),
-            bound: !targetProject.is_uncategorized,
-          }
-        : { root: projectRoot, bound: projectBound };
+        ? { root: expandHome(targetProject.working_directory), bound: true }
+        : hasProjectUpdate && unfileRequested
+          ? { root: expandHome("~"), bound: false }
+          : { root: projectRoot, bound: projectBound };
       let { allowed, resolved } = await resolveRealSandboxedPath(
         body.workingDirectory,
         [judgedBy.root]
@@ -355,32 +373,42 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       // Canonical first: the stored cwd and the adopted project root must be
       // spelled identically, or a later project-bound check diverges over a link.
       const target = canonicalFolderPath(expandHome(body.workingDirectory));
+      if (existsSync(target) && !statSync(target).isDirectory()) {
+        return NextResponse.json(
+          { error: "workingDirectory must be a directory" },
+          { status: 400 }
+        );
+      }
       if (
-        !allowed &&
-        !targetProject &&
+        (!allowed || !projectBound) &&
+        !hasProjectUpdate &&
         isInteractiveSessionRole(existing) &&
+        existing.agent_type !== "shell" &&
         !existing.worktree_path &&
         !existing.worktree_paths &&
         existsSync(target) &&
         isRegistrableFolder(target)
       ) {
-        const candidate = ensureProjectForDirectory({ directory: target });
+        const ensured = ensureProjectForDirectory({ directory: target });
+        const candidate = ensured?.project ?? null;
+        if (ensured?.created) autoCreatedProjectId = candidate?.id ?? null;
         // Authorize the folder the session is MOVING TO against the adopted
-        // project, and keep it as the cwd. Resolving the project root against
-        // itself always passes, which would silently park the session at the
-        // parent project instead of the subfolder the user chose.
+        // project, and keep it as the cwd. The realpath sandbox accepts aliases.
         const retry = candidate
           ? await resolveRealSandboxedPath(target, [
-              canonicalFolderPath(candidate.working_directory),
+              candidate.working_directory,
             ])
           : null;
         if (candidate && retry?.allowed) {
           allowed = true;
           resolved = retry.resolved;
           movedProject = candidate;
+        } else if (ensured?.created) {
+          rollbackAutoProject();
         }
       }
       if (!allowed) {
+        rollbackAutoProject();
         return NextResponse.json(
           {
             error: judgedBy.bound
@@ -405,6 +433,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         typeof body.systemPrompt === "string" &&
         body.systemPrompt.length > SYSTEM_PROMPT_MAX_LENGTH
       ) {
+        rollbackAutoProject();
         return NextResponse.json(
           { error: "systemPrompt exceeds maximum length" },
           { status: 400 }
@@ -416,6 +445,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (body.groupPath !== undefined) {
       const sanitized = sanitizeGroupPath(body.groupPath);
       if (!sanitized) {
+        rollbackAutoProject();
         return NextResponse.json(
           { error: "Invalid groupPath" },
           { status: 400 }
@@ -424,24 +454,15 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       updates.push("group_path = ?");
       values.push(sanitized);
     }
-    if (body.projectId !== undefined) {
-      // Move the session to another project (the sidebar groups flat by
-      // project_id, so this alone relocates it). Validate the target exists so
-      // a dead or blank id is a clear 400, not a foreign-key failure: the
-      // sidebar must not be left with a session no bucket renders.
-      // "uncategorized" is a real row.
-      if (!body.projectId || !targetProject) {
+    if (hasProjectUpdate && !unfileRequested) {
+      // Move only to a real, existing project and preserve the path invariant.
+      if (!targetProject) {
         return NextResponse.json(
           { error: "Project not found" },
           { status: 400 }
         );
       }
-      // Re-validate the session's paths against the target project's root so a
-      // caller can't satisfy the guard for project A and then relocate the
-      // session to project B, breaking the project-to-path invariant. A folder
-      // supplied above is what gets stored, so it is what gets checked.
-      const targetRoot = expandHome(targetProject.working_directory);
-      const roots = [targetRoot];
+      const roots = [expandHome(targetProject.working_directory)];
       const workingDirectory =
         resolvedWorkingDirectory ?? existing.working_directory;
       const wdCheck = workingDirectory
@@ -457,7 +478,26 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         );
       }
       updates.push("project_id = ?");
-      values.push(body.projectId);
+      values.push(requestedProjectId);
+    } else if (hasProjectUpdate) {
+      // Unfile without a placeholder row. This retains the old Uncategorized
+      // rule: both the working directory and any worktree must be under home.
+      const roots = [expandHome("~")];
+      const workingDirectory =
+        resolvedWorkingDirectory ?? existing.working_directory;
+      const wdCheck = workingDirectory
+        ? await resolveRealSandboxedPath(workingDirectory, roots)
+        : { allowed: true };
+      const wtCheck = existing.worktree_path
+        ? await resolveRealSandboxedPath(existing.worktree_path, roots)
+        : { allowed: true };
+      if (!wdCheck.allowed || !wtCheck.allowed) {
+        return NextResponse.json(
+          { error: "Session paths are outside the target project workspace" },
+          { status: 403 }
+        );
+      }
+      updates.push("project_id = NULL");
     }
 
     if (updates.length > 0) {
@@ -520,6 +560,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const session = queries.getSession(db).get(id) as Session;
     return NextResponse.json({ session });
   } catch (error) {
+    rollbackAutoProject();
     console.error("Error updating session:", error);
     if (error instanceof SessionRenameDeletionRaceError) {
       return NextResponse.json(

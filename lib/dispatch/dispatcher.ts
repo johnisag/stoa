@@ -189,7 +189,7 @@ export async function dispatchOne(
         "sessions",
         repo.agent_type,
         1,
-        repo.project_id ?? "uncategorized"
+        repo.project_id ?? null
       );
     queries
       .updateSessionWorktree(db)

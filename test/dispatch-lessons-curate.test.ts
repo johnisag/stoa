@@ -40,7 +40,7 @@ describe("fleet memory — manual vs auto lessons", () => {
         0,
         0,
         null,
-        "uncategorized"
+        null
       );
   });
 

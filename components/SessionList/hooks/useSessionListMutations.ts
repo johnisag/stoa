@@ -186,8 +186,7 @@ export function useSessionListMutations({
       if (
         !(await confirm({
           title: "Delete project?",
-          description:
-            "Sessions in this project will be moved to Uncategorized.",
+          description: "Sessions in this project will become unfiled.",
           confirmLabel: "Delete",
         }))
       )

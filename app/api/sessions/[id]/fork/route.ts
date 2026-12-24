@@ -76,7 +76,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         parent.group_path || "sessions",
         agentType,
         parent.auto_approve ? 1 : 0,
-        parent.project_id || "uncategorized"
+        parent.project_id || null
       );
 
     // A fork continues the parent's conversation, so it keeps the parent's

@@ -107,13 +107,6 @@ beforeEach(() => {
   queries
     .createProject(holder.db)
     .run("proj1", "Project", projectRoot, "claude", "sonnet", null, 1);
-  holder.db
-    .prepare(
-      `INSERT INTO projects
-       (id, name, working_directory, is_uncategorized, sort_order)
-       VALUES ('uncategorized', 'Uncategorized', '~', 1, 999999)`
-    )
-    .run();
 
   vi.clearAllMocks();
   mocks.isStoaWorktree.mockReturnValue(true);
@@ -191,7 +184,7 @@ describe("POST /api/sessions existing-worktree ownership", () => {
     expect(response.status).toBe(201);
     const body = (await response.json()) as { session: Session };
     expect(body.session).toMatchObject({
-      project_id: "uncategorized",
+      project_id: null,
       working_directory: ownedWorktree,
       worktree_path: ownedWorktree,
       branch_name: "feature/projectless-owned",

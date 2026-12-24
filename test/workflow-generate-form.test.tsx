@@ -60,7 +60,6 @@ const project: Project = {
   initial_prompt: null,
   expanded: false,
   sort_order: 0,
-  is_uncategorized: false,
   created_at: "",
   updated_at: "",
 };
@@ -487,5 +486,35 @@ describe("WorkflowGenerateForm", () => {
       screen.getByRole("button", { name: "Open draft on canvas" })
     ).toBeTruthy();
     void yesConfirm;
+  });
+
+  it("lists every project in the picker and defaults to the first", () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const first: Project = {
+      ...project,
+      id: "p0",
+      name: "First folder",
+    };
+    render(
+      <WorkflowGenerateForm
+        projects={[first, project]}
+        draftId="draft-12345678"
+        getFingerprint={() => "fp-1"}
+        dirty={false}
+        confirm={async () => true}
+        initial={null}
+        onClose={vi.fn()}
+        onApply={vi.fn()}
+      />,
+      { wrapper: createWrapper() }
+    );
+    const trigger = screen.getByRole("combobox", { name: "Project" });
+    expect(trigger.textContent).toBe("First folder");
+    fireEvent.click(trigger);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "No project",
+      "First folder",
+      "stoa",
+    ]);
   });
 });

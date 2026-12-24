@@ -144,7 +144,7 @@ function addDispatchedWithSession(
       "sessions",
       "claude",
       1,
-      "uncategorized"
+      null
     );
   const dispatchId = `disp-${candSeq++}`;
   db()

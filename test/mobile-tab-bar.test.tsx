@@ -480,4 +480,36 @@ describe("MobileTabBar", () => {
       ).toBe(true);
     }
   });
+
+  it("shows project labels without suppressing the old Uncategorized name, and lists unfiled sessions", () => {
+    const onSelectSession = vi.fn();
+    const projects = [
+      { id: "p1", name: "Uncategorized" },
+      { id: "p2", name: "stoa" },
+    ] as Props["projects"];
+    const list = [
+      { ...session("a"), project_id: "p1" },
+      { ...session("b"), project_id: "p2" },
+      session("c"), // project_id: null
+    ];
+    renderBar({
+      session: list[0],
+      sessions: list,
+      projects,
+      onSelectSession,
+    });
+    expect(
+      screen.getByRole("button", { name: "session a[Uncategorized]" })
+    ).toBeTruthy();
+
+    openMenu("session a[Uncategorized]");
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual([
+      "session a[Uncategorized]",
+      "session b[stoa]",
+      "session c",
+    ]);
+    fireEvent.click(items[2]);
+    expect(onSelectSession).toHaveBeenCalledWith("c");
+  });
 });

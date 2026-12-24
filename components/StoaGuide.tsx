@@ -87,7 +87,7 @@ const COCKPIT: Item[] = [
     icon: Settings2,
     title: "Settings & tools",
     blurb:
-      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session needs you. Hover or Tab to a session row to show Stop, Rename and More; on a phone, tap the row's More. The … beside New session holds New project, Open project, Clone from GitHub and Kill all sessions. More also lists the row's notices (a triangle on the row marks a warning) and opens its pull request.",
+      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session needs you. Hover or Tab to a session row to show Stop, Rename and More; on a phone, tap the row's More. The … beside New session holds Open project, Clone from GitHub and Kill all sessions. More also lists the row's notices (a triangle on the row marks a warning) and opens its pull request.",
   },
   {
     icon: Bot,
@@ -143,7 +143,7 @@ const COCKPIT: Item[] = [
     icon: FolderOpen,
     title: "Projects",
     blurb:
-      "A project is the folder your agent works in. Start a session in an ordinary folder and Stoa registers it, so the next session in that folder files under the same name — there is nothing to create first. Folders Stoa runs from itself are left out. A project's settings then hold what belongs to the folder: its default agent and model, dev servers, startup commands, repositories and guardrails.",
+      "A project is the folder your agent works in. Start a session in an ordinary folder and Stoa registers it, so the next session in that folder files under the same name — there is nothing to create first. Folders Stoa runs from itself are left out. Agent and model are chosen per session in New Session; a project's settings then hold what belongs to the folder: dev servers, verify and startup commands, an initial prompt, and repositories.",
   },
   {
     icon: Server,

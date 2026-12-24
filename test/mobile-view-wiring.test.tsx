@@ -19,7 +19,7 @@ vi.mock("@/components/SessionList", () => ({
   SessionList: capture("SessionList"),
 }));
 vi.mock("@/components/NewSessionDialog", () => ({
-  NewSessionDialog: () => null,
+  NewSessionDialog: capture("NewSessionDialog"),
 }));
 vi.mock("@/components/DevServers/StartServerDialog", () => ({
   StartServerDialog: () => null,
@@ -92,7 +92,6 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     handleNewSessionInProject: vi.fn(),
     handleOpenTerminal: vi.fn(),
     handleSessionCreated: vi.fn(async () => {}),
-    handleCreateProject: vi.fn(async () => null),
     handleStartDevServer: vi.fn(),
     handleCreateDevServer: vi.fn(async () => {}),
     startDevServerProject: null,
@@ -140,6 +139,12 @@ describe("MobileView wiring", () => {
     } as unknown as ViewProps["sessionStatuses"];
     render(<MobileView {...viewProps({ sessionStatuses })} />);
     expect(captured.QuickSwitcher?.sessionStatuses).toBe(sessionStatuses);
+  });
+
+  it("passes NewSessionDialog no inline project-creation callback", () => {
+    render(<MobileView {...viewProps()} />);
+    expect(captured.NewSessionDialog).toBeDefined();
+    expect(captured.NewSessionDialog).not.toHaveProperty("onCreateProject");
   });
 
   it("closes the drawer after opening Keyboard shortcuts, like every other footer entry", () => {
