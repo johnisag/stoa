@@ -5,13 +5,12 @@
 
 - **Package key:** `fleet-planning`
 - **Scope:** Fleet: planner, sources, prompts, session profiles.
-- **Tasks:** 4 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
+- **Tasks:** 3 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
 
 ## Task index
 
 | ID                  | Type      | Severity | Title                                                                                                                              | Lines removed |
 | ------------------- | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-planning-B2` | bug       | high     | File claims containing [ ] (Next.js routes such as app/api/[id]/route.ts) are rejected or cut in half                              |             0 |
 | `fleet-planning-B3` | bug       | medium   | One planner that throws stops polling of all later planners and all Fleet automation                                               |             0 |
 | `fleet-planning-B4` | bug       | medium   | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree |             0 |
 | `fleet-planning-B5` | bug       | medium   | A repository registered as ~/path leaves the planner in cleanup_pending forever                                                    |             0 |
@@ -19,29 +18,6 @@
 | `fleet-planning-S1` | simplify  | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times                          |            65 |
 
 ## Bug fixes
-
-### `fleet-planning-B2` · File claims containing [ ] (Next.js routes such as app/api/[id]/route.ts) are rejected or cut in half
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/planner-plan.ts`, `lib/fleet/plan.ts`, `lib/fleet/sources.ts`, `test/fleet-planner-plan.test.ts`, `test/fleet-plan.test.ts`, `test/fleet-sources.test.ts`
-- **Find:** in `lib/fleet/planner-plan.ts`, the line `rawClaims.length > FLEET_PLAN_FILE_CLAIMS_MAX ||`
-- **Symbol:** `parseFleetPlannerTasks`
-
-**Problem.** planner-plan.ts:203 `/[*?\[\]{}!]/.test(claim)` rejects the whole planner result with `planner task ${key} has unsafe or excessive file claims`. sources.ts:37 `const GLOB_CHARACTERS = /[*?\[\]{}!]/;` does the same for imports. plan.ts:81 `text.match(/\[(?:files?|claims?):\s*([^\]]+)\]/i)`, plan.ts:98 and sources.ts:746 stop at the first `]`. Evaluated in Node: `Fix route [files: app/api/[id]/route.ts]` gives claim `app/api/[id` and title `Fix route /route.ts]`. This repo itself has 86 tracked paths containing `[` (git ls-files). Claims are only compared as string prefixes (dispatch/claims.ts claimsOverlap; git-state.ts `pathKey.startsWith(`${claimKey}/`)`) and are never passed to git as pathspecs. The only tests that pin rejection use `*` globs (`app/**/*.ts`, `lib/**/*.ts`).
-
-**Failure scenario.** The goal touches app/api/sessions/[id]/route.ts. The planner agent claims that exact file, the whole result is rejected, the planner is marked failed and the paid attempt is lost; a retry fails the same way. In a hand-written plan the stored claim is `app/api/[id`, so the worker's real change to `app/api/[id]/route.ts` is reported as claim drift. A plan import returns 400 `file claims cannot contain globs`.
-
-**Change.**
-
-Five literal regex edits, no new helper. (1) planner-plan.ts:203 -> `/[*?{}!]/`. (2) sources.ts:37 -> `/[*?{}!]/`. (3) plan.ts:81 -> `/\[(?:files?|claims?):\s*((?:[^\[\]]|\[[^\[\]]*\]|\[\[[^\[\]]*\]\])+)\]/i`. (4) sources.ts:746 -> the same pattern with flags `gi`. (5) plan.ts:98 -> `/\[(?:files?|claims?):(?:[^\[\]]|\[[^\[\]]*\]|\[\[[^\[\]]*\]\])+\]/gi`. I ran these in Node: `[id]` and `[[...slug]]` paths are kept whole, existing annotations give the same result, and 50,000 nested brackets take about 1 ms.
-
-**Regression test.** fleet-planner-plan.test.ts: `validPlan.replace("app/api/", "app/api/users/[id]/route.ts")` parses ok with fileClaims ["app/api/users/[id]/route.ts"]. fleet-plan.test.ts: `- Fix route [files: app/api/[id]/route.ts]` gives title `Fix route` and that exact claim. fleet-sources.test.ts: adaptFleetTextSource with `- Fix route [files: app/api/[id]/route.ts, app/[[...slug]]/page.tsx]`, claimMode write, verifyCommand `npm test` is ok and keeps both paths. All three fail before the fix.
-
-**Verify.** `npm run test:unit -- test/fleet-planner-plan.test.ts test/fleet-plan.test.ts test/fleet-sources.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. A real bracket glob such as src/[ab].ts is now taken literally instead of being rejected up front; it matches no file, so it surfaces as claim drift (still fails closed). `*`, `?`, `{`, `}` and `!` stay rejected.
-
-**Commit.** `fix(fleet-planning): File claims containing [ ] (Next.js routes such as app/api/[id]/route.ts) are rejected or`
 
 ### `fleet-planning-B3` · One planner that throws stops polling of all later planners and all Fleet automation
 

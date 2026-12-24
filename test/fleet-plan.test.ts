@@ -67,6 +67,19 @@ describe("parseFleetPlanText", () => {
     ]);
   });
 
+  it("keeps bracketed file claims whole and out of the title", () => {
+    const parsed = parseFleetPlanText(
+      "- Fix route [files: app/api/[id]/route.ts]"
+    );
+
+    expect(parsed).toHaveProperty("tasks");
+    if ("error" in parsed) return;
+    expect(parsed.tasks[0]).toMatchObject({
+      title: "Fix route",
+      fileClaims: ["app/api/[id]/route.ts"],
+    });
+  });
+
   it("turns free text into a reviewable task instead of dropping it", () => {
     const parsed = parseFleetPlanText(
       "Investigate the repo, implement the safest plan, and keep workers parked."

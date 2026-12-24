@@ -105,6 +105,18 @@ describe("Fleet planner plan contract", () => {
     ).toMatchObject({ ok: false, error: expect.stringContaining("excessive") });
   });
 
+  it("accepts file claims containing brackets like Next.js dynamic routes", () => {
+    const parsed = parseFleetPlannerOutput(
+      validPlan.replace("app/api/", "app/api/users/[id]/route.ts"),
+      8
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.tasks[0]?.fileClaims).toEqual([
+      "app/api/users/[id]/route.ts",
+    ]);
+  });
+
   it("rejects forward dependencies, missing write claims, and cap overflow", () => {
     expect(
       parseFleetPlannerOutput(

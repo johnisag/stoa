@@ -34,7 +34,7 @@ const ACCEPTANCE_MAX = 2_000;
 const VERIFY_COMMAND_MAX = 500;
 const SOURCE_REF_MAX = 128;
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-const GLOB_CHARACTERS = /[*?\[\]{}!]/;
+const GLOB_CHARACTERS = /[*?{}!]/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const READ_ONLY_TASK_TYPES = new Set([
   "explore",
@@ -743,7 +743,9 @@ export function adaptFleetTextSource(input: unknown): FleetSourceAdapterResult {
         rawClaims.push(match[1]);
       }
     }
-    for (const match of text.matchAll(/\[(?:files?|claims?):\s*([^\]]+)\]/gi)) {
+    for (const match of text.matchAll(
+      /\[(?:files?|claims?):\s*((?:[^\[\]]|\[[^\[\]]*\]|\[\[[^\[\]]*\]\])+)\]/gi
+    )) {
       rawClaims.push(...(match[1] ?? "").split(","));
     }
     normalizeClaims(rawClaims, "write", "text.fileClaims");
