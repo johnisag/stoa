@@ -5,14 +5,13 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 6 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −660 lines
+- **Tasks:** 5 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −660 lines
 
 ## Task index
 
 | ID               | Type      | Severity | Title                                                                                                  | Lines removed |
 | ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
 | `session-api-B3` | bug       | high     | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line |            40 |
-| `session-api-B5` | bug       | high     | Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues  |             0 |
 | `session-api-B6` | bug       | high     | A renamed live session disappears from status, notifications, the queue and the auto features          |             0 |
 | `session-api-B7` | bug       | medium   | Session summaries never read the Claude transcript, only the last 500 screen lines                     |            45 |
 | `session-api-B8` | bug       | medium   | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks           |             0 |
@@ -40,7 +39,7 @@ Separately, the row is inserted at 378 before `await backend.create(...)` at 418
 
 **Change.**
 
-Apply after the shared-queue fix ("Prompts queued through the API are never delivered"); this relies on it.
+The shared process-wide prompt queue is already in place; this task relies on it.
 
 1. Replace lines 427-447 with the delivery that fork/route.ts:108 uses:
 
@@ -67,45 +66,6 @@ Import enqueuePrompt from "@/lib/prompt-queue".
 **Risk.** The summary now arrives a tick or two after the agent is idle instead of during the request, and it waits behind a trust or permission prompt. The request returns about 2 to 11 s sooner. Existing tests send `sendContext: false`, so they are unaffected.
 
 **Commit.** `fix(session-api): "Fresh start" opens the new session without the summary unless Claude shows an auto-accept`
-
-### `session-api-B5` · Prompts queued through the API are never delivered: the routes and server.ts hold two separate queues
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `app/api/sessions/[id]/queue/route.ts`, `lib/prompt-queue.ts`, `server.ts`, `app/api/sessions/[id]/fork/route.ts`, `app/api/sessions/[id]/snapshots/[seq]/fork/route.ts`, `lib/schedule-manual.ts`, `lib/fleet/recovery-gate.ts`, `test/prompt-queue.test.ts`
-- **Find:** in `app/api/sessions/[id]/queue/route.ts`, the line `export async function POST(`
-- **Symbol:** `POST`
-
-**Problem.** POST calls `enqueuePromptIdempotent(id, text, id_)`, which pushes into a module-level `const queues = new Map<string, string[]>();` (lib/prompt-queue.ts:9). The only dispatcher is the status ticker in server.ts (`hasAnyQueued()` at 586, `peekPrompt` at 736), which reads the Map in its OWN copy of that module.
-
-server.ts runs as `tsx server.ts` and is not bundled, while route handlers run from the Next build. Next's docs say: "`server.js` does not run through the Next.js Compiler or bundling process" (node_modules/next/dist/docs/01-app/02-guides/custom-server.md). next.config.ts externalizes npm packages only. I checked an installed production build of Stoa: the route chunks contain their own copy of the module, `615245,e=>{"use strict";let t=new Map;function r(e,r){...}...e.s(["clearQueue",0,...,"enqueuePrompt",0,r,...`.
-
-The repo already works around this in two places: lib/agent-updates-server.ts:66-68 ("Process-wide state lives on globalThis: route bundles can each hold their own copy of a module") and lib/fleet/recovery-gate.ts:3-9. The header comment in prompt-queue.ts ("shared by the Next API routes and the status ticker (same process)") is wrong: same process, different module instances. Unit tests import a single copy, so they cannot see it.
-
-**Failure scenario.** The user opens "Queue tasks" on a working session and adds a prompt. The dialog lists it, because GET reads the same route-side Map. The agent goes idle, the ticker's Map is empty, and the prompt is never pasted. The same applies to offline replay of queued prompts, the "continue from here" seed of a Codex/Hermes/Kilo/Kimi fork (fork/route.ts:108), snapshot fork seeds, and "Run now" on a scheduled task (lib/schedule-manual.ts:43-45). Timer-fired schedules do work, because server.ts passes in its own enqueuePrompt (server.ts:1395-1399).
-
-**Change.**
-
-In lib/prompt-queue.ts replace line 9 with the pattern from lib/fleet/recovery-gate.ts:
-
-```ts
-// On globalThis: the route bundles and server.ts each load their own copy of
-// this module, and the ticker must see what the routes queued
-// (pattern: lib/fleet/recovery-gate.ts).
-const shared = globalThis as typeof globalThis & {
-  __stoaPromptQueues?: Map<string, string[]>;
-};
-const queues = (shared.__stoaPromptQueues ??= new Map<string, string[]>());
-```
-
-Correct the header comment to match. Nothing else changes. `seenClientKeys` is used only by the queue route, so it can stay module-local.
-
-**Regression test.** In test/prompt-queue.test.ts: `vi.resetModules(); const routeCopy = await import("../lib/prompt-queue"); vi.resetModules(); const serverCopy = await import("../lib/prompt-queue"); routeCopy.enqueuePrompt("a", "from a route"); expect(serverCopy.hasAnyQueued()).toBe(true); expect(serverCopy.dequeuePrompt("a")).toBe("from a route"); expect(routeCopy.listQueue("a")).toEqual([]);`. It fails before the fix because the second copy is empty.
-
-**Verify.** `npm run test:unit -- test/prompt-queue.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Queued prompts and fork seeds will start reaching terminals. That is the documented behavior, but it is new in practice. The ticker still sends only to an idle session with no open prompt.
-
-**Commit.** `fix(session-api): Prompts queued through the API are never delivered: the routes and server.ts hold two sepa`
 
 ### `session-api-B6` · A renamed live session disappears from status, notifications, the queue and the auto features
 
