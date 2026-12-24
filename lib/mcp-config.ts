@@ -422,28 +422,12 @@ function readJsonObjectForUpdate(
   return parsed;
 }
 
-function readServerMapForUpdate(
-  config: Record<string, unknown>,
-  key: "mcp" | "mcpServers",
-  configPath: string,
-  providerName: string
-): Record<string, unknown> {
-  const current = config[key];
-  if (current === undefined) return {};
-  if (!isPlainObjectRecord(current)) {
-    throw new McpConfigConflictError(
-      `Cannot update ${providerName} MCP config: ${configPath}.${key} must be a JSON object`
-    );
-  }
-  return current;
-}
-
-function readNestedObjectForUpdate(
+function readObjectFieldForUpdate(
   owner: Record<string, unknown>,
   key: string,
   configPath: string,
   providerName: string,
-  jsonPath: string
+  jsonPath: string = key
 ): Record<string, unknown> {
   const current = owner[key];
   if (current === undefined) return {};
@@ -498,205 +482,157 @@ function writeProjectConfig(
   ensureGitExcluded(workingDirectory, relativePath);
 }
 
-/**
- * Write or update .mcp.json in the working directory with orchestration server config
- */
-export function ensureMcpConfig(
+interface ProjectMcpWriterSpec {
+  providerName: string;
+  relativePath: string;
+  serverMapKey: "mcp" | "mcpServers";
+  environmentKey: "env" | "environment";
+  buildEntry: (
+    mcp: McpServerCommand,
+    orchestrationServerPath: string
+  ) => Record<string, unknown>;
+  /** Claude only: adopt the exact prior Stoa entry bound to a durable session. */
+  legacyClaudeAdoption?: boolean;
+}
+
+// Existing JSON must be structurally usable; malformed user data is left intact
+// and reported instead of reset. Unrelated user keys and servers are preserved.
+const PROJECT_MCP_WRITERS = {
+  claude: {
+    providerName: "Claude",
+    relativePath: CLAUDE_MCP_CONFIG_PATH,
+    serverMapKey: "mcpServers",
+    environmentKey: "env",
+    legacyClaudeAdoption: true,
+    buildEntry: (mcp, orchestrationServerPath) => ({
+      command: mcp.command,
+      args: [...mcp.argsPrefix, orchestrationServerPath],
+      env: {
+        STOA_URL,
+        CONDUCTOR_SESSION_ID: CONDUCTOR_ENV_PLACEHOLDER,
+      },
+    }),
+  },
+  // Never rewrite JSONC files: serializing them as JSON would destroy comments.
+  kilo: {
+    providerName: "Kilo",
+    relativePath: KILO_MCP_CONFIG_PATH,
+    serverMapKey: "mcp",
+    environmentKey: "environment",
+    buildEntry: (mcp, orchestrationServerPath) => ({
+      type: "local",
+      command: [mcp.command, ...mcp.argsPrefix, orchestrationServerPath],
+      environment: {
+        STOA_URL,
+        CONDUCTOR_SESSION_ID: KILO_CONDUCTOR_ENV_PLACEHOLDER,
+      },
+      enabled: true,
+    }),
+  },
+  kimi: {
+    providerName: "Kimi",
+    relativePath: KIMI_MCP_CONFIG_PATH,
+    serverMapKey: "mcpServers",
+    environmentKey: "env",
+    buildEntry: (mcp, orchestrationServerPath) => ({
+      transport: "stdio",
+      command: mcp.command,
+      args: [...mcp.argsPrefix, orchestrationServerPath],
+      env: {
+        STOA_URL,
+        CONDUCTOR_SESSION_ID: CONDUCTOR_ENV_PLACEHOLDER,
+      },
+      enabled: true,
+    }),
+  },
+} satisfies Record<string, ProjectMcpWriterSpec>;
+
+function ensureProjectMcpConfig(
+  spec: ProjectMcpWriterSpec,
   workingDirectory: string,
-  _sessionId: string,
-  ownership: McpConfigOwnershipDeps = {}
+  ownership: McpConfigOwnershipDeps
 ): void {
   const configPath = resolveProjectConfigPath(
     workingDirectory,
-    CLAUDE_MCP_CONFIG_PATH,
+    spec.relativePath,
     false
   );
-  const orchestrationServerPath = getOrchestrationServerPath();
-  const config = readJsonObjectForUpdate(configPath, "Claude");
-  const servers = readServerMapForUpdate(
+  const config = readJsonObjectForUpdate(configPath, spec.providerName);
+  const servers = readObjectFieldForUpdate(
     config,
-    "mcpServers",
+    spec.serverMapKey,
     configPath,
-    "Claude"
+    spec.providerName
   );
-  const hasStoa = Object.prototype.hasOwnProperty.call(servers, "stoa");
-  const existingStoa = readNestedObjectForUpdate(
+  const existingStoa = readObjectFieldForUpdate(
     servers,
     "stoa",
     configPath,
-    "Claude",
-    "mcpServers.stoa"
+    spec.providerName,
+    `${spec.serverMapKey}.stoa`
   );
-  const existingEnv = readNestedObjectForUpdate(
-    existingStoa,
-    "env",
-    configPath,
-    "Claude",
-    "mcpServers.stoa.env"
-  );
+  const existingEnv = spec.legacyClaudeAdoption
+    ? readObjectFieldForUpdate(
+        existingStoa,
+        spec.environmentKey,
+        configPath,
+        spec.providerName,
+        `${spec.serverMapKey}.stoa.${spec.environmentKey}`
+      )
+    : undefined;
+  const orchestrationServerPath = getOrchestrationServerPath();
   const mcp = mcpServerCommand();
-  const managedStoa = {
-    command: mcp.command,
-    args: [...mcp.argsPrefix, orchestrationServerPath],
-    env: {
-      STOA_URL,
-      CONDUCTOR_SESSION_ID: CONDUCTOR_ENV_PLACEHOLDER,
-    },
-  };
-  if (hasStoa) {
-    const legacySessionId = legacyClaudeConductorSessionId(
-      existingStoa,
-      existingEnv,
-      orchestrationServerPath
-    );
-    const legacyOwned =
-      legacySessionId != null &&
-      ownership.isLegacyClaudeSessionOwned?.(
-        legacySessionId,
-        workingDirectory
-      ) === true;
+  const managedStoa = spec.buildEntry(mcp, orchestrationServerPath);
+
+  if (Object.prototype.hasOwnProperty.call(servers, "stoa")) {
+    let legacyOwned = false;
+    if (existingEnv) {
+      const legacySessionId = legacyClaudeConductorSessionId(
+        existingStoa,
+        existingEnv,
+        orchestrationServerPath
+      );
+      legacyOwned =
+        legacySessionId != null &&
+        ownership.isLegacyClaudeSessionOwned?.(
+          legacySessionId,
+          workingDirectory
+        ) === true;
+    }
     if (!legacyOwned) {
       assertStoaEntryMayBeUpdated(
         existingStoa,
         managedStoa,
-        "env",
-        "Claude",
+        spec.environmentKey,
+        spec.providerName,
         configPath
       );
     }
   }
-  config.mcpServers = {
+
+  config[spec.serverMapKey] = {
     ...servers,
     stoa: managedStoa,
   };
-  writeProjectConfig(workingDirectory, CLAUDE_MCP_CONFIG_PATH, config);
-}
-
-/**
- * Write Kilo's project-local MCP entry. Stoa deliberately targets
- * `.kilo/kilo.json`, one of Kilo's documented project config paths, and never
- * rewrites JSONC files because serializing them as JSON would destroy comments.
- * Existing JSON must be structurally usable; malformed user data is left intact
- * and reported to the caller instead of being reset.
- */
-export function ensureKiloMcpConfig(
-  workingDirectory: string,
-  _sessionId: string
-): void {
-  const configPath = resolveProjectConfigPath(
-    workingDirectory,
-    KILO_MCP_CONFIG_PATH,
-    false
-  );
-  const config = readJsonObjectForUpdate(configPath, "Kilo");
-  const servers = readServerMapForUpdate(config, "mcp", configPath, "Kilo");
-  const existingStoa = readNestedObjectForUpdate(
-    servers,
-    "stoa",
-    configPath,
-    "Kilo",
-    "mcp.stoa"
-  );
-  const mcp = mcpServerCommand();
-  const managedStoa = {
-    type: "local",
-    command: [mcp.command, ...mcp.argsPrefix, getOrchestrationServerPath()],
-    environment: {
-      STOA_URL,
-      CONDUCTOR_SESSION_ID: KILO_CONDUCTOR_ENV_PLACEHOLDER,
-    },
-    enabled: true,
-  };
-  if (Object.prototype.hasOwnProperty.call(servers, "stoa")) {
-    assertStoaEntryMayBeUpdated(
-      existingStoa,
-      managedStoa,
-      "environment",
-      "Kilo",
-      configPath
-    );
-  }
-
-  config.mcp = {
-    ...servers,
-    stoa: managedStoa,
-  };
-
-  writeProjectConfig(workingDirectory, KILO_MCP_CONFIG_PATH, config);
-}
-
-/**
- * Write Kimi Code's project-local `.kimi-code/mcp.json` entry. Existing JSON is
- * merged by key; malformed data is never overwritten.
- */
-export function ensureKimiMcpConfig(
-  workingDirectory: string,
-  _sessionId: string
-): void {
-  const configPath = resolveProjectConfigPath(
-    workingDirectory,
-    KIMI_MCP_CONFIG_PATH,
-    false
-  );
-  const config = readJsonObjectForUpdate(configPath, "Kimi");
-  const servers = readServerMapForUpdate(
-    config,
-    "mcpServers",
-    configPath,
-    "Kimi"
-  );
-  const existingStoa = readNestedObjectForUpdate(
-    servers,
-    "stoa",
-    configPath,
-    "Kimi",
-    "mcpServers.stoa"
-  );
-  const mcp = mcpServerCommand();
-  const managedStoa = {
-    transport: "stdio",
-    command: mcp.command,
-    args: [...mcp.argsPrefix, getOrchestrationServerPath()],
-    env: {
-      STOA_URL,
-      CONDUCTOR_SESSION_ID: CONDUCTOR_ENV_PLACEHOLDER,
-    },
-    enabled: true,
-  };
-  if (Object.prototype.hasOwnProperty.call(servers, "stoa")) {
-    assertStoaEntryMayBeUpdated(
-      existingStoa,
-      managedStoa,
-      "env",
-      "Kimi",
-      configPath
-    );
-  }
-
-  config.mcpServers = {
-    ...servers,
-    stoa: managedStoa,
-  };
-
-  writeProjectConfig(workingDirectory, KIMI_MCP_CONFIG_PATH, config);
+  writeProjectConfig(workingDirectory, spec.relativePath, config);
 }
 
 /** Dispatch project-file orchestration to the provider's native config format. */
 export function ensureProviderMcpConfig(
   providerId: ProviderId,
   workingDirectory: string,
-  sessionId: string,
+  _sessionId: string,
   ownership: McpConfigOwnershipDeps = {}
 ): void {
   switch (providerId) {
     case "claude":
-      ensureMcpConfig(workingDirectory, sessionId, ownership);
-      return;
     case "kilo":
-      ensureKiloMcpConfig(workingDirectory, sessionId);
-      return;
     case "kimi":
-      ensureKimiMcpConfig(workingDirectory, sessionId);
+      ensureProjectMcpConfig(
+        PROJECT_MCP_WRITERS[providerId],
+        workingDirectory,
+        ownership
+      );
       return;
     default:
       throw new Error(
@@ -789,30 +725,6 @@ export function buildCodexOrchestrationArgs(sessionId: string): string[] {
 function tomlString(v: string): string {
   if (!v.includes("'")) return `'${v}'`;
   return `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-}
-
-/**
- * Write the conductor marker file (`.stoa-conductor`, containing the session id)
- * into the working dir, and git-exclude it. Retained only as a compatibility
- * fallback for older Hermes registrations; new launches use the per-process
- * STOA_CONDUCTOR_SESSION_ID mapping and never write this shared marker.
- */
-export function writeConductorMarker(
-  workingDirectory: string,
-  sessionId: string
-): void {
-  if (parseConductorMarker(sessionId) !== sessionId) {
-    throw new McpConfigConflictError(
-      "Cannot configure Hermes orchestration: invalid conductor session id"
-    );
-  }
-  const markerPath = resolveProjectConfigPath(
-    workingDirectory,
-    CONDUCTOR_MARKER_FILE,
-    true
-  );
-  writeTextAtomically(markerPath, sessionId + "\n");
-  ensureGitExcluded(workingDirectory, CONDUCTOR_MARKER_FILE);
 }
 
 /**
@@ -1178,22 +1090,4 @@ export function _ensureHermesMcpRegisteredForTests(
   deps: HermesRegistrationDeps
 ): true {
   return ensureHermesMcpRegisteredWithDeps(deps);
-}
-
-/**
- * Check if .mcp.json exists and has stoa configured
- */
-export function hasMcpConfig(workingDirectory: string): boolean {
-  try {
-    const configPath = resolveProjectConfigPath(
-      workingDirectory,
-      CLAUDE_MCP_CONFIG_PATH,
-      false
-    );
-    if (!existsSync(configPath)) return false;
-    const config = JSON.parse(readFileSync(configPath, "utf-8"));
-    return !!config.mcpServers?.["stoa"];
-  } catch {
-    return false;
-  }
 }

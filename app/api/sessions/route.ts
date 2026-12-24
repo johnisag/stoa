@@ -813,22 +813,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // If forking, copy messages from parent
-    if (parentSessionId) {
-      const parentMessages = queries
-        .getSessionMessages(db)
-        .all(parentSessionId);
-      for (const msg of parentMessages as Array<{
-        role: string;
-        content: string;
-        duration_ms: number | null;
-      }>) {
-        queries
-          .createMessage(db)
-          .run(id, msg.role, msg.content, msg.duration_ms);
-      }
-    }
-
     // Conductor: install provider-native MCP wiring before the client attaches,
     // so spawn_worker is present on first launch. Project-config providers write
     // a locally git-excluded file; Codex persists per-launch argv and Hermes uses

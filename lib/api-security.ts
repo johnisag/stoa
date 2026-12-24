@@ -196,7 +196,6 @@ export function parseBoundedInt(
 
 export const SESSION_NAME_MAX_LENGTH = 200;
 export const SYSTEM_PROMPT_MAX_LENGTH = 50_000;
-export const MESSAGE_CONTENT_MAX_LENGTH = 100_000;
 export const DISPATCH_SPEC_MAX_LENGTH = 10_000;
 export const ISSUE_TITLE_MAX_LENGTH = 256;
 export const ISSUE_BODY_MAX_LENGTH = 65_536;

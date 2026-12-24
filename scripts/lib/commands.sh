@@ -49,6 +49,11 @@ cmd_install() {
     log_info "Installing dependencies..."
     npm install --include=dev --legacy-peer-deps
 
+    # Force-rebuild native modules (--ignore-scripts=false overrides a global
+    # ignore-scripts=true, matching the Node CLI's install/update)
+    log_info "Rebuilding native modules..."
+    npm rebuild better-sqlite3 node-pty --ignore-scripts=false
+
     # Build for production
     log_info "Building for production..."
     npm run build
@@ -276,6 +281,38 @@ cmd_logs() {
 }
 
 cmd_update() {
+    # Forwarded options must not be silently dropped: accept --channel main
+    # (this wrapper always tracks main) and refuse release/unknown options.
+    local channel="main"
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --channel)
+                if [[ $# -lt 2 ]]; then
+                    log_error "Option --channel requires a value (main)."
+                    echo "Usage: stoa update [--channel main]"
+                    exit 1
+                fi
+                channel="$2"
+                shift 2
+                ;;
+            --channel=*)
+                channel="${1#--channel=}"
+                shift
+                ;;
+            *)
+                log_error "Unknown option: $1"
+                echo "Usage: stoa update [--channel main]"
+                exit 1
+                ;;
+        esac
+    done
+    if [[ "$channel" != "main" ]]; then
+        log_error "The bash wrapper only updates --channel main (got: $channel)."
+        echo "  For the release channel, run:"
+        echo "    node \"$REPO_DIR/scripts/stoa.js\" update --channel release"
+        exit 1
+    fi
+
     if [[ ! -d "$REPO_DIR" ]]; then
         log_error "Stoa is not installed. Run 'stoa install' first."
         exit 1
@@ -338,7 +375,9 @@ cmd_update() {
     else
         log_info "Updated $before -> $after"
         set +e
-        npm install --include=dev --legacy-peer-deps && npm run build
+        npm install --include=dev --legacy-peer-deps \
+            && npm rebuild better-sqlite3 node-pty --ignore-scripts=false \
+            && npm run build
         local build_rc=$?
         set -e
         if [[ $build_rc -ne 0 ]]; then

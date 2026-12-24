@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Cross-platform Stoa setup (mirrors scripts/setup.sh).
+ * Cross-platform Stoa setup.
  *
  * Checks prerequisites, copies .env.example if needed, and installs npm deps.
  * Runs natively on Windows, macOS, and Linux without requiring bash.

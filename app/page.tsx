@@ -30,8 +30,8 @@ import { useNotifications } from "@/hooks/useNotifications";
 import { useViewport } from "@/hooks/useViewport";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useOfflineQueueDrain } from "@/hooks/useOfflineQueue";
-import { useSessions } from "@/hooks/useSessions";
-import { useProjects } from "@/hooks/useProjects";
+import { useSessionsQuery } from "@/data/sessions";
+import { useProjectsQuery } from "@/data/projects";
 import { useDevServersManager } from "@/hooks/useDevServersManager";
 import { useSessionStatuses } from "@/hooks/useSessionStatuses";
 import { useStatusEventStream } from "@/data/statuses";
@@ -68,6 +68,9 @@ import { CommandsDialog } from "@/components/Commands/CommandsDialog";
 import { SharingDialog } from "@/components/Sharing/SharingDialog";
 import { SessionDiffModal } from "@/components/SessionDiffModal";
 import type { Keybinding } from "@/lib/keybindings";
+
+// Module-level so the pre-load fallback identity stays stable across renders.
+const EMPTY_SESSIONS: Session[] = [];
 
 // Global navigation shortcuts (mod = ⌘ on macOS, Ctrl elsewhere). Module-level
 // so the bindings array identity stays stable across renders.
@@ -280,8 +283,15 @@ function HomeContent() {
   const { isMobile, isHydrated } = useViewport();
 
   // Data hooks
-  const { sessions, fetchSessions, loaded: sessionsLoaded } = useSessions();
-  const { projects } = useProjects();
+  const { data: sessionsData, refetch: refetchSessions } = useSessionsQuery();
+  const sessions = sessionsData?.sessions ?? EMPTY_SESSIONS;
+  // True once the query has returned at least once (vs. the initial undefined).
+  // Guards pane reconciliation so we never detach restored tabs mid-load.
+  const sessionsLoaded = sessionsData !== undefined;
+  const { data: projects = [] } = useProjectsQuery();
+  const fetchSessions = useCallback(async () => {
+    await refetchSessions();
+  }, [refetchSessions]);
   const {
     startDevServerProjectId,
     setStartDevServerProjectId,

@@ -21,7 +21,6 @@ import {
   Square,
   CheckSquare,
   ExternalLink,
-  Download,
   GitCompare,
   History,
   ListPlus,
@@ -321,18 +320,6 @@ function SessionCardComponent({
     if (isEditing) e.preventDefault();
   };
 
-  // Download the conversation transcript. A hidden-anchor click uses the
-  // browser's native download flow (the route sets Content-Disposition) with no
-  // blank-tab flash that window.open(..., "_blank") would cause.
-  const exportConversation = (format: "md" | "json") => {
-    const a = document.createElement("a");
-    a.href = `/api/sessions/${session.id}/export?format=${format}`;
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  };
-
   // Copy the agent's LAST reply as its own markdown (from the transcript JSONL),
   // not the mouse-selected, hard-wrapped terminal text. Claude-only — the route
   // returns a clear error for other agents, which we surface as a toast.
@@ -567,26 +554,6 @@ function SessionCardComponent({
             Copy last reply
           </MenuItem>
         )}
-        <MenuSub>
-          <MenuSubTrigger className={MENU_ITEM}>
-            <Download className="mr-2 h-3 w-3" />
-            Export
-          </MenuSubTrigger>
-          <MenuSubContent>
-            <MenuItem
-              className={MENU_ITEM}
-              onClick={() => exportConversation("md")}
-            >
-              Markdown (.md)
-            </MenuItem>
-            <MenuItem
-              className={MENU_ITEM}
-              onClick={() => exportConversation("json")}
-            >
-              JSON (.json)
-            </MenuItem>
-          </MenuSubContent>
-        </MenuSub>
         {onCreatePR && session.branch_name && (
           <MenuItem
             className={MENU_ITEM}
@@ -879,8 +846,8 @@ function SessionCardComponent({
     </div>
   );
 
-  // Always wrap with the context menu — Export is available for every session,
-  // so the menu always has at least one item.
+  // Always wrap with the context menu — unconditional items such as Copy deep
+  // link keep the menu non-empty for every session.
   return (
     <>
       <ContextMenu>

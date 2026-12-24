@@ -29,18 +29,4 @@ export const messagingQueries = {
         launch_profile_hash)
        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`
     ),
-
-  // Messages
-  createMessage: (db: Database.Database) =>
-    getStmt(
-      db,
-      `INSERT INTO messages (session_id, role, content, duration_ms)
-       VALUES (?, ?, ?, ?)`
-    ),
-
-  getSessionMessages: (db: Database.Database) =>
-    getStmt(
-      db,
-      `SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp ASC`
-    ),
 };

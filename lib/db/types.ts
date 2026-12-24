@@ -275,15 +275,6 @@ export interface ProjectRepository {
   sort_order: number;
 }
 
-export interface Message {
-  id: number;
-  session_id: string;
-  role: "user" | "assistant";
-  content: string; // JSON array
-  timestamp: string;
-  duration_ms: number | null;
-}
-
 export type DevServerType = "node" | "docker";
 export type DevServerStatus = "stopped" | "starting" | "running" | "failed";
 
@@ -298,31 +289,6 @@ export interface DevServer {
   container_id: string | null;
   ports: string; // JSON array of port numbers
   working_directory: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface BestOfNRun {
-  id: string;
-  task: string;
-  base_branch: string;
-  n: number;
-  status: "running" | "done" | "failed";
-  winner_session_id: string | null;
-  project_id: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface BestOfNCandidate {
-  id: string;
-  run_id: string;
-  session_id: string | null;
-  worktree_path: string | null;
-  branch_name: string | null;
-  candidate_index: number;
-  diff: string | null;
-  is_winner: number; // 0 | 1
   created_at: string;
   updated_at: string;
 }

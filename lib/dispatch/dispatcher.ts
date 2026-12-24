@@ -12,19 +12,14 @@
  * that PR by branch name (lib/pr.ts getPRForBranch, polled by the status ticker).
  */
 
-import { randomUUID } from "crypto";
 import { getDb, queries } from "../db";
 import { createWorktree, deleteWorktree } from "../worktrees";
 import { setupWorktree } from "../env-setup";
 import { getLessonsBlock } from "./lessons";
-import { resolveModelForAgent } from "../model-catalog";
-import { getProvider, buildAgentArgs } from "../providers";
-import { sessionKey } from "../providers/registry";
-import { wrapWithBanner } from "../banner";
-import { getSessionBackend } from "../session-backend";
 import { expandHome } from "../platform";
 import { claimWarm, scheduleReplenish } from "./warm-pool";
 import { generateBranchName } from "../git";
+import { spawnWorktreeWorker } from "./reviewer";
 import type { DispatchRepo, IssueDispatch } from "./types";
 
 /** Seed prompt: worktree boundary note + issue/task context + "open a PR" house
@@ -118,15 +113,6 @@ export async function dispatchOne(
   let sessionId: string | null = null;
 
   try {
-    const provider = getProvider(repo.agent_type);
-    // #20 cost-aware routing: the repo may pin its workers to an economical
-    // catalog model (default_model, e.g. haiku); the clamp falls back to the
-    // agent default for null/unknown/foreign values.
-    const model = resolveModelForAgent(
-      repo.agent_type,
-      repo.default_model ?? undefined
-    );
-
     // 1. Worktree per task. Try to claim a pre-warmed worktree first (skips the
     // slow git+npm setup). Fall back to on-demand creation when none is ready.
     const featureName =
@@ -168,38 +154,10 @@ export async function dispatchOne(
     }
     createdWorktree = worktreePath;
 
-    // 3. Conductor-free session row + link it onto the (already-claimed) dispatch
-    // row BEFORE spawning, so the sweep can judge liveness even if spawn crashes.
-    sessionId = randomUUID();
-    const tmuxName = sessionKey({
-      kind: "agent",
-      provider: provider.id,
-      id: sessionId,
-    });
-    queries
-      .createSession(db)
-      .run(
-        sessionId,
-        issueToSessionName(issueNumber, issueTitle),
-        tmuxName,
-        worktreePath,
-        null,
-        model,
-        null,
-        "sessions",
-        repo.agent_type,
-        1,
-        repo.project_id ?? null
-      );
-    queries
-      .updateSessionWorktree(db)
-      .run(worktreePath, branchName, repo.base_branch, null, sessionId);
-    queries
-      .setDispatchSession(db)
-      .run(sessionId, branchName, worktreePath, candidate.id);
-
-    // 4. Spawn the agent with the issue as its initial prompt (+ fleet-memory
-    // pitfalls: recent critic findings for this repo, so it avoids known mistakes).
+    // 3. Spawn via the shared worktree-spawn recipe (conductor-free session row
+    // + worktree/branch persisted BEFORE backend.create). onSpawn links the
+    // session onto the already-claimed dispatch row BEFORE backend.create, so
+    // the sweep can judge liveness even if spawn crashes.
     const prompt = buildIssuePrompt(
       repo,
       issueNumber,
@@ -209,20 +167,34 @@ export async function dispatchOne(
       getLessonsBlock(repo.id),
       candidate.task_body
     );
-    const { binary, args } = buildAgentArgs(repo.agent_type, {
-      model,
-      autoApprove: true,
-      initialPrompt: prompt,
-    });
-    // tmux backend consumes `command`; pty backend consumes binary/args.
-    const command = wrapWithBanner({ binary, args });
-    await getSessionBackend().create({
-      name: tmuxName,
-      cwd: worktreePath,
-      command,
-      binary,
-      args,
-    });
+    const sessionName = issueToSessionName(issueNumber, issueTitle);
+    const spawnedSessionId = await spawnWorktreeWorker(
+      {
+        agentType: repo.agent_type,
+        projectId: repo.project_id,
+        baseBranch: repo.base_branch,
+        worktreePath,
+        branchName,
+        label: `${repo.repo_slug} ${sessionName}`,
+        // #20 cost-aware routing: spawnWorktreeWorker clamps repo.default_model
+        // through resolveModelForAgent (agent default on null/foreign values).
+        model: repo.default_model,
+      },
+      sessionName,
+      prompt,
+      (sid) => {
+        sessionId = sid;
+        queries
+          .setDispatchSession(db)
+          .run(sid, branchName, worktreePath, candidate.id);
+      }
+    );
+    // spawnWorktreeWorker swallows errors (reclaiming its session row) and
+    // returns null — route that through the catch below so the worktree is
+    // cleaned and the dispatch is marked failed rather than left dispatched.
+    if (!spawnedSessionId) {
+      throw new Error(`dispatch worker spawn failed for ${repo.repo_slug}`);
+    }
 
     // Replenish the warm pool in the background so the next dispatch has a
     // pre-warmed worktree ready (fire-and-forget; never blocks the caller).

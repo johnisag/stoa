@@ -12,10 +12,12 @@ vi.mock("child_process", async (importOriginal) => {
 
 import {
   aggregatePanelVerdict,
+  aggregateSessionVerdict,
   buildLensReviewPrompt,
   parsePanelComments,
   parseSessionComments,
   parseReviewerFindings,
+  readReviewerFindings,
   sessionReviewMarker,
   REVIEW_LENSES,
 } from "../lib/dispatch/reviewer";
@@ -307,5 +309,117 @@ describe("aggregatePanelVerdict", () => {
     const v = await aggregatePanelVerdict("/repo", 7, 0, "owner/repo");
     expect(v.headRefOid).toBe("deadbeef");
     expect(v.decision).toBe("APPROVED");
+  });
+});
+
+// The three gh comment readers share one fetch/sort helper — lock its argv per
+// caller and oldest→newest sorting (latest marker per lens wins) across all three.
+describe("shared PR comment fetch/sort helper consumers", () => {
+  const SHA = "c".repeat(40);
+  const mkComment = (body: string, createdAt: string) => ({
+    body,
+    createdAt,
+    author: { login: ACTOR },
+  });
+
+  function mockGh(payload: unknown) {
+    const prViewArgs: string[][] = [];
+    vi.mocked(execFile).mockImplementation((_file, args, _opts, cb) => {
+      const callback = cb as unknown as (
+        err: Error | null,
+        result?: { stdout: string; stderr: string }
+      ) => void;
+      if (args?.[0] === "api") {
+        callback(null, { stdout: `${ACTOR}\n`, stderr: "" });
+      } else {
+        prViewArgs.push([...(args as string[])]);
+        if (payload instanceof Error) {
+          callback(payload);
+        } else {
+          callback(null, {
+            stdout:
+              typeof payload === "string" ? payload : JSON.stringify(payload),
+            stderr: "",
+          });
+        }
+      }
+      return {} as ReturnType<typeof execFile>;
+    });
+    return prViewArgs;
+  }
+
+  it("aggregatePanelVerdict sorts oldest→newest and uses comments,headRefOid (+ --repo)", async () => {
+    const prViewArgs = mockGh({
+      headRefOid: "feedface",
+      comments: [
+        mkComment(
+          "STOA_REVIEW lens=correctness round=1 verdict=APPROVE",
+          "2026-01-02T00:00:00Z"
+        ),
+        mkComment(
+          "STOA_REVIEW lens=correctness round=1 verdict=REQUEST_CHANGES",
+          "2026-01-01T00:00:00Z"
+        ),
+      ],
+    });
+    const v = await aggregatePanelVerdict("/repo", 9, 1, "owner/repo");
+    expect(prViewArgs).toEqual([
+      [
+        "pr",
+        "view",
+        "9",
+        "--json",
+        "comments,headRefOid",
+        "--repo",
+        "owner/repo",
+      ],
+    ]);
+    expect(v.byLens.correctness).toBe("APPROVE"); // newer comment wins
+    expect(v.headRefOid).toBe("feedface");
+  });
+
+  it("aggregateSessionVerdict sorts oldest→newest and keeps exact --json comments argv", async () => {
+    const prViewArgs = mockGh({
+      comments: [
+        mkComment(
+          sessionReviewMarker(SHA, "correctness"),
+          "2026-01-02T00:00:00Z"
+        ),
+        mkComment(
+          `STOA_SESSION_REVIEW sha=${SHA} lens=correctness verdict=REQUEST_CHANGES`,
+          "2026-01-01T00:00:00Z"
+        ),
+      ],
+    });
+    const v = await aggregateSessionVerdict("/repo", 11, SHA);
+    expect(prViewArgs).toEqual([["pr", "view", "11", "--json", "comments"]]);
+    expect(v.byLens.correctness).toBe("APPROVE");
+  });
+
+  it("readReviewerFindings sorts oldest→newest and returns [] on gh failure", async () => {
+    const prViewArgs = mockGh({
+      comments: [
+        mkComment(
+          `fresh prose\n${sessionReviewMarker(SHA, "simplicity")}`,
+          "2026-01-02T00:00:00Z"
+        ),
+        mkComment(
+          `stale prose\nSTOA_SESSION_REVIEW sha=${SHA} lens=simplicity verdict=REQUEST_CHANGES`,
+          "2026-01-01T00:00:00Z"
+        ),
+      ],
+    });
+    const findings = await readReviewerFindings("/repo", 12);
+    expect(prViewArgs).toEqual([["pr", "view", "12", "--json", "comments"]]);
+    expect(findings).toEqual([
+      { lens: "simplicity", verdict: "APPROVE", text: "fresh prose" },
+    ]);
+
+    mockGh(new Error("gh unavailable"));
+    expect(await readReviewerFindings("/repo", 12)).toEqual([]);
+    expect(await aggregateSessionVerdict("/repo", 12, SHA)).toMatchObject({
+      complete: false,
+      decision: null,
+    });
   });
 });
