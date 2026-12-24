@@ -5,68 +5,17 @@
 
 - **Package key:** `fleet-review`
 - **Scope:** Fleet: task review, task-fix runtime and worker output.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
 
 ## Task index
 
 | ID                | Type     | Severity | Title                                                                                                                     | Lines removed |
 | ----------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-review-B2` | bug      | high     | Pausing a run (operator or budget auto-pause) throws away its in-flight reviews and fixes                                 |             0 |
 | `fleet-review-B3` | bug      | medium   | A failed backend probe is treated as a dead reviewer or fixer                                                             |             0 |
 | `fleet-review-B4` | bug      | medium   | Two review tasks that wait for budget block reviews of every other run                                                    |             0 |
 | `fleet-review-S1` | simplify | medium   | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other |           105 |
 
 ## Bug fixes
-
-### `fleet-review-B2` · Pausing a run (operator or budget auto-pause) throws away its in-flight reviews and fixes
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/task-review.ts`, `test/fleet-task-review.test.ts`
-- **Find:** in `lib/fleet/task-review.ts`, the line `const reviews = deps.db`
-- **Symbol:** `cleanupOrphanedRuntimeRows`
-
-**Problem.** Both orphan queries treat a paused run as gone: `r.status NOT IN ('running','reviewing','merging') OR r.desired_state <> 'running'` (2453-2454 and 2491-2492). A pause sets status = 'paused', desired_state = 'paused' (lib/fleet/service.ts:1833). The scheduler does the same by itself when the budget is reached or a worker reservation is refused (lib/fleet/scheduler.ts:425, called at 1096-1097 and 2311-2312). The next tick then stores the lanes as changes_requested with "task review runtime was superseded" and calls recordFleetTaskFixFailure("automatic fix runtime was superseded"), which sends the task to needs_inspection / automatic_fix_failed. The fix loop has the same problem: its query (2548-2556) still selects running fixes of paused runs, and loadFixContract fails them with "automatic fix requires an actively running Fleet run" (task-fix-runtime.ts:384-389).
-
-This contradicts the pause contract. The UI has two separate buttons, 'Pause new work' and 'Pause and stop agents' (components/views/FleetManagementView/index.tsx:2511, 2535). The MCP tool says "It never kills workers." (mcp/orchestration-server.ts:198). The scheduler keeps polling active workers under pause-new. After resume the final rows are reused, because the lanes are unique per evidence, so nothing is reviewed again.
-
-Scope today: lanes and fixes without a session (waiting for budget, capacity or backoff) are lost now. Rows with a live session survive only because stopFleetSession always fails for Fleet roles (see the CROSS note); once that is fixed, a plain pause also kills running reviewers and fixers.
-
-**Failure scenario.** A run is near its budget and a review lane waits with 'task reviewer is waiting for budget capacity'. A worker reservation is refused, so the scheduler pauses the run. In the same tick the waiting lanes are stored as changes_requested without a session. The operator approves more budget and resumes: no review is started and the task stays in 'reviewing' forever (or goes to needs_inspection once the first finding is fixed). A queued automatic fix is marked failed the same way, and the only way out is retrying the whole task. Expected: waiting and running lanes and fixes survive the pause and continue after resume.
-
-**Change.**
-
-1. Reviews orphan query, replace 2453-2454 with:
-
-```sql
-           r.id IS NULL OR
-           r.status NOT IN ('running','reviewing','merging','paused') OR
-           r.desired_state NOT IN ('running','paused') OR
-           (r.status = 'paused' AND tr.state = 'cleanup_pending')
-```
-
-(the last line keeps today's cleanup of already finished lanes during a pause). 2. Fixes orphan query, replace 2491-2492 with:
-
-```sql
-           r.id IS NULL OR
-           r.status NOT IN ('running','reviewing','merging','paused') OR
-           r.desired_state NOT IN ('running','paused')
-```
-
-3. Fix query in reconcileFleetTaskReviews, add after line 2550:
-
-```sql
-             AND (run.status <> 'paused' OR fix.state = 'cleanup_pending')
-```
-
-Nothing else changes: listReviewCandidates already ignores paused runs, and on resume pollRunningReview and pollRunningFix read the result file before they look at the deadline.
-
-**Regression test.** test/fleet-task-review.test.ts, two cases. (1) Set budget_usd = 0.1 and reconcile (four pending lanes). Set the run to status/desired_state 'paused' and reconcile: still four 'pending' lanes. Set it back to 'running' with budget_usd = 10 and reconcile twice: the task is 'ready_to_merge'. (2) setupDb({ automaticFixes: true }) with one changes_requested lane: reconcile three times so the fixer is running, set the run paused, reconcile with a stopSession spy: the fix row is still 'running', the task is 'fixing', and the spy was not called. Resume and reconcile: the task is 'verifying'.
-
-**Verify.** `npm run test:unit -- test/fleet-task-review.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Reviewers and fixers of a paused run keep running until they finish, or until resume or cancel. That is what 'Pause new work' promises and what workers already do. 'Pause and stop agents' is unaffected because the scheduler stops those sessions itself, and the lane is settled on resume. Cancel is unaffected because 'canceled' stays in the sweep. No test in fleet-task-review, fleet-sessionless-epic-e2e or fleet-cleanup-hardening uses a paused run.
-
-**Commit.** `fix(fleet-review): Pausing a run (operator or budget auto-pause) throws away its in-flight reviews and fixes`
 
 ### `fleet-review-B3` · A failed backend probe is treated as a dead reviewer or fixer
 

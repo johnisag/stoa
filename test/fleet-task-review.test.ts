@@ -944,6 +944,87 @@ describe("Fleet exact-SHA task review and automatic fix runtime", () => {
     ).toEqual({ status: "ready_to_merge", review_status: "clean" });
   });
 
+  it("keeps budget-waiting review lanes pending across a run pause and finishes after resume", async () => {
+    const { db } = setupDb();
+    db.prepare(`UPDATE fleet_runs SET budget_usd = 0.1 WHERE id = ?`).run(
+      RUN_ID
+    );
+    const harness = runtime(db);
+
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    expect(
+      db
+        .prepare(
+          `SELECT state, COUNT(*) AS count FROM fleet_task_reviews GROUP BY state`
+        )
+        .all()
+    ).toEqual([{ state: "pending", count: 4 }]);
+
+    db.prepare(
+      `UPDATE fleet_runs SET status = 'paused', desired_state = 'paused' WHERE id = ?`
+    ).run(RUN_ID);
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    expect(
+      db
+        .prepare(
+          `SELECT state, COUNT(*) AS count FROM fleet_task_reviews GROUP BY state`
+        )
+        .all()
+    ).toEqual([{ state: "pending", count: 4 }]);
+
+    db.prepare(
+      `UPDATE fleet_runs SET status = 'running', desired_state = 'running', budget_usd = 10 WHERE id = ?`
+    ).run(RUN_ID);
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(TASK_ID)
+    ).toEqual({ status: "ready_to_merge" });
+  });
+
+  it("keeps a running automatic fix across a run pause and completes it after resume", async () => {
+    const { db } = setupDb({ automaticFixes: true });
+    const harness = runtime(db, {
+      verdict: (lens) =>
+        lens === "correctness_security" ? "changes_requested" : "clean",
+    });
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    expect(harness.spawnFix).toHaveBeenCalledTimes(1);
+    expect(
+      db
+        .prepare(`SELECT state FROM fleet_task_fixes WHERE task_id = ?`)
+        .get(TASK_ID)
+    ).toEqual({ state: "running" });
+
+    db.prepare(
+      `UPDATE fleet_runs SET status = 'paused', desired_state = 'paused' WHERE id = ?`
+    ).run(RUN_ID);
+    const stopSession = vi.fn(async () => true);
+    await reconcileFleetTaskReviews(
+      { ...harness.deps, stopSession },
+      { maxTasks: 1 }
+    );
+    expect(
+      db
+        .prepare(`SELECT state FROM fleet_task_fixes WHERE task_id = ?`)
+        .get(TASK_ID)
+    ).toEqual({ state: "running" });
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(TASK_ID)
+    ).toEqual({ status: "fixing" });
+    expect(stopSession).not.toHaveBeenCalled();
+
+    db.prepare(
+      `UPDATE fleet_runs SET status = 'running', desired_state = 'running' WHERE id = ?`
+    ).run(RUN_ID);
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(TASK_ID)
+    ).toEqual({ status: "verifying" });
+  });
+
   it("redacts task-review findings before reviews, artifacts, and fixes persist", async () => {
     const canary = "sk-TASKREVIEWCANARY012345";
     const { db } = setupDb({ automaticFixes: true });
