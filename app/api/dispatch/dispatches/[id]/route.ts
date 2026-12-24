@@ -8,7 +8,7 @@ import {
 import { reconcileOneStale } from "@/lib/dispatch/stale";
 import { dispatchSupported } from "@/lib/dispatch/issue-source";
 import type { DispatchRepo, IssueDispatch } from "@/lib/dispatch/types";
-import { parseJsonBody, requireLocalhost } from "@/lib/api-security";
+import { parseJsonBody, requireAdmin } from "@/lib/api-security";
 
 type RouteParams = { params: Promise<{ id: string }> };
 
@@ -28,8 +28,8 @@ const ACTIONS: BoardAction[] = [
 //   reconcile → re-check an open-PR row against GitHub (merged/closed out of band
 //               → merged/cancelled; still open → no-op).
 export async function POST(request: NextRequest, { params }: RouteParams) {
-  const auth = requireLocalhost(request);
-  if (!auth.ok) return auth.response;
+  const adminError = requireAdmin(request);
+  if (adminError) return adminError;
 
   try {
     const { id } = await params;
