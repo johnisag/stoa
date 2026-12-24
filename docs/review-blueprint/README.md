@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **91 tasks in 21 packages**: 56 bug fixes
-(0 critical, 10 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **90 tasks in 21 packages**: 55 bug fixes
+(0 critical, 9 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5543 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -118,7 +118,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 
 | #   | Package                                                                                                               |   Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | -----: | --------: | -------: | -----------------: |
-| 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |      2 |         0 |        1 |                 88 |
+| 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |      1 |         0 |        1 |                 88 |
 | 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      5 |         2 |        1 |                231 |
 | 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |      2 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |      1 |         0 |        2 |                300 |
@@ -139,7 +139,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      6 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **56** |    **15** |   **20** |           **5543** |
+|     | **Total**                                                                                                             | **55** |    **15** |   **20** |           **5543** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`fleet-merge-B3`](packages/01-fleet-merge.md)                 | After one failed task merge or a transient workspace error, staging never resumes                                                                                  | high       |
 | high     | [`fleet-supervision-B1`](packages/07-fleet-supervision.md)     | Approve button never enables for four-agent runs: the supervisor gate hashes tasks without their default checkout                                                  | high       |
 | high     | [`fleet-ui-B1`](packages/10-fleet-ui.md)                       | Attention queue reports "Claim drift" for every task whose approved claim is a directory                                                                           | high       |
 | high     | [`git-ui-B1`](packages/18-git-ui.md)                           | Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog with the existing DiffView                                              | high       |
@@ -258,7 +257,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/capability-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-D2`](packages/07-fleet-supervision.md)
 - `lib/fleet/durable-write.ts`: [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/lifecycle.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-core-B3`](packages/04-fleet-core.md), [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/merge-runtime.ts`: [`fleet-merge-B3`](packages/01-fleet-merge.md), [`fleet-merge-B4`](packages/01-fleet-merge.md), [`fleet-merge-S1`](packages/01-fleet-merge.md), [`fleet-core-S1`](packages/04-fleet-core.md)
+- `lib/fleet/merge-runtime.ts`: [`fleet-merge-B4`](packages/01-fleet-merge.md), [`fleet-merge-S1`](packages/01-fleet-merge.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/operator-actions.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/plan-review.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/planner.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-B3`](packages/06-fleet-planning.md), [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-planning-B5`](packages/06-fleet-planning.md), [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md), [`fleet-api-B3`](packages/09-fleet-api.md)

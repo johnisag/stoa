@@ -5,69 +5,16 @@
 
 - **Package key:** `fleet-merge`
 - **Scope:** Fleet: merge runtime, readiness and merge contract.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −96 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −96 lines
 
 ## Task index
 
 | ID               | Type     | Severity | Title                                                                                                        | Lines removed |
 | ---------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-merge-B3` | bug      | high     | After one failed task merge or a transient workspace error, staging never resumes                            |             0 |
 | `fleet-merge-B4` | bug      | medium   | A rejected push or failed `gh pr create` is shown as "external action completed" and retried every 5 seconds |             8 |
 | `fleet-merge-S1` | simplify | medium   | Landing retry and landing abandon are copies of each other up to the last step                               |            88 |
 
 ## Bug fixes
-
-### `fleet-merge-B3` · After one failed task merge or a transient workspace error, staging never resumes
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/merge-runtime.ts`, `test/fleet-merge-runtime.test.ts`
-- **Find:** in `lib/fleet/merge-runtime.ts`, the line `if (readiness.readyTaskIds.length > 0) {`
-- **Symbol:** `reconcileOneMerge`
-
-**Problem.** A failed task merge sets the run to `awaiting_operator` (1646), and so does any error from `ensureIntegrationWorkspace` (5623-5629), including 'Fleet integration workspace resource capacity is full' (1064-1068). On later ticks `ensureIntegrationWorkspace` keeps that state on purpose (CASE expressions at 1352-1354 and 1495-1497). `bindClaimedTaskMerge` requires `run.integration_state = 'integrating'` (751), so `claimOperation` returns null and `integrateTask` returns false silently at 1882, on every tick.
-
-Nothing the operator can click clears it. `retryFleetTask` (lib/fleet/operator-actions.ts:486) resets only the task columns. The UI hides both 'Stage for...' buttons once a manual intent exists (components/views/FleetManagementView/index.tsx:3543). The only reset is a second POST /merge (4660-4684), which the UI never sends. For automatic runs the first Stage click binds a manual intent without resetting the state (4729-4752), and then the buttons disappear.
-
-**Failure scenario.** Two parallel tasks conflict. The second is marked `needs_inspection` and the run goes to `awaiting_operator`. The operator uses Retry task, the new attempt passes verification and review, and the task becomes `ready_to_merge`. It is never merged, and neither is any other ready task. The old error stays on screen.
-
-The same happens without any failed task when the first staging attempt hits the worktree or disk cap: the cap clears, but the run stays stuck.
-
-**Change.**
-
-In the `if (readiness.readyTaskIds.length > 0) {` branch, directly before `if (task) await integrateTask(deps, run, task);`, insert:
-
-// The workspace was just revalidated. Resume staging unless a failed merge is
-// still waiting for the operator.
-if (
-run.integration_state === "awaiting_operator" &&
-!candidates.some(
-(item) =>
-item.status === "needs_inspection" && item.integration_state === "failed"
-)
-) {
-const now = deps.now().toISOString();
-deps.db
-.prepare(
-`UPDATE fleet_runs SET integration_state = 'integrating',
-       integration_error = NULL, integration_updated_at = ?, updated_at = ?
-       WHERE id = ? AND integration_state = 'awaiting_operator'`
-)
-.run(now, now, run.id);
-}
-
-This edits the same block as the 'interrupted merge first' finding. The two are independent and can be applied in either order.
-
-**Regression test.** Two cases in test/fleet-merge-runtime.test.ts.
-
-(1) `seed(db)`, stage locally, and reconcile with an `ensureDirectory` override that throws once. Expect `awaiting_operator`. Reconcile again with a working override and expect the task to be `merged` and `integration.error` to be null.
-
-(2) `seed(db)` plus `insertReadyTask(db, 'task-two', 1, STALE, '/task-two', 'npm test')`, with a `git` wrapper that throws only for a `merge` call containing TASK. The first tick marks TASK_ID `needs_inspection`. A second tick must leave task-two `ready_to_merge`, because the failure is unresolved. Then set TASK_ID to `status='ready', integration_state='pending', integration_operation_id=NULL, failure_code=NULL`, reconcile, and expect task-two to be `merged`.
-
-**Verify.** `npm run test:unit -- test/fleet-merge-runtime.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Final-verification and landing failures also use `awaiting_operator`, but only when no task is ready, so this branch cannot clear them. Existing tests that expect `awaiting_operator` after a failed merge still hold, because the failed task is still `needs_inspection` / `failed`.
-
-**Commit.** `fix(fleet-merge): After one failed task merge or a transient workspace error, staging never resumes`
 
 ### `fleet-merge-B4` · A rejected push or failed `gh pr create` is shown as "external action completed" and retried every 5 seconds
 
