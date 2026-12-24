@@ -1,4 +1,24 @@
 import childProcess from "child_process";
+import os from "os";
+import path from "path";
+
+// NEVER let a test run reach a developer's live Stoa database.
+//
+// `lib/db/index.ts` resolves the DB path ONCE at module load: an explicit
+// `DB_PATH`, else `STOA_HOME/stoa.db` — which on a machine that runs Stoa is the
+// real deployment. Most suites mock `getDb()` or build their own in-memory
+// database, but that is a per-file convention, not an enforced boundary: a single
+// unmocked path (and empirically at least one spawned child booting the app does
+// exactly this) opens `~/.stoa/stoa.db` and runs createSchema + all migrations
+// against it, so `npm test` would silently mutate or upgrade a live install.
+//
+// Pinning DB_PATH per worker sends every resolution — in the worker AND in
+// children, which inherit the environment — to a throwaway file in the OS temp
+// dir. An explicit DB_PATH still wins, so a caller can aim a run somewhere
+// specific (e.g. `DB_PATH=/tmp/x.db npm test`).
+if (!process.env.DB_PATH) {
+  process.env.DB_PATH = path.join(os.tmpdir(), `stoa-test-${process.pid}.db`);
+}
 
 // Some browser-targeted dependencies (e.g. @xterm/addon-canvas) reference the
 // global `self` at module load. Provide it in the Node test environment.
