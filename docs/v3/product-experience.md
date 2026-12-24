@@ -1,365 +1,319 @@
-# V3 product and experience specification
-
-**Status:** Implemented, with the 2026-12-22 simplification: the My Stoa
-assistant surface and the Command propose/preview/execute path were removed,
-and `assistant_turn` tasks were retired (paused, read-only history). Sections
-1–4 and the My Stoa rows of section 3 describe that removed surface and are
-kept only as the record of the shipped-then-removed decision; everything else
-is current behavior. Last verified: 2026-12-22. See
-[the specification index](README.md) for requirement conventions.
-
-## 1. Product promise
-
-**Superseded 2026-12-22 (assistant removed).** Retained as history.
-
-Stoa V3 lets one operator move between three intentions without learning three
-products:
-
-1. **Talk:** ask My Stoa a general or project-aware question.
-2. **Do:** approve a concrete action and inspect its live session, diff, or run.
-3. **Repeat:** save a visual workflow or schedule a task for later.
-
-The assistant is the front door, not the owner of execution truth. SQLite, the
-session backend, and existing run engines own state. Every assistant claim about
-work MUST be traceable to those records.
-
-## 2. Core journeys
-
-Journeys 2.1 and 2.2 belonged to the removed My Stoa surface; they are kept as
-history, not current behavior.
-
-### 2.1 Ask and understand
-
-**Superseded 2026-12-22 (assistant removed).** Retained as history.
-
-1. Open **My Stoa** (the default view for a new workspace).
-2. Start a conversation without selecting a project.
-3. Optionally attach a project, an existing session/run, or specification files as
-   explicit context.
-4. Select a harness and model, or keep the operator defaults.
-5. Send a message and see progress, a response, and any action proposals.
-
-A general conversation MUST NOT require a repository, a worktree, or auto-approve.
-Project context is additive and visible, never inferred from an unrelated previous
-conversation.
-
-### 2.2 Act with approval
-
-**Superseded 2026-12-22 (assistant removed).** Retained as history.
-
-1. My Stoa proposes a session, workflow, schedule, or another supported action.
-2. The proposal displays target, working directory, harness/model, and side effects.
-3. The operator edits editable fields and explicitly confirms.
-4. Stoa executes through the canonical service for that action.
-5. The conversation links to the resulting session/run and updates from its durable
-   state.
-
-Read-only inspection MAY proceed without a write approval. A natural-language
-request, a model recommendation, or a scheduled trigger MUST NOT mint approval.
-
-### 2.3 Build and run a workflow
-
-1. Open **Workflows → New workflow**.
-2. Choose **Blank canvas** or **From specifications**.
-3. For specifications, choose one `specs.md` file or one folder and set the agent
-   count and execution profile.
-4. Select **Generate**. Stoa starts the conductor automatically and returns a
-   validated visual draft.
-5. Edit nodes, edges, prompts, and profiles on the canvas; save at any time.
-6. Select **Start**, review the run summary, and confirm execution.
-
-There is no template gallery, example gallery, JSON/YAML source editor, or separate
-conductor-session setup step.
-
-### 2.4 Schedule work
-
-1. Open **Tasks → New task**.
-2. Enter a name and prompt; optionally select a project or saved workflow.
-3. Select harness/model, schedule, timezone, and missed-run policy. Long-running
-   overlap is skipped by default; the form explains this rather than adding a second
-   concurrency control.
-4. Save as enabled or paused.
-5. Inspect the next occurrence and recent runs and failures.
-
-The UI states that the Stoa server must be running. A paused task never launches.
-Enabling a task confirms that exact definition version for dispatch; it approves
-nothing else (no provider permission prompts, no auto-merge). Historical
-occurrences of the retired assistant-turn kind remain readable.
-
-## 3. Information architecture
-
-### 3.1 Primary navigation
-
-| Destination   | Purpose                                        | Default content                       |
-| ------------- | ---------------------------------------------- | ------------------------------------- |
-| **Tasks**     | Scheduled tasks and attention requiring action | Next runs, missed/failed occurrences  |
-| **Workflows** | User-authored visual definitions               | Saved workflow list and New workflow  |
-| **Sessions**  | Interactive and historical agent sessions      | Existing project-grouped session list |
-| **Runs**      | Workflow/Fleet/Dispatch execution evidence     | Attention-first run list and detail   |
-| **Projects**  | Folder context and project settings            | Folder-registered project list        |
-
-**Insights**, **Agents**, audit, sharing, and application settings remain in the
-single **Settings & tools** menu. V3 MUST NOT create a second destination registry
-or duplicate these entries across navigation menus.
-
-Existing routes MAY remain as compatibility redirects. New navigation labels do not
-require a repository-wide route rename in the same phase. The current single-route
-application and pane/tab system remain: V3 destinations are registered views, not a
-reason to rewrite Next.js routing. `VIEW_META`, the Settings menu, and palette command
-data stay synchronized by the existing registry tests; no fourth registry is added.
-A new/empty workspace starts on a blank terminal tab. A returning operator's saved
-pane layout is restored rather than yanked away from live terminals; any legacy My
-Stoa tab sanitizes to a blank terminal tab.
-
-### 3.2 Sidebar
-
-- Preserve the shipped 240px expanded width and collapsed mode.
-- Header contains only the wordmark and collapse control.
-- **New session** is the primary action; global Search / Command remains
-  `Ctrl/Cmd+K`.
-- Session rows stay one-line: title, one quiet status/detail, and actions on
-  hover/focus.
-- Sessions remain grouped by project.
-- The footer retains exactly one **Settings & tools** menu.
-- Projects come from folders: a session started in an ordinary folder registers
-  that folder as its project automatically. The **New session** overflow menu
-  holds **Open project**, **Clone from GitHub**, and **Kill all sessions** — there
-  is no **New project** menu entry or button, and empty states lead to **New
-  session**.
-
-### 3.3 My Stoa page
-
-**Removed 2026-12-22.** The full-page assistant view, its conversation sidebar,
-composer, context/activity panel, and proposal cards went away with the assistant
-surface; its recorded requirements (MY-001 through MY-006 and the My Stoa
-composition rules) are retired with it. Sessions and runs keep their own terminal,
-evidence, and approval surfaces (3.4), and the global Search / Command palette
-remains deterministic navigation only — it no longer prefills an assistant
-composer.
-
-### 3.4 Sessions and runs
-
-The current terminal, worktree, diff, Git, evidence, and approval surfaces remain.
-V3 changes their entry points and hierarchy before changing terminal internals:
-
-- One contextual bar above a terminal.
-- Secondary Git/activity panels closed until requested.
-- Attention appears once at the highest relevant level, not as simultaneous sidebar,
-  header, toast, and terminal badges.
-- A completed turn is idle, not “needs you.” Only a real prompt/question or error
-  creates attention.
-- Internal Fleet/workflow sessions remain inaccessible through generic terminal
-  attachment unless their owning run explicitly provides a safe output view.
-
-## 4. Ask / Command Stoa consolidation
-
-**Retired 2026-12-22.** The Ask/Command natural-language surface was removed with
-My Stoa: `/api/ask` (already retired at V3), `/api/command/propose`,
-`/api/command/preview`, and `/api/command/execute` no longer exist, the command
-palette is deterministic navigation only, and no assistant opens from it. MY-001
-through MY-006 are retained below strictly as the record of the removed behavior.
-
-**MY-001** My Stoa MUST be the single persistent natural-language assistant surface.
-
-**MY-002** Existing Ask Stoa conversations and command proposals MUST migrate to or
-be readable from the new conversation model. If no durable conversation exists in
-the current implementation, migration consists of preserving audit records and
-starting new V3 conversations; the UI MUST NOT claim old ephemeral prompts are full
-chat history.
-
-**MY-003** The existing command palette remains for deterministic navigation and
-commands. It MUST NOT open a second assistant. Natural-language requests entered
-there open My Stoa with the composer prefilled and nothing executed.
-
-**MY-004** My Stoa MAY create or edit a visual workflow. It always opens the result
-in the designer for review. It MUST NOT execute a generated graph in the same turn.
-
-**MY-005** My Stoa responses MUST distinguish observed state from model suggestions.
-“Tests pass” requires linked verification evidence; a terminal appearing idle is not
-proof of success.
-
-**MY-006** One-shot conversations support the existing `ASK_PROVIDERS` only. An
-interactive-only harness remains available through session/workflow actions and its
-real terminal; My Stoa MUST NOT fabricate rich chat/tool events for it. V3 retires the
-answer-only `/api/ask` route (which exists today with no client caller) rather than
-adding a replacement chat surface.
-
-## 5. Scheduled-task experience
-
-**SCH-UI-001** The task list shows name, enabled state, next local occurrence,
-target, last outcome, and overlap state without requiring a detail navigation.
-
-**SCH-UI-002** The detail view shows the immutable occurrence history, including
-`waiting_approval`, `running`, `delivered`, `completed`, `succeeded`, `failed`,
-`interrupted`, `missed`, `skipped_overlap`, and `canceled` where applicable.
-“Delivered” never implies that the agent finished or verified the work.
-
-**SCH-UI-003** Editing a task creates a new definition version. Existing occurrence
-records retain the version and launch profile with which they were created.
-
-**SCH-UI-004** Enable, pause, run-now, and cancel are distinct actions. **Run now**
-creates a manual occurrence and obeys the same approval and overlap policy.
-
-**SCH-UI-005** Destructive deletion requires a confirmation that names the task and
-states that execution history is retained or deleted according to the selected
-action. The default is retain history.
-
-## 6. New Session cleanup
-
-### 6.1 Remove the per-session budget
-
-**SES-001** Remove **Budget (USD)**, “no budget,” the 80% / 100% push explanation,
-and the `STOA_BUDGET_PARK=1` parking explanation from session creation and every
-session/status/cost surface. There is no separate budget/playbook session-editing
-surface in the current implementation.
-
-**SES-002** Remove `budgetUsd`, `budgetStage`, and `budgetParked`; the park/unpark and
-queue/rate-limit/channel/autocompact gates; budget notification triggers; the
-`STOA_BUDGET_PARK`, `STOA_BUDGET_SOFT_USD`, and `STOA_BUDGET_HARD_USD` environment
-behavior; and the Insights budget-cap/alert cards. Keep cost history, pricing,
-spend charts, and per-session spend display as observability.
-
-**SES-003** Blank budget input no longer has semantic meaning because the input does
-not exist. Cost display MUST NOT imply that a cap is active.
-
-**SES-004** Fleet and Dispatch run-level reservations, USD/token limits, and hard
-stops are independent policy objects and remain unchanged. The unrelated rate-limit
-resume day budget also remains. Shared cost helpers MUST be split by responsibility
-rather than deleting run safety as a side effect.
-
-**SES-005** During the removal release, session-create requests containing
-`budgetUsd` or `playbookId` fail with `400` and a stable `REMOVED_FIELD` code; they
-are never silently accepted and stored. Status responses omit removed budget fields,
-and deleted playbook routes return `404`.
-
-### 6.2 Remove Playbooks
-
-**SES-010** Remove **Playbooks (reusable recipes)**, **Save current as…**, the empty
-recipe state, prompt save/load actions, and session playbook API/UI state.
-
-**SES-011** Do not replace Playbooks with “quick starts” or prompt templates in New
-Session. A repeatable multi-step process belongs in Workflows; a one-off instruction
-belongs in the composer.
-
-**SES-012** Existing recipe data MUST NOT be silently re-exposed as workflow
-examples. Migration and retention rules are defined in
-[Architecture](architecture.md); no migration may execute saved prompts.
-
-### 6.3 Required New Session hierarchy
-
-The remaining primary fields are working folder/project, branch/worktree choice,
-harness, and model when applicable. Claude’s settings file appears in the
-harness-specific position. Auto-approve and advanced environment and container
-controls remain progressive disclosures and MUST NOT refill the space with equally
-prominent options. (The former orchestration and ad hoc Initial Prompt controls
-were removed in the 2026-12-22 simplification — see the index's product
-decisions.)
-
-**New Session is the only agent/model editing surface.** The New Session project
-selector lists registered projects plus an automatic folder-derived state (no
-`Uncategorized` option and no inline project creation); choosing a project fills
-its working folder, and editing the folder re-derives the project from it. Project
-Settings no longer renders or submits `agentType`/`defaultModel` — partial updates
-preserve the project's stored defaults — and Open project omits them on create so
-server defaults apply. Clone from GitHub is the only remaining NewProjectDialog
-mode (URL, destination, optional derived name, and progress).
-
-## 7. Claude Code settings-file selection
-
-The current implementation accepts a bare filename containing `settings` and ending
-in `.json`; therefore `configs-kimi.json` is not a valid discovered name. The local
-installation evidence and update diagnosis are recorded in
-[Research and decisions](research.md).
-
-**CFG-001** V3 discovery and manual entry MUST use one shared server-side predicate
-that preserves every currently valid name and adds the `config` alternative to the
-existing `settings` substring rule. The bare-name allowlist remains limited to 64
-characters of alphanumerics, dot, underscore, and hyphen, starts with an alphanumeric,
-ends in `.json` case-insensitively, and requires an exact-case directory match. This
-accepts `configs-kimi.json` while preserving `kimi-settings.json` and
-`mysettings.v2.json`; unrelated stores such as `providers.json` remain excluded.
-
-**CFG-002** The configuration root remains `$CLAUDE_CONFIG_DIR` when set, otherwise
-the platform-correct home directory plus `.claude`. Absolute paths, traversal,
-separators, directories, symlinks/reparse points, and files outside that root MUST
-be rejected. Behavior MUST be identical on all three operating systems.
-
-**CFG-003** The default `settings.json` continues to mean “no `--settings` flag.” Any
-custom accepted file passes its absolute validated path as one direct-spawn argv
-token and suppresses Stoa’s `--model` flag because the file owns model selection.
-
-**CFG-004** Preview remains parsed, masked JSON with secret values replaced by the
-literal `XXX`. Listing or previewing a file MUST NOT print provider credentials into
-logs, API errors, tests, or documentation.
-
-**CFG-005** The field lists only eligible files but also accepts a valid typed name.
-An ineligible or missing name explains the rule and never falls back to another
-settings file. Resume/fork revalidates the persisted file at every launch.
-
-**CFG-006** Container and internal worker behavior remains explicit: a launch that
-cannot see the selected file fails visibly (the current launch route uses `409`). It
-MUST NOT silently omit the file or fall back to the default provider.
-
-## 8. Linear-inspired design contract
-
-**UI-001** Use the existing CSS/token stack and icon library. No second component
-framework, theme package, or copied brand assets.
-
-**UI-002** Desktop density uses 32px primary rows, 8px spacing increments, subtle
-borders, neutral selection, and status color only where it conveys state. The
-existing 0.5rem radius remains the default.
-
-**UI-003** Hierarchy comes from typography, spacing, and progressive disclosure—not
-from adding cards around every group. Page titles are compact; dashboard-style metric
-tiles are not the default home surface.
-
-**UI-004** Keyboard support includes `Ctrl/Cmd+K`, `Ctrl/Cmd+Enter` where documented,
-Escape to close the topmost surface, arrow navigation in lists/menus, and visible
-focus. Every non-obvious shortcut appears in the existing in-app help surface.
-
-**UI-005** Motion is short and functional, and respects reduced-motion preferences.
-No animated graph background, chat typing effect, or pulsing idle status.
-
-**UI-006** At widths below the desktop breakpoint, navigation becomes a drawer,
-detail panels become full-width sheets, and secondary actions enter one overflow
-menu. The conversation composer and primary approval remain reachable without
-horizontal scrolling.
-
-**UI-007** Mobile interactive targets are at least 44×44 CSS px even when their
-visible row is denser. The layout MUST work at 320px without horizontal page scroll.
-
-**UI-008** Every async surface defines loading, empty, error-with-retry, offline,
-and stale-data states. Skeletons preserve layout; an empty state never implies that
-a failed request returned no records.
-
-**UI-009** Dialogs and sheets trap and restore focus, hide inert background content
-from assistive technology, expose names/descriptions, and never rely on hover alone.
-
-**UI-010** Dynamic status and chat updates use restrained live-region announcements.
-Terminal output and polling updates MUST NOT continuously interrupt screen readers.
-
-## 9. Product acceptance criteria
-
-These criteria gated the original V3 campaign; the assistant-specific bullets are
-retired with the removed surface (marked below). A V3 release candidate satisfies
-all of the following without launching real
-third-party agent sessions in unit tests:
-
-- (Retired with the assistant.) A new operator can ask a project-free question,
-  attach a project, approve a mocked action, and open the action's linked
-  terminal/run.
-- (Retired with the assistant.) A prompt entered in the command palette arrives
-  unchanged in My Stoa and executes nothing before explicit
-  submission/approval.
-- A user can generate a visual graph from one file and from a folder, edit it,
-  save it, reload it, and start it separately.
-- No template/example/playbook/session-budget/orchestration/initial-prompt
-  control is rendered or accepted by legacy API calls after its removal phase.
-- A schedule survives a simulated process restart and cannot create duplicate
-  occurrences when scheduler ticks overlap.
-- `configs-kimi.json` is discoverable through the same predicate on Windows, macOS,
-  and Linux fixtures, while sibling secret stores and path traversal are rejected.
-- Keyboard-only and 320px-wide journeys cover scheduling, workflow generation
-  review, and opening a terminal.
-- `README.md`, setup documentation, in-app help, and every surviving V3 document
-  are reconciled with the final behavior before the campaign is declared complete.
+# Product and experience guide
+
+**Status:** Implemented — describes current behavior. Last verified: 2026-12-24
+against `a859da6` and the working tree. Tags such as `UI-007` are stable test and
+code-comment traceability labels, not configuration options.
+
+Stoa is a self-hosted, cross-platform cockpit for AI coding agents in real
+terminals, on desktop or phone: live terminals plus **Tasks**, **Workflows**,
+**Runs**, and **Projects**. Deeper contracts: [Workflows](workflows.md),
+[Scheduled tasks](assistant-and-scheduled-tasks.md), [Architecture](architecture.md),
+and the [API reference](../api.md).
+
+## 1. Shell and navigation
+
+Stoa is one client route with split panes (up to **4**) and tabs: terminal tabs
+for sessions and view tabs for other destinations. Pane layout and open tabs
+persist in browser localStorage across reloads; a fresh workspace starts with
+one blank terminal tab. Sessions keep running on the server (tmux on
+macOS/Linux, node-pty on Windows by default) after the browser closes.
+
+### Sidebar
+
+- **Widths and modes:** 240px expanded by default, drag-resizable 220px–520px
+  (capped so the main area keeps room), or a 48px icon rail when collapsed
+  (**Ctrl/Cmd+B** outside terminal focus), keeping primary destinations reachable.
+- **Header and primary rows:** `Stoa` wordmark and collapse button, then
+  **Search** (`Ctrl/Cmd+K`), **Tasks**, **Workflows**, **Runs**, **Projects**.
+- **New session:** below the primary rows. A sibling `⋯` menu (**Projects and
+  sessions**) holds **Open project**, **Clone from GitHub**, and **Kill all
+  sessions**. There is no **New project** button or wizard (§2).
+- **Session list:** grouped by project with **Unfiled sessions** at the bottom.
+  Idle rows cap at **5** per group behind **Show N more** (pinned/active/focused
+  rows stay visible). With no projects, rows group by session group path.
+  Row actions: **Move to project…**, **Unfile and move to home** (filed rows),
+  rename, fork, summarize, and delete.
+- **Footer:** one **Settings & tools** menu with a total spend line when spend
+  is known (cost is observability only — no per-session budgets).
+
+### Primary destinations and Settings & tools
+
+- **Tasks:** scheduled task list and detail (§5).
+- **Workflows:** **Build** and **Runs** tabs (§4). The sub-tab and open run
+  survive reload; an unsaved canvas does not.
+- **Runs:** Fleet attention lanes above a **Workflow runs** section — the same
+  run list and detail shown at **Workflows → Runs**.
+- **Projects:** project cards, **Open project**, and **Clone from GitHub**.
+
+The single **Settings & tools** menu never duplicates primary destinations:
+
+- **Fleet:** Insight, Dispatch, Verdict Inbox (review-count badge), Fleet
+  Management, Live Wall, Agent Monitor, Activity (audit timeline).
+- **Workspace:** Notes and Commands (per-provider slash commands).
+- **App:** Sharing, Notifications, Theme, Keyboard shortcuts, Guide (“What
+  Stoa can do”), Worktrees, and Agents (installed CLI versions and updates).
+
+### Search (Quick Switcher)
+
+**Ctrl/Cmd+K** (or **Search**) opens a deterministic palette — it never sends
+text to a model, prefills an assistant, or runs writes. **Tab** cycles modes:
+
+- **Sessions:** fuzzy search over name, path, agent, branch, and group, plus a
+  command lane of pre-wired UI actions (New Session, views, dialogs, theme).
+  Empty query lists pinned sessions then recents. Arrows + Enter open.
+- **Code:** repository code search (when `ripgrep` is available).
+- **Output:** cross-session terminal output and transcript search.
+
+There is no conversational assistant front door: one-off instructions go to a
+terminal prompt, and repeatable automation lives in **Workflows** or **Tasks**.
+
+### Keyboard shortcuts (`UI-004`)
+
+`mod` is `Ctrl` on Windows/Linux, `Cmd` on macOS. Only `mod+k` fires inside a
+focused terminal; other global chords fire from app chrome outside inputs and
+the terminal. **Shift+?** opens the shortcuts cheatsheet.
+
+- Navigation: **mod+k** Search, **mod+b** sidebar, **mod+shift+a** next session
+  needing attention, **Alt+↑/↓** previous/next session, **mod+shift+z**
+  Workflows (Redo inside the focused builder), **mod+shift+l** Runs.
+- Fleet views: **mod+shift+u** Insight, **mod+shift+x** Dispatch, **mod+shift+y**
+  Verdict Inbox, **mod+shift+m** Live Wall.
+- Panes: `mod+\` or Split right / Split down, **mod+shift+e** Files,
+  **mod+shift+g** Git, **mod+shift+s** shell drawer.
+- Editors: **Ctrl/Cmd+Enter** confirms supported modals; Escape closes the
+  topmost surface and restores focus. Builder keys (Undo/Redo, Duplicate,
+  Select all, Delete, shortcuts dialog) apply only while it is focused.
+
+## 2. Projects and Unfiled sessions
+
+A **project** is the folder your agents work in — never a record you must
+create through a wizard first.
+
+### Folder = project on session create
+
+With New Session's **Project** on **Automatic (from working folder)** (not a
+shell or existing-worktree attach), Stoa files the session by working folder:
+
+- It adopts the **deepest registered project** containing the folder (keeping
+  its name and defaults), or creates a project named after the folder's basename.
+- **Your working directory is unchanged:** starting in `repo/packages/ui` can
+  file the session under `repo` while still running in `repo/packages/ui`.
+- **Never auto-registered:** home folder itself, volume/drive/UNC roots,
+  anything inside `~/.stoa` (or custom `STOA_HOME`), non-existent paths, shells,
+  and worktree attaches. Project-less sessions work inside home or a registered
+  project folder and appear under **Unfiled sessions**; elsewhere they're refused.
+- Choosing an explicit project always wins and bounds cwd inside its root.
+
+### Moving, Open project, and Project Settings
+
+- **Move to project…** requires cwd and worktree inside the target project.
+  Changing cwd to a registrable folder also re-files the session there.
+  **Unfile and move to home** sets cwd to `~` (unfiled sessions must stay within
+  home). Deleting a project **unfiles** its sessions (never deletes them) and
+  removes its dev-server settings.
+- **Open project** (sidebar `⋯` or Projects view) registers a picked folder
+  without launching a session. **Clone from GitHub** clones a URL with progress
+  feedback and registers the cloned path.
+- **Project Settings** edits name, working directory, **Initial Prompt**
+  (prepended to project sessions), **Dev servers** (manual or auto-detected
+  from npm/Docker Compose), **Verify Command**, **Startup Commands**, and
+  **Repositories** — not agent/model defaults (kept, chosen per session).
+
+## 3. New Session
+
+Fields appear in this order:
+
+1. **Agent:** Claude Code (default), Codex, Hermes Agent, Kilo Code, Kimi Code,
+   Prime Agent, OpenCode, FreeHand, or Qwen Code.
+2. **Settings file:** Claude Code only (§3.1); a typed value stays in local form
+   state if you switch agent.
+3. **Model:** dropdown for static catalogs, free text for dynamic-model agents
+   (Codex adds CLI suggestions). OpenCode's main TUI hides it (use `/models`
+   inside); a non-default Settings file also hides it (§3.1).
+4. **Name (optional):** auto-generated if blank.
+5. **Working directory:** type or Browse (recents + git detection). Seeds from
+   the chosen project on open (else first project, else `~`).
+6. **Branch/worktree or multi-repo workspace:** in a git repo, new worktree off
+   a base branch or attach an existing worktree. In a multi-repo non-git folder,
+   pick sub-repos for one worktree each on one shared branch name (each off its
+   own default branch).
+7. **Project:** **Automatic (from working folder)** or a registered project.
+   A project fills its folder, default agent (retired ids → Claude Code), and
+   default model. **Automatic** keeps your folder; editing the folder re-derives
+   the match while keeping a manually picked model.
+8. **Advanced Settings** (closed by default): only **Use tmux session (enables
+   detach/attach)** and **Auto-approve tool calls** (disabled where unsupported;
+   warns that edits and shell commands run without asking).
+
+No per-session budget (`SES-005`) or Playbooks (`SES-010`, `SES-011`,
+`SES-012`), Initial Prompt box, or Enable orchestration toggle appears here;
+dormant budget/playbook rows are never read into prompts. Repeatable recipes
+belong in Workflows. Project initial prompt, boundary instructions, startup
+commands, and worktree setup still apply (API callers can pass a seed prompt).
+Spend is observability; Fleet and Dispatch run budgets are separate.
+
+### 3.1 Claude Code settings file
+
+Runs Claude Code with `claude --settings <file>` from its config folder
+(`CLAUDE_CONFIG_DIR` or `~/.claude`), e.g. for another backend (Kimi, GLM).
+
+- **Eligible names:** bare `.json` names (≤64 chars, alphanumeric first char,
+  letters/digits/`.`/`_`/`-` only) containing `settings` or `config`
+  (case-insensitive) — e.g. `kimi-settings.json`, never `providers.json`. Must
+  be a plain file (no links) matching exact case. Blank or `settings.json` =
+  default: no flag, normal model selection.
+- **Picker and preview:** matching files render as chips or can be typed.
+  Selecting one offers **View file (API keys shown as XXX)**, a server-masked
+  JSON preview (never raw secrets).
+- **Model ownership:** a non-default file decides the model — Stoa omits
+  `--model` and passes `--settings` as one clean argv token (use `/model` in
+  Claude Code to switch).
+- **Failures, forks, containers:** invalid or missing files refuse creation.
+  Forks/summarize-forks inherit the parent's file (a native fork can override
+  or pass `settings.json` to opt out). Relaunch and summarize-fork re-check
+  the file exists and refuse rather than use defaults. Containers get
+  `--settings` unchanged, so the path must resolve inside the container.
+
+## 4. Workflows: Build, Generate, and Start
+
+**Workflows** (sidebar or **Ctrl/Cmd+Shift+Z**) has two tabs: **Build**
+(default) and **Runs** (active-run badge plus **How Workflows work** help).
+
+Build home lists saved workflows (name, `rev N`, step count, updated time):
+
+- **Blank canvas:** one empty step. Set **Settings** (Project context,
+  Worktree, Working directory, **Agents** 1–40, profiles), add nodes/edges,
+  and edit steps in the inspector (agent, model, task, upstream
+  `{{steps.<id>.output}}` references, dependencies, exit criteria, shared
+  worktree).
+- **From specifications:** pick a **Project**, **a specs.md file**
+  (`.md`/`.markdown`) or **a specification folder** (`.md`/`.markdown`/`.txt`),
+  **Agents** (1–40 — exact generated step count and max parallel workers),
+  shared profile or separate **Conductor** and **Workers** profiles, and an
+  optional summary. Sources must sit inside the project, be link-free, and fit
+  file-count and size bounds.
+
+**Generation vs Start:**
+
+- **Generate** (only in the designer) runs a **one-shot, non-interactive
+  planner** (the form's “Conductor” profile) returning a validated graph draft:
+  **no terminal session, no save, no workers spawned, nothing run**. Manifest
+  preview, file opening, Save, and Validate never launch a model.
+- **Draft ready → Open draft on canvas** (confirming a dirty canvas) loads an
+  **unsaved draft** for editing. Failed or stale generations never touch it.
+- **Save** is in overflow `⋯` (**Save**, **Save as new**, **Save a copy**), with
+  JSON import/export, **Tidy layout**, **Add note**, and **History** (last 10
+  snapshots). Concurrent edits offer **Reload** or **Save as copy**.
+- **Start** always runs a **current saved revision**: invalid graphs disable
+  it; a dirty/unsaved canvas goes through **Save and review start** first.
+  **StartReviewDialog** reviews pinned revision, folder/worktrees, workers,
+  max parallel workers, and the auto-approve notice. **Start run** opens run
+  detail on **Workflows → Runs**.
+- Runs execute on the server via one DAG executor — separate from Fleet and
+  **conductor-free**: internal `workflow_worker` sessions owned directly by the
+  run, **no interactive conductor session**. Runs pin an immutable spec snapshot,
+  survive browser disconnects, can be canceled, and become `interrupted` on
+  server restart instead of resuming. Workers can't be attached as generic
+  terminals; run detail lists session ids and shows **Open session** only for
+  interactive ones.
+
+Interactive MCP conductor orchestration still exists separately (§6): see
+[Workflows](workflows.md).
+
+## 5. Tasks
+
+**Tasks** schedules durable work. Click **New task**, or open a row for detail.
+
+- **What it does:**
+  - **Prompt to a session:** an interactive session and prompt, queued for idle
+    delivery. **Delivered** means queued, not finished; an identical prompt
+    already queued coalesces as overlap.
+  - **New agent session:** registered **project** (required), agent/model,
+    optional name, seed prompt. Models clamp to the static catalog. Sessions
+    launch with **auto-approve hard-wired off**, then get the queued prompt.
+  - **Start a workflow:** saved workflow with **Pin revision N** or **Follow
+    latest**. Only the current revision is executable: Follow latest resolves
+    current at dispatch; a pin runs only while still current. **Succeeded**
+    requires the linked workflow run to succeed.
+- **Schedule and missed runs:** **Once**, **Every N minutes** (5–43,200),
+  **Daily**, or **Weekly** in an IANA timezone (legacy rows keep UTC math).
+  **Missed runs:** **Skip missed runs** or **Catch up once** (at startup fires
+  the latest missed instant under 15 minutes old, coalescing older ones).
+- **List, detail, and versions:** `SCH-UI-001` — list shows name, enabled state,
+  next local occurrence in task timezone, target, last outcome/error, and
+  overlap inline. `SCH-UI-002` — detail pairs definition and immutable ledger
+  (version, actor, `(blocks the next run)`, status notes; `completed` and
+  `waiting_approval` are legacy-only). `SCH-UI-003` — material edits bump
+  `version` with conflict checks; old occurrences keep version/snapshot and
+  legacy recurrence rules stay intact.
+- **Enable and execution:** fires only while the **Stoa server process is
+  running** (30-second tick + startup recovery; no cloud wake). MCP `action`
+  tasks start paused behind **Enable (confirm proposal)**. Paused/archived
+  tasks never fire. A due tick during an active occurrence records **skipped
+  (overlap)**. Preflight pauses a task with bounded `last_error` and no
+  occurrence when its target is unavailable.
+- **Run now and Cancel (`SCH-UI-004`):** **Enable/Pause**, **Run now**, and
+  **Cancel** are distinct. **Run now** fires at the current version without
+  changing cadence or `enabled` (works while paused; idempotent retries) and
+  refuses overlap with a link to the blocking occurrence. Occurrence **Cancel**
+  stops a running `start_workflow` run or pulls a `send_prompt` prompt still
+  queued (API also allows `delivered` while queued; typed prompts can't be
+  recalled). `create_session`, `dispatching` rows, and retired `assistant_turn`
+  rows refuse cancel. Retired tasks are read-only (Archive/Delete only).
+- **Pause, Archive, Delete (`SCH-UI-005`):** Pause never kills running work.
+  **Archive** (confirmed default) pauses, hides from list, and keeps history.
+  **Delete** (separately confirmed) permanently removes task and run history.
+
+Full rules: [Scheduled tasks](assistant-and-scheduled-tasks.md). Web Push fires on
+failed, interrupted, and missed occurrences, deep-linking into the task.
+
+## 6. Terminal, workspace, and mobile essentials
+
+- **Contextual bar above a terminal:** tabs + New tab; context meter (Claude),
+  auto-approve badge when on, **Files** and **Git** drawers, **Compose prompt**,
+  **Split right**, and `⋯` (**Pane actions**). Drawers start closed; **Back to
+  terminal** exits full-pane views. `⋯` has Shell drawer, **Workers (N)** (MCP
+  workers), Snippets, copy/paste, Add selection to agent, Attach file, Copy
+  session ID, Detach from tmux, Split down, and Close pane.
+- **Prompts, status, forks:** **Compose prompt** and typed-ahead prompts enter
+  the prompt queue for idle-boundary delivery (viewable in a queue dialog).
+  Status reads the **rendered screen** — a finished turn is idle/ready; only a
+  prompt, question, or error needs you. Resume/fork use provider-native flags
+  where supported; sessions keep and forks inherit their settings file. Git
+  diffs, worktrees, dev servers, Notes, and slash **Commands** remain canonical.
+- **Interactive MCP conductor orchestration (still supported):** separate from
+  conductor-free workflow runs. Session-create API callers can pass
+  `enableOrchestration: true` (default off; not in New Session UI) to enable
+  MCP `spawn_worker` tools; sessions with spawned workers show **Workers**.
+  Over MCP, `run_pipeline` starts raw-spec runs (optional `conductorId`) and
+  `schedule_create` with `action` creates paused tasks.
+- **Phone navigation:** the sidebar becomes a swipeable drawer; **More** also
+  holds Previous/Next, session actions, Workers, and review counts. For
+  LAN/Tailscale/tunnel access with auth, see [Mobile Access](../../README.md#mobile-access).
+
+Design and responsive contract:
+
+- `UI-001` — Tailwind CSS variables/tokens, Radix `components/ui` wrappers,
+  `lucide-react` icons, `next-themes` light/dark/system; no second UI kit.
+- `UI-002` — 32px desktop primary rows, 8px spacing increments, subtle borders,
+  neutral accents with status color only for state, `0.5rem` radius.
+- `UI-003` — compact `text-sm font-medium` titles and progressive disclosure
+  over metric tiles or nested cards; default workspace home is a terminal tab.
+- `UI-005` — short functional motion only; `prefers-reduced-motion` disables
+  animations; no typing effects or pulsing idle status.
+- `UI-006` — phone drawer + 48px `MobileTabBar` with at most five 44px controls
+  (drawer, session picker, optional shield, **Compose prompt** / **Back to
+  terminal**, **More** with **Go to**); detail panels stack full width
+  (inspector below canvas, Tasks list then detail) with no horizontal overflow.
+- `UI-007` — phone targets ≥44×44px even with 32px desktop rows; layouts fit
+  **320px** width and primary actions (**New session** submit, **Start run**,
+  task **Enable**) stay reachable.
+- `UI-008` — loading skeletons, empty, error-with-Retry, offline, and stale-data
+  states stay distinct; cached data shows an offline notice and a failed fetch
+  never renders as “no items”.
+- `UI-009` — Radix dialogs trap/restore focus, mark background inert, and carry
+  accessible names/descriptions; icon buttons have labels and sidebar `⋯`
+  triggers show on focus, open state, and coarse pointers.
+- `UI-010` — one restrained polite live region per surface; polling updates
+  DOM text without spam and terminal bytes never enter `aria-live`. (`UI-004`
+  keyboard support is in §1.)

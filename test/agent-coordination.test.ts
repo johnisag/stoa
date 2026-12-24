@@ -1,94 +1,146 @@
-import { describe, it, expect } from "vitest";
-import type { WaitTargetStatus } from "@/lib/agent-coordination";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
 
-// The agent-coordination module's core logic (read/wait/prompt) hits the DB
-// and session backend, so we test the pure parts here: the WaitTargetStatus
-// type contract and the validation logic used by the API routes.
+const mocks = vi.hoisted(() => ({
+  waitForSessionStatus: vi.fn(),
+}));
 
-const VALID_TARGETS: WaitTargetStatus[] = [
-  "running",
-  "waiting",
-  "idle",
-  "error",
-  "dead",
-];
+vi.mock("@/lib/agent-coordination", () => ({
+  waitForSessionStatus: mocks.waitForSessionStatus,
+}));
 
-describe("WaitTargetStatus type contract", () => {
-  it("includes the five SessionStatus values", () => {
-    expect(VALID_TARGETS).toContain("running");
-    expect(VALID_TARGETS).toContain("waiting");
-    expect(VALID_TARGETS).toContain("idle");
-    expect(VALID_TARGETS).toContain("error");
-    expect(VALID_TARGETS).toContain("dead");
+import { POST } from "@/app/api/sessions/[id]/wait/route";
+
+const WAIT_RESULT = {
+  status: "idle",
+  matched: true,
+  elapsedMs: 42,
+  lastLine: "ready",
+};
+
+function post(body: string) {
+  const request = new NextRequest("http://localhost/api/sessions/sess-1/wait", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+  });
+  return POST(request, { params: Promise.resolve({ id: "sess-1" }) });
+}
+
+const postJson = (body: unknown) => post(JSON.stringify(body));
+
+beforeEach(() => {
+  mocks.waitForSessionStatus.mockReset().mockResolvedValue({
+    ok: true,
+    result: WAIT_RESULT,
   });
 });
 
-describe("wait API validation logic", () => {
-  // Mirror the validation in app/api/sessions/[id]/wait/route.ts
-  const VALID_SET = new Set<WaitTargetStatus>(VALID_TARGETS);
-
-  it("accepts all valid target statuses", () => {
-    for (const target of VALID_TARGETS) {
-      expect(VALID_SET.has(target)).toBe(true);
+describe("POST /api/sessions/[id]/wait", () => {
+  it("returns 400 for invalid or missing target and never starts a wait", async () => {
+    for (const body of [
+      {},
+      { target: "" },
+      { target: "blocked" },
+      { target: "done" },
+      { target: "unknown" },
+      { target: "RUNNING" },
+      { target: 123 },
+    ]) {
+      const res = await postJson(body);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toHaveProperty("error");
     }
+    expect(mocks.waitForSessionStatus).not.toHaveBeenCalled();
   });
 
-  it("rejects invalid target statuses", () => {
-    const invalid = [
-      "blocked", // Herdr uses "blocked", Stoa uses "waiting"
-      "done", // Herdr uses "done", Stoa uses "idle"
-      "unknown",
-      "",
-      "RUNNING", // case-sensitive
-    ];
-    for (const target of invalid) {
-      expect(VALID_SET.has(target as WaitTargetStatus)).toBe(false);
+  it("returns 400 on malformed JSON without starting a wait", async () => {
+    const res = await post("{ not json");
+    expect(res.status).toBe(400);
+    expect(mocks.waitForSessionStatus).not.toHaveBeenCalled();
+  });
+
+  it("forwards default timeoutMs 120000 and pollIntervalMs 1000 when unspecified", async () => {
+    const res = await postJson({ target: "idle" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(WAIT_RESULT);
+    expect(mocks.waitForSessionStatus).toHaveBeenCalledWith("sess-1", "idle", {
+      timeoutMs: 120_000,
+      pollIntervalMs: 1000,
+    });
+  });
+
+  it("defaults only the omitted option when just one is provided", async () => {
+    await postJson({ target: "running", timeoutMs: 10_000 });
+    expect(mocks.waitForSessionStatus).toHaveBeenLastCalledWith(
+      "sess-1",
+      "running",
+      { timeoutMs: 10_000, pollIntervalMs: 1000 }
+    );
+
+    await postJson({ target: "running", pollIntervalMs: 500 });
+    expect(mocks.waitForSessionStatus).toHaveBeenLastCalledWith(
+      "sess-1",
+      "running",
+      { timeoutMs: 120_000, pollIntervalMs: 500 }
+    );
+  });
+
+  it("caps timeoutMs at 300000 and passes 300000 through unchanged", async () => {
+    await postJson({ target: "waiting", timeoutMs: 600_000 });
+    expect(mocks.waitForSessionStatus).toHaveBeenLastCalledWith(
+      "sess-1",
+      "waiting",
+      { timeoutMs: 300_000, pollIntervalMs: 1000 }
+    );
+
+    await postJson({ target: "waiting", timeoutMs: 300_000 });
+    expect(mocks.waitForSessionStatus).toHaveBeenLastCalledWith(
+      "sess-1",
+      "waiting",
+      { timeoutMs: 300_000, pollIntervalMs: 1000 }
+    );
+  });
+
+  it("floors pollIntervalMs at 250 and passes 250 through unchanged", async () => {
+    for (const pollIntervalMs of [1, 100, 249]) {
+      await postJson({ target: "idle", pollIntervalMs });
+      expect(mocks.waitForSessionStatus).toHaveBeenLastCalledWith(
+        "sess-1",
+        "idle",
+        { timeoutMs: 120_000, pollIntervalMs: 250 }
+      );
     }
-  });
-});
 
-describe("timeout capping logic", () => {
-  // Mirror the cap in app/api/sessions/[id]/wait/route.ts
-  const MAX_WAIT_MS = 300_000;
-  function capTimeout(requested: number | undefined): number {
-    return Math.min(requested ?? 120_000, MAX_WAIT_MS);
-  }
-
-  it("defaults to 120 seconds when unspecified", () => {
-    expect(capTimeout(undefined)).toBe(120_000);
+    await postJson({ target: "idle", pollIntervalMs: 250 });
+    expect(mocks.waitForSessionStatus).toHaveBeenLastCalledWith(
+      "sess-1",
+      "idle",
+      { timeoutMs: 120_000, pollIntervalMs: 250 }
+    );
   });
 
-  it("caps at 5 minutes", () => {
-    expect(capTimeout(600_000)).toBe(MAX_WAIT_MS);
-    expect(capTimeout(300_000)).toBe(300_000);
+  it("forwards a valid custom timeoutMs and pollIntervalMs unchanged", async () => {
+    const res = await postJson({
+      target: "error",
+      timeoutMs: 45_000,
+      pollIntervalMs: 750,
+    });
+    expect(res.status).toBe(200);
+    expect(mocks.waitForSessionStatus).toHaveBeenCalledWith("sess-1", "error", {
+      timeoutMs: 45_000,
+      pollIntervalMs: 750,
+    });
   });
 
-  it("passes through values under the cap", () => {
-    expect(capTimeout(5_000)).toBe(5_000);
-    expect(capTimeout(60_000)).toBe(60_000);
-  });
-});
-
-describe("poll interval capping logic", () => {
-  // Mirror the floor in app/api/sessions/[id]/wait/route.ts
-  const MIN_POLL_MS = 250;
-  function floorPoll(requested: number | undefined): number {
-    return Math.max(requested ?? 1000, MIN_POLL_MS);
-  }
-
-  it("defaults to 1000ms when unspecified", () => {
-    expect(floorPoll(undefined)).toBe(1000);
-  });
-
-  it("floors at 250ms to prevent tight-loop exhaustion", () => {
-    expect(floorPoll(1)).toBe(MIN_POLL_MS);
-    expect(floorPoll(100)).toBe(MIN_POLL_MS);
-    expect(floorPoll(249)).toBe(MIN_POLL_MS);
-  });
-
-  it("passes through values at or above the floor", () => {
-    expect(floorPoll(250)).toBe(250);
-    expect(floorPoll(1000)).toBe(1000);
-    expect(floorPoll(5000)).toBe(5000);
+  it("propagates a failed wait's status and error message", async () => {
+    mocks.waitForSessionStatus.mockResolvedValueOnce({
+      ok: false,
+      error: "Session not found",
+      status: 404,
+    });
+    const res = await postJson({ target: "idle" });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Session not found" });
   });
 });

@@ -4,8 +4,7 @@
  * runner, and orchestration. Locks: no conductor required (the legacy field is
  * validated when supplied), the pending row is persisted BEFORE any spawn,
  * idempotency (same key + same target replays; different target conflicts),
- * workers bound to the run's exact workflowOwner identity, and startup
- * reconciliation.
+ * and startup reconciliation.
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import Database from "better-sqlite3";
@@ -235,25 +234,6 @@ describe("startPipeline", () => {
     expect(run.definitionRevision).toBe(3);
     await drainBackground();
     expect(getWorkflowRunRow(run.id)!.status).toBe("succeeded");
-  });
-
-  it("workers are bound to the run's exact workflowOwner identity", async () => {
-    const spawnCalls: Array<Record<string, unknown>> = [];
-    state.depsFactory = () => ({
-      async spawn(step: { id: string }) {
-        spawnCalls.push({ stepId: step.id });
-        return { sessionId: `sess-${step.id}` };
-      },
-      async checkOutcome(): Promise<"succeeded"> {
-        return "succeeded";
-      },
-      now: () => 1000,
-      sleep: async () => {},
-    });
-    const { run } = startPipeline({ spec: validSpec });
-    await drainBackground();
-    expect(getWorkflowRunRow(run.id)!.status).toBe("succeeded");
-    void spawnCalls;
   });
 
   it("defaultExecutorDeps receives the RUN id (server-owned, no conductor)", async () => {

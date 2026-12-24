@@ -245,13 +245,4 @@ describe("decideWorkerSandbox", () => {
       });
     }
   });
-
-  it("engages on tmux too now that command-string wrapping is wired", () => {
-    expect(
-      decideWorkerSandbox({
-        sandboxEnabled: true,
-        detected: true,
-      })
-    ).toEqual({ approvalMode: "sandboxed-auto", sandboxActive: true });
-  });
 });

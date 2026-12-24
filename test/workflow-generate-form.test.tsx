@@ -479,13 +479,11 @@ describe("WorkflowGenerateForm", () => {
     expect(onApply).not.toHaveBeenCalled();
     // The draft stays on offer — Apply again with a yes applies it.
     (confirm as ReturnType<typeof vi.fn>).mockClear();
-    const yesConfirm = vi.fn(async () => true);
     // Re-render with a confirming operator is the same flow as the happy path
     // (covered above); here we just assert the declined draft is still shown.
     expect(
       screen.getByRole("button", { name: "Open draft on canvas" })
     ).toBeTruthy();
-    void yesConfirm;
   });
 
   it("lists every project in the picker and defaults to the first", () => {

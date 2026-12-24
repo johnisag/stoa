@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { ProjectsSection } from "@/components/Projects/ProjectsSection";
@@ -531,7 +532,7 @@ describe("ProjectsSection idle cap", () => {
 
   it("choosing Rename from a menu keeps focus in the input", async () => {
     // A closing menu returns focus: Actions to its trigger, the context menu to what was
-    // focused before it opened. The input takes focus in a timeout, so wait past it.
+    // focused before it opened. The input takes focus in a timeout, so wait for it.
     for (const path of ["Actions", "context menu"] as const) {
       renderSection({ onRenameProject: vi.fn() });
       const actions = screen.getByRole("button", { name: "Project actions" });
@@ -545,8 +546,7 @@ describe("ProjectsSection idle cap", () => {
       }
       fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
       const input = screen.getByRole("textbox", { name: "Project name" });
-      await act(() => new Promise((r) => setTimeout(r, 150)));
-      expect(document.activeElement, path).toBe(input);
+      await waitFor(() => expect(document.activeElement, path).toBe(input));
       cleanup();
     }
   });

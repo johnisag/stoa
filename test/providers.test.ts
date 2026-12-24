@@ -904,8 +904,8 @@ describe("sessionKey() — centralized session-name construction", () => {
   // backendKeyForSession resolves the pty/tmux key DELETE (and status/orchestration)
   // use to address a session's process — tmux_name, else the computed key.
   it("backendKeyForSession prefers tmux_name, falls back to {provider}-{id}", () => {
-    expect(backendKeyForSession({ id: "x", tmux_name: "claude-x" })).toBe(
-      "claude-x"
+    expect(backendKeyForSession({ id: "x", tmux_name: "my-renamed" })).toBe(
+      "my-renamed"
     );
     expect(
       backendKeyForSession({ id: "x", tmux_name: null, agent_type: "codex" })

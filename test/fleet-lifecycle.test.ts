@@ -1,8 +1,7 @@
 import * as path from "path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import {
   FLEET_PROVIDER_BACKOFF_MAX_MS,
   fleetProviderBackoffMs,
@@ -139,8 +138,9 @@ async function persistDestructiveAuthorization(
 beforeEach(() => {
   db = new Database(":memory:");
   createSchema(db);
-  runMigrations(db);
 });
+
+afterEach(() => db.close());
 
 describe("Fleet provider backoff", () => {
   it("uses a deterministic bounded exponential schedule across restart", () => {

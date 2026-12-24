@@ -119,7 +119,9 @@ describe("buildAskArgs — per-provider non-interactive argv (cross-platform gua
         '#!/usr/bin/env bash\nexec "/opt/hermes/venv/bin/python" "/opt/hermes/hermes" "$@"\n'
       )
     ).toBe("/opt/hermes/venv/bin/python");
-    expect(parseHermesLauncherPython('#!/bin/sh\nexec python3 "$@"')).toBeNull;
+    expect(
+      parseHermesLauncherPython('#!/bin/sh\nexec python3 "$@"')
+    ).toBeNull();
   });
 
   it("resolves the interpreter from a Hermes console-script shebang", () => {

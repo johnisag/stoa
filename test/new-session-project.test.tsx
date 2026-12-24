@@ -341,16 +341,21 @@ describe("New Session form: submitting", () => {
         });
       }
     );
-    await submit(result.current);
-    expect(mocks.setPendingPrompt).toHaveBeenCalledWith(
-      "s-1",
-      "from the project defaults"
-    );
-    // Flush the 300ms close delay so the onSuccess timer finishes inside act().
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 350));
-    });
-    expect(base.onCreated).toHaveBeenCalledWith("s-1");
+    vi.useFakeTimers();
+    try {
+      await submit(result.current);
+      expect(mocks.setPendingPrompt).toHaveBeenCalledWith(
+        "s-1",
+        "from the project defaults"
+      );
+      // Flush the 300ms close delay so the onSuccess timer finishes inside act().
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(base.onCreated).toHaveBeenCalledWith("s-1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

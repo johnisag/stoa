@@ -239,13 +239,15 @@ describe("POST /api/pipelines (Start shapes)", () => {
     // in the background.
     expect(body.run.status).toBe("pending");
     expect(body.run.definitionId).toBeNull();
-    while (
-      !["succeeded", "failed", "partial", "canceled", "interrupted"].includes(
-        getWorkflowRunRow(body.run.id)!.status
-      )
-    ) {
-      await new Promise((r) => setTimeout(r, 2));
-    }
+    await vi.waitFor(() =>
+      expect([
+        "succeeded",
+        "failed",
+        "partial",
+        "canceled",
+        "interrupted",
+      ]).toContain(getWorkflowRunRow(body.run.id)!.status)
+    );
     expect(getWorkflowRunRow(body.run.id)!.status).toBe("succeeded");
   });
 

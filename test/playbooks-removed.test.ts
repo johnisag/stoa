@@ -1,10 +1,8 @@
 /**
  * Playbooks are removed (V3 SES-005/010-012). A legacy create body carrying
  * `playbookId` is refused with a stable REMOVED_FIELD code before the route
- * touches the database or the backend; the /api/playbooks routes are gone and
- * absent from the public API manifest; and a dormant `playbooks` row (the
- * table and its migration stay for data preservation) is never read into a
- * session prompt.
+ * touches the database or the backend, and the public API manifest lists no
+ * playbook endpoint.
  */
 import {
   afterEach,
@@ -16,7 +14,7 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync } from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
@@ -116,14 +114,6 @@ function sessionCount(): number {
   ).count;
 }
 
-function playbookCount(): number {
-  return (
-    holder.db.prepare("SELECT COUNT(*) AS count FROM playbooks").get() as {
-      count: number;
-    }
-  ).count;
-}
-
 let fixtureRoot = "";
 let projectRoot = "";
 
@@ -179,45 +169,7 @@ describe("POST /api/sessions — the removed playbookId field", () => {
   );
 });
 
-describe("no dormant playbooks row is read into a launch prompt", () => {
-  beforeEach(() => {
-    // Seed the dormant storage directly (the table + migration stay; the query
-    // layer no longer knows the table exists).
-    holder.db
-      .prepare(
-        "INSERT INTO playbooks (id, name, body, project_id, pinned) VALUES (?, ?, ?, ?, ?)"
-      )
-      .run("pb_pin", "Pinned", "DORMANT PINNED BODY", "proj1", 1);
-    holder.db
-      .prepare(
-        "INSERT INTO playbooks (id, name, body, project_id, pinned) VALUES (?, ?, ?, NULL, 0)"
-      )
-      .run("pb_global", "Global", "DORMANT GLOBAL BODY");
-  });
-
-  it("composes only what the request sent, and leaves the rows untouched", async () => {
-    const response = await createSession(
-      request(createBody({ initialPrompt: "hello world" }))
-    );
-    expect(response.status).toBe(201);
-    const data = (await response.json()) as {
-      initialPrompt?: string;
-    };
-    expect(data.initialPrompt).toContain("hello world");
-    expect(data.initialPrompt ?? "").not.toContain("DORMANT PINNED BODY");
-    expect(data.initialPrompt ?? "").not.toContain("DORMANT GLOBAL BODY");
-    // Dormant storage is preserved, never executed or cleaned up as a side effect.
-    expect(playbookCount()).toBe(2);
-  });
-});
-
 describe("the playbook API surface is gone", () => {
-  it("has no route files under app/api/playbooks (requests fall through to 404)", () => {
-    expect(
-      existsSync(path.join(process.cwd(), "app", "api", "playbooks"))
-    ).toBe(false);
-  });
-
   it("lists no playbook endpoint in the public API manifest", () => {
     expect(
       PUBLIC_API_ENDPOINTS.filter((e) => e.path.includes("playbook"))

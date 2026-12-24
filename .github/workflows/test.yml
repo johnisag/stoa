@@ -28,13 +28,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0 # the classifier needs the PR/push merge base
-      # Pinned to the last-known-good patch: node 24.21.0 crashes forked
-      # vitest workers (libuv "Assertion failed: (env) != nullptr") on all
-      # three OSes — proven on a plain-main baseline run (2026-10-12). Float
-      # the pin only after a newer node proves green here.
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
-        with:
-          node-version: 24.18.0
+      # Runner Node is sufficient here: the guard imports only node builtins
+      # and runs no vitest workers.
       # Run the guard CODE from a TRUSTED ref (the base branch), not the PR head, so
       # a PR cannot weaken the guard LOGIC and pass its own check. (The pins/config
       # are still read from the PR head — re-pinning a trojan is blocked by the
@@ -98,7 +93,6 @@ jobs:
         id: setup-node
         with:
           node-version: 24.18.0
-          cache: npm
       - name: Cache node_modules
         id: node-modules-cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -152,7 +146,6 @@ jobs:
         id: setup-node
         with:
           node-version: 24.18.0
-          cache: npm
 
       # Cache the installed node_modules (including the built better-sqlite3 /
       # node-pty native binaries) keyed by the lockfile + resolved Node version, so
@@ -203,17 +196,25 @@ jobs:
       # vitest.config.ts) so they never run concurrent ConPTY. A residual native
       # crash is still possible — node-pty/ConPTY occasionally segfaults the worker
       # on the Windows runner ("worker exited unexpectedly", no JS stack). It's
-      # flaky infra, not a real test failure, so retry the project (the tests must
-      # still PASS within the attempts — a genuinely broken pty test fails all 3).
+      # flaky infra, not a real test failure, so retry only when the attempt log
+      # shows a crash signature; a deterministic test failure exits on attempt 1.
       - name: PTY integration tests
         if: needs.guard.outputs.docs_only != 'true'
         shell: bash
         run: |
+          set -euo pipefail
           for attempt in 1 2 3; do
             echo "pty tests attempt $attempt/3"
-            if npx vitest run --project pty; then exit 0; fi
+            log="$RUNNER_TEMP/pty-tests-attempt-$attempt.log"
+            if npx vitest run --project pty 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eiq 'worker exited unexpectedly|ERR_IPC_CHANNEL_CLOSED|FATAL ERROR|SIGSEGV' "$log"; then
+              echo "::error::pty tests failed without a native crash signature (attempt $attempt/3) — not retrying"
+              exit 1
+            fi
             echo "::warning::pty tests crashed (attempt $attempt/3) — retrying"
-            sleep 5
+            if [ "$attempt" -lt 3 ]; then sleep 5; fi
           done
           echo "::error::pty tests failed after 3 attempts"
           exit 1

@@ -12,20 +12,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useWorkflowGeneration } from "@/hooks/useWorkflowGeneration";
 
-type HandlerResponse = { status: number; body: unknown; delayMs?: number };
+type HandlerResponse = { status: number; body: unknown };
 
 function jsonResponse(
   handler: (url: string, init?: RequestInit) => HandlerResponse
 ) {
   return vi.fn(async (url: string, init?: RequestInit) => {
     const out = handler(url, init);
-    if (out.delayMs) {
-      await new Promise((resolve) => setTimeout(resolve, out.delayMs));
-      // An aborted request rejects; simulate fetch's AbortError behavior.
-      if (init?.signal?.aborted) {
-        throw new DOMException("The operation was aborted.", "AbortError");
-      }
-    }
     return {
       ok: out.status < 400,
       status: out.status,
@@ -70,7 +63,7 @@ function setup(
 function okHandler() {
   return jsonResponse((url, init) => {
     if (url === "/api/command/generate-workflow" && init?.method === "POST") {
-      return { status: 200, body: response, delayMs: 5 };
+      return { status: 200, body: response };
     }
     throw new Error(`unexpected fetch ${url}`);
   });

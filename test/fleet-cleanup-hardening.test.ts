@@ -1,5 +1,13 @@
 import * as path from "path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
@@ -20,7 +28,7 @@ import {
 import { getWorktreesDir, normalizeWorktreePath } from "@/lib/worktrees";
 
 const NOW = new Date("2026-08-01T12:00:00.000Z");
-const PROJECT = path.resolve("C:\repo");
+const PROJECT = path.resolve("C:\\repo");
 const BASE = "a".repeat(40);
 const HEAD = "b".repeat(40);
 
@@ -100,10 +108,35 @@ async function queueCleanup(
   return result.queued;
 }
 
-beforeEach(() => {
+beforeAll(() => {
   db = new Database(":memory:");
   createSchema(db);
   runMigrations(db);
+});
+
+beforeEach(() => {
+  db.pragma("foreign_keys = OFF");
+  db.exec(`
+    DELETE FROM fleet_cleanup_actions;
+    DELETE FROM fleet_events;
+    DELETE FROM fleet_artifacts;
+    DELETE FROM fleet_task_reviews;
+    DELETE FROM fleet_task_fixes;
+    DELETE FROM fleet_reviews;
+    DELETE FROM fleet_verifications;
+    DELETE FROM fleet_cost_accounts;
+    DELETE FROM fleet_resource_leases;
+    DELETE FROM fleet_runtime_leases;
+    DELETE FROM fleet_workers;
+    DELETE FROM fleet_tasks;
+    DELETE FROM fleet_runs;
+    DELETE FROM sessions;
+  `);
+  db.pragma("foreign_keys = ON");
+});
+
+afterAll(() => {
+  db.close();
 });
 
 describe("Fleet cleanup pagination and owner recovery", () => {

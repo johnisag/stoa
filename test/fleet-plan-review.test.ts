@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import { basename } from "path";
 import Database from "better-sqlite3";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSchema } from "@/lib/db/schema";
 import { generateBranchName } from "@/lib/git";
 import { DEFAULT_FLEET_AUTOMATION_POLICY } from "@/lib/fleet/automation-policy";
@@ -264,6 +264,8 @@ describe("Fleet plan review runtime", () => {
     captures = [];
     removed = [];
   });
+
+  afterEach(() => db.close());
 
   function runtimeDeps(
     options: {

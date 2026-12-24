@@ -41,7 +41,7 @@ vi.mock("@/lib/session-backend", () => ({
     create: backendCreate,
     kill: backendKill,
     // Capture returns Claude's ready banner so the spawn poll loop matches on
-    // its first 2s tick instead of waiting out the full 30s timeout.
+    // its immediate first check instead of waiting out the full 30s timeout.
     capture: backendCapture,
     sendKeysLiteral: backendSendLiteral,
     sendEnter: vi.fn(async () => {}),
@@ -327,6 +327,26 @@ describe("spawnWorker — conductor FK guard", () => {
     const workers = await getWorkers(conductor);
     expect(workers).toHaveLength(1);
     expect(workers[0].task).toBe("implement the feature");
+  });
+
+  it("checks an already-ready screen before the first poll sleep", async () => {
+    vi.useFakeTimers();
+    try {
+      const conductor = addSession();
+      const spawning = spawnWorker({
+        conductorSessionId: conductor,
+        task: "ready immediately",
+        workingDirectory: "/repo",
+        useWorktree: false,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(backendCapture).toHaveBeenCalledTimes(1);
+      await vi.runAllTimersAsync();
+      await spawning;
+      expect(backendSendLiteral).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("persists Fleet agents with an immutable owner-specific launch profile", async () => {

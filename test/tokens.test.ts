@@ -3,7 +3,7 @@
  * SHA-256 hash of the secret is stored; resolution is fail-closed (only an exact
  * stored "admin" grants admin); revocation is live; the list never leaks a secret.
  */
-import { describe, it, expect } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, it, expect } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
@@ -18,12 +18,21 @@ import {
   TokenValidationError,
 } from "@/lib/tokens";
 
-function db() {
-  const d = new Database(":memory:");
+let d: InstanceType<typeof Database>;
+
+beforeAll(() => {
+  d = new Database(":memory:");
   createSchema(d); // fresh-start schema (auth_tokens included) …
   runMigrations(d); // … then migrations (idempotent) — mirrors the real init.
-  return d;
-}
+});
+
+beforeEach(() => {
+  d.exec(`DELETE FROM auth_tokens`);
+});
+
+afterAll(() => {
+  d.close();
+});
 
 describe("hashToken", () => {
   it("is a deterministic 64-hex SHA-256 that differs per secret", () => {
@@ -45,7 +54,6 @@ describe("validateScope", () => {
 
 describe("createToken", () => {
   it("mints a secret, stores only its HASH, and never persists plaintext", () => {
-    const d = db();
     const { id, token, scope } = createToken("Phone", "observer", d);
     expect(scope).toBe("observer");
     expect(token.length).toBeGreaterThan(20);
@@ -58,7 +66,6 @@ describe("createToken", () => {
   });
 
   it("validates the name and scope", () => {
-    const d = db();
     expect(() => createToken("", "admin", d)).toThrow(/name is required/);
     expect(() => createToken("x".repeat(65), "admin", d)).toThrow(/exceeds/);
     expect(() => createToken("ok", "superuser", d)).toThrow(/scope/);
@@ -67,7 +74,6 @@ describe("createToken", () => {
 
 describe("resolveTokenScope", () => {
   it("resolves a live token to its scope and stamps last_used_at", () => {
-    const d = db();
     const admin = createToken("Laptop", "admin", d);
     const obs = createToken("TV", "observer", d);
     expect(resolveTokenScope(admin.token, d)).toBe("admin");
@@ -79,14 +85,12 @@ describe("resolveTokenScope", () => {
   });
 
   it("returns null for an unknown or empty token", () => {
-    const d = db();
     createToken("x", "admin", d);
     expect(resolveTokenScope("not-a-real-token", d)).toBeNull();
     expect(resolveTokenScope("", d)).toBeNull();
   });
 
   it("FAILS CLOSED: a corrupted/unknown stored scope resolves to observer, never admin", () => {
-    const d = db();
     // Insert a row directly with a bogus scope, as a data glitch might.
     const hash = hashToken("secret-xyz");
     queries
@@ -96,7 +100,6 @@ describe("resolveTokenScope", () => {
   });
 
   it("a REVOKED token resolves to null immediately (live revocation)", () => {
-    const d = db();
     const t = createToken("Old Phone", "admin", d);
     expect(resolveTokenScope(t.token, d)).toBe("admin");
     expect(revokeToken(t.id, d)).toBe(true);
@@ -106,7 +109,6 @@ describe("resolveTokenScope", () => {
 
 describe("listTokens / revokeToken", () => {
   it("lists tokens without ever exposing a hash or secret", () => {
-    const d = db();
     const t = createToken("Phone", "observer", d);
     const list = listTokens(d);
     expect(list).toHaveLength(1);
@@ -121,7 +123,6 @@ describe("listTokens / revokeToken", () => {
   });
 
   it("revoke is idempotent (a second revoke changes nothing)", () => {
-    const d = db();
     const t = createToken("x", "admin", d);
     expect(revokeToken(t.id, d)).toBe(true);
     expect(revokeToken(t.id, d)).toBe(false);

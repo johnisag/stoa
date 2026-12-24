@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
@@ -292,6 +292,8 @@ beforeEach(() => {
   createSchema(db);
   runMigrations(db);
 });
+
+afterEach(() => db.close());
 
 describe("fleet scheduler", () => {
   it("resolves a nullable tmux name through the provider backend key", async () => {

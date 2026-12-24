@@ -6,7 +6,16 @@
  * execution defaults, and that createSchema (fresh DB) agrees with the
  * migration (same DDL).
  */
-import { describe, it, expect, vi } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterEach,
+  afterAll,
+} from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
@@ -33,8 +42,36 @@ function freshDb(): Db {
 }
 
 describe("migration 88 (workflow runs + saved defaults)", () => {
-  it("a fresh DB has the columns and the workflow_runs table; 88 is recorded", () => {
+  // Non-destructive tests share one DB whose migration 88 was really executed
+  // and recorded by runMigrations (never pre-marked); row cleanup per test.
+  let sharedDb: Db;
+  let perTestDbs: Db[] = [];
+
+  beforeAll(() => {
+    sharedDb = freshDb();
+  });
+
+  beforeEach(() => {
+    sharedDb.prepare("DELETE FROM workflow_runs").run();
+  });
+
+  afterEach(() => {
+    for (const d of perTestDbs.splice(0)) d.close();
+  });
+
+  afterAll(() => {
+    sharedDb.close();
+  });
+
+  // Schema-mutating tests get their own fresh DB (closed in afterEach).
+  function perTestDb(): Db {
     const d = freshDb();
+    perTestDbs.push(d);
+    return d;
+  }
+
+  it("a fresh DB has the columns and the workflow_runs table; 88 is recorded", () => {
+    const d = sharedDb;
     const cols = Object.fromEntries(
       savedColumns(d).map((c) => [c.name, c.type])
     );
@@ -52,7 +89,7 @@ describe("migration 88 (workflow runs + saved defaults)", () => {
   });
 
   it("rewind + re-run: an old saved row keeps builder_doc/history byte-identical", () => {
-    const d = freshDb();
+    const d = perTestDb();
     const DOC =
       '{"name":"old","workingDirectory":"/repo","nodes":[],"notes":[]}';
     const HISTORY = '[{"id":"h1","name":"1 step","createdAt":"z"}]';
@@ -91,7 +128,7 @@ describe("migration 88 (workflow runs + saved defaults)", () => {
   });
 
   it("re-running a recorded 88 is a no-op (exactly one revision column)", () => {
-    const d = freshDb();
+    const d = sharedDb;
     runMigrations(d);
     expect(savedColumns(d).filter((c) => c.name === "revision")).toHaveLength(
       1
@@ -111,7 +148,7 @@ describe("migration 88 (workflow runs + saved defaults)", () => {
   });
 
   it("workflow_runs carries the full durable shape (unique idempotency key)", () => {
-    const d = freshDb();
+    const d = sharedDb;
     const insert = d.prepare(
       `INSERT INTO workflow_runs
        (id, definition_id, definition_revision, name, spec_json, state_json,
@@ -139,11 +176,9 @@ describe("migration 88 (workflow runs + saved defaults)", () => {
   });
 
   it("an unrecorded re-run without the saved_workflows table does not throw", () => {
-    const d = new Database(":memory:");
+    const d = perTestDb();
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      createSchema(d);
-      runMigrations(d);
       d.exec("DROP TABLE saved_workflows");
       d.prepare("DELETE FROM _migrations WHERE id = ?").run(88);
       expect(() => runMigrations(d)).not.toThrow();

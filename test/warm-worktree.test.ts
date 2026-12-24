@@ -6,9 +6,18 @@
  * on-demand creation).
  */
 
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
+import { replenish, claimWarm, evictStale } from "@/lib/dispatch/warm-pool";
 import type { AgentType } from "@/lib/providers";
 import type { DispatchMode } from "@/lib/dispatch/types";
 
@@ -107,16 +116,23 @@ function makeRepo(overrides: Record<string, unknown> = {}) {
 
 // ── Setup ────────────────────────────────────────────────────────────────────
 
-beforeEach(() => {
+beforeAll(() => {
   _db = new Database(":memory:");
   createSchema(_db);
+});
+
+beforeEach(() => {
+  _db.exec(`
+    DELETE FROM warm_worktrees;
+    DELETE FROM dispatch_repos;
+  `);
   _branchExistsResult = false;
   _addWorktreeShouldFail = false;
   _setupWorktreeShouldFail = false;
   _runGitShouldFail = false;
 });
 
-afterEach(() => {
+afterAll(() => {
   _db.close();
 });
 
@@ -133,7 +149,6 @@ describe("warm-pool: replenish()", () => {
   });
 
   it("inserts a ready row when everything succeeds", async () => {
-    const { replenish } = await import("@/lib/dispatch/warm-pool");
     await replenish(makeRepo());
 
     const rows = _db
@@ -145,7 +160,6 @@ describe("warm-pool: replenish()", () => {
 
   it("marks ready even when setupWorktree fails (non-fatal)", async () => {
     _setupWorktreeShouldFail = true;
-    const { replenish } = await import("@/lib/dispatch/warm-pool");
     await replenish(makeRepo());
 
     const rows = _db
@@ -156,7 +170,6 @@ describe("warm-pool: replenish()", () => {
 
   it("cleans up the DB row when addWorktreeWithBranch fails", async () => {
     _addWorktreeShouldFail = true;
-    const { replenish } = await import("@/lib/dispatch/warm-pool");
     await replenish(makeRepo());
 
     const rows = _db
@@ -174,7 +187,6 @@ describe("warm-pool: replenish()", () => {
       )
       .run();
 
-    const { replenish } = await import("@/lib/dispatch/warm-pool");
     await replenish(makeRepo());
 
     const count = (
@@ -189,7 +201,6 @@ describe("warm-pool: replenish()", () => {
 
   it("skips when placeholder branch already exists", async () => {
     _branchExistsResult = true;
-    const { replenish } = await import("@/lib/dispatch/warm-pool");
     await replenish(makeRepo());
 
     const rows = _db
@@ -215,7 +226,6 @@ describe("warm-pool: claimWarm()", () => {
 
   it("returns worktreePath + new branchName on successful claim", async () => {
     insertReadyWarm();
-    const { claimWarm } = await import("@/lib/dispatch/warm-pool");
     const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
 
     expect(result).not.toBeNull();
@@ -225,7 +235,6 @@ describe("warm-pool: claimWarm()", () => {
 
   it("deletes the DB row after claiming", async () => {
     insertReadyWarm();
-    const { claimWarm } = await import("@/lib/dispatch/warm-pool");
     await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
 
     const rows = _db
@@ -235,7 +244,6 @@ describe("warm-pool: claimWarm()", () => {
   });
 
   it("returns null when no ready entry exists", async () => {
-    const { claimWarm } = await import("@/lib/dispatch/warm-pool");
     const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
     expect(result).toBeNull();
   });
@@ -243,7 +251,6 @@ describe("warm-pool: claimWarm()", () => {
   it("returns null when target branch already exists", async () => {
     insertReadyWarm();
     _branchExistsResult = true;
-    const { claimWarm } = await import("@/lib/dispatch/warm-pool");
     const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
     expect(result).toBeNull();
   });
@@ -251,7 +258,6 @@ describe("warm-pool: claimWarm()", () => {
   it("returns null and cleans up when branch rename fails", async () => {
     insertReadyWarm();
     _runGitShouldFail = true;
-    const { claimWarm } = await import("@/lib/dispatch/warm-pool");
     const result = await claimWarm("repo-1", "~/my-repo", "feature/issue-42");
 
     expect(result).toBeNull();
@@ -282,7 +288,6 @@ describe("warm-pool: evictStale()", () => {
       )
       .run();
 
-    const { evictStale } = await import("@/lib/dispatch/warm-pool");
     await evictStale();
 
     const stale = _db
@@ -297,7 +302,6 @@ describe("warm-pool: evictStale()", () => {
   });
 
   it("is a no-op when there are no warming rows", async () => {
-    const { evictStale } = await import("@/lib/dispatch/warm-pool");
     await expect(evictStale()).resolves.not.toThrow();
   });
 });

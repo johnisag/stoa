@@ -1,7 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  afterAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import {
   collectFleetWorkerReport,
   nextFleetReportPollAt,
@@ -339,13 +346,33 @@ function addRuntimeWorker(index: number) {
   return { taskId, workerId, sessionId };
 }
 
-beforeEach(() => {
-  db = new Database(":memory:");
-  createSchema(db);
-  runMigrations(db);
-});
-
 describe("Fleet report scheduler integration", () => {
+  beforeAll(() => {
+    db = new Database(":memory:");
+    createSchema(db); // current schema suffices for the fleet/session tables used
+  });
+
+  beforeEach(() => {
+    // Child tables first (FK-safe); scope cleanup to the DB-backed describe.
+    db.exec(`
+      DELETE FROM fleet_artifacts;
+      DELETE FROM fleet_events;
+      DELETE FROM fleet_cost_accounts;
+      DELETE FROM fleet_resource_leases;
+      DELETE FROM fleet_runtime_leases;
+      DELETE FROM fleet_resource_usage_buckets;
+      DELETE FROM fleet_task_claims;
+      DELETE FROM fleet_workers;
+      DELETE FROM fleet_tasks;
+      DELETE FROM fleet_runs;
+      DELETE FROM sessions;
+    `);
+  });
+
+  afterAll(() => {
+    db.close();
+  });
+
   it("persists evidence once, stops the session, and advances a write to verifying", async () => {
     addRuntimeRun();
     const { taskId, workerId } = addRuntimeWorker(1);

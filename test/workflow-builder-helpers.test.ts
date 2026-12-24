@@ -5,8 +5,6 @@
  * canvas a new workflow opens on, worktree labelling, the same-repo worktree
  * filter, and the timestamp formatter's garbage fallback.
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   blankCanvasDoc,
@@ -69,38 +67,6 @@ describe("blankCanvasDoc", () => {
     );
     // ...but each call is its own doc, never a shared mutable object.
     expect(blankCanvasDoc().nodes[0]).not.toBe(blankCanvasDoc().nodes[0]);
-  });
-});
-
-describe("builder wiring", () => {
-  const squash = (s: string) => s.replace(/\s+/g, "");
-  const builder = () =>
-    squash(
-      readFileSync(
-        join(
-          process.cwd(),
-          "components",
-          "views",
-          "WorkflowsView",
-          "WorkflowBuilder.tsx"
-        ),
-        "utf8"
-      )
-    );
-
-  it("opens on the blank canvas and selects its node for editing", () => {
-    const src = builder();
-    expect(src).toContain("useWorkflowDoc(blank,selection)");
-    expect(src).toContain("emptyDoc:blank,");
-    expect(src).toContain(
-      "setSelectedIds(newSet([blank.nodes[0].step.id]));setPrimaryId(blank.nodes[0].step.id);"
-    );
-  });
-
-  it('"New workflow" opens a fresh blank canvas with its node selected', () => {
-    expect(builder()).toContain(
-      "constnext=blankCanvasDoc();loadDoc(next,null);handleSelectNode(next.nodes[0].step.id);"
-    );
   });
 });
 

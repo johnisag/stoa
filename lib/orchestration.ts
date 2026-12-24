@@ -656,9 +656,6 @@ export async function spawnWorker(
       );
 
       while (waited < maxWaitMs && !ready) {
-        await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
-        waited += pollIntervalMs;
-
         try {
           const stdout = await backend.capture(tmuxSessionName, { lines: 10 });
 
@@ -668,11 +665,8 @@ export async function spawnWorker(
               `[orchestration] Trust prompt detected, pressing Enter to accept`
             );
             await backend.sendEnter(tmuxSessionName);
-            continue; // Keep waiting for the real prompt
-          }
-
-          // Ready once the agent's prompt/banner cue appears in the captured screen.
-          if (
+          } else if (
+            // Ready once the agent's prompt/banner cue appears in the captured screen.
             readyPatterns.length > 0 &&
             readyPatterns.some((p) => p.test(stdout))
           ) {
@@ -684,6 +678,11 @@ export async function spawnWorker(
         } catch {
           // Session might not be ready yet
         }
+
+        // Sleep only after an unready check so an already-ready screen skips it.
+        if (ready) break;
+        await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        waited += pollIntervalMs;
       }
 
       if (!ready) {

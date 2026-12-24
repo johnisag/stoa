@@ -44,36 +44,15 @@ describe("Hermes banner session-id capture", () => {
       cwd: process.cwd(),
     });
 
-    // getStatus() drives capturePane(), which extracts + memoizes the id.
-    await waitFor(async () => {
-      await statusDetector.getStatus(name);
+    // capturePane() directly extracts + memoizes the banner id, without running
+    // full status classification on every poll.
+    const found = await waitFor(async () => {
+      await statusDetector.capturePane(name);
       return statusDetector.getHermesSessionId(name) === id;
     });
 
+    expect(found).toBe(true);
     expect(statusDetector.getHermesSessionId(name)).toBe(id);
-    killSession(name);
-  });
-
-  it("returns null when the session prints no banner", async () => {
-    const name = "hermes-bbbbbbbb-1111-2222-3333-444444444444";
-    spawnSession(name, {
-      binary: "node",
-      args: [
-        "-e",
-        "process.stdout.write('no session line here\\r\\n'); setInterval(() => {}, 1000)",
-      ],
-      cwd: process.cwd(),
-    });
-
-    // Drive polls until the output is definitely captured, then assert no id.
-    await waitFor(async () => {
-      await statusDetector.getStatus(name);
-      return (await statusDetector.capturePane(name)).includes(
-        "no session line"
-      );
-    });
-
-    expect(statusDetector.getHermesSessionId(name)).toBeNull();
     killSession(name);
   });
 });

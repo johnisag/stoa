@@ -28,6 +28,7 @@ describe("useCopyToClipboard", () => {
     expect(result.current.copied).toBe(true);
 
     unmount();
+    expect(vi.getTimerCount()).toBe(0);
     act(() => vi.advanceTimersByTime(1000));
     // No React warning is emitted; the hook simply does not update state.
   });

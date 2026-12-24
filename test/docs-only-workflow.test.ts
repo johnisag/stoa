@@ -83,4 +83,70 @@ describe("documentation-only CI", () => {
       "cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
     );
   });
+
+  it("retries PTY runs only for native crash signatures, never deterministic failures", () => {
+    const pty = step("PTY integration tests");
+    expect(pty).toContain("shell: bash");
+    expect(pty).toContain("set -euo pipefail");
+    expect(pty).not.toContain("--project unit");
+    expect(pty).toContain("for attempt in 1 2 3; do");
+    expect(pty).toContain('log="$RUNNER_TEMP/pty-tests-attempt-$attempt.log"');
+    expect(pty).toContain(
+      'if npx vitest run --project pty 2>&1 | tee "$log"; then'
+    );
+
+    const pattern = pty.match(/grep -Eiq '([^']+)'/)?.[1];
+    expect(pattern).toBeDefined();
+    expect(pattern!.split("|")).toEqual([
+      "worker exited unexpectedly",
+      "ERR_IPC_CHANNEL_CLOSED",
+      "FATAL ERROR",
+      "SIGSEGV",
+    ]);
+
+    const lines = pty.split("\n").map((line) => line.trim());
+    const guardIdx = lines.indexOf(`if ! grep -Eiq '${pattern}' "$log"; then`);
+    expect(guardIdx).toBeGreaterThan(-1);
+    // A non-crash failure exits 1 inside the guard branch, before any retry/sleep.
+    const guardFi = lines.indexOf("fi", guardIdx);
+    expect(lines.slice(guardIdx + 1, guardFi)).toEqual([
+      expect.stringContaining("not retrying"),
+      "exit 1",
+    ]);
+    expect(lines[guardFi + 2]).toContain("sleep 5");
+    expect(lines.filter(Boolean).slice(-2)).toEqual([
+      expect.stringContaining("failed after 3 attempts"),
+      "exit 1",
+    ]);
+  });
+
+  it("runs the builtin-only guard on runner Node and skips duplicate npm cache", () => {
+    expect(guard).not.toContain("actions/setup-node@");
+    expect(format).not.toContain("cache: npm");
+    expect(matrix).not.toContain("cache: npm");
+    for (const block of [format, matrix]) {
+      expect(block).toContain("id: setup-node");
+      expect(block).toContain("path: node_modules");
+      expect(block).toContain(
+        "key: ${{ runner.os }}-node${{ steps.setup-node.outputs.node-version }}-modules-${{ hashFiles('package-lock.json') }}"
+      );
+    }
+  });
+
+  it("exposes split vitest scripts while keeping the full sequential npm test gate", () => {
+    const pkg = JSON.parse(
+      readFileSync(resolve(process.cwd(), "package.json"), "utf8")
+    ) as { scripts: Record<string, string> };
+    expect(pkg.scripts["test:unit"]).toBe("vitest run --project unit");
+    expect(pkg.scripts["test:pty"]).toBe("vitest run --project pty");
+    expect(pkg.scripts["test:changed"]).toBe(
+      "vitest run --project unit --changed"
+    );
+    const [unitPart, ptyPart, ...rest] = pkg.scripts.test.split("&&");
+    expect(unitPart.trim()).toBe("vitest run --project unit");
+    expect(ptyPart.trim()).toBe(
+      "(vitest run --project pty || vitest run --project pty || vitest run --project pty)"
+    );
+    expect(rest).toEqual([]);
+  });
 });

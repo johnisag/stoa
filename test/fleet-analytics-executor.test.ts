@@ -1,7 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeAll,
+  beforeEach,
+  afterAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import { getFleetAnalytics } from "@/lib/fleet/analytics";
 import {
   executeFleetWorker,
@@ -9,15 +16,24 @@ import {
 } from "@/lib/fleet/executor";
 import type { FleetSpawnInput } from "@/lib/fleet/spawn";
 
-let db: InstanceType<typeof Database>;
-
-beforeEach(() => {
-  db = new Database(":memory:");
-  createSchema(db);
-  runMigrations(db);
-});
-
 describe("Fleet historical analytics", () => {
+  let db: InstanceType<typeof Database>;
+
+  beforeAll(() => {
+    db = new Database(":memory:");
+    createSchema(db); // current schema suffices (fleet tables + columns)
+  });
+
+  beforeEach(() => {
+    db.exec(
+      "DELETE FROM fleet_workers; DELETE FROM fleet_tasks; DELETE FROM fleet_runs;"
+    );
+  });
+
+  afterAll(() => {
+    db.close();
+  });
+
   it("derives bounded run, duration, task, provider, and budget outcomes", () => {
     const insertRun = db.prepare(
       `INSERT INTO fleet_runs

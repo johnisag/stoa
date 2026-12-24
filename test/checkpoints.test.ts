@@ -6,7 +6,15 @@
  * records lineage. Git I/O is mocked; the DB is real (in-memory) so FK cascade
  * and the prepared statements are exercised.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeAll,
+  beforeEach,
+  afterAll,
+} from "vitest";
 import Database from "better-sqlite3";
 
 // Mock the git seams — snapshot capture/list and worktree creation.
@@ -25,7 +33,6 @@ vi.mock("../lib/worktrees", () => ({
 }));
 
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import { queries } from "@/lib/db/queries";
 import {
   createCheckpoint,
@@ -37,11 +44,25 @@ import {
 // The REAL slug/branch derivation (not mocked) — the truncation bug lives here.
 import { slugify, generateBranchName } from "@/lib/git";
 
+// Shared in-memory DB: createSchema already has current checkpoints/sessions
+// tables + columns, so migrations are redundant; tables are cleared per test.
+let sharedDb: Database.Database;
+
+beforeAll(() => {
+  sharedDb = new Database(":memory:");
+  createSchema(sharedDb); // base tables + checkpoints; no seeded placeholder project
+});
+
+afterAll(() => {
+  sharedDb.close();
+});
+
 function db() {
-  const d = new Database(":memory:");
-  createSchema(d); // base tables + checkpoints; no seeded placeholder project
-  runMigrations(d); // idempotent — mirrors real init
-  return d;
+  return sharedDb;
+}
+
+function cleanTables() {
+  sharedDb.exec("DELETE FROM checkpoints; DELETE FROM sessions;");
 }
 
 // Insert a minimal session row so checkpoint FKs (session_id → sessions) resolve.
@@ -78,6 +99,8 @@ beforeEach(() => {
 });
 
 describe("createCheckpoint", () => {
+  beforeEach(cleanTables);
+
   it("pins a freshly captured snapshot with label + kind + transcript anchor", async () => {
     const d = db();
     seedSession(d, "sess");
@@ -169,6 +192,8 @@ describe("createCheckpoint", () => {
 });
 
 describe("listCheckpoints", () => {
+  beforeEach(cleanTables);
+
   it("flags expired when the pinned snapshot is gone, live otherwise; newest-first", async () => {
     const d = db();
     seedSession(d, "sess");
@@ -212,6 +237,8 @@ describe("listCheckpoints", () => {
 });
 
 describe("prepareForkFromSnapshot", () => {
+  beforeEach(cleanTables);
+
   it("branches an isolated worktree at the turn's snapshot commit", async () => {
     const d = db();
     seedSession(d, "sess");
@@ -350,6 +377,8 @@ describe("buildForkFeatureName (regression: slugify 50-char cap must not eat the
 });
 
 describe("checkpoints cascade with the session", () => {
+  beforeEach(cleanTables);
+
   it("deletes a session's checkpoints when the session is deleted (FK CASCADE)", async () => {
     const d = db();
     seedSession(d, "sess");

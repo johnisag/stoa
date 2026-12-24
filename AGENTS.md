@@ -12,7 +12,12 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
 
 - Package manager: `npm`. Dev: `npm run dev` (port 3011). Build: `npm run build`.
 - **Before every commit, all three must be green:** `npx tsc --noEmit`, `npm test`,
-  `npm run build`. The pre-commit hook runs prettier + typecheck.
+  `npm run build`. The pre-commit hook runs prettier + typecheck. During
+  iteration use `npm run test:changed` or `npm run test:unit -- <file>`; these
+  shortcuts never replace the full gate.
+- Changes under `scripts/`, `.github/`, `.husky/`, `package.json` scripts, or
+  other pinned execution surfaces must re-pin `security/surface-pins.json` with
+  `node scripts/guard-surfaces.mjs --update` in the same commit.
 - CI runs the test matrix on **ubuntu + macos + windows** (`.github/workflows/test.yml`)
   plus a `prettier-check` job (`npx prettier --check .`) — the pre-commit hook only
   formats STAGED files, so a prettier version bump must land together with its
@@ -22,7 +27,9 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
   build; prettier, secret-scan, and surface-guard still run. Any other changed path,
   including the workflow itself, selects the full matrix. For code changes, unit,
   integration, and PTY tests run on every OS, while typecheck and the production build
-  run once on Linux. Superseded pull-request runs cancel automatically.
+  run once on Linux. PTY retries are reserved for native worker crashes;
+  deterministic failures stop immediately. Superseded pull-request runs cancel
+  automatically.
 - **Review before merge — one agent.** Every change (any size — feature, fix,
   refactor, or docs) gets a local review of the PR diff by ONE independent,
   read-only agent. Its brief covers four lenses:
@@ -83,6 +90,21 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
   before listening and falls back to Tier 1 if unreachable (no split brain — the
   whole process agrees on one backend).
 
+## Current product boundaries
+
+- **A project is a folder**, not a prerequisite creation ceremony. With New
+  Session's Automatic project choice, `ensureProjectForDirectory` files under
+  the deepest containing project or registers the working folder itself.
+  Filing never changes the session's cwd. Home/volume roots, `~/.stoa`, shell
+  terminals, and existing-worktree attaches are not auto-registered; sessions
+  without a project appear under **Unfiled sessions**.
+- **Workflow generation and execution are separate.** Generate returns an
+  editable draft and spawns nothing. Start creates a durable, server-owned run
+  with workflow-worker sessions; no interactive conductor session owns it.
+- My Stoa and the Command Stoa propose/preview/execute chatbox are removed.
+  Interactive MCP orchestration still uses conductor naming; do not confuse it
+  with server-owned workflow runs.
+
 ## Adding an agent provider
 
 1. **Discover the CLI with `<cli> --help`** — do not guess flags.
@@ -93,9 +115,10 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
    `lib/model-catalog.ts` (`FREE_TEXT_MODEL_AGENTS`). Every provider also gets
    a row in `lib/agent-updates.ts` (`AGENT_UPDATERS`): the CLI's own updater
    argv, read from its `--help`, or `null` when it has none.
-3. Add the provider id to `lib/command/actions.ts` (`SESSION_AGENT_IDS`) so
-   Command Stoa can create sessions for it. Also review agent-specific
-   allowlists such as `ASK_PROVIDERS` and summarize-fork model clamping.
+3. Add the provider id to `lib/command/actions.ts` (`SESSION_AGENT_IDS`) for
+   scheduled `create_session` targets and workflow action validation. Also
+   review agent-specific allowlists such as `ASK_PROVIDERS` in
+   `lib/ask-provider.ts`, Fleet eligibility, and summarize-fork model clamping.
 4. argv comes from `buildAgentArgs` — **clean tokens, no shell quoting** (it runs
    through a direct spawn). Only wire a flag you've verified.
 5. **Don't impose a static model list** if the agent's models are dynamic. A
@@ -118,6 +141,14 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
   test that fails before the fix. (Purely presentational UI is exempt where a
   unit test adds no real signal.) The verification gate above is not met until
   the new tests are green on the CI matrix.
+- Keep pure/mock tests in the parallel `unit` project. Only real-node-pty files
+  belong in `PTY_TESTS` (`vitest.config.ts`), whose files stay serialized to
+  avoid ConPTY crashes. Use `npm run test:unit -- <file>` or `npm run test:pty --
+<file>` for targeted runs.
+- `test/setup.ts` pins a unique temp `DB_PATH` per worker; never point tests at
+  a live Stoa DB. Close every better-sqlite3 handle, share schema setup only
+  with explicit per-test table cleanup, and keep real migration coverage for
+  migration-specific tests.
 - Tests must pass on **all three OSes** — no real `tmux` or agent binaries.
   - Command construction: mock `child_process.exec` (see `tmux-backend.test.ts`).
   - pty round-trips: spawn `node` with an inline script (see `pty-backend.test.ts`).
