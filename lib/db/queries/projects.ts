@@ -36,10 +36,7 @@ export const projectsQueries = {
     getStmt(db, `SELECT * FROM projects WHERE id = ?`),
 
   getAllProjects: (db: Database.Database) =>
-    getStmt(
-      db,
-      `SELECT * FROM projects ORDER BY is_uncategorized ASC, sort_order ASC, name ASC`
-    ),
+    getStmt(db, `SELECT * FROM projects ORDER BY sort_order ASC, name ASC`),
 
   updateProject: (db: Database.Database) =>
     getStmt(
@@ -81,7 +78,7 @@ export const projectsQueries = {
     getStmt(db, `UPDATE projects SET sort_order = ? WHERE id = ?`),
 
   deleteProject: (db: Database.Database) =>
-    getStmt(db, `DELETE FROM projects WHERE id = ? AND is_uncategorized = 0`),
+    getStmt(db, `DELETE FROM projects WHERE id = ?`),
 
   // Project dev servers
   createProjectDevServer: (db: Database.Database) =>

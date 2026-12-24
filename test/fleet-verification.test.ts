@@ -1,4 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
@@ -169,10 +178,25 @@ async function reconcileAndWait(
   return processed;
 }
 
-beforeEach(() => {
+beforeAll(() => {
   db = new Database(":memory:");
   createSchema(db);
   runMigrations(db);
+});
+
+beforeEach(() => {
+  db.pragma("foreign_keys = OFF");
+  db.exec(`
+    DELETE FROM fleet_runtime_leases;
+    DELETE FROM fleet_resource_leases;
+    DELETE FROM fleet_events;
+    DELETE FROM fleet_artifacts;
+    DELETE FROM fleet_verifications;
+    DELETE FROM fleet_workers;
+    DELETE FROM fleet_tasks;
+    DELETE FROM fleet_runs;
+  `);
+  db.pragma("foreign_keys = ON");
   addRun();
 });
 
@@ -181,6 +205,9 @@ afterEach(async () => {
   unblockOutstanding.clear();
   await Promise.allSettled([...outstanding]);
   expect(fleetVerificationInFlightCount()).toBe(0);
+});
+
+afterAll(() => {
   db.close();
 });
 

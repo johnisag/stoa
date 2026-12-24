@@ -22,12 +22,19 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
 import { tmpDir } from "@/lib/platform";
+import { SYSTEM_PROMPT_MAX_LENGTH } from "@/lib/api-security";
 
 const holder = vi.hoisted(() => ({
   db: null as unknown as Database.Database,
@@ -92,7 +99,8 @@ const sessionRow = async (response: Response) =>
 function addSession(
   id: string,
   workingDirectory: string,
-  projectId: string | null
+  projectId: string | null,
+  agentType = "claude"
 ): void {
   queries
     .createSession(holder.db)
@@ -105,7 +113,7 @@ function addSession(
       "sonnet",
       null,
       "sessions",
-      "claude",
+      agentType,
       0,
       projectId
     );
@@ -154,13 +162,7 @@ beforeEach(() => {
     1
   );
   createProject.run("proj2", "Target", targetRoot, "claude", "sonnet", null, 2);
-  holder.db
-    .prepare(
-      `INSERT INTO projects
-       (id, name, working_directory, is_uncategorized, sort_order)
-       VALUES ('uncategorized', 'Uncategorized', '~', 1, 999999)`
-    )
-    .run();
+  // No placeholder project is seeded.
 });
 
 afterEach(() => {
@@ -204,6 +206,120 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     // The destination is a SUBFOLDER of proj2: filing must not move the session's
     // cwd up to the project root (that would run the agent in the wrong directory).
     expect(session.working_directory).toBe(realpathSync(insideTarget));
+  });
+
+  it("adopts the destination project even when home already allows the move", async () => {
+    const homeProject = path.join(holder.home, "code", "home-project");
+    mkdirSync(homeProject, { recursive: true });
+    queries
+      .createProject(holder.db)
+      .run("home", "Home project", homeProject, "claude", "sonnet", null, 3);
+    addSession("loose", holder.home, null);
+
+    const response = await patch("loose", { workingDirectory: homeProject });
+    expect(response.status).toBe(200);
+    const session = await sessionRow(response);
+    expect(session.project_id).toBe("home");
+    expect(session.working_directory).toBe(realpathSync(homeProject));
+  });
+
+  it("rejects an empty cwd even when the server runs inside home", async () => {
+    addSession("loose", holder.home, null);
+    const previous = process.cwd();
+    process.chdir(holder.home);
+    try {
+      const response = await patch("loose", { workingDirectory: "" });
+      expect(response.status).toBe(400);
+      const row = holder.db
+        .prepare("SELECT working_directory FROM sessions WHERE id = 'loose'")
+        .get() as { working_directory: string };
+      expect(row.working_directory).toBe(holder.home);
+    } finally {
+      process.chdir(previous);
+    }
+  });
+
+  it("rejects a regular file even when it is inside home", async () => {
+    const file = path.join(holder.home, "cwd.txt");
+    writeFileSync(file, "not a directory");
+    addSession("loose", holder.home, null);
+
+    const response = await patch("loose", { workingDirectory: file });
+    expect(response.status).toBe(400);
+    const row = holder.db
+      .prepare(
+        "SELECT project_id, working_directory FROM sessions WHERE id = 'loose'"
+      )
+      .get() as { project_id: string | null; working_directory: string };
+    expect(row.project_id).toBeNull();
+    expect(row.working_directory).toBe(holder.home);
+  });
+
+  it("does not auto-register a folder for a shell session", async () => {
+    addSession("shell", holder.home, null, "shell");
+    const before = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    const response = await patch("shell", { workingDirectory: foreignRoot });
+    expect(response.status).toBe(403);
+    expect(await errorOf(response)).toBe(HOME_FOLDERS_ONLY);
+    const after = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    expect(after).toBe(before);
+    const row = holder.db
+      .prepare("SELECT project_id FROM sessions WHERE id = 'shell'")
+      .get() as { project_id: string | null };
+    expect(row.project_id).toBeNull();
+  });
+
+  it("keeps the registered project when a later field is invalid", async () => {
+    addSession("loose", fixtureRoot, null);
+    const before = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    const response = await patch("loose", {
+      workingDirectory: foreignRoot,
+      systemPrompt: "x".repeat(SYSTEM_PROMPT_MAX_LENGTH + 1),
+    });
+    expect(response.status).toBe(400);
+    const after = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    // Registration is durable: the new row survives, but the failed PATCH does
+    // not move or re-file the session itself.
+    expect(after).toBe(before + 1);
+    const row = holder.db
+      .prepare(
+        "SELECT project_id, working_directory FROM sessions WHERE id = 'loose'"
+      )
+      .get() as { project_id: string | null; working_directory: string };
+    expect(row.project_id).toBeNull();
+    expect(row.working_directory).toBe(fixtureRoot);
+
+    // A later move to the same folder reuses the surviving project.
+    const retry = await patch("loose", { workingDirectory: foreignRoot });
+    expect(retry.status).toBe(200);
+    const moved = await sessionRow(retry);
+    expect(
+      holder.db
+        .prepare("SELECT id FROM projects WHERE working_directory = ?")
+        .get(realpathSync(foreignRoot))
+    ).toMatchObject({ id: moved.project_id });
+    const finalCount = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    expect(finalCount).toBe(before + 1);
   });
 
   it("does not re-file a session that owns a worktree", async () => {
@@ -255,7 +371,7 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     const row = holder.db
       .prepare("SELECT project_id FROM sessions WHERE id = 'owned'")
       .get() as { project_id: string };
-    expect(row.project_id).toBe("uncategorized");
+    expect(row.project_id).toBeNull();
   });
 
   it("still accepts a folder inside the project", async () => {
@@ -269,20 +385,14 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     );
   });
 
-  it.each([
-    ["no project", null],
-    ["the Uncategorized placeholder", "uncategorized"],
-  ] as const)(
-    "refuses a volume root for a session with %s (a root can never be a project)",
-    async (_label, projectId) => {
-      addSession("loose", fixtureRoot, projectId);
-      const response = await patch("loose", {
-        workingDirectory: filesystemRoot,
-      });
-      expect(response.status).toBe(403);
-      expect(await errorOf(response)).toBe(HOME_FOLDERS_ONLY);
-    }
-  );
+  it("refuses a volume root for an unfiled session", async () => {
+    addSession("loose", fixtureRoot, null);
+    const response = await patch("loose", {
+      workingDirectory: filesystemRoot,
+    });
+    expect(response.status).toBe(403);
+    expect(await errorOf(response)).toBe(HOME_FOLDERS_ONLY);
+  });
 });
 
 describe("PATCH /api/sessions/[id] project", () => {
@@ -342,7 +452,17 @@ describe("PATCH /api/sessions/[id] move with a new folder", () => {
     expect(await errorOf(response)).toBe(OUTSIDE_PROJECT);
   });
 
-  it("tells a move to Uncategorized that the folder must be under the home folder", async () => {
+  it("treats the legacy Uncategorized id as an explicit unfile request", async () => {
+    addSession("bound", projectRoot, "proj1");
+    const response = await patch("bound", {
+      projectId: "uncategorized",
+      workingDirectory: holder.home,
+    });
+    expect(response.status).toBe(200);
+    expect((await sessionRow(response)).project_id).toBeNull();
+  });
+
+  it("still requires an unfiled folder to be under home", async () => {
     addSession("bound", projectRoot, "proj1");
     const response = await patch("bound", {
       projectId: "uncategorized",

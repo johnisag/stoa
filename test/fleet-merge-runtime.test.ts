@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { access, mkdtemp, readFile, rm, unlink, writeFile } from "fs/promises";
 import { promisify } from "util";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { resolve } from "path";
 import { createSchema } from "@/lib/db/schema";
@@ -902,6 +902,10 @@ describe("Fleet exact-SHA merge runtime", () => {
     db = new Database(":memory:");
     db.pragma("foreign_keys = ON");
     createSchema(db);
+  });
+
+  afterEach(() => {
+    if (db.open) db.close();
   });
 
   it("rotates an actionable 21st merge candidate past twenty inert runs", async () => {
@@ -2095,6 +2099,7 @@ describe("Fleet exact-SHA merge runtime", () => {
       const result = (await execFileAsync(gitBinary, args, {
         cwd,
         encoding: "utf8",
+        timeout: 15_000,
         windowsHide: true,
         maxBuffer: 1024 * 1024,
       })) as { stdout: string; stderr: string };
@@ -2161,7 +2166,7 @@ describe("Fleet exact-SHA merge runtime", () => {
     } finally {
       await rm(repo, { recursive: true, force: true });
     }
-  });
+  }, 120_000);
 
   it.each<VerificationMutation>(["tracked", "staged", "untracked", "head"])(
     "rejects and removes %s verifier mutation from the final integration head",

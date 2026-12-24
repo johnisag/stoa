@@ -27,7 +27,7 @@ beforeEach(() => {
     DELETE FROM fleet_tasks;
     DELETE FROM fleet_runs;
     DELETE FROM dispatch_repos;
-    DELETE FROM projects WHERE id <> 'uncategorized';
+    DELETE FROM projects;
   `);
 });
 

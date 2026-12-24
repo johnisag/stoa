@@ -1,16 +1,53 @@
 // @vitest-environment jsdom
 /**
- * A project saved with an agent Stoa no longer has (Cline, removed in #440)
- * must open Project Settings on Claude instead of crashing it: the dialog looks
- * the agent up with getProviderDefinition while rendering, which throws on an
- * unknown id, and the app has no error boundary to catch that.
+ * Project Settings never renders or submits Default Agent / Default Model (New
+ * Session is the only agent/model surface): its partial update leaves stored
+ * defaults untouched. A project saved with a removed agent (Cline) still renders
+ * safely, and the Initial Prompt help note reads the project's own provider
+ * (with getProvider's Claude fallback for removed/legacy agents).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { Component, type ReactNode } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectSettingsDialog } from "@/components/Projects/ProjectSettingsDialog";
 import type { ProjectWithRepositories } from "@/lib/projects";
+
+const mocks = vi.hoisted(() => ({
+  mutateAsync: vi.fn(),
+}));
+
+vi.mock("@/data/projects", () => ({
+  useUpdateProject: () => ({
+    mutateAsync: mocks.mutateAsync,
+    isPending: false,
+  }),
+}));
+
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+});
 
 class Boundary extends Component<
   { onError: (e: Error) => void; children?: ReactNode },
@@ -38,7 +75,7 @@ function makeProject(
     working_directory: "~/work",
     agent_type: agentType,
     default_model: defaultModel,
-    initial_prompt: null,
+    initial_prompt: "keep this prompt",
     verify_command: null,
     expanded: true,
     sort_order: 0,
@@ -53,6 +90,7 @@ function makeProject(
 
 function mount(project: ProjectWithRepositories) {
   const errors: Error[] = [];
+  const onSave = vi.fn();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -63,18 +101,20 @@ function mount(project: ProjectWithRepositories) {
           project={project}
           open
           onClose={() => {}}
-          onSave={() => {}}
+          onSave={onSave}
         />
       </Boundary>
     </QueryClientProvider>
   );
-  return errors;
+  return { errors, onSave };
 }
 
 beforeEach(() => {
+  mocks.mutateAsync.mockReset();
+  mocks.mutateAsync.mockResolvedValue({});
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => Response.json([]))
+    vi.fn(async () => Response.json({}))
   );
 });
 
@@ -83,19 +123,54 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Project Settings with a project whose agent was removed", () => {
-  it("renders on Claude, with Claude's default model", async () => {
-    const errors = mount(makeProject("cline"));
-    await new Promise((r) => setTimeout(r, 50));
+describe("Project Settings agent/model removal and removed-agent fallback", () => {
+  it("renders a removed-agent project safely with no agent/model controls and saves a partial update", async () => {
+    const { errors, onSave } = mount(makeProject("cline", "old-model"));
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("cline project")).toBeTruthy()
+    );
     expect(errors.map((e) => e.message)).toEqual([]);
-    expect(screen.getByText("Default Agent")).toBeTruthy();
-    expect(screen.getAllByText("Sonnet").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Default Agent")).toBeNull();
+    expect(screen.queryByText("Default Model")).toBeNull();
+    expect(screen.queryByText(/doesn't accept a launch prompt yet/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(mocks.mutateAsync).toHaveBeenCalledTimes(1);
+    const payload = mocks.mutateAsync.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >;
+    expect(payload).toMatchObject({
+      projectId: "p-cline",
+      name: "cline project",
+      workingDirectory: "~/work",
+      initialPrompt: "keep this prompt",
+    });
+    expect(payload).not.toHaveProperty("agentType");
+    expect(payload).not.toHaveProperty("defaultModel");
+    expect(errors.map((e) => e.message)).toEqual([]);
   });
 
-  it("keeps a legacy project with no agent on Claude and its model", async () => {
-    const errors = mount(makeProject(null, "opus"));
-    await new Promise((r) => setTimeout(r, 50));
+  it("keeps a legacy project with a null agent from crashing", async () => {
+    const { errors } = mount(makeProject(null, "opus"));
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("null project")).toBeTruthy()
+    );
     expect(errors.map((e) => e.message)).toEqual([]);
-    expect(screen.getAllByText("Opus").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Default Model")).toBeNull();
+  });
+
+  it("derives the Initial Prompt help note from project.agent_type", async () => {
+    const { errors } = mount(makeProject("freehand", ""));
+    await waitFor(() =>
+      expect(
+        screen.getByText(/doesn't accept a launch prompt yet/)
+      ).toBeTruthy()
+    );
+    expect(
+      screen.getByText(/Note: FreeHand doesn't accept a launch prompt yet/)
+    ).toBeTruthy();
+    expect(errors.map((e) => e.message)).toEqual([]);
   });
 });

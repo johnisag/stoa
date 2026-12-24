@@ -10,8 +10,8 @@ import type { Session } from "@/lib/db";
  * never standalone switch targets — in the order they're laid out:
  *
  *  - Projects view (any projects exist): project order, then each project's
- *    sessions in list order (matching `ProjectsSection`). `project_id` of null
- *    buckets under the "uncategorized" project.
+ *    sessions in list order (matching `ProjectsSection`). Unfiled sessions
+ *    follow the project rows, matching the presentational Unfiled section.
  *  - Group view (no projects): grouped by `group_path` in first-appearance
  *    order. (The full group hierarchy lives only in the sidebar; this is a
  *    faithful-enough flattening for a list with no projects.)
@@ -43,7 +43,7 @@ export function getSwitchableSessionOrder(
     // Projects view: iterate projects in order, then their sessions in list order.
     for (const project of projects) {
       for (const s of navigable) {
-        if ((s.project_id || "uncategorized") === project.id) push(s.id);
+        if (s.project_id === project.id) push(s.id);
       }
     }
   } else {

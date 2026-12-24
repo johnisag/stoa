@@ -10,7 +10,7 @@
  *
  * The working directory comes from the RESOLVED project the caller passes (looked
  * up server-side from projectId) — never from the agent/client. auto_approve is
- * hard-wired OFF: a chatbox-created session is never permission-bypassing.
+ * hard-wired OFF: a scheduled session is never permission-bypassing.
  */
 
 import { randomUUID } from "crypto";
@@ -30,9 +30,9 @@ export interface ResolvedProject {
 export interface CreatedSession {
   id: string;
   name: string;
-  /** The seed prompt to send as the first keystroke, if the proposal included
-   * one. Not stored in the DB — returned to the client which delivers it via
-   * the same mechanism the New Session dialog uses (first terminal input). */
+  /** The seed prompt to queue for the new session, if the scheduled target
+   * included one. Not stored in the DB — returned to the scheduler, which
+   * delivers it after launch. */
   initialPrompt?: string;
 }
 
@@ -77,7 +77,7 @@ export function executeCreateSession(
     null, // systemPrompt
     "sessions", // groupPath
     agentType,
-    0, // auto_approve OFF — a chatbox-created session never bypasses permissions
+    0, // auto_approve OFF — scheduled sessions never bypass permissions
     project.id
   );
 

@@ -127,7 +127,7 @@ function insertRealWorkflowWorker(
       null,
       "sessions",
       "claude",
-      "uncategorized",
+      null,
       null,
       null,
       null,

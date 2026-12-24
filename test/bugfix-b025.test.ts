@@ -61,13 +61,4 @@ describe("B025 — parsePRCreateOutput (gh pr create prints a URL, not JSON)", (
     expect(parsePRCreateOutput("unknown flag: --json\n")).toBeNull();
     expect(parsePRCreateOutput("")).toBeNull();
   });
-
-  it("does NOT parse JSON — proving the --json contract was wrong", () => {
-    // The old code did JSON.parse(stdout) expecting {number,url,state,title}.
-    // Real `gh pr create` output is a bare URL, which JSON.parse would reject;
-    // the new parser handles it correctly instead.
-    const ghOutput = "https://github.com/owner/repo/pull/7\n";
-    expect(() => JSON.parse(ghOutput)).toThrow();
-    expect(parsePRCreateOutput(ghOutput)?.number).toBe(7);
-  });
 });

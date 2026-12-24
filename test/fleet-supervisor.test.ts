@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
 import {
@@ -178,6 +178,8 @@ describe("Fleet supervisor", () => {
     createSchema(db);
     seed(db);
   });
+
+  afterEach(() => db.close());
 
   it("builds a bounded, deterministic, secret-safe durable snapshot", () => {
     const first = getFleetSupervisorSnapshot(RUN_ID, db, {

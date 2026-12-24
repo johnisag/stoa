@@ -4,10 +4,9 @@
  * session/day) and the fleet-history read. The DB wrappers take an explicit `db`,
  * so no module mock is needed — a fresh in-memory schema is passed directly.
  */
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import {
   costSamplesFromComputed,
   aggregateFleetHistory,
@@ -245,10 +244,17 @@ describe("persist + read round-trip (in-memory SQLite)", () => {
     { id: "b", name: "beta", tmux_name: "tb", agent_type: "claude" },
   ] as unknown as Session[];
 
-  beforeEach(() => {
+  beforeAll(() => {
     db = new Database(":memory:");
-    createSchema(db);
-    runMigrations(db);
+    createSchema(db); // current schema suffices (session_costs DDL is here)
+  });
+
+  beforeEach(() => {
+    db.prepare("DELETE FROM session_costs").run();
+  });
+
+  afterAll(() => {
+    db.close();
   });
 
   const dayMs = (day: string) => Date.parse(`${day}T12:00:00.000Z`);

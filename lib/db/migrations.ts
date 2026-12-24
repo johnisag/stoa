@@ -3750,6 +3750,58 @@ const migrations: Migration[] = [
       db.exec(`DROP TABLE IF EXISTS token_projects`);
     },
   },
+  {
+    id: 93,
+    name: "drop_uncategorized_project",
+    up: (db) => {
+      // Projectless sessions carry project_id = NULL going forward; the seeded
+      // 'uncategorized' placeholder project and its flag column are removed.
+      // One transaction wraps the trigger drop, data rewrite, schema repair and
+      // column drop, so any failure rolls back to the intact pre-93 state.
+      db.transaction(() => {
+        if (
+          hasTable(db, "sessions") &&
+          hasColumn(db, "sessions", "project_id")
+        ) {
+          // Server-owned sessions reject project_id updates via
+          // trg_sessions_launch_profile_immutable; lift it for this rewrite and
+          // restore/validate both launch-profile triggers immediately after.
+          db.exec(
+            `DROP TRIGGER IF EXISTS trg_sessions_launch_profile_immutable`
+          );
+          db.exec(
+            `UPDATE sessions SET project_id = NULL WHERE project_id = 'uncategorized'`
+          );
+          // Restore/validate inside the same transaction so no trigger gap can
+          // be observed. Skipped when there is no project_id column to rewrite
+          // (e.g. a partial synthetic sessions table).
+          ensureSessionLaunchProfileSchema(db);
+        }
+
+        if (hasTable(db, "projects")) {
+          // Legacy dev_servers.project_id FKs use NO ACTION (and NOT NULL on
+          // some schemas), so clear its placeholder rows explicitly before the
+          // project delete; other child tables cascade or SET NULL by FK.
+          if (
+            hasTable(db, "dev_servers") &&
+            hasColumn(db, "dev_servers", "project_id")
+          ) {
+            db.exec(
+              `DELETE FROM dev_servers WHERE project_id = 'uncategorized'`
+            );
+          }
+          if (hasColumn(db, "projects", "is_uncategorized")) {
+            db.exec(
+              `DELETE FROM projects WHERE id = 'uncategorized' AND is_uncategorized = 1`
+            );
+            db.exec(`ALTER TABLE projects DROP COLUMN is_uncategorized`);
+          } else {
+            db.exec(`DELETE FROM projects WHERE id = 'uncategorized'`);
+          }
+        }
+      }).immediate();
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

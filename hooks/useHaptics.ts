@@ -5,8 +5,7 @@
  *
  * A feature-detected `navigator.vibrate` wrapper. Vibration is a mobile-only web
  * capability (desktop browsers don't implement it, or return false), so firing a
- * pattern is inherently a no-op on desktop and needs no separate `isMobile` gate —
- * the same reason the existing `useKeyRepeat` haptic fires unconditionally.
+ * pattern is inherently a no-op on desktop and needs no separate `isMobile` gate.
  *
  * SSR-safe: `navigator` is only touched behind a `typeof` guard, and every helper
  * silently no-ops when vibrate is unsupported (or the platform ignores it).

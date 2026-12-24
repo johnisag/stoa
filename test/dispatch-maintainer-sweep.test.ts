@@ -72,7 +72,7 @@ function addSessionWithId(
       "sessions",
       "claude",
       1,
-      "uncategorized"
+      null
     );
   if (worktree) {
     queries

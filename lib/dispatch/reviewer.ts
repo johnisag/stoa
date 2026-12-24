@@ -540,7 +540,7 @@ export async function spawnWorktreeWorker(
         "sessions",
         target.agentType,
         1,
-        target.projectId ?? "uncategorized"
+        target.projectId ?? null
       );
     // Persist worktree/branch on the session row (consistency with dispatcher)
     // so reviewer/fixer sessions are complete for diff/branch lookups.

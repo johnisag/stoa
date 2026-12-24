@@ -33,27 +33,21 @@ import { useNewSessionForm } from "@/components/NewSessionDialog/hooks/useNewSes
 
 const HOME = "/home/ada";
 
-const project = (
-  id: string,
-  working_directory: string,
-  is_uncategorized = false
-) =>
+const project = (id: string, working_directory: string) =>
   ({
     id,
     name: id,
     working_directory,
     agent_type: "codex",
     default_model: "",
-    is_uncategorized,
     devServers: [],
     startupCommands: [],
   }) as unknown as ProjectWithDevServers;
 
-const UNCATEGORIZED = project("uncategorized", "~", true);
 const ALPHA = project("alpha", "/work/alpha");
 const BETA = project("beta", "/work/beta");
 const GAMMA = project("gamma", "/work/gamma");
-const LIST = [UNCATEGORIZED, ALPHA, BETA];
+const LIST = [ALPHA, BETA];
 const base = { onCreated: vi.fn(), onClose: vi.fn() };
 
 type Form = ReturnType<typeof useNewSessionForm>;
@@ -119,10 +113,7 @@ describe("New Session form: the project follows the working directory", () => {
   });
 
   it("resolves a ~ path from the folder picker against the home directory", () => {
-    const home = [
-      UNCATEGORIZED,
-      project("stoa", HOME + "/projects/stoa-clean"),
-    ];
+    const home = [project("stoa", HOME + "/projects/stoa-clean")];
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects: home })
     );
@@ -146,7 +137,7 @@ describe("New Session form: the project follows the working directory", () => {
       useNewSessionForm({
         ...base,
         open: true,
-        projects: [UNCATEGORIZED, ALPHA],
+        projects: [ALPHA],
       })
     );
     const fallback = resolveModelForAgent("codex", "");
@@ -174,13 +165,11 @@ describe("New Session form: the project follows the working directory", () => {
   });
 
   it("sends the folder without surrounding spaces", async () => {
-    const onCreateProject = vi.fn(async () => "gamma");
     const { result } = renderHook(() =>
       useNewSessionForm({
         ...base,
         open: true,
-        projects: [UNCATEGORIZED, ALPHA],
-        onCreateProject,
+        projects: [ALPHA],
       })
     );
     act(() => result.current.setWorkingDirectory("  /work/alpha/lib  "));
@@ -190,18 +179,8 @@ describe("New Session form: the project follows the working directory", () => {
 
     act(() => result.current.setWorkingDirectory(" /work/gamma "));
     expect(result.current.trimmedDirectory).toBe("/work/gamma");
-    act(() => {
-      result.current.setShowNewProject(true);
-      result.current.setNewProjectName("gamma");
-    });
-    await act(async () => {
-      await result.current.handleCreateProject();
-    });
-    expect(onCreateProject).toHaveBeenCalledWith(
-      "gamma",
-      "/work/gamma",
-      "codex"
-    );
+    await submit(result.current);
+    expect(submitted().workingDirectory).toBe("/work/gamma");
   });
 });
 
@@ -210,39 +189,37 @@ describe("New Session form: seeding", () => {
     const { result, rerender } = renderHook(
       ({ projects }: { projects: ProjectWithDevServers[] }) =>
         useNewSessionForm({ ...base, open: true, projects }),
-      { initialProps: { projects: [UNCATEGORIZED, ALPHA] } }
+      { initialProps: { projects: [ALPHA] } }
     );
     act(() => result.current.setWorkingDirectory("/elsewhere/repo"));
     act(() => result.current.handleProjectChange(null));
-    rerender({ projects: [UNCATEGORIZED, ALPHA, GAMMA] });
+    rerender({ projects: [ALPHA, GAMMA] });
     expect(result.current.workingDirectory).toBe("/elsewhere/repo");
     expect(result.current.projectId).toBeNull();
   });
 
-  it("keeps a project created inline selected, in the folder that was typed", async () => {
-    const onCreateProject = vi.fn(async () => "gamma");
+  it("never creates a project inline: an unmatched folder stays project-less on submit", async () => {
     const { result, rerender } = renderHook(
       ({ projects }: { projects: ProjectWithDevServers[] }) =>
-        useNewSessionForm({ ...base, open: true, projects, onCreateProject }),
-      { initialProps: { projects: [UNCATEGORIZED, ALPHA] } }
+        useNewSessionForm({ ...base, open: true, projects }),
+      { initialProps: { projects: [ALPHA] } }
     );
+    expect("handleCreateProject" in result.current).toBe(false);
+    expect("showNewProject" in result.current).toBe(false);
+
     act(() => result.current.setWorkingDirectory("/work/gamma"));
-    act(() => {
-      result.current.setShowNewProject(true);
-      result.current.setNewProjectName("gamma");
-    });
-    await act(async () => {
-      await result.current.handleCreateProject();
-    });
-    expect(onCreateProject).toHaveBeenCalledWith(
-      "gamma",
-      "/work/gamma",
-      "codex"
-    );
-    // The new project reaches the list a moment after the form selects it.
-    rerender({ projects: [UNCATEGORIZED, ALPHA, GAMMA] });
-    expect(result.current.projectId).toBe("gamma");
+    expect(result.current.projectId).toBeNull();
     expect(result.current.workingDirectory).toBe("/work/gamma");
+
+    // A folder registered elsewhere while the dialog is open is not auto-bound
+    // by the seeding pass; submitting sends no project id the server must check.
+    rerender({ projects: [ALPHA, GAMMA] });
+    expect(result.current.projectId).toBeNull();
+    await submit(result.current);
+    expect(submitted()).toMatchObject({
+      projectId: null,
+      workingDirectory: "/work/gamma",
+    });
   });
 
   it("waits for the project list before seeding", () => {
@@ -252,14 +229,14 @@ describe("New Session form: seeding", () => {
       { initialProps: { projects: [] as ProjectWithDevServers[] } }
     );
     expect(result.current.projectId).toBeNull();
-    rerender({ projects: [UNCATEGORIZED, ALPHA] });
+    rerender({ projects: [ALPHA] });
     expect(result.current.projectId).toBe("alpha");
   });
 
   it("seeds again on the next open", () => {
     const { result, rerender } = renderHook(
       ({ open }: { open: boolean }) =>
-        useNewSessionForm({ ...base, open, projects: [UNCATEGORIZED, ALPHA] }),
+        useNewSessionForm({ ...base, open, projects: [ALPHA] }),
       { initialProps: { open: true } }
     );
     act(() => result.current.handleProjectChange(null));
@@ -283,17 +260,13 @@ describe("New Session form: a requested project", () => {
     expect(result.current.workingDirectory).toBe("/work/beta");
   });
 
-  it("opens on no project when it was requested from Uncategorized", () => {
+  it("clears a chosen project without moving the folder when given null", () => {
     const { result } = renderHook(() =>
-      useNewSessionForm({
-        ...base,
-        open: true,
-        projects: [UNCATEGORIZED, ALPHA],
-        selectedProjectId: "uncategorized",
-      })
+      useNewSessionForm({ ...base, open: true, projects: LIST })
     );
+    act(() => result.current.handleProjectChange(null));
     expect(result.current.projectId).toBeNull();
-    expect(result.current.workingDirectory).toBe("~");
+    expect(result.current.workingDirectory).toBe("/work/alpha");
   });
 
   it("opens on no project when the requested project no longer exists", () => {
@@ -301,7 +274,7 @@ describe("New Session form: a requested project", () => {
       useNewSessionForm({
         ...base,
         open: true,
-        projects: [UNCATEGORIZED, ALPHA],
+        projects: [ALPHA],
         selectedProjectId: "deleted",
       })
     );
@@ -315,7 +288,7 @@ describe("New Session form: submitting", () => {
       useNewSessionForm({
         ...base,
         open: true,
-        projects: [UNCATEGORIZED, ALPHA],
+        projects: [ALPHA],
       })
     );
     await submit(result.current);
@@ -329,9 +302,9 @@ describe("New Session form: submitting", () => {
     const { result, rerender } = renderHook(
       ({ projects }: { projects: ProjectWithDevServers[] }) =>
         useNewSessionForm({ ...base, open: true, projects }),
-      { initialProps: { projects: [UNCATEGORIZED, ALPHA] } }
+      { initialProps: { projects: [ALPHA] } }
     );
-    rerender({ projects: [UNCATEGORIZED] });
+    rerender({ projects: [] });
     await submit(result.current);
     expect(submitted()).toMatchObject({
       projectId: null,
@@ -344,7 +317,7 @@ describe("New Session form: submitting", () => {
       useNewSessionForm({
         ...base,
         open: true,
-        projects: [UNCATEGORIZED, ALPHA],
+        projects: [ALPHA],
       })
     );
     await submit(result.current);
@@ -357,7 +330,7 @@ describe("New Session form: submitting", () => {
       useNewSessionForm({
         ...base,
         open: true,
-        projects: [UNCATEGORIZED, ALPHA],
+        projects: [ALPHA],
       })
     );
     mocks.mutate.mockImplementationOnce(
@@ -368,16 +341,21 @@ describe("New Session form: submitting", () => {
         });
       }
     );
-    await submit(result.current);
-    expect(mocks.setPendingPrompt).toHaveBeenCalledWith(
-      "s-1",
-      "from the project defaults"
-    );
-    // Flush the 300ms close delay so the onSuccess timer finishes inside act().
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 350));
-    });
-    expect(base.onCreated).toHaveBeenCalledWith("s-1");
+    vi.useFakeTimers();
+    try {
+      await submit(result.current);
+      expect(mocks.setPendingPrompt).toHaveBeenCalledWith(
+        "s-1",
+        "from the project defaults"
+      );
+      // Flush the 300ms close delay so the onSuccess timer finishes inside act().
+      act(() => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(base.onCreated).toHaveBeenCalledWith("s-1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -391,7 +369,7 @@ describe("New Session form: the model", () => {
   ): ProjectWithDevServers => ({ ...baseProject, default_model });
 
   it("follows a project's default until a model is picked, then keeps the pick", () => {
-    const projects = [UNCATEGORIZED, ALPHA, withDefault(BETA, PROJECT_DEFAULT)];
+    const projects = [ALPHA, withDefault(BETA, PROJECT_DEFAULT)];
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects })
     );
@@ -409,7 +387,6 @@ describe("New Session form: the model", () => {
     // can reset the model there; gamma brings its own default.
     const fallback = resolveModelForAgent("codex", "");
     const projects = [
-      UNCATEGORIZED,
       ALPHA,
       withDefault(BETA, fallback),
       withDefault(GAMMA, PROJECT_DEFAULT),
@@ -432,7 +409,7 @@ describe("New Session form: the model", () => {
       useNewSessionForm({
         ...base,
         open: true,
-        projects: [UNCATEGORIZED, ALPHA],
+        projects: [ALPHA],
       })
     );
     act(() => result.current.setModel(PICK));
@@ -447,7 +424,7 @@ describe("New Session form: the model", () => {
         useNewSessionForm({
           ...base,
           open,
-          projects: [UNCATEGORIZED, ALPHA],
+          projects: [ALPHA],
         }),
       { initialProps: { open: true } }
     );
@@ -466,7 +443,7 @@ describe("New Session form: the model", () => {
       { initialProps: { projects: [] as ProjectWithDevServers[] } }
     );
     act(() => result.current.setModel(PICK));
-    rerender({ projects: [UNCATEGORIZED, ALPHA] });
+    rerender({ projects: [ALPHA] });
     expect(result.current.agentType).toBe("codex");
     expect(result.current.model).toBe(resolveModelForAgent("codex", ""));
   });

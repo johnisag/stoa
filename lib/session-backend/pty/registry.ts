@@ -319,7 +319,16 @@ export function resolveCwd(cwd: string): string {
 /** Exposed for tests/diagnostics. */
 export async function _resetRegistryForTests(): Promise<void> {
   const live = [...sessions.values()];
-  for (const session of live) session.kill();
-  await Promise.all(live.map((session) => session.waitForExit()));
+  await Promise.all(
+    live.map(async (session) => {
+      try {
+        // Bounded graceful window, then Windows tree reap (taskkill /T /F) so
+        // orphaned child processes don't hold pipes open for 5s per session.
+        await session.killAndWait(500);
+      } catch {
+        // best-effort test teardown; never reject or skip remaining sessions
+      }
+    })
+  );
   sessions.clear();
 }

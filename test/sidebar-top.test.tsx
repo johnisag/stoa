@@ -31,9 +31,8 @@ afterEach(cleanup);
 
 type Handler = Exclude<keyof SidebarTopProps, "collapseLabel">;
 
-// The four "Projects and sessions" items, in menu order, with their props.
+// The three "Projects and sessions" items, in menu order, with their props.
 const PROJECT_ITEMS: [string, Handler][] = [
-  ["New project", "onNewProject"],
   ["Open project", "onOpenProject"],
   ["Clone from GitHub", "onCloneFromGithub"],
   ["Kill all sessions", "onKillAll"],
@@ -56,7 +55,6 @@ const HANDLERS: Handler[] = [
   "onOpenRuns",
   "onOpenProjects",
   "onNewSession",
-  "onNewProject",
   "onOpenProject",
   "onCloneFromGithub",
   "onKillAll",
@@ -71,7 +69,6 @@ function renderTop(overrides: Partial<SidebarTopProps> = {}) {
     onOpenRuns: vi.fn(),
     onOpenProjects: vi.fn(),
     onNewSession: vi.fn(),
-    onNewProject: vi.fn(),
     onOpenProject: vi.fn(),
     onCloneFromGithub: vi.fn(),
     onKillAll: vi.fn(),
@@ -203,13 +200,14 @@ describe("SidebarTop", () => {
     expect(classes(label)).toContain("uppercase");
   });
 
-  it("the projects menu lists four actions", () => {
+  it("the projects menu lists Open project, Clone from GitHub, and Kill all (no New project)", () => {
     renderTop();
     const { menu } = openProjectsMenu();
     const items = screen.getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual(
       PROJECT_ITEMS.map(([label]) => label)
     );
+    expect(screen.queryByRole("menuitem", { name: /new project/i })).toBeNull();
     expect(items[items.length - 1].getAttribute("data-variant")).toBe(
       "destructive"
     );
@@ -261,7 +259,7 @@ describe("SidebarTop", () => {
     fireEvent.click(
       screen
         .getAllByRole("menuitem")
-        .find((el) => el.textContent === "New project")!
+        .find((el) => el.textContent === "Open project")!
     );
     const { menu } = openProjectsMenu();
     fireEvent.keyDown(menu, { key: "Escape" });
@@ -277,9 +275,7 @@ describe("SidebarTop", () => {
     const trigger = screen.getByRole("button", {
       name: "Projects and sessions",
     });
-    expect(trigger.getAttribute("title")).toBe(
-      "New project, open project, clone, kill all"
-    );
+    expect(trigger.getAttribute("title")).toBe("Open project, clone, kill all");
   });
 
   it("the New session row keeps its fill while the pointer is on the trigger", () => {

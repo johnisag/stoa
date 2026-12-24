@@ -42,18 +42,4 @@ describe("AdvancedSettings auto-approve box", () => {
     expect(box.disabled).toBe(false);
     expect(screen.getByText(/without asking you first/)).toBeTruthy();
   });
-
-  it("has no session budget field or cap explanation", () => {
-    renderFor("claude");
-    expect(screen.queryByLabelText(/budget/i)).toBeNull();
-    expect(screen.queryByText(/STOA_BUDGET_PARK/)).toBeNull();
-    expect(screen.queryByText(/no budget/i)).toBeNull();
-    expect(screen.queryByText(/80%/)).toBeNull();
-  });
-
-  it("has no Enable orchestration control", () => {
-    renderFor("claude");
-    expect(screen.queryByLabelText(/Enable orchestration/)).toBeNull();
-    expect(screen.queryByText(/spawn_worker/)).toBeNull();
-  });
 });

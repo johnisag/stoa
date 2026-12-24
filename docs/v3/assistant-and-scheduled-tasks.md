@@ -1,280 +1,70 @@
-# My Stoa assistant and scheduled tasks
+# Scheduled tasks
 
-**Status:** Split by the 2026-12-22 simplification. Sections 1–5 (the My Stoa
-assistant: boundary, conversation model, lifecycle, actions/authority, retention)
-describe a surface that was **removed** — the My Stoa UI, the
-`/api/assistant/*` routes, and the `/api/command/propose|preview|execute` routes
-no longer exist, and the `MY-###` requirements are retired. Those sections are
-kept only as the record of the shipped-then-removed design. Sections 6–10 (the
-scheduled Tasks model, semantics, notifications, APIs, and tests) remain
-**current**, minus the retired `assistant_turn` kind: an additive migration
-paused every enabled assistant-turn task, the kind cannot dispatch or be
-created, and its conversations, tasks, and occurrences remain dormant read-only
-history. Last verified: 2026-12-22.
+**Status:** Current behavior specification for Stoa's durable scheduled tasks.
 
-## 1. Assistant boundary
+**Last verified:** 2026-12-24 (`lib/schedule-*.ts`, `lib/scheduler.ts`, `app/api/schedules/**`, `components/views/TasksView/**`).
 
-**Removed 2026-12-22.** Retained as the record of the removed design; nothing in
-this section is current behavior.
+Section numbers 6–10 and the `SCH-###` labels are retained because code and test comments reference them; `SCH-UI-###` UI labels live in
+[product-experience.md](product-experience.md). The filename is kept for existing links. For HTTP request/response shapes and status codes, see
+[`docs/api.md`](../api.md#scheduled-tasks).
 
-My Stoa is a durable conversation and action layer over the existing
-`runAsk` → propose → confirm → execute spine. The current Ask implementation already
-supports `claude`, `codex`, `hermes`, and `prime` through bounded, non-interactive CLI
-calls with provider/model validation. V3 persists that experience instead of creating
-an interactive assistant terminal for every chat.
-
-The assistant has three responsibilities:
-
-1. Persist conversations, turns, and explicit context.
-2. Build bounded prompts for the existing answer/proposal/plan parser.
-3. Present schema-valid actions for separate operator confirmation.
-
-Session creation, terminal input, workflow execution, scheduling, verification, and
-audit evidence remain with their canonical Stoa services. A conversation can link to
-many sessions/runs created by its actions; no implicit backing terminal is required.
-
-V3 retires the duplicate answer-only `/api/ask` surface, which exists at the baseline
-with no client caller. My Stoa uses the same service as `/api/command/propose`, whose
-answer path already subsumes it and whose client is the current chat UI.
-
-## 2. Conversation model
-
-**Removed 2026-12-22.** The tables below stay in the database as dormant,
-read-only history (nothing deleted); the contracts are listed for retention
-reference only.
-
-### 2.1 Conversation
-
-Physical table: `assistant_conversations`.
-
-| Field                                       | Contract                                                          |
-| ------------------------------------------- | ----------------------------------------------------------------- |
-| `id`                                        | Opaque server id                                                  |
-| `title`                                     | Bounded operator-editable title; a generated title is replaceable |
-| `projectId`                                 | Nullable; explicit default project context                        |
-| `defaultProvider` / `defaultModel`          | Existing Ask-provider/model validation                            |
-| `activeTurnId`                              | Nullable; at most one generation per conversation                 |
-| `status`                                    | `active`, `generating`, `needs_approval`, `error`, `archived`     |
-| `revision`                                  | Optimistic-concurrency counter                                    |
-| `createdAt` / `updatedAt` / `lastMessageAt` | UTC ISO timestamps                                                |
-
-A project-free conversation needs no repository, worktree, or terminal. It does not
-inherit a project from an unrelated conversation. A session/run linked by one action
-does not silently become the target of every later action.
-
-Provider/model changes apply to the next one-shot turn and are recorded on the
-resulting messages. Stoa history remains visible, but the UI does not claim that a
-provider-native interactive transcript moved between harnesses.
-
-### 2.2 Message and turn records
-
-Physical table: `assistant_messages`.
-
-| Field                         | Contract                                                                    |
-| ----------------------------- | --------------------------------------------------------------------------- |
-| `id`                          | Opaque server id                                                            |
-| `conversationId` / `sequence` | Unique ordered position within the conversation                             |
-| `turnId`                      | Groups the user input, assistant result, and action records for one request |
-| `role`                        | `user`, `assistant`, `system`, or `action`                                  |
-| `kind`                        | `text`, `proposal`, `plan`, `action_result`, `approval`, `error`            |
-| `body`                        | Bounded display/structured JSON; never credential-bearing settings content  |
-| `provider` / `model`          | Nullable actual turn profile                                                |
-| `idempotencyKey`              | Unique per conversation for client send retries                             |
-| `actionId`                    | Nullable link to the canonical command/audit record                         |
-| `createdAt`                   | UTC ISO timestamp                                                           |
-
-Messages are the durable My Stoa history. Canonical action, session, workflow-run,
-and verification records remain the evidence for what actually executed; assistant
-prose never supersedes them.
-
-API responses paginate messages (default 50, maximum 100). Individual user messages
-are limited to 64 KiB; larger specification inputs use the workflow source importer.
-A conversation keeps full history, while prompt construction is explicitly bounded
-as described below.
-
-### 2.3 Context attachments
-
-Context is explicit and per conversation/turn:
-
-- project id;
-- existing session/run id;
-- workflow definition/revision;
-- validated specification manifest;
-- existing project note/wiki or agent-memory reference.
-
-No vector database, automatic cross-project memory, or hidden whole-filesystem index
-is added. Existing `notes` and `agent_memory` are read only when attached or requested
-through a read-only action. Removing an attachment affects later turns, not historical
-message evidence.
-
-## 3. Send and receive lifecycle
-
-**Removed 2026-12-22.** MY-010 through MY-019 are retired with the assistant
-surface; no one-shot turns exist.
-
-**MY-010** Sending persists the user message, turn id, next sequence, and
-`activeTurnId` in one transaction before any provider process starts. The UI shows
-accepted/generating/completed/error from server state, not optimistic success.
-
-**MY-011** One conversation has one active generation. A send while another is active
-returns `409` with the active turn. Different conversations may run concurrently,
-subject to the existing Ask process/timeout limits.
-
-**MY-012** The assistant service builds a prompt through the existing Ask/Command
-builder using the current Stoa context, explicit attachments, and the latest history
-that fits a deterministic 20-message / 64 KiB budget. The context panel discloses when
-older messages are omitted. Full history remains in SQLite; V3 adds no hidden summary
-or bespoke compaction.
-
-**MY-013** The service calls the existing `runAsk` implementation with clean argv and
-stdin. It does not create a terminal, call `tmux`/`node-pty`, send keystrokes, or add a
-WebSocket protocol. The initial UI renders the completed parsed response; it does not
-simulate token streaming or expose raw chain-of-thought.
-
-**MY-014** Repeating a send with the same idempotency key returns the existing turn.
-A browser refresh may reattach to that turn but cannot submit it again. Provider
-success, parsed answer/proposal/plan, or bounded error is written before `activeTurnId`
-is cleared.
-
-**MY-015** On reconnect, the client refetches the conversation and latest message page.
-Existing `/ws/events` may carry a lightweight conversation invalidation. Terminal bytes
-stay on the existing terminal WebSocket when a linked session is opened.
-
-**MY-016** Offline input remains an unsent local draft. It appears in durable history
-only after the server accepts it. The existing terminal offline prompt queue is not
-reused for one-shot assistant turns.
-
-**MY-017** A transport failure after provider launch marks the turn `error`/`unknown`;
-it never causes a blind second provider call. The operator may explicitly retry into a
-new turn linked to the failed one.
-
-**MY-018** Only providers in `ASK_PROVIDERS` are selectable for one-shot My Stoa turns.
-Other harnesses remain available through normal session/workflow actions. The UI never
-fabricates rich chat/tool events for an unsupported interactive-only provider.
-
-**MY-019** The current `/api/command/propose` parser remains the only response parser.
-Unknown actions or malformed structured output degrade to a plain answer and an audit
-event; they never become executable content.
-
-## 4. Actions and authority
-
-**Removed 2026-12-22.** MY-020 through MY-026 are retired with the assistant
-surface and the Command propose/preview/execute routes. The surviving schedule
-service keeps the underlying principles: an enable confirms only that exact
-definition version, fail-closed unattended gates stay with their owning
-subsystems, and model or schedule triggers never mint approval.
-
-### 4.1 V3 action allowlist
-
-My Stoa may propose only server-implemented, schema-valid actions:
-
-- existing Command Stoa actions (`create_session`, `dispatch_issue`, `open_view`,
-  `list_sessions`, `best_of_n`);
-- create or revise a visual workflow draft;
-- generate a workflow from a validated specification manifest;
-- create, edit, pause, resume, or run-now a scheduled task;
-- start a saved workflow revision after its Start review;
-- inspect an existing session/run/verification result.
-
-New actions join `lib/command/actions.ts` and their execute validators before becoming
-available in chat. There is no arbitrary model-supplied HTTP route, shell command,
-MCP method, or JavaScript callback.
-
-### 4.2 Approval contract
-
-**MY-020** Every mutating proposal displays a server-built preview with action kind,
-target, working directory/repository, harness/model, schedule or workflow revision,
-and relevant unattended/auto-approve consequences.
-
-**MY-021** Confirmation is bound to the canonical proposal digest and current target
-revision. Editing any material field invalidates the old confirmation. Approval is
-single-use and cannot be replayed for another action.
-
-**MY-022** A model response, imported specification, scheduled occurrence, or MCP
-request cannot approve its own proposal. Human/admin authority is verified by the
-same route middleware as the corresponding manual action. `/api/command/execute`
-revalidates the action even when the proposal came from My Stoa.
-
-**MY-023** Read-only inspection uses the existing admin/observer content boundaries.
-The assistant never broadens filesystem, transcript, diff, secret, or session access.
-
-**MY-024** Creating or enabling a schedule is explicit approval to dispatch the exact
-future task definition version. It does not approve provider permission prompts,
-auto-merge, expanded file claims, or a later edited version. Assistant-proposed tasks
-are paused until this separate confirmation.
-
-**MY-025** Destructive, merge, and unattended permission behavior retains the owning
-subsystem's fail-closed gates. My Stoa adds no blanket “always allow” toggle and no
-autonomous MCP tool grant.
-
-**MY-026** Action results link to their canonical session/run/audit ids. The **Open
-terminal** action appears for an accessible linked interactive session; internal
-Fleet/workflow sessions remain under their owning run's output rules.
-
-## 5. Conversation retention and history
-
-**Removed 2026-12-22.** Retained as the record of the removed design; the dormant
-rows keep whatever retention the database already holds and are only read.
-
-- Archive hides a conversation without deleting linked session/run evidence.
-- Delete is separate and confirmed; it does not kill or delete linked sessions/runs.
-- Messages and attachments are bounded in API responses and eligible for explicit
-  retention cleanup; execution/audit evidence follows its owning subsystem.
-- Search filters title, project, and normalized message text through bounded SQLite
-  queries. Raw terminal search remains the existing session-search feature.
-- No conversation is uploaded to an external memory service by Stoa itself. Normal
-  provider API calls still follow the selected Ask harness and settings.
+The My Stoa assistant and its APIs were removed on 2026-12-22. Dormant `assistant_conversations` / `assistant_messages` rows are never read by any
+live route or UI, and the `assistant_turn` task kind is retired history only (§6.2).
 
 ## 6. Scheduled-task model
 
-### 6.1 Reuse boundary
+### 6.1 Execution boundary
 
-V3 extends `lib/scheduler.ts`, the existing `schedules` table, and its server tick.
-Legacy `send_prompt` behavior remains compatible: the prompt is enqueued into an
-existing session, the existing status ticker delivers at an idle boundary, duplicate
-queued prompts coalesce, missing sessions disable the schedule, and the existing
-interval recurrence tests remain authoritative.
+- Tasks fire **only while the Stoa server process is running** — no OS service is installed and a shut-down machine never wakes. Fleet keeps its own
+  campaign scheduler; scheduled tasks do not use Fleet leases or admission.
+- One server-owned loop (`startScheduler` in `lib/schedule-lifecycle.ts`, armed once in `server.ts`) drives every task (§7.2). Routes and MCP tools
+  never arm a loop.
+- Each task pairs one validated **action** with one **cadence rule**, dispatched through per-kind validator, preflight, executor, and recovery
+  handlers in `lib/schedule-targets.ts`. Arbitrary Command actions, shell commands, and HTTP callbacks are not schedulable.
+- Side effects use in-process canonical services, never loopback HTTP: `send_prompt` and `create_session` prompts enter the in-memory prompt queue
+  (`lib/prompt-queue.ts`), delivered by the status ticker at an idle turn boundary. `start_workflow` calls `startPipeline` (`lib/pipeline/start.ts`):
+  durable `workflow_runs` owned by the workflow itself (`workflow_worker` launch profiles), surviving browser disconnects, cancelable, and needing
+  **no interactive conductor session**.
 
-Fleet remains the heavy campaign scheduler. V3 borrows its durable lease, ownership,
-hash-pin, and recovery patterns without creating a third general scheduler.
+### 6.2 Definition and targets
 
-### 6.2 Definition
+`wireSchedule(row)` (`lib/schedule-definition.ts`) returns row columns plus camelCase `action`, `actionHash` (SHA-256 hex of canonical
+`{ kind, target, prompt? }` JSON, re-checked before dispatch), `schedule` (or `null` for legacy recurrence), `timezone`, `missedPolicy` (`"skip"`
+default, or `"catchup_once"`), `nextRunAt` (`null` while paused `enabled !== 1` even though stored `next_run_at` keeps its value), `lastOccurrenceId`,
+`lastOccurrenceStatus` (joined on read), `lastError`, `actor` (`"operator"` or `"mcp"` for new tasks; `"assistant_proposal"` historical only), and
+`version`. `recurrence` and `schedule` are mutually exclusive.
 
-Extend `schedules` additively. The logical definition contains:
+- **`send_prompt` — `{ kind: "send_prompt", sessionId, prompt }`:** target session must exist and be an interactive session role
+  (`isInteractiveSessionRole`); server-owned/internal targets are hidden from reads and refused. Prompt is trimmed, non-empty, at most 20,000
+  characters. At most 100 enabled `send_prompt` tasks per session (`SCHEDULE_MAX_PER_SESSION`), checked on enabled create and enabled retargeting to
+  another session. If the identical prompt is already pending in the queue, nothing new is enqueued and the occurrence ends `skipped_overlap`
+  (`errorSummary`: `"identical prompt still queued — coalesced"`); otherwise it is queued and the occurrence ends `delivered` with `sessionId`
+  (queued, not proof the agent finished). Preflight failure (session deleted or no longer interactive) disables the task with a bounded `lastError`
+  and records no occurrence. Hard-deleting a session also deletes its schedules (`deleteSchedulesForSession`).
+- **`create_session` — `{ kind: "create_session", projectId, agentType?, model?, name?, prompt }`:** `projectId` is required and must be an existing
+  registered project (`getProject`), never auto-registered here. Validation uses `validateCreateSessionParams` (`lib/command/actions.ts`): `agentType`
+  must be supported (defaults to `claude`); `model` is kept only if in the static catalog (`getModelOptions(agentType)`), else dropped to the provider
+  default; `name` is sanitized; `prompt` non-empty, ≤20,000 chars; stored target JSON ≤8 KiB. Execution calls `executeCreateSession` with
+  `working_directory` from the project's current folder and auto-approve hard-wired **off**, then queues the seed prompt, ending `delivered` with the
+  new `sessionId` (not task completion). Missing project disables at due preflight (`404 TARGET_UNAVAILABLE` on create / Run now); an unrecoverable
+  mid-creation crash is handled by recovery (§7.4).
+- **`start_workflow` — `{ kind: "start_workflow", workflowId, revision }`:** `revision` is a positive integer or `"follow_latest"`. Preflight requires
+  an existing, well-formed saved workflow and, for a pinned integer, equality with its **current** revision (only the current saved doc is executable;
+  `follow_latest` runs whatever is current). A missing/malformed workflow or outdated pinned revision disables the task with an explicit `lastError`
+  instead of failing every tick. Execution parses the current `BuilderDoc` and calls `startPipeline` with `idempotencyKey = occurrence.id`,
+  `definition: { id, revision }`, and `maxParallelism = workflow.executionDefaults.agentCount`. The occurrence stays `running` and is reconciled on
+  ticks against the workflow run view: `succeeded` → `succeeded`; `failed`, `partial`, `canceled`, or `interrupted` → `failed` (`EXECUTOR_FAILED`).
 
-| Field                            | Contract                                                                                   |
-| -------------------------------- | ------------------------------------------------------------------------------------------ |
-| `id` / `name`                    | Existing id and bounded name (maximum 256)                                                 |
-| `enabled`                        | v2 MCP action proposals start paused (historical assistant-proposed rows stay paused)      |
-| `version`                        | Incremented on prompt, target, profile, schedule, or timezone change                       |
-| `actionKind`                     | `send_prompt`, `create_session`, or `start_workflow` (`assistant_turn` retired 2026-12-22) |
-| `prompt` / `targetJson`          | Bounded action input; maximum prompt remains 20,000 characters                             |
-| `actionHash`                     | SHA-256 of canonical action, prompt, target, and launch profile                            |
-| `schedule`                       | Tagged union below; legacy `recurrence` remains supported                                  |
-| `timezone`                       | IANA timezone for wall-clock daily/weekly rules                                            |
-| `missedPolicy`                   | `skip` (default and all migrated legacy rows) or `catchup_once`                            |
-| `nextRunAt`                      | Nullable UTC ISO string; null when paused                                                  |
-| `lastOccurrenceId` / `lastError` | Nullable latest occurrence / bounded safe diagnostic                                       |
-| `createdAt` / `updatedAt`        | UTC ISO timestamps                                                                         |
+**Retired `assistant_turn` (history only)** stays in the TypeScript/DB kind union so legacy rows read back as `assistant_turn` and are never
+reinterpreted as `send_prompt`:
 
-Targets map to existing services:
+- Its validator always rejects (`422 INVALID_SCHEDULE`) on create and edit, and the form never offers it. Migration
+  `pause_retired_assistant_turn_schedules` paused every enabled row.
+- Its preflight returns false (a due leftover row is disabled with the retired diagnostic). Legacy occurrences still `running` or `waiting_approval`
+  settle `canceled` through progression or recovery; operator cancel returns `409`.
+- In **Tasks**, retired tasks show a `Retired` badge with read-only history plus archive/delete management only (no Edit, Pause/Enable, or Run now).
 
-- `send_prompt`: existing session id plus prompt;
-- `create_session`: a validated session-creation parameter subset;
-- `start_workflow`: saved workflow id plus pinned revision, or an explicit
-  `follow_latest` policy.
-
-The retired `assistant_turn` target (assistant conversation id plus prompt) was
-paused by an additive migration and can neither be created nor dispatch; its
-tasks and occurrences remain read-only history.
-
-Following latest pauses dispatch on an invalid/deleted revision and never silently
-uses an older one. No arbitrary Command action is schedulable; each `actionKind` has a
-dedicated validator and executor.
-
-### 6.3 Schedule union
-
-V3 supports four shapes:
+### 6.3 Schedule rules
 
 ```ts
 type StoaSchedule =
@@ -284,211 +74,214 @@ type StoaSchedule =
   | { kind: "weekly"; weekdays: number[]; hour: number; minute: number };
 ```
 
-- `once`: `runAt` is a UTC ISO instant in the future when enabled.
-- `interval`: integer 5–43200 minutes (5 minutes to 30 days), anchored to the previous
-  scheduled UTC instant rather than completion time.
-- `daily`: local `hour` 0–23 and `minute` 0–59 in the definition timezone.
-- `weekly`: one or more ISO weekdays (1 Monday through 7 Sunday), deduped and sorted;
-  local time and timezone follow `daily`.
+`validateScheduleRule` (`lib/schedule-rules.ts`) rejects unknown fields and enforces:
 
-Persisted/API instants are UTC ISO strings; calculations may use epoch milliseconds.
-Legacy hourly/daily/weekly rows keep their existing fixed-interval UTC math, including
-its documented DST behavior. Wall-clock daily/weekly is a new, distinct rule rather
-than a silent semantic migration.
+- `once`: `runAt` is a UTC ISO instant strictly in the future (`Z`, `±hh:mm`, or date-only `YYYY-MM-DD`; offset-less date-times rejected so parsing
+  never depends on host timezone). Once fired or recorded `missed`, the rule is spent and the task disables itself.
+- `interval`: integer `everyMinutes` 5–43,200 (5 minutes to 30 days) and a valid UTC `anchorAt` (may be past). Fires on the fixed UTC grid
+  `anchorAt + k * everyMinutes` strictly after the reference instant — independent of tick latency and DST.
+- `daily`: integer `hour` 0–23, `minute` 0–59, and `timezone`. `weekly`: non-empty `weekdays` of integers 1 (Monday)–7 (Sunday) (deduplicated and
+  sorted on save), `hour`/`minute`, and `timezone`.
+- `timezone` is required for `daily`/`weekly` and must be an IANA zone accepted by `Intl.DateTimeFormat` containing a letter (bare offsets like
+  `+02:00` rejected). `once`/`interval` and legacy `recurrence` rows store `timezone = null`.
 
-Free-form cron, seconds-level schedules, event/webhook triggers, automatic retries,
-and cross-schedule dependencies are outside initial V3. This avoids a custom cron
-parser and preserves the smaller tested recurrence surface.
+A task carries **either** `schedule` **or** legacy `recurrence` (`lib/dispatch/recurrence.ts`: `hourly` = 1 h, `daily` = 24 h, `weekly` = 7 d in fixed
+UTC milliseconds, drifting across DST; `"once"` means no recurrence). A v2 body with both or neither is `422 INVALID_SCHEDULE`. Legacy first fire
+(`computeFirstRunAt`): recurring without `runAt` fires one interval after creation; recurring with a past `runAt` jumps to the next future grid point;
+one-shot with a past `runAt` fires as soon as due. A v2 write using `recurrence` starts one legacy interval from now. Cron expressions, sub-minute
+cadences, webhook/event triggers, auto-retries, and cross-task dependencies are unsupported. Wall-clock timezone and DST math rules are in §7.1.
 
 ### 6.4 Occurrence ledger
 
-New table: `schedule_runs`. (Statuses referencing the retired assistant surface —
-`waiting_approval`, `completed` — survive on historical rows; nothing new creates
-them.)
+Every dispatch, skip, or miss writes an immutable `schedule_runs` row with the definition snapshot (`version`, `action`, `schedule`, `recurrence`,
+`timezone`, `missedPolicy`), `action_hash`, `scheduled_for`, `idempotency_key` (unique with `schedule_id`), `status`, `dispatch_lease_json`, links
+(`session_id`, `run_id`, `turn_id` on historical rows), bounded `failure_code`/`error_summary` (single line, ≤200 chars), `actor`, and
+`created_at`/`started_at`/`ended_at`. `schedule_id` is `ON DELETE CASCADE` (foreign keys on).
 
-| Field                                   | Contract                                                                    |
-| --------------------------------------- | --------------------------------------------------------------------------- |
-| `id` / `scheduleId` / `scheduleVersion` | Immutable definition identity                                               |
-| `definitionSnapshot`                    | Canonical action/prompt/target/profile used for this occurrence             |
-| `scheduledFor`                          | Intended UTC ISO instant; creation time for manual Run now                  |
-| `idempotencyKey`                        | Unique schedule/due-instant key; manual occurrences get a unique manual key |
-| `status`                                | State below                                                                 |
-| `dispatchLease`                         | Owner and expiry for the short dispatch/recovery window                     |
-| `sessionId` / `runId` / `turnId`        | Nullable canonical execution links                                          |
-| `actionHash`                            | Exact hash approved for this occurrence                                     |
-| `failureCode` / `errorSummary`          | Bounded safe diagnostic                                                     |
-| `createdAt` / `startedAt` / `endedAt`   | UTC ISO timestamps                                                          |
+The API returns camelCase `ScheduleOccurrence` (`wireScheduleRun`), omitting snapshot, lease, and hash columns. `scheduledFor` is the intended UTC
+instant (creation time for Run now); `endedAt` is set only on terminal transition; occurrence `actor` is `"scheduler"` (tick), `"operator"` (Run
+now/cancel), or `"recovery"` (missed/catch-up).
 
-Statuses:
+Active statuses (`SCHEDULE_ACTIVE_RUN_STATUSES`, used by overlap and recovery):
 
-- `scheduled` — persisted but not yet due;
-- `dispatching` — leased by the scheduler;
-- `waiting_approval` — an assistant/action proposal needs a human decision;
-- `running` — a long-running canonical target is active;
-- `delivered` — a prompt was durably accepted by the target queue, or a requested
-  session/conversation turn was created;
-- `completed` — a one-shot assistant response was persisted;
-- `succeeded` — a workflow run reached its own accepted `succeeded` status;
-- `failed` — launch/execution failed or recovery is ambiguous;
-- `interrupted` — Stoa stopped during dispatch/execution;
-- `missed` — outside the selected catch-up policy after downtime;
-- `skipped_overlap` — a long-running prior occurrence was still active;
-- `canceled` — operator canceled according to target rules.
+- `dispatching` — persisted with a 120-second lease before the side effect runs; cancel in this state returns `409`.
+- `running` — a `start_workflow` run has launched and its canonical run has not reached a terminal status.
+- `waiting_approval` — written only on historical `assistant_turn` rows; still treated as active.
 
-`delivered` is not task success. An idle terminal is not proof of completed work, and
-workflow `succeeded` does not imply tests passed unless linked verification evidence
-separately proves that claim. The UI uses these precise labels.
+Terminal statuses (`SCHEDULE_TERMINAL_RUN_STATUSES`) are guarded on active statuses, so a late executor result never overwrites an operator cancel:
 
-Archive is the default task-removal operation and retains occurrence history. Physical
-delete is a separate confirmed operation whose cascade behavior is explicit.
+| Status            | Meaning                                                                                                                          |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `delivered`       | Prompt queued, or session created with seed prompt queued. Not task success; a still-queued prompt can still be canceled.        |
+| `succeeded`       | Linked workflow run reached `succeeded` (says nothing about tests unless verified separately).                                   |
+| `failed`          | `EXECUTOR_FAILED`, `ACTION_HASH_MISMATCH`, `RECOVERY_BLOCKED`, or `TARGET_UNAVAILABLE` inside `execute`. Never auto-retried.     |
+| `interrupted`     | In-flight work at shutdown or executor throw after side effects became possible was not proven complete. Never blindly re-fired. |
+| `missed`          | Elapsed instant skipped by the missed policy (`errorSummary` notes coalesced older instants).                                    |
+| `skipped_overlap` | Previous occurrence still active, or an identical `send_prompt` prompt still queued.                                             |
+| `canceled`        | Operator canceled a queued prompt or workflow run (or legacy `assistant_turn` settled canceled).                                 |
+| `completed`       | Historical `assistant_turn` rows only; current code never writes it.                                                             |
+
+`scheduled` is in the status/label union for forward compatibility but never inserted: new occurrences start at `dispatching` or a terminal skip/miss.
 
 ## 7. Scheduler semantics
 
 ### 7.1 Time and DST
 
-**SCH-001** Persist and compare UTC ISO instants. Use Node `Intl` or an existing tested
-timezone helper for IANA wall-clock calculations; do not use host-locale parsing or
-hardcoded offsets. No native dependency is added.
+**SCH-001** Persisted and compared instants are UTC ISO strings. Wall-clock math uses Node `Intl.DateTimeFormat` (`formatToParts`) with a memoized
+formatter per IANA zone — never host-locale parsing or hardcoded offsets; pure-UTC rules do epoch-millisecond arithmetic.
 
-**SCH-002** For a nonexistent local daily/weekly time during a DST spring transition,
-skip that local occurrence and compute the next valid scheduled day. For an ambiguous
-local time during a fall transition, choose the earlier UTC instant and schedule it
-only once. Fixed intervals are unaffected by civil-time changes.
+**SCH-002** A nonexistent local time in a spring-forward gap skips that local day (`skipped_gap`) and computes the next valid day; an ambiguous local
+time in a fall-back overlap picks the **earlier** UTC instant (`ambiguous_earlier`), firing at most once per local day. Fixed `interval` and
+`recurrence` cadences are unaffected by DST.
 
-**SCH-003** Changing timezone, local time, weekdays, or schedule kind increments the
-definition version and recomputes `nextRunAt`; it does not rewrite past occurrences.
+**SCH-003** Material changes — `actionHash` (kind, target, prompt), `schedule`, `recurrence`, or `timezone` — bump `version` (starts at 1) by 1. A
+`schedule` or `recurrence` change recomputes `next_run_at` from now (`firstRunForDefinition`); a timezone-only change recomputes via `nextRuleRunAt`;
+an action-only change bumps `version` without recomputing `next_run_at`. Changing only `name`, `enabled`, or `missedPolicy` never bumps `version`, and
+past occurrences never rewrite. Editing an archived task is refused (`409 ARCHIVED`).
 
 ### 7.2 Due dispatch and idempotency
 
-**SCH-010** Exactly one server-owned scheduler loop uses the existing cheap due-row
-query and cadence. Add a maximum of 50 due dispatches per tick in `nextRunAt` order and
-at most four concurrent asynchronous target calls. Routes never arm another loop.
+**SCH-010** One server-owned `setInterval` runs every 30 seconds (`SCHEDULER_TICK_INTERVAL_MS = 30_000`, `.unref()`ed, cleared on server `close`).
+Every tick awaits startup recovery (`boot`) first, expires stale `dispatching` leases older than 120 s (`expireStaleDispatchLeases`), then reads at
+most 50 due rows (`next_run_at <= now`, ascending) processed with at most 4 concurrent workers (`SCHEDULE_MAX_CONCURRENT_TARGETS`). One bad row is
+logged without aborting the batch. Routes never start another loop.
 
-**SCH-011** Before a side effect, a SQLite transaction verifies enabled state,
-version/action hash, `nextRunAt`, overlap, and unique occurrence key; inserts the
-occurrence/lease; advances the cadence; and commits. Only then may it call the target
-service. Existing `fireSchedule` DB-before-queue ordering remains.
+**SCH-011** Target `preflight` runs before the transaction: an unavailable target disables the task with a bounded `lastError` and writes no
+occurrence (`target-gone`). Inside one SQLite transaction (`planBody`):
 
-**SCH-012** Duplicate ticks and retries with the same occurrence key cannot create a
-second occurrence. This is idempotent dispatch, not a claim of exactly-once external
-process creation.
+1. Re-read and require `enabled = 1`, unchanged `version`, and unchanged `next_run_at` — otherwise abort (`blocked`).
+2. Look up `(schedule_id, idempotency_key)` where the key is the UTC ISO due instant: if present, advance cadence and stop (`duplicate`).
+3. Re-check `action_hash` (for v2 rows carrying one): on mismatch insert `failed` (`ACTION_HASH_MISMATCH`), advance cadence, set `lastError`, and stop
+   after commit.
+4. If any active occurrence (`dispatching`, `waiting_approval`, `running`) exists, insert `skipped_overlap` and advance cadence.
+5. Otherwise insert `dispatching` with its snapshot and lease `{ owner: "scheduler-<pid>", expiresAt: now + 120s }` and advance cadence via a guarded
+   `UPDATE ... WHERE next_run_at = ? AND enabled = 1` (or spent-one-shot disable). A zero-row update throws and rolls back the transaction.
 
-**SCH-013** The scheduler records returned session/run/turn ids and clears the lease.
-A failure known to precede any side effect may leave the row due. Once side effects are
-possible, recovery follows section 7.4 instead of blindly firing again.
+Only after commit does `executePlanned` call the executor.
 
-**SCH-014** Pausing prevents new dispatches but does not kill active work. Cancel
-occurrence and archive/delete task are separate operations.
+**SCH-012** Unique index, transaction, and guarded cadence update make occurrence dispatch idempotent per `(task, due instant)` — not a claim of
+exactly-once external side effects after arbitrary process crashes.
+
+**SCH-013** On executor resolution `resolveActiveScheduleRun` clears the lease and fills `sessionId`/`runId` with `COALESCE` (never erasing an
+existing link). Sync `send_prompt`/`create_session` resolve immediately (`delivered`, coalesced `skipped_overlap`, or `interrupted`/`failed`);
+`start_workflow` stays `running` until tick reconciliation (`reconcileLongRunningOccurrences` against `getWorkflowRunView`). An executor throw marks
+`interrupted` (`EXECUTOR_FAILED`) — never blindly re-fired.
+
+**SCH-014** Pause (`enabled = false`) stops new dispatches but never kills or cancels active work. The Tasks UI sends `{ enabled, version }` on the v2
+path (version-checked, no version bump, stored `next_run_at` kept; wire `nextRunAt` is `null` while paused). On resume with a past `next_run_at`, the
+next tick dispatches that one elapsed instant once and advances past `max(dueMs, now)` — missed policy runs only at startup (§7.4, SCH-034). Canceling
+an occurrence is separate (§9).
 
 ### 7.3 Overlap and Run now
 
-**SCH-020** Long-running targets use `skip` overlap: if the previous occurrence is
-dispatching, waiting, or running, persist `skipped_overlap`, link it, and advance to
-the next future instant. Existing prompt-level coalescing remains the final guard for
-`send_prompt`.
+**SCH-020** When an occurrence is still active (`dispatching`, `waiting_approval`, `running`) at a due instant, `planBody` writes `skipped_overlap`
+(naming the active occurrence id in `errorSummary`) and advances to the next future instant. For `send_prompt`, queue-level coalescing is a second
+guard that also ends in `skipped_overlap` when an identical prompt is still waiting in the queue.
 
-**SCH-021** **Run now** creates a manual occurrence with the current definition version
-and the same approval rules. If a long-running occurrence is active, return `409` with
-its link; do not silently skip a manual request.
+**SCH-021** **Run now** (`runScheduledTaskNow`) creates a manual occurrence at the current `version` with `scheduled_for = now` and
+`actor = "operator"`. It is allowed while **paused** (runs once without enabling or touching/consuming `next_run_at`; updates `lastOccurrenceId` and
+`last_run_at`), refuses archived tasks (`409 ARCHIVED`), unavailable targets (`404 TARGET_UNAVAILABLE`, without disabling the task), and version races
+(`409 REVISION_CONFLICT`). It applies the same active-occurrence check but returns `409 OVERLAP_CONFLICT` with `activeOccurrenceId` instead of a skip
+row — a manual request is never silently skipped (Tasks shows a conflict banner linking to the blocking occurrence). Optional `idempotencyKey` (1–128
+chars, else `manual-<uuid>`): a repeat returns `200 { created: false, occurrence }`; a fresh run `201 { created: true, occurrence }`.
 
 ### 7.4 Downtime and recovery
 
-**SCH-030** Startup recovery runs before any new scheduled dispatch. It reconciles
-`dispatching` and active occurrences against exact persisted session/run/turn
-ownership, expires stale leases, and resolves or quarantines ambiguous launches.
+**SCH-030** `startScheduler` runs `recoverSchedulesAtStartup` immediately and every tick awaits it before dispatching. Startup reconciliation resolves
+every active (`dispatching`, `waiting_approval`, `running`) occurrence through its target's `recover` handler (current handlers settle by kind
+regardless of whether the lease belongs to this process). During uptime, expired `dispatching` leases go through the same per-kind recovery:
 
-**SCH-031** `skip` preserves the existing one-jump behavior: mark the latest elapsed
-occurrence `missed`, record a bounded count of older elapsed instants in an event, and
-advance to the next future instant. No backlog replay occurs.
+- `send_prompt` → `interrupted` (`INTERRUPTED`): the in-memory queue dies with the process, so enqueue may or may not have happened.
+- `create_session` → `failed` (`RECOVERY_BLOCKED`) **and pauses the task** (`lastError: "recovery ambiguous — blocked for inspection"`): a session may
+  exist without a linkable identity.
+- `start_workflow`: looks up `workflow_runs` by idempotency key (`occurrence.id`, persisted before workers spawn). No row → `interrupted`
+  (`INTERRUPTED`); terminal run → `succeeded` or `failed` (`EXECUTOR_FAILED`); still pending/running → `interrupted` (workflow startup reconciliation
+  also marks non-terminal runs `interrupted`).
+- `assistant_turn` (legacy) → `canceled` with the retired diagnostic.
 
-**SCH-032** `catchup_once` dispatches only the latest missed instant and only when it is
-no more than 15 minutes old at recovery. Older missed instants are coalesced into one
-`missed` record/event; the next future instant is then computed. A one-time task outside
-the window becomes `missed` with an explicit Run now option.
+**SCH-031** Missed policies apply **at startup only** to enabled tasks whose `next_run_at` has passed (≤500 due rows per pass; elapsed wall-clock
+probes capped at 200 — when truncated, cadence advance anchors from `now` so recovery lands in the future). Under `skip` (default), one `missed`
+record is written for the latest elapsed instant (noting coalesced older instants in `errorSummary`) and cadence jumps straight to the next future
+instant — no backlog replay. A spent `once` disables the task.
 
-**SCH-033** For legacy prompt enqueue, a crash after the DB transition but before the
-in-memory enqueue becomes `interrupted`, not silent delivery and not a blind duplicate.
-For spawn/workflow calls, if a side effect may have occurred but no exact
-identity is recoverable, block further occurrences and request inspection.
+**SCH-032** Under `catchup_once`, if the latest elapsed instant is at most 15 minutes old (`CATCHUP_ONCE_MAX_AGE_MINUTES = 15`), older instants
+coalesce into one `missed` record (written without advancing cadence) and that latest instant is dispatched once through normal preflight/hash/overlap
+(`dispatchInstant`). Older than 15 minutes behaves as `skip`; a one-time task becomes `missed` and disabled, leaving Run now as the manual option.
 
-**SCH-034** V3 does not auto-retry failed occurrences. The operator can inspect and Run
-now. Provider-native rate-limit/resume behavior remains subject to existing policy and
-cannot create another occurrence.
+**SCH-033** Recovery never silently marks ambiguous side effects delivered or blindly re-fires them: for `send_prompt`/`create_session` it records
+`interrupted` or quarantines with `RECOVERY_BLOCKED` (`failed` + task disabled); `start_workflow` recovers exact run identity from its persisted
+idempotency key.
+
+**SCH-034** Stoa never auto-retries `failed` or `interrupted` occurrences — the operator inspects and uses Run now. Overdue rows observed during
+ordinary uptime (e.g. host sleep with the server process still alive) do **not** use the startup missed policy: the next tick fires the elapsed due
+instant once and advances past `max(dueMs, now)`, skipping intermediate instants without writing `missed` rows.
 
 ## 8. Notifications and observability
 
-- Default notifications are for `waiting_approval`, `failed`, `interrupted`, and
-  `missed`; delivery/completion updates the task list without a push.
-  (`waiting_approval` survives on historical assistant-era rows only.)
-- Notification deep links open the exact occurrence and its approval/output surface.
-- No notification action sends blind Enter/approval keystrokes. Existing push-response
-  opt-ins remain independent and fail closed.
-- Reuse the current push/service-worker policy with a `schedule` payload kind.
-- Task and occurrence events record actor (`operator`, `assistant_proposal`
-  (historical), `mcp`, `scheduler`, `recovery`), definition version, and canonical
-  target ids.
-- Metrics/logs contain no prompt body by default: task id, occurrence id, schedule kind,
-  status, durations, and failure code are sufficient.
-- The UI exposes next run in the selected display timezone while preserving definition
-  timezone and UTC instant in detail text.
+- **Web Push** fires only for `SCHEDULE_ATTENTION_STATUSES` (`lib/schedule-notifications.ts`): `failed` (incl. hash mismatch), `interrupted`,
+  `missed`, plus historical `waiting_approval`. `delivered`, `succeeded`, `running`, and `skipped_overlap` update the UI silently. Payloads use
+  `kind: "schedule"`, a tag per occurrence (a new banner replaces only that occurrence's), and URL
+  `/?action=tasks&schedule=<scheduleId>&run=<occurrenceId>` which Tasks consumes to open the task and highlight the occurrence. They carry no
+  approve/stop buttons, session binding, or prompt bodies (`/respond` unreachable, no blind keystrokes). Push failures are caught/logged and never
+  break dispatch, tick, or recovery, and follow the normal push subscription policy.
+- State changes broadcast `{ type: "schedule_changed", scheduleId, occurrenceId? }` on `/ws/events` to invalidate client queries. Definition `actor`
+  is `operator` or `mcp` (historical `assistant_proposal`); occurrence `actor` values are `scheduler`, `operator`, `recovery` (§6.4).
+- Logs are single-line, whitespace-collapsed, ≤200 chars (`boundedSummary`) with ids, action kind, status, failure code, and `durationMs` — never
+  prompt bodies or credentials. Tasks detail shows next run in the rule's timezone (or UTC) and UTC instant plus plain-words status labels; the form
+  defaults wall-clock rules to the browser's IANA zone.
 
-## 9. API behavior
+## 9. API and MCP surface
 
-The assistant routes were **removed 2026-12-22** and no longer exist:
+All `/api/schedules` mutations call `requireAdmin` (and all routes sit behind normal request auth); GET routes do not separately call `requireAdmin`.
+Full bodies and status codes are in [`docs/api.md`](../api.md#scheduled-tasks):
 
-- `GET/POST /api/assistant/conversations`;
-- `GET/PATCH/DELETE /api/assistant/conversations/[id]` (archive was the normal DELETE
-  behavior; physical deletion was a separate confirmed operation);
-- `GET/POST /api/assistant/conversations/[id]/messages`;
-- `POST /api/assistant/conversations/[id]/cancel`.
+- `GET /api/schedules` (`?limit=&offset=`, default 50, max 100 → `{ schedules, nextOffset }`, non-archived, enabled first then soonest `next_run_at`)
+  and `GET /api/schedules/[id]` (wire schedule; archived tasks remain readable by id; `404` unknown or internal target).
+- `POST /api/schedules` — v2 `{ name?, enabled?, action, schedule | recurrence, timezone?, missedPolicy?, actor? }` → `201` wire schedule
+  (`422 INVALID_SCHEDULE` field/rule/cap error, `404 TARGET_UNAVAILABLE` preflight failure); or legacy
+  `{ sessionId, prompt, recurrence?, runAt?, name? }` → raw row (`400` legacy validation).
+- `PATCH /api/schedules/[id]` — v2 merge of `action`, `schedule`, `recurrence`, `timezone`, `missedPolicy`, `name`, `enabled` with optional `version`
+  (stale → `409 REVISION_CONFLICT` with `current: { version, updatedAt }`; archived → `409 ARCHIVED`); or legacy `{ enabled: boolean }` alone (no
+  version check/bump, returns raw `ScheduleRow`).
+- `DELETE /api/schedules/[id]` (`{ removed: boolean }`), `POST /api/schedules/[id]/archive` (`{ schedule }`), `POST /api/schedules/[id]/run` (Run now,
+  §7.3), `GET /api/schedules/[id]/runs` (`ScheduleOccurrence` newest first, default 50 max 100), and `POST /api/schedules/[id]/runs/[runId]/cancel`.
 
-The Command propose/preview/execute routes were removed with them. Existing
-`/api/schedules` and `/api/schedules/[id]` keep the additive fields plus:
+**Archive and delete.** Archive is idempotent and sets `archived_at` and `enabled = 0`: hidden from the list, never dispatches again, keeps all
+occurrences, and does not cancel work already in flight, but refuses edits and Run now (`409 ARCHIVED`); there is no unarchive route. Delete
+physically removes the row and cascades all `schedule_runs` (`ON DELETE CASCADE`) — irreversible, with a Tasks confirmation warning that run history
+is removed; MCP `schedule_delete` also physically deletes. Hard-deleting a target session likewise deletes its schedules.
 
-- `GET /api/schedules/[id]/runs`;
-- `POST /api/schedules/[id]/run` for Run now;
-- `POST /api/schedules/[id]/runs/[runId]/cancel`.
+**Actor and cancel rules.** V2 `POST` `actor` is fail-closed: only exact `"mcp"` is honored (forced `enabled = false` regardless of body); every other
+value becomes `"operator"`, and no request can set `assistant_proposal`. Tasks shows "Proposed — enable to confirm" (and an Enable button) for `mcp`
+or historical `assistant_proposal` definitions until enabled. Cancel (`cancelScheduleOccurrence`, `POST .../runs/[runId]/cancel`) returns
+`409 CANCEL_CONFLICT` unless `send_prompt` is `delivered` and still in the in-memory queue (removed from queue; already typed or non-`delivered` →
+`409`), or `start_workflow` is `running` with a `runId` (calls `cancelWorkflowRun` and marks `canceled`). `create_session` is never cancelable
+(`409`); retired `assistant_turn` and `dispatching` rows also return `409`.
 
-All mutation routes accept idempotency/revision data where applicable. They return
-`409` for stale revisions, overlap, or consumed confirmation; `422` for field/schedule
-validation; `403` for authority failures; and `404` for unknown/inaccessible targets.
-List endpoints are bounded. No mutation returns success without its persisted
-conversation, task, occurrence, action, session, or run id.
+Orchestration MCP tools (`mcp/orchestration-server.ts`, `mcp/orchestration-tools.ts`) call the same HTTP routes via loopback `apiCall`:
 
-## 10. Required test matrix
+- `schedule_create` with `action` + `schedule`/`recurrence` sends `actor: "mcp", enabled: false` → created **paused** for human confirmation.
+- `schedule_create` with only `prompt` (plus optional `sessionId`, `recurrence`, `runAt`, `name`) sends the legacy body without `actor` → created
+  **enabled**, with `sessionId` defaulting to the calling Stoa session (`CONDUCTOR_SESSION_ID` / own id).
+- `schedule_list` summarizes page one (id, label, cadence or `paused`, action kind, session prefix, next run, 80-char prompt preview).
+  `schedule_delete` calls `DELETE /api/schedules/[id]` (physical cascade delete, not archive).
 
-### Pure logic
+Removed routes returning `404`: `/api/assistant/conversations` (and subpaths), `/api/ask`, `/api/command/propose`, `/api/command/preview`,
+`/api/command/execute`. The only remaining `/api/command` routes are `/api/command/generate-workflow` and `/api/command/generate-workflow/manifest`
+for one-shot workflow draft generation (see [workflows.md](workflows.md)); `runAsk` (`lib/ask.ts`, `ASK_PROVIDERS`: `claude`, `codex`, `hermes`,
+`prime`) is that generator's non-interactive CLI seam. `lib/command/` validators and `executeCreateSession` remain used by live schedule target
+validation and workflow generation.
 
-- Schedule validation, UTC conversion, wall-clock next-run calculations, both DST
-  transitions, leap days, month/year boundaries, and timezone changes.
-- Legacy fixed-interval behavior remains byte-for-byte compatible with current
-  recurrence tests.
-- Idempotency derivation, overlap, missed-policy/catch-up cutoff, bounded coalescing,
-  and occurrence transitions.
-- (Retired with the assistant.) Prompt history bounds/omission disclosure,
-  per-conversation turn serialization, and provider/model validation.
-- (Retired with the assistant.) Canonical action digest invalidation on every
-  material field change.
+## 10. Verification
 
-### Database/runtime with fakes
+Tests in `test/` lock these behaviors on in-memory SQLite, fake clocks, and fake/injected target services — no real agent CLI, `tmux`, or provider
+credentials are required. Rule validation and DST math live in `test/schedule-rules.test.ts`; hashing, PATCH merge, version rules, next-run math,
+batching/concurrency, hash mismatch, overlap, Run now, per-target cancel, archive, and legacy recurrence in `test/scheduler.test.ts`,
+`test/scheduler-v2.test.ts`, and `test/schedule-targets-v310.test.ts`; startup recovery, quarantine, missed policies, and single-loop wiring in
+`test/scheduler-recovery.test.ts` and `test/server-scheduler-wiring.test.ts`.
 
-- Concurrent due ticks create one occurrence and at most one fake target side effect.
-- Crash before launch, after launch before id persistence, during prompt enqueue,
-  during recovery, and during cancel never produce an uninspected duplicate.
-- Pause/edit/version/hash changes cannot dispatch an old enabled definition.
-- Multiple due batches remain bounded/fair; a multi-month outage creates no unbounded
-  backlog.
-- `delivered`, `completed`, and workflow `succeeded` retain their distinct meanings.
-- Restart arms exactly one scheduler loop and shutdown clears all timers.
-
-### UI
-
-- (Retired with the assistant.) Project-free/project-attached conversations,
-  offline draft, reconnect, duplicate-send prevention, action
-  preview/edit/confirm, and linked-terminal open.
-- Task create/validate/enable/pause/Run-now/conflict/history flows with accessible
-  mobile and keyboard states.
-- Notifications link to the exact occurrence and expose no approval by default.
-
-All runtime tests use fake clocks, fake session/run services, and isolated
-databases. They never require a real agent CLI, `tmux`, or provider credentials.
+Form serialization and push policy live in `test/schedule-form.test.ts` and `test/schedule-notifications.test.ts`; route contracts and schema indexes
+in `test/schedules-route.test.ts`, `test/schedule-runs-route.test.ts`, and `test/v3-schema-indexes.test.ts`; `assistant_turn` retirement, MCP tools,
+and session-delete orphan cleanup in `test/assistant-turn-retirement.test.ts`, `test/scheduler-mcp.test.ts`, and
+`test/channel-schedule-orphan-cleanup.test.ts`; Tasks UI flows and deep-link highlight in `test/tasks-view.test.tsx`, `test/tasks-view-form.test.tsx`,
+and `test/tasks-view-surface.test.tsx`.

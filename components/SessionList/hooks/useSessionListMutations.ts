@@ -167,8 +167,16 @@ export function useSessionListMutations({
   );
 
   const handleMoveSessionToProject = useCallback(
-    async (sessionId: string, projectId: string) => {
-      await moveSessionToProject({ sessionId, projectId });
+    async (
+      sessionId: string,
+      projectId: string | null,
+      workingDirectory?: string
+    ) => {
+      try {
+        await moveSessionToProject({ sessionId, projectId, workingDirectory });
+      } catch {
+        toast.error("Failed to move session");
+      }
     },
     [moveSessionToProject]
   );
@@ -186,8 +194,7 @@ export function useSessionListMutations({
       if (
         !(await confirm({
           title: "Delete project?",
-          description:
-            "Sessions in this project will be moved to Uncategorized.",
+          description: "Sessions in this project will become unfiled.",
           confirmLabel: "Delete",
         }))
       )

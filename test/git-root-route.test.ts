@@ -1,7 +1,15 @@
 import { execFileSync } from "child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "fs";
 import { join } from "path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { NextRequest } from "next/server";
 import { isWindows, tmpDir } from "@/lib/platform";
 
@@ -18,6 +26,7 @@ import { GET } from "@/app/api/git/root/route";
 const temporaryDirectories: string[] = [];
 
 afterEach(() => {
+  state.roots = [];
   for (const directory of temporaryDirectories.splice(0)) {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -25,15 +34,18 @@ afterEach(() => {
 
 let repo: string;
 
-beforeEach(() => {
+beforeAll(() => {
   repo = mkdtempSync(join(tmpDir(), "stoa-git-root-route-"));
-  temporaryDirectories.push(repo);
   execFileSync("git", ["init", "-b", "main"], {
     cwd: repo,
     windowsHide: isWindows,
     stdio: "ignore",
   });
   mkdirSync(join(repo, "pkg"));
+});
+
+afterAll(() => {
+  rmSync(repo, { recursive: true, force: true });
 });
 
 async function repoRootFor(p: string) {

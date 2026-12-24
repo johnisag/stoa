@@ -4,7 +4,6 @@ import { normalizeCheckout } from "@/lib/worktree-conflict";
 export interface ProjectFolderLike {
   id: string;
   working_directory: string;
-  is_uncategorized?: boolean;
 }
 
 const isDrivePath = (value: string) => /^[a-zA-Z]:[\\/]/.test(value);
@@ -38,7 +37,6 @@ export function findProjectForDirectory<P extends ProjectFolderLike>(
   let match: P | null = null;
   let matchRoot = "";
   for (const project of projects) {
-    if (project.is_uncategorized) continue;
     const root = normalizeCheckout(project.working_directory, opts);
     if (
       root &&

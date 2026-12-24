@@ -177,7 +177,7 @@ describe("local task intake — partial dedupe index", () => {
         0,
         0,
         null,
-        "uncategorized"
+        null
       );
   });
 

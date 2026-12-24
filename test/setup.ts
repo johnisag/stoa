@@ -1,6 +1,9 @@
 import childProcess from "child_process";
+import crypto from "crypto";
+import fs from "fs";
 import os from "os";
 import path from "path";
+import { afterAll } from "vitest";
 
 // NEVER let a test run reach a developer's live Stoa database.
 //
@@ -16,23 +19,41 @@ import path from "path";
 //
 // Pinning DB_PATH per worker sends every resolution — in the worker and in any
 // child it spawns, since children inherit the environment — to a throwaway file
-// in the OS temp dir. An explicit DB_PATH still wins, so a caller can aim a run
-// somewhere specific (e.g. `DB_PATH=/tmp/x.db npm test`).
-//
-// Per-WORKER uniqueness relies on the vitest pool being process-based ("forks",
-// the v4 default, which vitest.config.ts relies on for its ConPTY corral): every
-// fork has its own pid. A future switch to `pool: "threads"` would make all
-// workers share one pid, and then one database file.
-if (!process.env.DB_PATH) {
-  const pinned = path.join(os.tmpdir(), `stoa-test-${process.pid}.db`);
-  process.env.DB_PATH = pinned;
-  // Recorded for test/db-isolation.test.ts: reading the env alone cannot tell
-  // "the harness pinned this" from "a caller exported a relative path", so a
-  // broken-but-present pin would pass every assertion without this marker.
-  (
-    globalThis as typeof globalThis & { __stoaTestDbPath?: string }
-  ).__stoaTestDbPath = pinned;
-}
+// in the OS temp dir. ALWAYS override an inherited DB_PATH too: a caller's
+// exported DB_PATH (e.g. pointing at a custom or live STOA_HOME) is never touched
+// by the suite. The name combines pid with a random UUID so a recycled PID or a
+// concurrent worker never reuses — or deletes — another run's database.
+const pinned = path.join(
+  os.tmpdir(),
+  `stoa-test-${process.pid}-${crypto.randomUUID()}.db`
+);
+process.env.DB_PATH = pinned;
+// Recorded for test/db-isolation.test.ts: reading the env alone cannot tell
+// "the harness pinned this" from "a caller exported a path", so a broken-but-
+// present pin would pass every assertion without this marker.
+(
+  globalThis as typeof globalThis & { __stoaTestDbPath?: string }
+).__stoaTestDbPath = pinned;
+
+// Close the worker DB if it was opened and remove ONLY this worker's DB + WAL/SHM.
+// Importing lib/db is deferred until we know a DB file actually exists, so pure /
+// in-memory suites never load it just to clean up.
+afterAll(async () => {
+  if (!fs.existsSync(pinned)) return;
+  try {
+    const { getDb } = await import("../lib/db/index");
+    getDb().close();
+  } catch {
+    // Best-effort close; still try to remove the temp files below.
+  }
+  for (const suffix of ["", "-wal", "-shm"]) {
+    try {
+      fs.rmSync(pinned + suffix, { force: true });
+    } catch {
+      // Temp-file cleanup must never fail a passing suite.
+    }
+  }
+});
 
 // Some browser-targeted dependencies (e.g. @xterm/addon-canvas) reference the
 // global `self` at module load. Provide it in the Node test environment.

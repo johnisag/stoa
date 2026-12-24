@@ -281,7 +281,7 @@ function HomeContent() {
 
   // Data hooks
   const { sessions, fetchSessions, loaded: sessionsLoaded } = useSessions();
-  const { projects, fetchProjects } = useProjects();
+  const { projects } = useProjects();
   const {
     startDevServerProjectId,
     setStartDevServerProjectId,
@@ -775,9 +775,10 @@ function HomeContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // New session in project handler
+  // New session in project handler. An empty id (e.g. the Projects empty state)
+  // opens New Session without preselecting a project.
   const handleNewSessionInProject = useCallback((projectId: string) => {
-    setNewSessionProjectId(projectId);
+    setNewSessionProjectId(projectId || null);
     setShowNewSessionDialog(true);
   }, []);
 
@@ -796,32 +797,6 @@ function HomeContent() {
       setTimeout(() => attachToSessionRef.current(data.session), 100);
     },
     [fetchSessions]
-  );
-
-  // Project created handler (shared between desktop/mobile)
-  const handleCreateProject = useCallback(
-    async (
-      name: string,
-      workingDirectory: string,
-      agentType?: string
-    ): Promise<string | null> => {
-      const res = await fetch("/api/projects", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, workingDirectory, agentType }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        console.error("Failed to create project:", data.error || res.status);
-        return null;
-      }
-      if (data.project) {
-        await fetchProjects();
-        return data.project.id;
-      }
-      return null;
-    },
-    [fetchProjects]
   );
 
   // Open terminal in project handler (shell session, not AI agent)
@@ -954,7 +929,6 @@ function HomeContent() {
     handleNewSessionInProject,
     handleOpenTerminal,
     handleSessionCreated,
-    handleCreateProject,
     handleStartDevServer: startDevServer,
     handleCreateDevServer: createDevServer,
     startDevServerProject,

@@ -64,15 +64,15 @@ export async function discoverGitRepos(
 /**
  * Default scan roots: the parent directory of each existing Stoa project (so we
  * surface repos sitting next to ones Stoa already knows), plus any explicit
- * `STOA_SCAN_ROOTS` (a `,`/`;`-separated list). De-duplicated. The Uncategorized
- * default (`~` / blank) is ignored.
+ * `STOA_SCAN_ROOTS` (a `,`/`;`-separated list). De-duplicated. A blank or `~`
+ * default is ignored.
  */
 export function defaultScanRoots(projectDirs: string[]): string[] {
   const home = expandHome("~");
   const roots = new Set<string>();
   for (const dir of projectDirs) {
     // Test the raw value: expandHome("~") returns the home dir, so the "~" guard
-    // must run BEFORE expansion or the Uncategorized project would scan ~'s parent.
+    // must run BEFORE expansion or a `~` default would scan ~'s parent.
     const raw = (dir ?? "").trim();
     if (!raw || raw === "~") continue;
     const expanded = expandHome(raw);

@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { NextRequest } from "next/server";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
 import { join, parse, resolve } from "path";
 import { homeDir, stoaHomeDir } from "@/lib/platform";
@@ -210,6 +217,36 @@ describe("resolveRealSandboxedPath", () => {
     }
   });
 
+  it("accepts aliases in either direction after canonical verification", async () => {
+    const container = mkdtempSync(join(tmpdir(), "stoa-real-alias-root-"));
+    const target = mkdtempSync(join(tmpdir(), "stoa-real-canonical-root-"));
+    const alias = join(container, "project");
+    const child = join(target, "child");
+    try {
+      mkdirSync(child);
+      symlinkSync(
+        target,
+        alias,
+        process.platform === "win32" ? "junction" : "dir"
+      );
+
+      const canonical = realpathSync(target);
+      await expect(
+        resolveRealSandboxedPath(join(alias, "child"), [canonical])
+      ).resolves.toEqual({
+        allowed: true,
+        resolved: resolve(alias, "child"),
+      });
+      await expect(resolveRealSandboxedPath(child, [alias])).resolves.toEqual({
+        allowed: true,
+        resolved: resolve(child),
+      });
+    } finally {
+      rmSync(container, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true });
+    }
+  });
+
   it("preserves an allowed symlink/junction root alias after verification", async () => {
     const container = mkdtempSync(join(tmpdir(), "stoa-real-alias-"));
     const target = mkdtempSync(join(tmpdir(), "stoa-real-target-"));
@@ -240,6 +277,35 @@ describe("resolveRealSandboxedWritePath", () => {
       ).resolves.toEqual({ allowed: true, resolved: resolve(target) });
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts new targets through either spelling of an aliased root", async () => {
+    const container = mkdtempSync(join(tmpdir(), "stoa-write-alias-"));
+    const target = mkdtempSync(join(tmpdir(), "stoa-write-target-"));
+    const alias = join(container, "project");
+    try {
+      symlinkSync(
+        target,
+        alias,
+        process.platform === "win32" ? "junction" : "dir"
+      );
+      const canonical = realpathSync(target);
+      await expect(
+        resolveRealSandboxedWritePath(join(alias, "new.ts"), [canonical])
+      ).resolves.toEqual({
+        allowed: true,
+        resolved: resolve(alias, "new.ts"),
+      });
+      await expect(
+        resolveRealSandboxedWritePath(join(target, "new.ts"), [alias])
+      ).resolves.toEqual({
+        allowed: true,
+        resolved: resolve(target, "new.ts"),
+      });
+    } finally {
+      rmSync(container, { recursive: true, force: true });
+      rmSync(target, { recursive: true, force: true });
     }
   });
 

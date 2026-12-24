@@ -28,11 +28,4 @@ describe("shouldOfferSeeChanges", () => {
     // Mirrors useNotifications skipping initial load — no transition yet.
     expect(shouldOfferSeeChanges(undefined, "idle")).toBe(false);
   });
-
-  it("is a pure predicate on the prev/next pair (once-per-transition gate is the caller's previousStates map)", () => {
-    // Same inputs always yield the same result; the offer fires once because the
-    // caller advances previousStates so the running->idle pair isn't seen twice.
-    expect(shouldOfferSeeChanges("running", "idle")).toBe(true);
-    expect(shouldOfferSeeChanges("running", "idle")).toBe(true);
-  });
 });

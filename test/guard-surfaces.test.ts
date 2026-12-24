@@ -24,12 +24,13 @@ import {
   isAllowedMcpServer,
   runInit,
 } from "../scripts/guard-surfaces.mjs";
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
 import {
   mkdtempSync,
   mkdirSync,
   writeFileSync,
   rmSync,
+  cpSync,
   unlinkSync,
   symlinkSync,
   lstatSync,
@@ -191,11 +192,13 @@ const guard = (dir: string): string[] => runGuard(dir).violations;
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-C", dir, ...args], { stdio: "ignore" });
 
-/** A git repo (staged, not committed - `git ls-files` shows the index) with a
- * representative tracked surface, pinned to a clean baseline. */
-function gitFixture(): string {
-  const dir = mkdtempSync(join(tmpdir(), "guard-git-"));
-  dirs.push(dir);
+// Build ONE pristine pinned git repo up front, then deep-copy it (including .git)
+// per test so every gitFixture gets its own isolated repo without re-running git.
+let gitTemplate: string;
+
+beforeAll(() => {
+  gitTemplate = mkdtempSync(join(tmpdir(), "guard-git-template-"));
+  const dir = gitTemplate;
   git(dir, "init");
   git(dir, "config", "user.email", "t@example.com");
   git(dir, "config", "user.name", "Test");
@@ -211,6 +214,24 @@ function gitFixture(): string {
   updatePins(dir); // pins the tracked surface
   git(dir, "add", "security"); // track the pins manifest too
   git(dir, "commit", "-m", "init", "--no-verify"); // commit so `git rm` is clean
+}, 30_000);
+
+afterAll(() => {
+  if (gitTemplate)
+    rmSync(gitTemplate, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 100,
+    });
+}, 30_000);
+
+/** A git repo with a representative tracked surface pinned to a clean baseline,
+ * copied from the shared read-only template so tests never share git state. */
+function gitFixture(): string {
+  const dir = mkdtempSync(join(tmpdir(), "guard-git-"));
+  dirs.push(dir);
+  cpSync(gitTemplate, dir, { recursive: true });
   return dir;
 }
 

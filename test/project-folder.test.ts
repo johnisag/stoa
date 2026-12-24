@@ -1,15 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { findProjectForDirectory } from "@/lib/project-folder";
 
-const project = (
-  id: string,
-  working_directory: string,
-  is_uncategorized = false
-) => ({ id, working_directory, is_uncategorized });
+const project = (id: string, working_directory: string) => ({
+  id,
+  working_directory,
+});
 
 describe("findProjectForDirectory", () => {
   const projects = [
-    project("uncategorized", "~", true),
     project("alpha", "/work/alpha"),
     project("alpha-api", "/work/alpha/api"),
     project("alpha-two", "/work/alpha-two"),
@@ -44,7 +42,7 @@ describe("findProjectForDirectory", () => {
     expect(find("/work/alpha/./lib")).toBe("alpha");
   });
 
-  it("ignores the Uncategorized placeholder", () => {
+  it("does not invent a project for the home folder", () => {
     expect(find("~")).toBeNull();
   });
 
@@ -103,6 +101,6 @@ describe("findProjectForDirectory", () => {
   });
 
   it("returns the project objects it was given", () => {
-    expect(findProjectForDirectory("/work/alpha", projects)).toBe(projects[1]);
+    expect(findProjectForDirectory("/work/alpha", projects)).toBe(projects[0]);
   });
 });

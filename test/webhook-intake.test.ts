@@ -315,7 +315,7 @@ describe("insertWebhookTask query", () => {
         0,
         0,
         null,
-        "uncategorized"
+        null
       );
   });
 
@@ -406,7 +406,7 @@ describe("POST /api/webhooks/intake — integration", () => {
         0,
         0,
         null,
-        "uncategorized"
+        null
       );
   });
 

@@ -172,7 +172,7 @@ beforeEach(() => {
     DELETE FROM sessions
       WHERE id LIKE 'fleet-%' OR id LIKE 'review-%' OR id LIKE 'fix-%';
     DELETE FROM dispatch_repos;
-    DELETE FROM projects WHERE id <> 'uncategorized';
+    DELETE FROM projects;
   `);
   queries
     .createProject(db())

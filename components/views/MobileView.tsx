@@ -55,7 +55,6 @@ export function MobileView({
   handleNewSessionInProject,
   handleOpenTerminal,
   handleSessionCreated,
-  handleCreateProject,
   handleStartDevServer,
   handleCreateDevServer,
   startDevServerProject,
@@ -188,7 +187,6 @@ export function MobileView({
         selectedProjectId={newSessionProjectId ?? undefined}
         onClose={() => setShowNewSessionDialog(false)}
         onCreated={handleSessionCreated}
-        onCreateProject={handleCreateProject}
       />
       <QuickSwitcher
         sessions={sessions}

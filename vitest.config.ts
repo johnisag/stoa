@@ -11,7 +11,6 @@ const PTY_TESTS = [
   "test/pty-backend.test.ts",
   "test/pty-session.test.ts",
   "test/pty-host.test.ts",
-  "test/pty-host-spawn.test.ts",
   "test/observer-attach.test.ts",
   "test/status-render.test.ts",
   "test/hermes-session-id.test.ts",

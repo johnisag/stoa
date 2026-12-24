@@ -68,7 +68,9 @@ describe("StreamParser", () => {
       session_id: "abc",
     });
     const half = Math.floor(line.length / 2);
-    parser.write(line.slice(0, half) + line.slice(half) + "\r"); // record + bare CR
+    parser.write(line.slice(0, half)); // partial record
+    parser.write(line.slice(half) + "\r"); // rest of record + bare CR
+    expect(events).toHaveLength(0);
     parser.write("\n"); // the LF of the CRLF arrives next
     parser.end();
     expect(errors).toHaveLength(0);

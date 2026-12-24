@@ -59,12 +59,12 @@ describe("getSwitchableSessionOrder", () => {
     ]);
   });
 
-  it("buckets a null project_id under 'uncategorized'", () => {
+  it("appends unfiled sessions after the project rows", () => {
     const sessions = [
       mk("a", { project_id: null }),
       mk("b", { project_id: "p1" }),
     ];
-    const projects = [{ id: "p1" }, { id: "uncategorized" }];
+    const projects = [{ id: "p1" }];
     expect(getSwitchableSessionOrder(sessions, projects)).toEqual(["b", "a"]);
   });
 

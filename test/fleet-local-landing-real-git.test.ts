@@ -14,9 +14,21 @@ import { tmpDir } from "@/lib/platform";
 
 describe("Fleet local landing against real Git", () => {
   let scratch: string | null = null;
+  let db: Database.Database | null = null;
 
   afterEach(async () => {
-    if (scratch) await rm(scratch, { recursive: true, force: true });
+    if (db?.open) db.close();
+    db = null;
+    if (scratch) {
+      // Windows can briefly hold git/.git handles after a child exits; retry
+      // transient EBUSY/EPERM locks with a bounded backoff instead of failing.
+      await rm(scratch, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      });
+    }
     scratch = null;
   });
 
@@ -24,20 +36,20 @@ describe("Fleet local landing against real Git", () => {
     scratch = await mkdtemp(join(tmpDir(), "stoa-fleet-local-race-"));
     const source = join(scratch, "source");
     const integrationWorktree = join(scratch, "integration");
-    await runGit(scratch, ["init", "-b", "main", source], 30_000);
-    await runGit(source, ["config", "user.name", "Fleet Test"], 30_000);
+    await runGit(scratch, ["init", "-b", "main", source], 15_000);
+    await runGit(source, ["config", "user.name", "Fleet Test"], 15_000);
     await runGit(
       source,
       ["config", "user.email", "fleet-test@localhost"],
-      30_000
+      15_000
     );
     await writeFile(join(source, "base.txt"), "base\n", "utf8");
-    await runGit(source, ["add", "base.txt"], 30_000);
-    await runGit(source, ["commit", "-m", "base"], 30_000);
+    await runGit(source, ["add", "base.txt"], 15_000);
+    await runGit(source, ["commit", "-m", "base"], 15_000);
     const baseSha = (
-      await runGit(source, ["rev-parse", "HEAD"], 30_000)
+      await runGit(source, ["rev-parse", "HEAD"], 15_000)
     ).stdout.trim();
-    await runGit(source, ["branch", "release", baseSha], 30_000);
+    await runGit(source, ["branch", "release", baseSha], 15_000);
     await runGit(
       source,
       [
@@ -48,20 +60,20 @@ describe("Fleet local landing against real Git", () => {
         integrationWorktree,
         baseSha,
       ],
-      30_000
+      15_000
     );
     await writeFile(
       join(integrationWorktree, "integration.txt"),
       "integrated\n",
       "utf8"
     );
-    await runGit(integrationWorktree, ["add", "integration.txt"], 30_000);
-    await runGit(integrationWorktree, ["commit", "-m", "integration"], 30_000);
+    await runGit(integrationWorktree, ["add", "integration.txt"], 15_000);
+    await runGit(integrationWorktree, ["commit", "-m", "integration"], 15_000);
     const integrationSha = (
-      await runGit(integrationWorktree, ["rev-parse", "HEAD"], 30_000)
+      await runGit(integrationWorktree, ["rev-parse", "HEAD"], 15_000)
     ).stdout.trim();
 
-    const db = new Database(":memory:");
+    db = new Database(":memory:");
     db.pragma("foreign_keys = ON");
     createSchema(db);
     db.prepare(
@@ -91,12 +103,17 @@ describe("Fleet local landing against real Git", () => {
     const git = async (
       cwd: string,
       args: string[],
-      timeout = 60_000,
+      timeout = 15_000,
       maxBuffer = 8 * 1024 * 1024
     ) => {
-      const result = await runGit(cwd, args, timeout, maxBuffer);
+      const result = await runGit(
+        cwd,
+        args,
+        Math.min(timeout, 15_000),
+        maxBuffer
+      );
       if (cwd === source && args[0] === "update-ref") {
-        await runGit(source, ["switch", "release"], 30_000);
+        await runGit(source, ["switch", "release"], 15_000);
         switched = true;
       }
       return result;
@@ -120,21 +137,20 @@ describe("Fleet local landing against real Git", () => {
 
     expect(switched).toBe(true);
     expect(
-      (await runGit(source, ["branch", "--show-current"], 30_000)).stdout.trim()
+      (await runGit(source, ["branch", "--show-current"], 15_000)).stdout.trim()
     ).toBe("release");
     expect(
       (
-        await runGit(source, ["rev-parse", "refs/heads/main"], 30_000)
+        await runGit(source, ["rev-parse", "refs/heads/main"], 15_000)
       ).stdout.trim()
     ).toBe(integrationSha);
     expect(await readFile(join(source, "base.txt"), "utf8")).toBe("base\n");
     await expect(access(join(source, "integration.txt"))).rejects.toThrow();
     expect(
-      (await runGit(source, ["status", "--porcelain=v1"], 30_000)).stdout
+      (await runGit(source, ["status", "--porcelain=v1"], 15_000)).stdout
     ).toBe("");
     expect(getFleetMergeStatus("real-run", db)?.integration.state).toBe(
       "completed"
     );
-    db.close();
-  });
+  }, 180_000);
 });

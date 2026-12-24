@@ -85,7 +85,6 @@ export function DesktopView({
   handleNewSessionInProject,
   handleOpenTerminal,
   handleSessionCreated,
-  handleCreateProject,
   handleStartDevServer,
   handleCreateDevServer,
   startDevServerProject,
@@ -488,7 +487,6 @@ export function DesktopView({
         selectedProjectId={newSessionProjectId ?? undefined}
         onClose={() => setShowNewSessionDialog(false)}
         onCreated={handleSessionCreated}
-        onCreateProject={handleCreateProject}
       />
       <QuickSwitcher
         sessions={sessions}

@@ -18,10 +18,9 @@ function spec(steps: PipelineStep[]): PipelineSpec {
   return { name: "p", workingDirectory: "/repo", steps };
 }
 
-/** Deps whose workers poll "running" every 5ms until the test flips them. */
+/** Deps whose workers report the given outcomes (default "running"). */
 function gatedDeps(opts: {
   outcomes?: Record<string, StepOutcome>;
-  delayMs?: number;
 }): ExecutorDeps & {
   launched: string[];
   terminateCalls: Array<{
@@ -30,7 +29,6 @@ function gatedDeps(opts: {
   }>;
 } {
   const outcomes = opts.outcomes ?? {};
-  const delayMs = opts.delayMs ?? 5;
   const deps = {
     launched: [] as string[],
     terminateCalls: [] as Array<{
@@ -42,7 +40,6 @@ function gatedDeps(opts: {
       return { sessionId: `sess-${s.id}` };
     },
     async checkOutcome(sessionId: string): Promise<StepOutcome> {
-      await new Promise((r) => setTimeout(r, delayMs));
       return outcomes[sessionId] ?? "running";
     },
     now: () => 1000,
@@ -56,7 +53,6 @@ describe("runPipeline cancel seam", () => {
     const controller = new AbortController();
     controller.abort();
     const deps = gatedDeps({});
-    const snaps: string[] = [];
     const run = await runPipeline(spec([step({ id: "a" })]), deps, {
       signal: controller.signal,
       maxPollCycles: 5,
@@ -65,7 +61,6 @@ describe("runPipeline cancel seam", () => {
     expect(run.status).toBe("canceled");
     expect(run.steps.a.status).toBe("canceled");
     expect(run.endedAt).toBe(1000);
-    void snaps;
   });
 
   it("an abort during the sleep settles canceled at the next boundary", async () => {
@@ -80,9 +75,7 @@ describe("runPipeline cancel seam", () => {
       maxPollCycles: 50,
     });
     // Wait until the worker is launched and we are sleeping between polls.
-    while (deps.launched.length === 0) {
-      await new Promise((r) => setTimeout(r, 2));
-    }
+    await vi.waitFor(() => expect(deps.launched.length).toBeGreaterThan(0));
     controller.abort();
     const run = await done;
     expect(run.status).toBe("canceled");
@@ -144,9 +137,7 @@ describe("runPipeline cancel seam", () => {
       pollIntervalMs: 20,
       maxPollCycles: 50,
     });
-    while (deps.launched.length === 0) {
-      await new Promise((r) => setTimeout(r, 2));
-    }
+    await vi.waitFor(() => expect(deps.launched.length).toBeGreaterThan(0));
     controller.abort();
     controller.abort();
     controller.abort();
@@ -169,9 +160,7 @@ describe("runPipeline cancel seam", () => {
       { signal: controller.signal, pollIntervalMs: 20, maxPollCycles: 50 }
     );
     // Wait until a succeeded AND its dependent b launched, then abort mid-run.
-    while (!deps.launched.includes("b")) {
-      await new Promise((r) => setTimeout(r, 2));
-    }
+    await vi.waitFor(() => expect(deps.launched).toContain("b"));
     controller.abort();
     const run = await done;
     // a keeps its natural success; b (launched, in flight) settles canceled.

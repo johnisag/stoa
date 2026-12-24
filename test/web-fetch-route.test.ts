@@ -173,7 +173,6 @@ describe("POST /api/web-fetch", () => {
   });
 
   it("times out slow responses", async () => {
-    // The route's own timeout is 15s; give it a little headroom.
     mockedLookup.mockResolvedValue(publicAddr());
     (global.fetch as ReturnType<typeof vi.fn>).mockImplementation(
       (_url: unknown, init?: RequestInit) => {
@@ -183,20 +182,22 @@ describe("POST /api/web-fetch", () => {
             reject(new DOMException("Aborted", "AbortError"));
             return;
           }
-          const onAbort = () =>
-            reject(new DOMException("Aborted", "AbortError"));
-          signal?.addEventListener("abort", onAbort, { once: true });
-          setTimeout(() => {
+          const timer = setTimeout(() => {
             signal?.removeEventListener("abort", onAbort);
             resolve(okResponse("slow"));
           }, 30_000);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException("Aborted", "AbortError"));
+          };
+          signal?.addEventListener("abort", onAbort, { once: true });
         });
       }
     );
     const res = await POST(makeRequest({ url: "http://example.com/" }));
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "Fetch timed out" });
-  }, 25_000);
+  });
 
   it("caps fetched bytes and leaves non-HTML text alone", async () => {
     mockedLookup.mockResolvedValue(publicAddr());

@@ -27,7 +27,7 @@ vi.mock("@/components/SessionList", () => ({
   SessionList: capture("SessionList"),
 }));
 vi.mock("@/components/NewSessionDialog", () => ({
-  NewSessionDialog: () => null,
+  NewSessionDialog: capture("NewSessionDialog"),
 }));
 vi.mock("@/components/NotificationSettings", () => ({
   NotificationSettings: capture("NotificationSettings"),
@@ -100,7 +100,6 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     handleNewSessionInProject: vi.fn(),
     handleOpenTerminal: vi.fn(),
     handleSessionCreated: vi.fn(async () => {}),
-    handleCreateProject: vi.fn(async () => null),
     handleStartDevServer: vi.fn(),
     handleCreateDevServer: vi.fn(async () => {}),
     startDevServerProject: null,
@@ -401,6 +400,22 @@ describe("DesktopView shell", () => {
     handler("SessionList", "onOpenProjects")();
     expect(props.onOpenProjects).toHaveBeenCalledTimes(1);
     expect(typeof list.onOpenInTab).toBe("function");
+  });
+
+  it("passes NewSessionDialog no inline project-creation callback", () => {
+    render(createElement(DesktopView, viewProps()));
+    expect(captured.NewSessionDialog).toBeDefined();
+    expect(captured.NewSessionDialog).not.toHaveProperty("onCreateProject");
+  });
+
+  it("passes NewSessionDialog the dialog props", () => {
+    const props = viewProps({
+      showNewSessionDialog: true,
+      newSessionProjectId: "p1",
+    });
+    render(createElement(DesktopView, props));
+    expect(captured.NewSessionDialog?.open).toBe(true);
+    expect(captured.NewSessionDialog?.selectedProjectId).toBe("p1");
   });
 
   it("mounts notifications without a trigger, with the needs-you list", () => {

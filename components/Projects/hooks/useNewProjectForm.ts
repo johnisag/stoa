@@ -1,10 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import type { AgentType } from "@/lib/providers";
-import {
-  getDefaultModelForAgent,
-  nextModelOnAgentChange,
-} from "@/lib/model-catalog";
-import { useCreateProject, useDetectDevServers } from "@/data/projects";
+import { useCreateProject } from "@/data/projects";
 import { useGitCheck, useCloneRepo } from "@/data/git/queries";
 import {
   RECENT_DIRS_KEY,
@@ -12,33 +7,23 @@ import {
   CLONE_STEP,
   extractRepoName,
   type CloneStep,
-  type DevServerConfig,
 } from "../NewProjectDialog.types";
 
 export function useNewProjectForm(
-  mode: "new" | "clone",
   onClose: () => void,
   onCreated: (projectId: string) => void
 ) {
   const [name, setName] = useState("");
   const [workingDirectory, setWorkingDirectory] = useState("~");
   const [debouncedDir, setDebouncedDir] = useState("~");
-  const [agentType, setAgentType] = useState<AgentType>("claude");
-  const [defaultModel, setDefaultModel] = useState(
-    getDefaultModelForAgent("claude")
-  );
-  const [devServers, setDevServers] = useState<DevServerConfig[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [recentDirs, setRecentDirs] = useState<string[]>([]);
   const [githubUrl, setGithubUrl] = useState("");
   const [cloneStep, setCloneStep] = useState<CloneStep>(CLONE_STEP.IDLE);
 
-  const isCloneMode = mode === "clone";
-
   // React Query hooks
   const createProject = useCreateProject();
   const cloneRepo = useCloneRepo();
-  const detectDevServers = useDetectDevServers();
 
   const gitCheck = useGitCheck(debouncedDir);
 
@@ -71,60 +56,14 @@ export function useNewProjectForm(
     });
   }, []);
 
-  // Dev server management
-  const handleDetectDevServers = () => {
-    if (!workingDirectory || workingDirectory === "~") return;
-
-    detectDevServers.mutate(workingDirectory, {
-      onSuccess: (detected) => {
-        const configs = detected.map((d, i) => ({
-          id: `ds_${Date.now()}_${i}`,
-          name: d.name,
-          type: d.type,
-          command: d.command,
-          port: d.port,
-          portEnvVar: d.portEnvVar,
-        }));
-        setDevServers(configs);
-      },
-    });
-  };
-
-  const addDevServer = () => {
-    setDevServers((prev) => [
-      ...prev,
-      { id: `ds_${Date.now()}`, name: "", type: "node", command: "" },
-    ]);
-  };
-
-  const removeDevServer = (id: string) => {
-    setDevServers((prev) => prev.filter((ds) => ds.id !== id));
-  };
-
-  const updateDevServer = (id: string, updates: Partial<DevServerConfig>) => {
-    setDevServers((prev) =>
-      prev.map((ds) => (ds.id === id ? { ...ds, ...updates } : ds))
-    );
-  };
-
   const handleClose = () => {
     setName("");
     setWorkingDirectory("~");
-    setAgentType("claude");
-    setDefaultModel(getDefaultModelForAgent("claude"));
-    setDevServers([]);
     setGithubUrl("");
     setCloneStep(CLONE_STEP.IDLE);
     setError(null);
     onClose();
   };
-
-  const handleAgentTypeChange = useCallback((value: AgentType) => {
-    setAgentType(value);
-    // Reset the model across the static/free-text boundary so a static model
-    // name can't leak into a free-text agent's field (and vice versa).
-    setDefaultModel((current) => nextModelOnAgentChange(value, current));
-  }, []);
 
   const handleGithubUrlChange = (value: string) => {
     setGithubUrl(value);
@@ -138,91 +77,50 @@ export function useNewProjectForm(
     e.preventDefault();
     setError(null);
 
-    if (!workingDirectory || (!isCloneMode && workingDirectory === "~")) {
+    if (!workingDirectory.trim()) {
       setError("Working directory is required");
       return;
     }
 
-    if (isCloneMode) {
-      if (!githubUrl.trim()) {
-        setError("GitHub repository URL is required");
-        return;
-      }
+    if (!githubUrl.trim()) {
+      setError("GitHub repository URL is required");
+      return;
+    }
 
-      const projectName =
-        name.trim() || extractRepoName(githubUrl.trim()) || "project";
+    const projectName =
+      name.trim() || extractRepoName(githubUrl.trim()) || "project";
 
-      setCloneStep(CLONE_STEP.CLONING);
-      cloneRepo.mutate(
-        { url: githubUrl.trim(), directory: workingDirectory },
-        {
-          onSuccess: (cloneData) => {
-            setCloneStep(CLONE_STEP.CREATING);
-            createProject.mutate(
-              {
-                name: projectName,
-                workingDirectory: cloneData.path,
-                agentType,
-                defaultModel,
-                devServers: [],
+    setCloneStep(CLONE_STEP.CLONING);
+    cloneRepo.mutate(
+      { url: githubUrl.trim(), directory: workingDirectory },
+      {
+        onSuccess: (cloneData) => {
+          setCloneStep(CLONE_STEP.CREATING);
+          createProject.mutate(
+            {
+              name: projectName,
+              workingDirectory: cloneData.path,
+              devServers: [],
+            },
+            {
+              onSuccess: (data) => {
+                setCloneStep(CLONE_STEP.DONE);
+                addRecentDirectory(cloneData.path);
+                setTimeout(() => {
+                  handleClose();
+                  onCreated(data.project.id);
+                }, 300);
               },
-              {
-                onSuccess: (data) => {
-                  setCloneStep(CLONE_STEP.DONE);
-                  addRecentDirectory(cloneData.path);
-                  setTimeout(() => {
-                    handleClose();
-                    onCreated(data.project.id);
-                  }, 300);
-                },
-                onError: (err) => {
-                  setCloneStep(CLONE_STEP.IDLE);
-                  setError(err.message || "Failed to create project");
-                },
-              }
-            );
-          },
-          onError: (err) => {
-            setCloneStep(CLONE_STEP.IDLE);
-            setError(err.message || "Failed to clone repository");
-          },
-        }
-      );
-      return;
-    }
-
-    // Normal mode
-    if (!name.trim()) {
-      setError("Project name is required");
-      return;
-    }
-
-    const validDevServers = devServers.filter(
-      (ds) => ds.name.trim() && ds.command.trim()
-    );
-
-    createProject.mutate(
-      {
-        name: name.trim(),
-        workingDirectory,
-        agentType,
-        defaultModel,
-        devServers: validDevServers.map((ds) => ({
-          name: ds.name.trim(),
-          type: ds.type,
-          command: ds.command.trim(),
-          port: ds.port || undefined,
-          portEnvVar: ds.portEnvVar || undefined,
-        })),
-      },
-      {
-        onSuccess: (data) => {
-          addRecentDirectory(workingDirectory);
-          handleClose();
-          onCreated(data.project.id);
+              onError: (err) => {
+                setCloneStep(CLONE_STEP.IDLE);
+                setError(err.message || "Failed to create project");
+              },
+            }
+          );
         },
         onError: (err) => {
-          setError(err.message || "Failed to create project");
+          setCloneStep(CLONE_STEP.IDLE);
+          setError(err.message || "Failed to clone repository");
         },
       }
     );
@@ -234,12 +132,6 @@ export function useNewProjectForm(
     setName,
     workingDirectory,
     setWorkingDirectory,
-    agentType,
-    handleAgentTypeChange,
-    defaultModel,
-    setDefaultModel,
-    devServers,
-    isDetecting: detectDevServers.isPending,
     error,
     recentDirs,
     isGitRepo: gitCheck.data?.isGitRepo ?? false,
@@ -247,15 +139,10 @@ export function useNewProjectForm(
     githubUrl,
     isCloning: cloneStep !== CLONE_STEP.IDLE,
     cloneStep,
-    isCloneMode,
     isPending: createProject.isPending,
 
     // Actions
     handleGithubUrlChange,
-    detectDevServers: handleDetectDevServers,
-    addDevServer,
-    removeDevServer,
-    updateDevServer,
     handleSubmit,
     handleClose,
   };

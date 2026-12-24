@@ -88,7 +88,7 @@ export function WorkflowGenerateForm({
   onApply: (result: GenerateWorkflowResponse) => void;
 }) {
   const [projectId, setProjectId] = useState<string>(
-    initial?.projectId ?? projects.find((p) => !p.is_uncategorized)?.id ?? ""
+    initial?.projectId ?? projects[0]?.id ?? ""
   );
   const [sourceKind, setSourceKind] = useState<"file" | "folder">(
     initial?.source?.kind ?? "file"
@@ -222,13 +222,11 @@ export function WorkflowGenerateForm({
                   <SelectItem value="none">
                     <span className="text-muted-foreground">No project</span>
                   </SelectItem>
-                  {projects
-                    .filter((p) => !p.is_uncategorized)
-                    .map((p) => (
-                      <SelectItem key={p.id} value={p.id}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </label>

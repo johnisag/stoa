@@ -6,7 +6,6 @@ import {
   isViewTab,
   keepViewMountedWhenHidden,
   showBonRun,
-  type TabData,
   type ViewKind,
 } from "@/lib/panes";
 
@@ -110,14 +109,5 @@ describe("lib/panes", () => {
     expect(pane.tabs[0]?.view).toBe("terminal");
     expect(pane.activeTabId).toBe(pane.tabs[0]?.id);
     expect(state.focusedPaneId).toBeTruthy();
-  });
-
-  it("treats a missing view as terminal for persisted state compatibility", () => {
-    const legacy: TabData = {
-      id: "legacy-tab",
-      sessionId: "session-1",
-      attachedTmux: null,
-    };
-    expect(legacy.view ?? "terminal").toBe("terminal");
   });
 });

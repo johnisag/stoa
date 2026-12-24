@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { ProjectsSection } from "@/components/Projects/ProjectsSection";
@@ -13,16 +14,35 @@ import { selectionActions } from "@/stores/sessionSelection";
 import type { DevServer, DevServerStatus, Session } from "@/lib/db";
 import type { ProjectWithDevServers } from "@/lib/projects";
 
+const sessionCard = vi.hoisted(() => ({
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  props: {} as Record<string, any>,
+}));
+
 vi.mock("@/components/SessionCard", async () => {
   const React = await import("react");
   return {
     // A button, so a test can put focus inside a row.
-    SessionCard: ({ session }: { session: Session }) =>
-      React.createElement(
+    SessionCard: (props: { session: Session }) => {
+      sessionCard.props[props.session.id] = props;
+      return React.createElement(
         "button",
-        { type: "button", "data-testid": "session" },
-        session.name
-      ),
+        {
+          type: "button",
+          "data-testid": "session",
+          onClick: (e: MouseEvent) => {
+            const p = props as unknown as {
+              session: Session;
+              onSelect?: (id: string) => void;
+              onToggleSelect?: (id: string, shift: boolean) => void;
+            };
+            if (e.shiftKey) p.onToggleSelect?.(p.session.id, true);
+            else p.onSelect?.(p.session.id);
+          },
+        },
+        props.session.name
+      );
+    },
   };
 });
 vi.mock("@/components/MiniTerminal", async () => {
@@ -64,6 +84,7 @@ afterEach(() => {
   cleanup();
   selectionActions.clear();
   backend.type = "tmux";
+  sessionCard.props = {};
 });
 
 type Props = Parameters<typeof ProjectsSection>[0];
@@ -90,7 +111,7 @@ const session = (id: string, extra: Partial<Session> = {}) =>
   }) as unknown as Session;
 
 /** `${prefix}1` … `${prefix}N` in project `projectId`, newest first. */
-const idle = (n: number, prefix = "s", projectId = "p1") =>
+const idle = (n: number, prefix = "s", projectId: string | null = "p1") =>
   Array.from({ length: n }, (_, i) =>
     session(`${prefix}${i + 1}`, { project_id: projectId })
   );
@@ -511,7 +532,7 @@ describe("ProjectsSection idle cap", () => {
 
   it("choosing Rename from a menu keeps focus in the input", async () => {
     // A closing menu returns focus: Actions to its trigger, the context menu to what was
-    // focused before it opened. The input takes focus in a timeout, so wait past it.
+    // focused before it opened. The input takes focus in a timeout, so wait for it.
     for (const path of ["Actions", "context menu"] as const) {
       renderSection({ onRenameProject: vi.fn() });
       const actions = screen.getByRole("button", { name: "Project actions" });
@@ -525,9 +546,90 @@ describe("ProjectsSection idle cap", () => {
       }
       fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
       const input = screen.getByRole("textbox", { name: "Project name" });
-      await act(() => new Promise((r) => setTimeout(r, 150)));
-      expect(document.activeElement, path).toBe(input);
+      await waitFor(() => expect(document.activeElement, path).toBe(input));
       cleanup();
     }
+  });
+});
+
+describe("ProjectsSection unfiled sessions", () => {
+  it("renders a presentational Unfiled sessions section with null-project sessions and their workers, without project chrome", () => {
+    renderSection({
+      sessions: [
+        session("a1"),
+        session("u1", { project_id: null }),
+        session("w1", {
+          project_id: null,
+          conductor_session_id: "u1",
+        }),
+        session("u2", { project_id: null }),
+      ],
+      onEditProject: vi.fn(),
+    });
+    const label = screen.getByText("Unfiled sessions");
+    expect(label).toBeTruthy();
+    expect(screen.queryByText("Uncategorized")).toBeNull();
+    // Presentational header: no toggle, no Project actions menu of its own.
+    const header = label.parentElement as HTMLElement;
+    expect(within(header).queryByRole("button")).toBeNull();
+    expect(header.getAttribute("aria-expanded")).toBeNull();
+    expect(
+      screen.getAllByRole("button", { name: "Project actions" })
+    ).toHaveLength(1);
+    expect(rows()).toEqual(["a1", "u1", "w1", "u2"]);
+  });
+
+  it("omits the Unfiled section when every session has a project", () => {
+    renderSection();
+    expect(screen.queryByText("Unfiled sessions")).toBeNull();
+  });
+
+  it("passes launch, fork, delete and move handlers to unfiled SessionCards", () => {
+    const onSelectSession = vi.fn();
+    const onForkSession = vi.fn();
+    const onDeleteSession = vi.fn();
+    const onMoveSession = vi.fn();
+    renderSection({
+      sessions: [session("u1", { project_id: null })],
+      onSelectSession,
+      onForkSession,
+      onDeleteSession,
+      onMoveSession,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "u1" }));
+    expect(onSelectSession).toHaveBeenCalledWith("u1");
+
+    act(() => sessionCard.props.u1.onFork("u1"));
+    expect(onForkSession).toHaveBeenCalledWith("u1");
+    act(() => sessionCard.props.u1.onDelete("u1"));
+    expect(onDeleteSession).toHaveBeenCalledWith("u1");
+    act(() => sessionCard.props.u1.onMoveToProject("u1", "p1"));
+    expect(onMoveSession).toHaveBeenCalledWith("u1", "p1");
+  });
+
+  it("caps idle unfiled sessions, disables the cap in multi-select, and range-selects across project and unfiled rows", async () => {
+    renderSection({ sessions: [...idle(2), ...idle(7, "u", null)] });
+    expect(rows()).toEqual(["s1", "s2", "u1", "u2", "u3", "u4", "u5"]);
+    expect(screen.getByRole("button", { name: "Show 2 more" })).toBeTruthy();
+
+    // Shift-select from a project row to an unfiled row spans both sections.
+    fireEvent.click(screen.getByRole("button", { name: "s1" }), {
+      shiftKey: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "u3" }), {
+      shiftKey: true,
+    });
+    await act(async () => {});
+    expect(selectionActions.getSelectedIds().sort()).toEqual([
+      "s1",
+      "s2",
+      "u1",
+      "u2",
+      "u3",
+    ]);
+    // Multi-select shows every unfiled row, not just the first five.
+    expect(rows()).toHaveLength(9);
+    expect(showButtons()).toHaveLength(0);
+    expect(sessionCard.props.u7.isInSelectMode).toBe(true);
   });
 });

@@ -109,8 +109,7 @@ export function SessionList({
   const createProject = useCreateProject();
 
   // Local UI state
-  const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
-  const [newProjectMode, setNewProjectMode] = useState<"new" | "clone">("new");
+  const [showCloneDialog, setShowCloneDialog] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const [editingProject, setEditingProject] =
     useState<ProjectWithRepositories | null>(null);
@@ -177,15 +176,8 @@ export function SessionList({
         onOpenWorkflows={onOpenWorkflows}
         onOpenRuns={onOpenRuns}
         onOpenProjects={onOpenProjects}
-        onNewProject={() => {
-          setNewProjectMode("new");
-          setShowNewProjectDialog(true);
-        }}
         onOpenProject={() => setShowFolderPicker(true)}
-        onCloneFromGithub={() => {
-          setNewProjectMode("clone");
-          setShowNewProjectDialog(true);
-        }}
+        onCloneFromGithub={() => setShowCloneDialog(true)}
         onKillAll={() => setShowKillAllConfirm(true)}
       />
 
@@ -271,18 +263,16 @@ export function SessionList({
           {!isInitialLoading &&
             !hasError &&
             sessions.length === 0 &&
-            projects.length <= 1 && (
+            projects.length === 0 && (
               <div className="flex flex-col items-center justify-center px-4 py-12">
                 <FolderPlus className="text-muted-foreground/50 mb-3 h-10 w-10" />
                 <p className="text-muted-foreground mb-4 text-center text-sm">
-                  Create a project to organize your sessions
+                  Start a session in a folder — Stoa registers its project
+                  automatically
                 </p>
-                <Button
-                  onClick={() => setShowNewProjectDialog(true)}
-                  className="gap-2"
-                >
+                <Button onClick={() => onNewSession?.()} className="gap-2">
                   <Plus className="h-4 w-4" />
-                  New Project
+                  New session
                 </Button>
               </div>
             )}
@@ -357,12 +347,11 @@ export function SessionList({
         />
       )}
 
-      {/* New Project Dialog */}
+      {/* Clone from GitHub Dialog */}
       <NewProjectDialog
-        open={showNewProjectDialog}
-        mode={newProjectMode}
-        onClose={() => setShowNewProjectDialog(false)}
-        onCreated={() => setShowNewProjectDialog(false)}
+        open={showCloneDialog}
+        onClose={() => setShowCloneDialog(false)}
+        onCreated={() => setShowCloneDialog(false)}
       />
 
       {/* Folder Picker for Open Project */}
@@ -378,9 +367,6 @@ export function SessionList({
               {
                 name,
                 workingDirectory: path,
-                agentType: "claude",
-                defaultModel: "sonnet",
-                devServers: [],
               },
               {
                 onSuccess: () => setShowFolderPicker(false),

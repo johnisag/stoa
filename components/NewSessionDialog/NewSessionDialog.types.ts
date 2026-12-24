@@ -155,11 +155,6 @@ export interface NewSessionDialogProps {
   selectedProjectId?: string;
   onClose: () => void;
   onCreated: (sessionId: string) => void;
-  onCreateProject?: (
-    name: string,
-    workingDirectory: string,
-    agentType: AgentType
-  ) => Promise<string | null>;
 }
 
 // Form state
@@ -178,9 +173,6 @@ export interface NewSessionFormState {
   gitInfo: GitInfo | null;
   checkingGit: boolean;
   // UI
-  showNewProject: boolean;
-  newProjectName: string;
-  creatingProject: boolean;
   advancedOpen: boolean;
   // Submission
   isLoading: boolean;

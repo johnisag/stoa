@@ -70,15 +70,13 @@ export function ProjectCard({
   if (runningCount > 0) {
     summary += ` · ${runningCount} dev server${runningCount > 1 ? "s" : ""} running`;
   }
-  // Uncategorized can have New Session, Open Terminal, and Rename, but not Edit/Delete/DevServer
-  const hasActions = project.is_uncategorized
-    ? onNewSession || onOpenTerminal || onRename
-    : onEdit ||
-      onNewSession ||
-      onOpenTerminal ||
-      onStartDevServer ||
-      onDelete ||
-      onRename;
+  const hasActions =
+    onEdit ||
+    onNewSession ||
+    onOpenTerminal ||
+    onStartDevServer ||
+    onDelete ||
+    onRename;
 
   useEffect(() => {
     if (isEditing && inputRef.current) {

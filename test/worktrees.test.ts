@@ -201,12 +201,20 @@ describe("worktree git invocations — shell-free execFile argv", () => {
   it("throws a clear error (not bare EBUSY) when the dir stays locked", async () => {
     // git remove fails, the manual rm keeps throwing EBUSY, and the dir is still
     // there after every retry → a clear, actionable error rather than a raw EBUSY.
-    state.removeFails = true;
-    state.pathsExist = true;
-    state.rmThrows = true;
-    await expect(
-      deleteWorktree("/Users/me/wt", "/Users/me/proj", false)
-    ).rejects.toThrow(/still locked after \d+ attempts/);
+    vi.useFakeTimers();
+    try {
+      state.removeFails = true;
+      state.pathsExist = true;
+      state.rmThrows = true;
+      const pending = deleteWorktree("/Users/me/wt", "/Users/me/proj", false);
+      const assertion = expect(pending).rejects.toThrow(
+        /still locked after \d+ attempts/
+      );
+      await vi.runAllTimersAsync();
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

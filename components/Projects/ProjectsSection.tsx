@@ -17,6 +17,9 @@ import type { Session, Group, DevServer } from "@/lib/db";
 import type { ProjectWithDevServers } from "@/lib/projects";
 import type { RateLimitState } from "@/lib/rate-limit";
 
+// showAll key for the Unfiled section (never a project id).
+const UNFILED_CAP_KEY = "__unfiled__";
+
 interface SessionStatus {
   sessionName: string;
   status: "idle" | "running" | "waiting" | "error" | "dead";
@@ -47,7 +50,11 @@ interface ProjectsSectionProps {
   onOpenTerminal?: (projectId: string) => void;
   onSelectSession: (sessionId: string) => void;
   onOpenSessionInTab?: (sessionId: string) => void;
-  onMoveSession?: (sessionId: string, projectId: string) => void;
+  onMoveSession?: (
+    sessionId: string,
+    projectId: string | null,
+    workingDirectory?: string
+  ) => void;
   onForkSession?: (sessionId: string) => void;
   onSummarize?: (sessionId: string) => void;
   onDeleteSession?: (sessionId: string) => void;
@@ -137,28 +144,31 @@ export function ProjectsSection({
     });
   }, []);
 
+  // Sessions without a project render in their own Unfiled section, not under a project.
+  const unfiledSessions = useMemo(
+    () => sessions.filter((s) => !s.project_id && !s.conductor_session_id),
+    [sessions]
+  );
+
   // Flatten all session IDs for range selection (respecting render order)
   const allSessionIds = useMemo(() => {
     const ids: string[] = [];
+    const pushBlock = (root: Session) => {
+      ids.push(root.id);
+      // Include workers under this session
+      for (const worker of sessions) {
+        if (worker.conductor_session_id === root.id) ids.push(worker.id);
+      }
+    };
     for (const project of projects) {
-      const projectSessions = sessions.filter(
-        (s) =>
-          !s.conductor_session_id &&
-          (s.project_id || "uncategorized") === project.id
-      );
-      for (const session of projectSessions) {
-        ids.push(session.id);
-        // Include workers under this session
-        const workers = sessions.filter(
-          (s) => s.conductor_session_id === session.id
-        );
-        for (const worker of workers) {
-          ids.push(worker.id);
-        }
+      for (const session of sessions) {
+        if (!session.conductor_session_id && session.project_id === project.id)
+          pushBlock(session);
       }
     }
+    for (const session of unfiledSessions) pushBlock(session);
     return ids;
-  }, [projects, sessions]);
+  }, [projects, sessions, unfiledSessions]);
 
   // Handler for toggling session selection
   const handleToggleSelect = useCallback(
@@ -173,8 +183,8 @@ export function ProjectsSection({
   const sessionsByProject = useMemo(() => {
     const acc: Record<string, Session[]> = {};
     for (const session of sessions) {
-      if (session.conductor_session_id) continue; // workers grouped below
-      const projectId = session.project_id || "uncategorized";
+      if (session.conductor_session_id || !session.project_id) continue;
+      const projectId = session.project_id;
       if (!acc[projectId]) acc[projectId] = [];
       acc[projectId].push(session);
     }
@@ -259,24 +269,188 @@ export function ProjectsSection({
   const isPinned = (session: Session) =>
     session.id === focusPin || pinnedByState(session);
 
+  const renderSessionRows = (listSessions: Session[], sectionKey: string) => {
+    const capped = capIdleSessions(listSessions, isPinned);
+    for (const s of capped.visible) if (pinnedByState(s)) pinnedIds.add(s.id);
+    const expandedAll = showAll.has(sectionKey);
+    // Multi-select needs every row on screen: a selected row must never be hidden.
+    const visibleSessions =
+      isInSelectMode || expandedAll ? listSessions : capped.visible;
+    // Expanded, Show less stays while collapsing would hide a row. The focus pin is left
+    // out: it frees a slot, so one row past the cap plus a focused row would remove it.
+    const showToggle = expandedAll
+      ? capIdleSessions(listSessions, pinnedByState).hiddenCount > 0
+      : capped.hiddenCount > 0;
+
+    return (
+      <>
+        {visibleSessions.map((session) => {
+          const workers = workersByConduct[session.id] || [];
+          const hasWorkers = workers.length > 0;
+
+          return (
+            <div
+              key={session.id}
+              className="space-y-px"
+              // React focus events also bubble out of the row's menus (portals).
+              // A move between the row and its menu clears and sets in turn; the
+              // one-render hold (above) covers the gap. Focus that goes nowhere
+              // (a click on the text of a view open in the row, another window)
+              // keeps the pin.
+              onFocus={() => setFocusedBlock(session.id)}
+              onBlur={(e) => {
+                if (
+                  e.relatedTarget &&
+                  !e.currentTarget.contains(e.relatedTarget)
+                )
+                  setFocusedBlock(null);
+              }}
+            >
+              <div className="flex items-center gap-1">
+                <div className="min-w-0 flex-1">
+                  <SessionCard
+                    session={session}
+                    isActive={session.id === activeSessionId}
+                    isSummarizing={summarizingSessionId === session.id}
+                    tmuxStatus={sessionStatuses?.[session.id]?.status}
+                    hasPrompt={sessionStatuses?.[session.id]?.hasPrompt}
+                    lastLine={sessionStatuses?.[session.id]?.lastLine}
+                    conflictCount={conflictCounts?.[session.id]}
+                    rateLimited={!!sessionStatuses?.[session.id]?.rateLimit}
+                    rateLimitResetAt={
+                      sessionStatuses?.[session.id]?.rateLimit?.resetAt ?? null
+                    }
+                    verifyStatus={sessionStatuses?.[session.id]?.verifyStatus}
+                    verifyOutput={sessionStatuses?.[session.id]?.verifyOutput}
+                    verifyRanAt={sessionStatuses?.[session.id]?.verifyRanAt}
+                    groups={groups}
+                    projects={projects}
+                    isSelected={selectedIds.has(session.id)}
+                    isInSelectMode={isInSelectMode}
+                    onToggleSelect={handleToggleSelect}
+                    onSelect={onSelectSession}
+                    onOpenInTab={onOpenSessionInTab}
+                    onMoveToProject={onMoveSession}
+                    onFork={onForkSession}
+                    onSummarize={onSummarize}
+                    onDelete={onDeleteSession}
+                    onRename={onRenameSession}
+                    onCreatePR={onCreatePR}
+                  />
+                </div>
+                {/* Workers badge */}
+                {hasWorkers && (
+                  <span
+                    title={`${workers.length} ${workers.length === 1 ? "worker" : "workers"}`}
+                    className="bg-muted text-muted-foreground shrink-0 rounded px-1 text-[10px]"
+                  >
+                    {workers.length}
+                  </span>
+                )}
+              </div>
+
+              {/* Nested workers */}
+              {hasWorkers && (
+                <div className="space-y-px pl-4">
+                  {workers.map((worker) => {
+                    const canPeek = backend === "pty" && !!worker.tmux_name;
+                    const expanded = expandedWorkers.has(worker.id);
+                    return (
+                      <div key={worker.id}>
+                        <div className="flex items-stretch gap-1">
+                          {canPeek && (
+                            <button
+                              type="button"
+                              onClick={() => toggleWorkerTerminal(worker.id)}
+                              title={
+                                expanded
+                                  ? "Hide live output"
+                                  : "Watch live output"
+                              }
+                              aria-label="Toggle live worker output"
+                              aria-expanded={expanded}
+                              className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex w-11 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:w-5"
+                            >
+                              {expanded ? (
+                                <SquareTerminal className="h-3.5 w-3.5" />
+                              ) : (
+                                <ChevronRight className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <SessionCard
+                              session={worker}
+                              isActive={worker.id === activeSessionId}
+                              tmuxStatus={sessionStatuses?.[worker.id]?.status}
+                              hasPrompt={
+                                sessionStatuses?.[worker.id]?.hasPrompt
+                              }
+                              lastLine={sessionStatuses?.[worker.id]?.lastLine}
+                              rateLimited={
+                                !!sessionStatuses?.[worker.id]?.rateLimit
+                              }
+                              rateLimitResetAt={
+                                sessionStatuses?.[worker.id]?.rateLimit
+                                  ?.resetAt ?? null
+                              }
+                              verifyStatus={
+                                sessionStatuses?.[worker.id]?.verifyStatus
+                              }
+                              verifyOutput={
+                                sessionStatuses?.[worker.id]?.verifyOutput
+                              }
+                              verifyRanAt={
+                                sessionStatuses?.[worker.id]?.verifyRanAt
+                              }
+                              groups={groups}
+                              projects={projects}
+                              isSelected={selectedIds.has(worker.id)}
+                              isInSelectMode={isInSelectMode}
+                              onToggleSelect={handleToggleSelect}
+                              onSelect={onSelectSession}
+                              onOpenInTab={onOpenSessionInTab}
+                              onDelete={onDeleteSession}
+                              onRename={onRenameSession}
+                            />
+                          </div>
+                        </div>
+                        {canPeek && expanded && worker.tmux_name && (
+                          <MiniTerminal
+                            key={worker.tmux_name}
+                            attachKey={worker.tmux_name}
+                            theme={terminalTheme}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+
+        {!isInSelectMode && showToggle && (
+          <button
+            type="button"
+            aria-expanded={expandedAll}
+            onClick={() => toggleShowAll(sectionKey)}
+            className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
+          >
+            {expandedAll ? "Show less" : `Show ${capped.hiddenCount} more`}
+          </button>
+        )}
+      </>
+    );
+  };
+
   return (
     <div>
       {projects.map((project) => {
         const projectSessions = sessionsByProject[project.id] || [];
         const runningServers = runningDevServersByProject[project.id] || [];
         const projectDevServers = devServersByProject[project.id] || [];
-        const capped = capIdleSessions(projectSessions, isPinned);
-        for (const s of capped.visible)
-          if (pinnedByState(s)) pinnedIds.add(s.id);
-        const expandedAll = showAll.has(project.id);
-        // Multi-select needs every row on screen: a selected row must never be hidden.
-        const visibleSessions =
-          isInSelectMode || expandedAll ? projectSessions : capped.visible;
-        // Expanded, Show less stays while collapsing would hide a row. The focus pin is left
-        // out: it frees a slot, so one row past the cap plus a focused row would remove it.
-        const showToggle = expandedAll
-          ? capIdleSessions(projectSessions, pinnedByState).hiddenCount > 0
-          : capped.hiddenCount > 0;
 
         return (
           <div key={project.id} className="mt-2 first:mt-0">
@@ -289,9 +463,7 @@ export function ProjectsSection({
                 onToggleProject?.(project.id, expanded)
               }
               onEdit={
-                !project.is_uncategorized && onEditProject
-                  ? () => onEditProject(project.id)
-                  : undefined
+                onEditProject ? () => onEditProject(project.id) : undefined
               }
               onNewSession={
                 onNewSession ? () => onNewSession(project.id) : undefined
@@ -300,14 +472,12 @@ export function ProjectsSection({
                 onOpenTerminal ? () => onOpenTerminal(project.id) : undefined
               }
               onStartDevServer={
-                !project.is_uncategorized && onStartDevServer
+                onStartDevServer
                   ? () => onStartDevServer(project.id)
                   : undefined
               }
               onDelete={
-                !project.is_uncategorized && onDeleteProject
-                  ? () => onDeleteProject(project.id)
-                  : undefined
+                onDeleteProject ? () => onDeleteProject(project.id) : undefined
               }
               onRename={
                 onRenameProject
@@ -340,204 +510,9 @@ export function ProjectsSection({
                         New session
                       </button>
                     ) : null
-                  ) : projectSessions.length === 0 ? null : (
-                    visibleSessions.map((session) => {
-                      const workers = workersByConduct[session.id] || [];
-                      const hasWorkers = workers.length > 0;
-
-                      return (
-                        <div
-                          key={session.id}
-                          className="space-y-px"
-                          // React focus events also bubble out of the row's menus (portals).
-                          // A move between the row and its menu clears and sets in turn; the
-                          // one-render hold (above) covers the gap. Focus that goes nowhere
-                          // (a click on the text of a view open in the row, another window)
-                          // keeps the pin.
-                          onFocus={() => setFocusedBlock(session.id)}
-                          onBlur={(e) => {
-                            if (
-                              e.relatedTarget &&
-                              !e.currentTarget.contains(e.relatedTarget)
-                            )
-                              setFocusedBlock(null);
-                          }}
-                        >
-                          <div className="flex items-center gap-1">
-                            <div className="min-w-0 flex-1">
-                              <SessionCard
-                                session={session}
-                                isActive={session.id === activeSessionId}
-                                isSummarizing={
-                                  summarizingSessionId === session.id
-                                }
-                                tmuxStatus={
-                                  sessionStatuses?.[session.id]?.status
-                                }
-                                hasPrompt={
-                                  sessionStatuses?.[session.id]?.hasPrompt
-                                }
-                                lastLine={
-                                  sessionStatuses?.[session.id]?.lastLine
-                                }
-                                conflictCount={conflictCounts?.[session.id]}
-                                rateLimited={
-                                  !!sessionStatuses?.[session.id]?.rateLimit
-                                }
-                                rateLimitResetAt={
-                                  sessionStatuses?.[session.id]?.rateLimit
-                                    ?.resetAt ?? null
-                                }
-                                verifyStatus={
-                                  sessionStatuses?.[session.id]?.verifyStatus
-                                }
-                                verifyOutput={
-                                  sessionStatuses?.[session.id]?.verifyOutput
-                                }
-                                verifyRanAt={
-                                  sessionStatuses?.[session.id]?.verifyRanAt
-                                }
-                                groups={groups}
-                                projects={projects}
-                                isSelected={selectedIds.has(session.id)}
-                                isInSelectMode={isInSelectMode}
-                                onToggleSelect={handleToggleSelect}
-                                onSelect={onSelectSession}
-                                onOpenInTab={onOpenSessionInTab}
-                                onMoveToProject={onMoveSession}
-                                onFork={onForkSession}
-                                onSummarize={onSummarize}
-                                onDelete={onDeleteSession}
-                                onRename={onRenameSession}
-                                onCreatePR={onCreatePR}
-                              />
-                            </div>
-                            {/* Workers badge */}
-                            {hasWorkers && (
-                              <span
-                                title={`${workers.length} ${workers.length === 1 ? "worker" : "workers"}`}
-                                className="bg-muted text-muted-foreground shrink-0 rounded px-1 text-[10px]"
-                              >
-                                {workers.length}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Nested workers */}
-                          {hasWorkers && (
-                            <div className="space-y-px pl-4">
-                              {workers.map((worker) => {
-                                const canPeek =
-                                  backend === "pty" && !!worker.tmux_name;
-                                const expanded = expandedWorkers.has(worker.id);
-                                return (
-                                  <div key={worker.id}>
-                                    <div className="flex items-stretch gap-1">
-                                      {canPeek && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            toggleWorkerTerminal(worker.id)
-                                          }
-                                          title={
-                                            expanded
-                                              ? "Hide live output"
-                                              : "Watch live output"
-                                          }
-                                          aria-label="Toggle live worker output"
-                                          aria-expanded={expanded}
-                                          className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex w-11 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:w-5"
-                                        >
-                                          {expanded ? (
-                                            <SquareTerminal className="h-3.5 w-3.5" />
-                                          ) : (
-                                            <ChevronRight className="h-3.5 w-3.5" />
-                                          )}
-                                        </button>
-                                      )}
-                                      <div className="min-w-0 flex-1">
-                                        <SessionCard
-                                          session={worker}
-                                          isActive={
-                                            worker.id === activeSessionId
-                                          }
-                                          tmuxStatus={
-                                            sessionStatuses?.[worker.id]?.status
-                                          }
-                                          hasPrompt={
-                                            sessionStatuses?.[worker.id]
-                                              ?.hasPrompt
-                                          }
-                                          lastLine={
-                                            sessionStatuses?.[worker.id]
-                                              ?.lastLine
-                                          }
-                                          rateLimited={
-                                            !!sessionStatuses?.[worker.id]
-                                              ?.rateLimit
-                                          }
-                                          rateLimitResetAt={
-                                            sessionStatuses?.[worker.id]
-                                              ?.rateLimit?.resetAt ?? null
-                                          }
-                                          verifyStatus={
-                                            sessionStatuses?.[worker.id]
-                                              ?.verifyStatus
-                                          }
-                                          verifyOutput={
-                                            sessionStatuses?.[worker.id]
-                                              ?.verifyOutput
-                                          }
-                                          verifyRanAt={
-                                            sessionStatuses?.[worker.id]
-                                              ?.verifyRanAt
-                                          }
-                                          groups={groups}
-                                          projects={projects}
-                                          isSelected={selectedIds.has(
-                                            worker.id
-                                          )}
-                                          isInSelectMode={isInSelectMode}
-                                          onToggleSelect={handleToggleSelect}
-                                          onSelect={onSelectSession}
-                                          onOpenInTab={onOpenSessionInTab}
-                                          onDelete={onDeleteSession}
-                                          onRename={onRenameSession}
-                                        />
-                                      </div>
-                                    </div>
-                                    {canPeek &&
-                                      expanded &&
-                                      worker.tmux_name && (
-                                        <MiniTerminal
-                                          key={worker.tmux_name}
-                                          attachKey={worker.tmux_name}
-                                          theme={terminalTheme}
-                                        />
-                                      )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
+                  ) : (
+                    renderSessionRows(projectSessions, project.id)
                   )}
-
-                  {!isInSelectMode && showToggle && (
-                    <button
-                      type="button"
-                      aria-expanded={expandedAll}
-                      onClick={() => toggleShowAll(project.id)}
-                      className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
-                    >
-                      {expandedAll
-                        ? "Show less"
-                        : `Show ${capped.hiddenCount} more`}
-                    </button>
-                  )}
-
                   {/* Dev servers for this project, folded into one row */}
                   <ProjectServersRow servers={projectDevServers}>
                     {projectDevServers.map((server) => (
@@ -566,6 +541,19 @@ export function ProjectsSection({
           </div>
         );
       })}
+
+      {unfiledSessions.length > 0 && (
+        <div className="mt-2">
+          <div className="flex h-11 items-center px-2 text-xs md:h-7">
+            <span className="text-foreground min-w-0 flex-1 truncate">
+              Unfiled sessions
+            </span>
+          </div>
+          <div className="min-h-0 space-y-px">
+            {renderSessionRows(unfiledSessions, UNFILED_CAP_KEY)}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

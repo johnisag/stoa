@@ -147,7 +147,7 @@ export function createProject(
     .run(
       id,
       opts.name,
-      opts.workingDirectory,
+      canonicalFolderPath(opts.workingDirectory),
       opts.agentType || "claude",
       resolvedModel,
       opts.initialPrompt || null,
@@ -189,7 +189,6 @@ export function createProject(
   return {
     ...project,
     expanded: Boolean(project.expanded),
-    is_uncategorized: Boolean(project.is_uncategorized),
     devServers,
     startupCommands: [],
     repositories: [],
@@ -205,7 +204,6 @@ export function getProject(id: string): Project | undefined {
   return {
     ...project,
     expanded: Boolean(project.expanded),
-    is_uncategorized: Boolean(project.is_uncategorized),
   };
 }
 
@@ -242,6 +240,7 @@ export function projectFolderKey(dir: string): string {
  */
 export function canonicalFolderPath(dir: string): string {
   const expanded = expandHome(dir);
+  if (!expanded.trim()) return expanded;
   try {
     return fs.realpathSync(expanded);
   } catch {
@@ -285,7 +284,6 @@ function withBooleans(project: Project): Project {
   return {
     ...project,
     expanded: Boolean(project.expanded),
-    is_uncategorized: Boolean(project.is_uncategorized),
   };
 }
 
@@ -295,14 +293,23 @@ function idIsRefused(id: string): boolean {
   // A volume root ("/", "C:") would make the project's workspace the entire
   // filesystem, so no folder beneath it could ever be refused. The drive form is
   // only a root on Windows — on POSIX a bare "C:" is an ordinary directory name.
-  if (id === "/" || (isWindows && /^[a-z]:$/i.test(id))) return true;
+  if (
+    id === "/" ||
+    (isWindows && (/^[a-z]:$/i.test(id) || /^\/\/[^/]+\/[^/]+$/.test(id)))
+  )
+    return true;
   // Compare CANONICAL home and Stoa-home here. The ids reaching this function are
   // realpath-resolved, and macOS exposes /var through /private/var — so comparing
   // them against an unresolved `~/.stoa` spelling silently stopped refusing
   // Stoa's own tree on that platform (caught by CI, invisible on Windows/Linux).
   if (id === canonicalFolderId(homeDir())) return true;
-  const stoa = canonicalFolderId(stoaHomeDir());
-  return id === stoa || id.startsWith(stoa + "/");
+  // A custom STOA_HOME must not make the ordinary ~/.stoa tree registrable:
+  // the sandbox protects BOTH locations, including the default worktrees/repo.
+  for (const root of [path.join(homeDir(), ".stoa"), stoaHomeDir()]) {
+    const stoa = canonicalFolderId(root);
+    if (id === stoa || id.startsWith(stoa + "/")) return true;
+  }
+  return false;
 }
 
 /**
@@ -325,7 +332,7 @@ export function isRegistrableFolder(dir: string): boolean {
 }
 
 export interface EnsureProjectOptions {
-  /** The session's resolved folder; stored as the project root verbatim. */
+  /** The session's resolved folder; stored canonically when a row is created. */
   directory: string;
   /** Display label; defaults to the folder's own name. */
   name?: string;
@@ -333,77 +340,77 @@ export interface EnsureProjectOptions {
   defaultModel?: string | null;
 }
 
+export interface EnsureProjectResult {
+  project: Project;
+  /** True only for the row this call inserted. */
+  created: boolean;
+}
+
 /**
- * The project for `directory`, created on first use.
+ * The project for `directory`, created on first use. Existing rows keep their
+ * name and defaults. The deepest canonical containing folder wins, including
+ * when another writer inserts a parent or child row between the first scan and
+ * the IMMEDIATE transaction. Candidate path resolution is cached before that
+ * transaction; a concurrently inserted/changed row is resolved during recheck.
  *
- * This is what makes a folder and a project the same thing in practice: pick a
- * directory, the row appears, and the next session in that folder is filed under
- * it automatically — no "New project" step, no naming ceremony, and no 403
- * telling someone to register a folder they are already standing in.
- *
- * Returns null when the folder is not registrable, so the caller keeps today's
- * project-less behavior. Idempotent under concurrency: lookup and insert share
- * one IMMEDIATE transaction, and an existing row keeps the name and defaults the
- * user gave it — a later session never rewrites a curated project.
- *
- * An existing project is matched by the DEEPEST folder that CONTAINS `directory`
- * (so `repo/packages/ui` belongs to `repo` rather than growing a shadow row), and
- * the comparison is canonical on both sides, which is what collapses `/var/…` and
- * `/private/var/…` into one folder. The stored root is the canonical path, so a
- * row always names the directory the sandbox will authorize.
- *
- * Returns null (and writes nothing) for a folder that cannot be registered:
- * refused identity, or a path that does not exist.
+ * Returns null without writing for a blank, refused, missing, or non-directory
+ * path. New rows store the canonical folder; legacy alias-spelled rows are not
+ * rewritten (the realpath sandbox accepts either spelling).
  */
 export function ensureProjectForDirectory(
   opts: EnsureProjectOptions
-): Project | null {
+): EnsureProjectResult | null {
+  if (!isRegistrableFolder(opts.directory)) return null;
   const target = canonicalFolderPath(opts.directory);
   const id = projectFolderKey(target);
-  if (idIsRefused(id) || !fs.existsSync(target)) return null;
-  const d = getDb();
-
-  // Canonicalize every candidate folder BEFORE the write transaction opens.
-  // `realpathSync` is a blocking filesystem call, and better-sqlite3 is fully
-  // synchronous: holding the IMMEDIATE write lock across it (one stalled SMB share
-  // or disconnected mapped drive can block for the OS timeout) would stall every
-  // other writer AND the event loop. The window this opens — a row created by a
-  // concurrent request between the read and the insert — is closed by the
-  // filesystem-free re-check inside the transaction below.
-  const rows = queries.getAllProjects(d).all() as Project[];
-  let best: Project | null = null;
-  let bestLen = -1;
-  for (const project of rows) {
-    if (project.is_uncategorized) continue;
-    const root = canonicalFolderId(project.working_directory);
-    if (
-      root &&
-      (id === root || id.startsWith(root + "/")) &&
-      root.length > bestLen
-    ) {
-      best = project;
-      bestLen = root.length;
-    }
+  if (idIsRefused(id)) return null;
+  try {
+    if (!fs.statSync(target).isDirectory()) return null;
+  } catch {
+    return null;
   }
-  if (best) return withBooleans(best);
+  const d = getDb();
+  const canonicalRoots = new Map<string, string>();
 
-  const name = (opts.name ?? "").trim() || baseName(target) || target;
-  const tx = d.transaction((): Project | null => {
-    const fresh = queries.getAllProjects(d).all() as Project[];
-    for (const project of fresh) {
-      if (project.is_uncategorized) continue;
-      const root = projectFolderKey(project.working_directory);
-      if (root && (id === root || id.startsWith(root + "/"))) {
-        return withBooleans(project);
+  const findDeepest = (rows: Project[]): Project | null => {
+    let best: Project | null = null;
+    let bestLen = -1;
+    for (const project of rows) {
+      const cacheKey = `${project.id}\0${project.working_directory}`;
+      let root = canonicalRoots.get(cacheKey);
+      if (root === undefined) {
+        root = canonicalFolderId(project.working_directory);
+        canonicalRoots.set(cacheKey, root);
+      }
+      if (
+        root &&
+        (id === root || id.startsWith(root + "/")) &&
+        root.length > bestLen
+      ) {
+        best = project;
+        bestLen = root.length;
       }
     }
+    return best;
+  };
+
+  const existing = findDeepest(queries.getAllProjects(d).all() as Project[]);
+  if (existing) {
+    return { project: withBooleans(existing), created: false };
+  }
+
+  const name = (opts.name ?? "").trim() || baseName(target) || target;
+  const tx = d.transaction((): EnsureProjectResult | null => {
+    const fresh = findDeepest(queries.getAllProjects(d).all() as Project[]);
+    if (fresh) return { project: withBooleans(fresh), created: false };
     const created = createProject({
       name,
       workingDirectory: target,
       agentType: opts.agentType,
       defaultModel: opts.defaultModel ?? undefined,
     });
-    return getProject(created.id) ?? null;
+    const project = getProject(created.id);
+    return project ? { project, created: true } : null;
   });
   return tx.immediate();
 }
@@ -440,14 +447,13 @@ export function getProjectWithDevServers(
 }
 
 /**
- * Get all projects (sorted by sort_order, with uncategorized last)
+ * Get all projects (sorted by sort_order)
  */
 export function getAllProjects(): Project[] {
   const projects = queries.getAllProjects(db).all() as Project[];
   return projects.map((p) => ({
     ...p,
     expanded: Boolean(p.expanded),
-    is_uncategorized: Boolean(p.is_uncategorized),
   }));
 }
 
@@ -500,7 +506,7 @@ export function updateProject(
   >
 ): Project | undefined {
   const project = getProject(id);
-  if (!project || project.is_uncategorized) return undefined;
+  if (!project) return undefined;
   const agentType = updates.agent_type ?? project.agent_type;
 
   const resolvedModel = resolveModelForAgent(
@@ -513,7 +519,9 @@ export function updateProject(
     .updateProject(db)
     .run(
       updates.name ?? project.name,
-      updates.working_directory ?? project.working_directory,
+      updates.working_directory !== undefined
+        ? canonicalFolderPath(updates.working_directory)
+        : project.working_directory,
       agentType,
       resolvedModel,
       updates.initial_prompt !== undefined
@@ -539,16 +547,16 @@ export function toggleProjectExpanded(id: string, expanded: boolean): void {
 }
 
 /**
- * Delete a project (moves sessions to Uncategorized)
+ * Delete a project (its sessions become unfiled)
  */
 export function deleteProject(id: string): boolean {
   const project = getProject(id);
-  if (!project || project.is_uncategorized) return false;
+  if (!project) return false;
 
-  // Move all sessions to Uncategorized
+  // Keep the sessions as unfiled rows; no placeholder project is needed.
   const sessions = queries.getSessionsByProject(db).all(id) as Session[];
   for (const session of sessions) {
-    queries.updateSessionProject(db).run("uncategorized", session.id);
+    queries.updateSessionProject(db).run(null, session.id);
   }
 
   // Delete dev server instances

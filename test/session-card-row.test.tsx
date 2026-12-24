@@ -622,6 +622,53 @@ describe("SessionCard row", () => {
     }
   });
 
+  it("moves to the destination folder and offers an explicit unfile action", () => {
+    const onMoveToProject = vi.fn();
+    const projects = [
+      { id: "p1", name: "First", working_directory: "/repo-a", devServers: [] },
+      {
+        id: "p2",
+        name: "Second",
+        working_directory: "/repo-b",
+        devServers: [],
+      },
+    ] as unknown as Props["projects"];
+    renderCard({
+      session: makeSession({ project_id: "p1" }),
+      projects,
+      onMoveToProject,
+    });
+
+    openMenu();
+    fireEvent.keyDown(
+      screen.getByRole("menuitem", { name: "Move to project..." }),
+      {
+        key: "ArrowRight",
+      }
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Second" }));
+    expect(onMoveToProject).toHaveBeenCalledWith("s1", "p2", "/repo-b");
+    cleanup();
+
+    onMoveToProject.mockClear();
+    renderCard({
+      session: makeSession({ project_id: "p1" }),
+      projects,
+      onMoveToProject,
+    });
+    openMenu();
+    fireEvent.keyDown(
+      screen.getByRole("menuitem", { name: "Move to project..." }),
+      {
+        key: "ArrowRight",
+      }
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Unfile and move to home" })
+    );
+    expect(onMoveToProject).toHaveBeenCalledWith("s1", null, "~");
+  });
+
   it("choosing from More does not select the row", () => {
     // The menu is portalled, but React bubbles its clicks to the row; the
     // content's click guard keeps a choice from also opening the session.

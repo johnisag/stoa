@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { existsSync, realpathSync } from "fs";
+import { existsSync, realpathSync, statSync } from "fs";
 import { randomUUID } from "crypto";
 import { getDb, queries, type Session, type Group } from "@/lib/db";
 import { isValidAgentType, type AgentType } from "@/lib/providers";
@@ -383,7 +383,7 @@ export async function POST(request: NextRequest) {
       claudeSessionId = null,
       agentType: rawAgentType = "claude",
       autoApprove = false,
-      projectId: rawProjectId = "uncategorized",
+      projectId: rawProjectId = null,
       // Worktree options
       useWorktree = false,
       featureName = null,
@@ -405,8 +405,9 @@ export async function POST(request: NextRequest) {
       // (`--settings`); the default or absent value passes no flag.
       settingsFile: requestedSettingsFile = null,
     } = body;
-    // A blank id is no project: storing "" would fail the project foreign key.
-    const projectId = rawProjectId || null;
+    // Blank and legacy Uncategorized values both mean "derive it from the folder".
+    const projectId =
+      !rawProjectId || rawProjectId === "uncategorized" ? null : rawProjectId;
 
     // Validate agent type
     const agentType: AgentType = isValidAgentType(rawAgentType)
@@ -429,9 +430,7 @@ export async function POST(request: NextRequest) {
     const hasExistingWorktreePath =
       existingWorktreePath !== null && existingWorktreePath !== undefined;
     const isExistingWorktreeAttach = useWorktree && hasExistingWorktreePath;
-    // Uncategorized is the projectless bucket: its stored `~` is not the
-    // repository the user selected in the dialog.
-    const scopedProject = project?.is_uncategorized ? null : project;
+    const scopedProject = project;
     const isProjectWorktreeAttach =
       isExistingWorktreeAttach && Boolean(scopedProject);
 
@@ -444,7 +443,11 @@ export async function POST(request: NextRequest) {
       isProjectWorktreeAttach && scopedProject
         ? scopedProject.working_directory
         : workingDirectory;
-    if (typeof cwdInput !== "string" || cwdInput.includes("\0")) {
+    if (
+      typeof cwdInput !== "string" ||
+      !cwdInput.trim() ||
+      cwdInput.includes("\0")
+    ) {
       return NextResponse.json(
         { error: "workingDirectory must be a valid path" },
         { status: 400 }
@@ -452,19 +455,15 @@ export async function POST(request: NextRequest) {
     }
     let cwdCheck = await resolveProjectPath(cwdInput, scopedProject ?? null);
 
-    const model = resolveModelForAgent(
-      agentType,
+    const requestedModelValue =
       (typeof requestedModel === "string" && requestedModel.trim()) ||
-        project?.default_model
-    );
+      project?.default_model;
+    let model = resolveModelForAgent(agentType, requestedModelValue);
 
     // Clamp at the write boundary: a free-text-agent model is passed through
     // verbatim and rides into the spawn. Reject a non-empty, shell-unsafe model
-    // (an empty/default model is fine — the agent uses its own default). Hoisted
-    // above the registration below so THIS rejection cannot leave a project row
-    // behind; the settings-file and prompt-length rejections further down still
-    // can, which is a hygiene limit (admin-only, caller-named folder), not a
-    // widening of reach.
+    // (an empty/default model is fine — the agent uses its own default). This
+    // stays above registration so this rejection has no filesystem/DB side effect.
     if (model && !isSafeModel(model)) {
       return NextResponse.json(
         { error: `Invalid model: ${model}` },
@@ -502,19 +501,19 @@ export async function POST(request: NextRequest) {
       // that would file and launch a session in a folder nobody asked for.
       const target = canonicalFolderPath(cwdInput);
       if (existsSync(target) && isRegistrableFolder(target)) {
-        const auto = ensureProjectForDirectory({
+        const ensured = ensureProjectForDirectory({
           directory: target,
           agentType,
           defaultModel: model,
         });
-        if (auto) {
+        if (ensured) {
+          const auto = ensured.project;
+          // Registration is durable: never roll this row back on later failure.
+          // A concurrent create may already have adopted it (or be about to).
           // Authorize the caller's folder against the adopted root CANONICALLY.
-          // The stored spelling of a curated row is whatever its creator passed
-          // (and fixtures/older rows may be an alias), while `resolveProjectPath`
-          // gates lexically first — on macOS, where /var is /private/var, that
-          // mismatch refused every adoption.
+          // The shared realpath sandbox accepts legacy alias-spelled roots too.
           const bound = await resolveProjectPath(target, {
-            working_directory: canonicalFolderPath(auto.working_directory),
+            working_directory: auto.working_directory,
           });
           if (bound.allowed) {
             effectiveProject = auto;
@@ -524,6 +523,20 @@ export async function POST(request: NextRequest) {
         }
       }
     }
+
+    // Automatic adoption inherits the existing project's defaults just like an
+    // explicit pick; a newly created row already carries the requested default.
+    model = resolveModelForAgent(
+      agentType,
+      requestedModelValue || effectiveProject?.default_model
+    );
+    if (model && !isSafeModel(model)) {
+      return NextResponse.json(
+        { error: `Invalid model: ${model}` },
+        { status: 400 }
+      );
+    }
+
     if (!cwdCheck.allowed) {
       // A project-less session may sit under the home folder or in a folder Stoa
       // already knows. Reaching here means the folder could not register itself:
@@ -532,7 +545,7 @@ export async function POST(request: NextRequest) {
         {
           error: scopedProject
             ? "workingDirectory is outside the project workspace"
-            : "workingDirectory is outside your home folder and projects. Add it as a project to start a session there",
+            : "workingDirectory is outside your home folder and known projects",
         },
         { status: 403 }
       );
@@ -540,6 +553,12 @@ export async function POST(request: NextRequest) {
     if (!existsSync(cwdCheck.resolved)) {
       return NextResponse.json(
         { error: `workingDirectory does not exist: ${workingDirectory}` },
+        { status: 400 }
+      );
+    }
+    if (!statSync(cwdCheck.resolved).isDirectory()) {
+      return NextResponse.json(
+        { error: `workingDirectory is not a directory: ${workingDirectory}` },
         { status: 400 }
       );
     }
@@ -601,19 +620,18 @@ export async function POST(request: NextRequest) {
       // agent works across the subfolders (one branch/PR per repo).
       // Validate each picked repo path is inside the project workspace.
       for (const r of workspaceRepos) {
+        if (!r || typeof r.path !== "string" || !r.path.trim()) {
+          return NextResponse.json(
+            {
+              error: "workspaceRepos entries must include a repository path",
+            },
+            { status: 400 }
+          );
+        }
         const repoCheck = await resolveProjectPath(
-          String(r.path),
-          // Compared canonically: picked repo paths arrive in the caller's spelling
-          // (the repo scan joins onto the lexical directory) while an adopted root
-          // may be canonical, and `resolveProjectPath` gates lexically before it
-          // realpaths — so on macOS, or under any symlinked root, an aliased
-          // comparison refused folders that genuinely are inside the project.
+          r.path,
           effectiveProject
-            ? {
-                working_directory: canonicalFolderPath(
-                  effectiveProject.working_directory
-                ),
-              }
+            ? { working_directory: effectiveProject.working_directory }
             : null
         );
         if (!repoCheck.allowed) {
@@ -886,7 +904,7 @@ export async function POST(request: NextRequest) {
     const session = queries.getSession(db).get(id) as Session;
 
     // Get project's initial prompt if available
-    const projectInitialPrompt = project?.initial_prompt?.trim();
+    const projectInitialPrompt = effectiveProject?.initial_prompt?.trim();
     const sessionInitialPrompt = initialPrompt?.trim();
 
     // Cache-aware launch (#12): the worktree/workspace boundary NOTE is SPLIT — its
