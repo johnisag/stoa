@@ -3735,6 +3735,21 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    id: 92,
+    name: "drop_token_projects",
+    up: (db) => {
+      // Migration 86 shipped the `token_projects` join table and its admin CRUD
+      // route, but the enforcement half never landed: no route, middleware or
+      // query ever filtered by it, so rows recorded a restriction that did not
+      // exist. Keeping an unenforced allowlist is a false affordance (a minted
+      // "scoped" token reads the whole fleet), so the table goes. Its rows carry
+      // no user-authored content, and re-adding it is trivial if per-project
+      // spectator links are ever built WITH enforcement. IF EXISTS keeps this
+      // idempotent for a DB that never ran 86 (fresh installs) and for replay.
+      db.exec(`DROP TABLE IF EXISTS token_projects`);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {
