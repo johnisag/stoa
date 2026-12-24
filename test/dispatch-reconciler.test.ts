@@ -365,6 +365,31 @@ describe("sweepActiveWorkers", () => {
     expect(getStatus(d)).toBe("failed");
   });
 
+  it("keeps a fresh claim with no worktree_path dispatched during spawn setup, but fails an old one", async () => {
+    const repo = addRepo();
+    const fresh = `disp-${candSeq++}`;
+    db()
+      .prepare(
+        `INSERT INTO issue_dispatches (id, repo_id, issue_number, status, dispatched_at)
+         VALUES (?, ?, 10, 'dispatched', datetime('now'))`
+      )
+      .run(fresh, repo);
+    const stale = `disp-${candSeq++}`;
+    db()
+      .prepare(
+        `INSERT INTO issue_dispatches (id, repo_id, issue_number, status, dispatched_at)
+         VALUES (?, ?, 11, 'dispatched', datetime('now'))`
+      )
+      .run(stale, repo);
+    setDispatchedAt(stale, "2020-01-01 00:00:00");
+    backendList.mockResolvedValue([]);
+
+    await sweepActiveWorkers({ guardEmptyList: false });
+
+    expect(getStatus(fresh)).toBe("dispatched");
+    expect(getStatus(stale)).toBe("failed");
+  });
+
   it("leaves a live worker dispatched", async () => {
     const repo = addRepo();
     const d = addDispatchedWithSession(repo, 1, { tmuxName: "claude-live" });

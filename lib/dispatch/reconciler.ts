@@ -385,6 +385,8 @@ export async function reconcileTick(): Promise<void> {
   }
 }
 
+const SPAWN_GRACE_MS = 30 * 60_000;
+
 /**
  * Re-check every still-'dispatched' worker and free its concurrency slot when it
  * is no longer actively coding:
@@ -483,6 +485,14 @@ export async function sweepActiveWorkers(opts: {
       : undefined;
     const live = sess && liveNames.has(sess.tmux_name);
     if (!live) {
+      const claimedAtMs = sqliteTimeToMs(d.dispatched_at);
+      if (
+        !d.worktree_path &&
+        claimedAtMs != null &&
+        nowMs - claimedAtMs < SPAWN_GRACE_MS
+      ) {
+        continue;
+      }
       queries.updateDispatchStatus(db).run("failed", d.id);
       console.log(`dispatch: worker swept → failed (${d.id})`);
     }
