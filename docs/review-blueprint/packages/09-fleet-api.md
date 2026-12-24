@@ -4,65 +4,18 @@
 
 - **Package key:** `fleet-api`
 - **Scope:** The Fleet HTTP routes in `app/api/fleet/`, the client hooks in `data/fleet/` and `data/fleet-board/`, the Fleet SQL and schema helpers in `lib/db/`, and the Fleet board and nav components.
-- **Tasks:** 1 bug fixes · 1 dead-code removals · 3 simplifications · ≈ −303 lines
+- **Tasks:** 0 bug fixes · 1 dead-code removals · 3 simplifications · ≈ −303 lines
 
 ## Task index
 
 | ID             | Type      | Severity | Title                                                                          | Lines removed |
 | -------------- | --------- | -------- | ------------------------------------------------------------------------------ | ------------: |
-| `fleet-api-B3` | bug       | medium   | "Plan automatically" ignores the run's own planner task cap                    |             0 |
 | `fleet-api-D1` | dead-code | medium   | NavIconButton label mode, footer variant, count badge and tooltip hint         |           115 |
 | `fleet-api-S1` | simplify  | medium   | Use the server's response types instead of three hand-written copies           |            80 |
 | `fleet-api-S2` | simplify  | medium   | Seven mutation hooks repeat the two helpers in the same file                   |            58 |
 | `fleet-api-S3` | simplify  | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions |            50 |
 
 ## Bug fixes
-
-### `fleet-api-B3` · "Plan automatically" ignores the run's own planner task cap
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/planner.ts`, `test/fleet-planner-runtime.test.ts`
-- **Find:** in `lib/fleet/planner.ts`, the line `const taskCap = normalizeFleetPlannerTaskCap(input.taskCap);`
-
-**Problem.** The "Plan automatically" button sends no task cap, so `startFleetPlanner` falls back to the default of 8. The automatic path in `lib/fleet/automation.ts` passes `parsed.policy.plannerTaskCap`, the value the operator chose in the create form.
-
-**Failure scenario.** The operator creates a run with "Planner task cap" 25. The first automatic plan uses 25. The planner fails, or the operator wants another plan, and clicks "Plan automatically". The planner is now told "at most 8", and a larger answer is rejected with "planner exceeded the 8-task cap". Expected: the run's cap of 25.
-
-**Change.**
-
-1. In `lib/fleet/planner.ts`, in `startFleetPlanner`, replace the Find line with the code below. `parsed` is already in scope there: it is the validated automation policy of this run.
-
-```ts
-const taskCap = normalizeFleetPlannerTaskCap(
-  input.taskCap ?? parsed.policy.plannerTaskCap
-);
-```
-
-**Regression test.** In `test/fleet-planner-runtime.test.ts`, in the describe block "Fleet planner lifecycle", add:
-
-```ts
-it("uses the run's own planner task cap when the request names none", async () => {
-  const created = createDraftFleetRun({
-    name: "Capped plan",
-    goal: "Split the work",
-    repoId: "planner-repo",
-    provider: "codex",
-    automationPolicy: { plannerTaskCap: 12 },
-  });
-  if ("error" in created) throw new Error(created.error);
-  const started = await startFleetPlanner(created.run.run.id);
-  if ("error" in started) throw new Error(started.error);
-  expect(state.spawn.mock.calls[0]?.[0].task).toContain("at most 12");
-});
-```
-
-It fails before the change because the prompt says "at most 8".
-
-**Verify.** `npm run test:unit -- test/fleet-planner-runtime.test.ts`
-
-**Risk.** An explicit `taskCap` still wins, so the existing test that passes 80 and expects "at most 40" stays green. Runs without a chosen cap have 8 in their policy, as before.
-
-**Commit.** `fix(fleet): honour the run's planner task cap on manual planning`
 
 ## Dead code
 

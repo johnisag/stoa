@@ -699,7 +699,9 @@ export async function startFleetPlanner(
     : installed.includes(run.provider as ProviderId)
       ? (run.provider as ProviderId)
       : installed[0];
-  const taskCap = normalizeFleetPlannerTaskCap(input.taskCap);
+  const taskCap = normalizeFleetPlannerTaskCap(
+    input.taskCap ?? parsed.policy.plannerTaskCap
+  );
   const requestId = randomUUID();
   const attempt = Math.max(0, Math.trunc(currentPlanner.attempt ?? 0)) + 1;
   const startedAt = now.toISOString();
