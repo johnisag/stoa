@@ -80,6 +80,25 @@ describe("internal session status isolation", () => {
     expect(state.captureStatus).toHaveBeenCalledWith(`claude-${ORDINARY_ID}`);
   });
 
+  it("includes a renamed interactive session and ignores unrelated keys", async () => {
+    const renamedId = "33333333-3333-4333-8333-333333333333";
+    state.sessions.push({
+      id: renamedId,
+      tmux_name: "my-feature",
+      agent_type: "claude",
+      session_role: "interactive",
+    });
+    state.list
+      .mockReset()
+      .mockResolvedValue([`claude-${ORDINARY_ID}`, "my-feature", "notes"]);
+
+    const statuses = await computeManagedStatuses();
+    expect(statuses).toContainEqual(
+      expect.objectContaining({ id: renamedId, name: "my-feature" })
+    );
+    expect(state.captureStatus).not.toHaveBeenCalledWith("notes");
+  });
+
   it("fails closed before enumerating terminals when ownership cannot be read", async () => {
     state.dbError = new Error("database unavailable");
 

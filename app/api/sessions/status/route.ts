@@ -6,6 +6,7 @@ import { statusDetector, type SessionStatus } from "@/lib/status-detector";
 import type { RateLimitState } from "@/lib/rate-limit";
 import type { AgentType } from "@/lib/providers";
 import {
+  backendKeyForSession,
   getManagedSessionPattern,
   getProviderIdFromSessionName,
   getSessionIdFromName,
@@ -251,7 +252,15 @@ export async function GET() {
     );
 
     // Get status for stoa managed sessions
-    const managedSessions = sessions.filter((s) => UUID_PATTERN.test(s));
+    const db = getDb();
+    const rowsByKey = new Map(
+      (queries.getAllSessions(db).all() as Session[]).map(
+        (s) => [backendKeyForSession(s), s] as const
+      )
+    );
+    const managedSessions = sessions.filter(
+      (s) => rowsByKey.has(s) || UUID_PATTERN.test(s)
+    );
 
     // At most ONE allowed-roots read per poll, and only once a session has
     // drifted — getAllowedPathRoots() sweeps four DB tables plus realpaths
@@ -262,7 +271,6 @@ export async function GET() {
     // Use the new status detector
     const statusMap: Record<string, SessionStatusResponse> = {};
 
-    const db = getDb();
     const takenClaudeIds = new Set(
       (queries.getAllSessions(db).all() as Session[])
         .map((s) => s.claude_session_id)
@@ -273,10 +281,12 @@ export async function GET() {
 
     // Process all sessions in parallel for speed
     const sessionPromises = managedSessions.map(async (sessionName) => {
-      const agentType = getAgentTypeFromSessionName(sessionName);
-      const id = getSessionIdFromName(sessionName);
+      const keyRow = rowsByKey.get(sessionName);
+      const id = keyRow?.id ?? getSessionIdFromName(sessionName);
       const sessionRow =
-        (getSessionStmt.get(id) as Session | undefined) ?? null;
+        keyRow ?? (getSessionStmt.get(id) as Session | undefined) ?? null;
+      const agentType =
+        sessionRow?.agent_type ?? getAgentTypeFromSessionName(sessionName);
       if (sessionRow && !isGenericSessionLaunchAllowed(sessionRow)) {
         return null;
       }
