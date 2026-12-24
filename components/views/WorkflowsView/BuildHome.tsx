@@ -1,15 +1,10 @@
 "use client";
 
-import {
-  FilePlus2,
-  HelpCircle,
-  RotateCw,
-  Sparkles,
-  WifiOff,
-} from "lucide-react";
+import { FilePlus2, RotateCw, Sparkles, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { SavedWorkflowWithSource } from "@/data/saved-workflows/queries";
 import { timeAgoIso } from "./shared";
+import { WorkflowsHelpButton } from "./WorkflowsHelp";
 
 function HomeSkeleton() {
   return (
@@ -36,7 +31,6 @@ export function BuildHome({
   onOpenBlank,
   onOpenSpecs,
   onOpenWorkflow,
-  onShowHelp,
 }: {
   savedList: {
     data?: SavedWorkflowWithSource[];
@@ -47,7 +41,6 @@ export function BuildHome({
   onOpenBlank: () => void;
   onOpenSpecs: () => void;
   onOpenWorkflow: (wf: SavedWorkflowWithSource) => void;
-  onShowHelp: () => void;
 }) {
   const offline =
     typeof navigator !== "undefined" && navigator.onLine === false;
@@ -58,16 +51,7 @@ export function BuildHome({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-medium">Workflows</h2>
         <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="How Workflows work"
-            title="How Workflows work"
-            onClick={onShowHelp}
-          >
-            <HelpCircle className="h-4 w-4" />
-          </Button>
+          <WorkflowsHelpButton />
           <Button
             type="button"
             variant="outline"

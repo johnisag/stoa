@@ -3,7 +3,6 @@
 import {
   ArrowLeft,
   CircleDot,
-  HelpCircle,
   MoreHorizontal,
   Play,
   Redo2,
@@ -11,6 +10,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { WorkflowsHelpButton } from "./WorkflowsHelp";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,7 +44,6 @@ export function WorkflowTopBar({
   onGenerate,
   onValidate,
   onStart,
-  onHelp,
   menu,
 }: {
   /** Live workflow name (edited inline here, committed on blur). */
@@ -67,7 +66,6 @@ export function WorkflowTopBar({
   onGenerate: () => void;
   onValidate: () => void;
   onStart: () => void;
-  onHelp: () => void;
   /** The ONE overflow menu's items, rendered inside the ⋯ dropdown. */
   menu: React.ReactNode;
 }) {
@@ -189,16 +187,7 @@ export function WorkflowTopBar({
         Start
       </Button>
 
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        aria-label="How Workflows work"
-        title="How Workflows work"
-        onClick={onHelp}
-      >
-        <HelpCircle className="h-4 w-4" />
-      </Button>
+      <WorkflowsHelpButton />
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>

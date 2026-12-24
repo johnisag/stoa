@@ -19,11 +19,7 @@ import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import {
-  uploadFileToTemp,
-  partitionUploads,
-  fetchUrlToTemp,
-} from "@/lib/file-upload";
+import { uploadFilesBatch, fetchUrlToTemp } from "@/lib/file-upload";
 import { useFileDrop } from "@/hooks/useFileDrop";
 import { useViewport } from "@/hooks/useViewport";
 import { useDirectoryBrowser } from "@/hooks/useDirectoryBrowser";
@@ -99,10 +95,7 @@ export function FilePicker({
       if (files.length === 0) return;
       setUploading(true);
       try {
-        const settled = await Promise.allSettled(
-          files.map((file) => uploadFileToTemp(file))
-        );
-        const { paths, failures } = partitionUploads(settled);
+        const { paths, failures } = await uploadFilesBatch(files);
         if (failures > 0) {
           toast.error(
             failures === 1

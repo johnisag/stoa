@@ -1,7 +1,46 @@
 "use client";
 
-import { X } from "lucide-react";
+import { useState } from "react";
+import { HelpCircle, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+
+/**
+ * Self-contained "How Workflows work" button + Dialog. Help lives in an overlay
+ * rather than replacing the pane's content, so opening it never unmounts the
+ * designer (dirty canvas) or a RunDetail underneath.
+ */
+export function WorkflowsHelpButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label="How Workflows work"
+          title="How Workflows work"
+        >
+          <HelpCircle className="h-4 w-4" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent
+        className="max-h-[85vh] overflow-y-auto sm:max-w-2xl"
+        showCloseButton={false}
+        aria-describedby={undefined}
+      >
+        <DialogTitle className="sr-only">How Workflows work</DialogTitle>
+        <WorkflowsHelp onClose={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /** A short primer on the visual workflow designer: building on the canvas,
  * generating from specifications, profiles, saving/validation, Start, and how

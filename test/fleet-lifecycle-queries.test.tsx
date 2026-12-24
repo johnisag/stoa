@@ -4,7 +4,9 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  useAbandonFleetLanding,
   useArchiveFleetRun,
+  useAuthorizeFleetLanding,
   useFleetAnalyticsQuery,
   useFleetCancellationPreview,
   useFleetCleanupPreview,
@@ -13,8 +15,10 @@ import {
   useMessageFleetWorker,
   useRequestFleetCleanup,
   useRequestFleetMerge,
+  useRetryFleetLanding,
   useRetryFleetTask,
 } from "@/data/fleet/queries";
+import { fleetKeys } from "@/data/fleet/keys";
 
 function wrapper() {
   const client = new QueryClient({
@@ -310,4 +314,160 @@ describe("Fleet lifecycle client controls", () => {
       })
     );
   });
+
+  it("binds string merge targets to the cached run hashes", async () => {
+    const runId = "run/merge";
+    const fetchMock = vi.fn(async () => Response.json({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false },
+        mutations: { retry: false },
+      },
+    });
+    client.setQueryData(fleetKeys.run(runId), {
+      run: {
+        id: runId,
+        planHash: "p".repeat(64),
+        automationBaseSha: "b".repeat(40),
+        integrationHeadSha: "h".repeat(40),
+      },
+    });
+    const Wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useRequestFleetMerge(runId), {
+      wrapper: Wrapper,
+    });
+
+    await result.current.mutateAsync("github_pr");
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/fleet/runs/${encodeURIComponent(runId)}/merge`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: "github_pr",
+          expectedPlanHash: "p".repeat(64),
+          expectedBaseSha: "b".repeat(40),
+          expectedIntegrationHeadSha: "h".repeat(40),
+        }),
+      }
+    );
+
+    client.setQueryData(fleetKeys.run(runId), { run: { id: runId } });
+    await expect(result.current.mutateAsync("local")).rejects.toThrow(
+      "Refresh the Fleet run before requesting an exact merge"
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Fleet landing mutations", () => {
+  const runId = "run/merge 1";
+  const authInput = {
+    target: "local" as const,
+    expectedPlanHash: "1".repeat(64),
+    expectedExecutionHash: "2".repeat(64),
+    expectedBaseSha: "3".repeat(40),
+    expectedIntegrationHeadSha: "4".repeat(40),
+  };
+  const recoveryInput = { ...authInput, expectedOperationId: "op-1" };
+  const cases: Array<{
+    name: string;
+    useLanding: (id: string | null) => {
+      mutateAsync: (input: never) => Promise<unknown>;
+    };
+    url: string;
+    input: object;
+    body: unknown;
+    fallback: string;
+  }> = [
+    {
+      name: "authorize",
+      useLanding: useAuthorizeFleetLanding,
+      url: `/api/fleet/runs/${encodeURIComponent(runId)}/merge/authorize`,
+      input: authInput,
+      body: authInput,
+      fallback: "Failed to authorize Fleet landing",
+    },
+    {
+      name: "retry",
+      useLanding: useRetryFleetLanding,
+      url: `/api/fleet/runs/${encodeURIComponent(runId)}/merge/retry`,
+      input: recoveryInput,
+      body: { action: "retry", ...recoveryInput },
+      fallback: "Failed to retry Fleet landing",
+    },
+    {
+      name: "abandon",
+      useLanding: useAbandonFleetLanding,
+      url: `/api/fleet/runs/${encodeURIComponent(runId)}/merge/retry`,
+      input: recoveryInput,
+      body: {
+        action: "abandon",
+        confirm: true,
+        confirmation: runId,
+        ...recoveryInput,
+      },
+      fallback: "Failed to abandon Fleet landing",
+    },
+  ];
+
+  for (const row of cases) {
+    it(`sends the exact ${row.name} request and updates merge caches`, async () => {
+      const status = { integration: { state: "merging" } };
+      const fetchMock = vi.fn(async () => Response.json(status));
+      vi.stubGlobal("fetch", fetchMock);
+      const client = new QueryClient({
+        defaultOptions: {
+          queries: { retry: false },
+          mutations: { retry: false },
+        },
+      });
+      client.setQueryData(fleetKeys.run(runId), { run: { id: runId } });
+      client.setQueryData(fleetKeys.runs(), [{ id: runId }]);
+      const Wrapper = ({ children }: { children: ReactNode }) =>
+        createElement(QueryClientProvider, { client }, children);
+      const { result } = renderHook(() => row.useLanding(runId), {
+        wrapper: Wrapper,
+      });
+
+      await result.current.mutateAsync(row.input as never);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(row.url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(row.body),
+      });
+      expect(client.getQueryData([...fleetKeys.run(runId), "merge"])).toEqual(
+        status
+      );
+      expect(client.getQueryState(fleetKeys.run(runId))?.isInvalidated).toBe(
+        true
+      );
+      expect(client.getQueryState(fleetKeys.runs())?.isInvalidated).toBe(true);
+    });
+
+    it(`throws ${row.name} fallback and null-run errors without retry`, async () => {
+      const fetchMock = vi.fn(async () => Response.json({}, { status: 409 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const { result } = renderHook(() => row.useLanding(runId), {
+        wrapper: wrapper(),
+      });
+
+      await expect(
+        result.current.mutateAsync(row.input as never)
+      ).rejects.toThrow(row.fallback);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const nullRun = renderHook(() => row.useLanding(null), {
+        wrapper: wrapper(),
+      });
+      await expect(
+        nullRun.result.current.mutateAsync(row.input as never)
+      ).rejects.toThrow("No fleet run selected");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  }
 });

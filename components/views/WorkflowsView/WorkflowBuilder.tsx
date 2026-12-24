@@ -116,7 +116,6 @@ const ZOOM_STEP = 0.1;
 export function WorkflowBuilder({
   onStarted,
   onBack,
-  onShowHelp,
   intake,
   onIntakeConsumed,
   generateOpen,
@@ -125,7 +124,6 @@ export function WorkflowBuilder({
   onStarted: (runId: string) => void;
   /** Back to the Build home; the builder confirms first when dirty. */
   onBack: () => void;
-  onShowHelp: () => void;
   /** A designer request routed by the Build tab; consumed once. */
   intake?: PendingDesignerRequest | null;
   onIntakeConsumed?: () => void;
@@ -867,7 +865,6 @@ export function WorkflowBuilder({
         }}
         onValidate={() => setValidationShown(true)}
         onStart={handleStartClick}
-        onHelp={onShowHelp}
         menu={overflowMenu}
       />
 

@@ -11,9 +11,8 @@
 
 export type WorkflowsTab = "build" | "runs";
 
-// NOTE: the transient help overlay (showHelp) is deliberately NOT persisted —
-// restoring a full-screen help panel on every reload is jarring, and help is a
-// momentary affordance, not a durable view. It stays local to the component.
+// NOTE: help is deliberately NOT persisted. It is a momentary Dialog local to
+// each WorkflowsHelpButton, not durable view state or a full-screen panel.
 export interface WorkflowsViewState {
   tab: WorkflowsTab;
   openRunId: string | null;

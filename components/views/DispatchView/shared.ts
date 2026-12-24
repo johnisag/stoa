@@ -17,19 +17,7 @@ export function timeAgo(iso: string | null | undefined): string {
   return mo < 12 ? `${mo}mo ago` : `${Math.round(mo / 12)}y ago`;
 }
 
-// Same palette the worker rows use (components/WorkerCard.tsx) so the agent
-// badge reads identically across the app.
-export const AGENT_BADGE: Record<string, string> = {
-  claude: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
-  codex: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-  hermes: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
-  shell: "bg-slate-500/15 text-slate-600 dark:text-slate-400",
-  kilo: "bg-sky-500/15 text-sky-600 dark:text-sky-400",
-  kimi: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
-  opencode: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
-  freehand: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
-  qwen: "bg-fuchsia-500/15 text-fuchsia-600 dark:text-fuchsia-400",
-};
+export { AGENT_BADGE } from "../agent-badges";
 
 export const STATUS_META: Record<
   DispatchStatus,

@@ -247,12 +247,12 @@ export function useCreateFleetRun() {
   });
 }
 
-export interface ImportFleetRunInput {
+interface ImportFleetRunInput {
   source: unknown;
   options?: Omit<CreateFleetRunInput, "name" | "goal">;
 }
 
-export interface FleetCleanupPreview {
+interface FleetCleanupPreview {
   runId: string;
   archived: boolean;
   terminal: boolean;
@@ -275,7 +275,7 @@ export interface FleetCleanupPreview {
   impact: FleetDestructiveActionPreview;
 }
 
-export interface FleetAnalyticsDto {
+interface FleetAnalyticsDto {
   runCount: number;
   archivedRunCount: number;
   runOutcomes: Record<string, number>;
@@ -496,42 +496,28 @@ export function useFleetMergeStatus(runId: string | null, enabled = true) {
   });
 }
 
-export function useRequestFleetMerge(runId: string | null) {
+function useFleetMergeMutation<TInput>(
+  runId: string | null,
+  suffix: string,
+  buildBody: (input: TInput, runId: string) => unknown,
+  fallbackError: string
+) {
   const qc = useQueryClient();
   return useMutation({
     retry: 0,
-    mutationFn: async (input: FleetMergeRequestInput | FleetMergeTarget) => {
+    mutationFn: async (input: TInput) => {
       if (!runId) throw new Error("No fleet run selected");
-      const request: FleetMergeRequestInput =
-        typeof input === "string"
-          ? (() => {
-              const detail = qc.getQueryData<FleetRunDetailDto>(
-                fleetKeys.run(runId)
-              );
-              if (!detail?.run.planHash) {
-                throw new Error(
-                  "Refresh the Fleet run before requesting an exact merge"
-                );
-              }
-              return {
-                target: input,
-                expectedPlanHash: detail.run.planHash,
-                expectedBaseSha: detail.run.automationBaseSha,
-                expectedIntegrationHeadSha: detail.run.integrationHeadSha,
-              };
-            })()
-          : input;
       const res = await fetch(
-        `/api/fleet/runs/${encodeURIComponent(runId)}/merge`,
+        `/api/fleet/runs/${encodeURIComponent(runId)}${suffix}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(request),
+          body: JSON.stringify(buildBody(input, runId)),
         }
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || "Failed to request Fleet merge");
+        throw new Error(data.error || fallbackError);
       }
       return data as FleetMergeStatusDto;
     },
@@ -542,98 +528,62 @@ export function useRequestFleetMerge(runId: string | null) {
       qc.invalidateQueries({ queryKey: fleetKeys.runs() });
     },
   });
+}
+
+export function useRequestFleetMerge(runId: string | null) {
+  const qc = useQueryClient();
+  return useFleetMergeMutation<FleetMergeRequestInput | FleetMergeTarget>(
+    runId,
+    "/merge",
+    (input, id) => {
+      if (typeof input !== "string") return input;
+      const detail = qc.getQueryData<FleetRunDetailDto>(fleetKeys.run(id));
+      if (!detail?.run.planHash) {
+        throw new Error(
+          "Refresh the Fleet run before requesting an exact merge"
+        );
+      }
+      return {
+        target: input,
+        expectedPlanHash: detail.run.planHash,
+        expectedBaseSha: detail.run.automationBaseSha,
+        expectedIntegrationHeadSha: detail.run.integrationHeadSha,
+      };
+    },
+    "Failed to request Fleet merge"
+  );
 }
 
 export function useAuthorizeFleetLanding(runId: string | null) {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (input: FleetLandingAuthorizationInput) => {
-      if (!runId) throw new Error("No fleet run selected");
-      const res = await fetch(
-        `/api/fleet/runs/${encodeURIComponent(runId)}/merge/authorize`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to authorize Fleet landing");
-      }
-      return data as FleetMergeStatusDto;
-    },
-    onSuccess: (status) => {
-      if (!runId) return;
-      qc.setQueryData([...fleetKeys.run(runId), "merge"], status);
-      qc.invalidateQueries({ queryKey: fleetKeys.run(runId) });
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-    },
-  });
+  return useFleetMergeMutation<FleetLandingAuthorizationInput>(
+    runId,
+    "/merge/authorize",
+    (input) => input,
+    "Failed to authorize Fleet landing"
+  );
 }
 
 export function useRetryFleetLanding(runId: string | null) {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (input: FleetLandingRecoveryInput) => {
-      if (!runId) throw new Error("No fleet run selected");
-      const res = await fetch(
-        `/api/fleet/runs/${encodeURIComponent(runId)}/merge/retry`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "retry", ...input }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to retry Fleet landing");
-      }
-      return data as FleetMergeStatusDto;
-    },
-    onSuccess: (status) => {
-      if (!runId) return;
-      qc.setQueryData([...fleetKeys.run(runId), "merge"], status);
-      qc.invalidateQueries({ queryKey: fleetKeys.run(runId) });
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-    },
-  });
+  return useFleetMergeMutation<FleetLandingRecoveryInput>(
+    runId,
+    "/merge/retry",
+    (input) => ({ action: "retry", ...input }),
+    "Failed to retry Fleet landing"
+  );
 }
 
 export function useAbandonFleetLanding(runId: string | null) {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (input: FleetLandingRecoveryInput) => {
-      if (!runId) throw new Error("No fleet run selected");
-      const res = await fetch(
-        `/api/fleet/runs/${encodeURIComponent(runId)}/merge/retry`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "abandon",
-            confirm: true,
-            confirmation: runId,
-            ...input,
-          }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to abandon Fleet landing");
-      }
-      return data as FleetMergeStatusDto;
-    },
-    onSuccess: (status) => {
-      if (!runId) return;
-      qc.setQueryData([...fleetKeys.run(runId), "merge"], status);
-      qc.invalidateQueries({ queryKey: fleetKeys.run(runId) });
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-    },
-  });
+  return useFleetMergeMutation<FleetLandingRecoveryInput>(
+    runId,
+    "/merge/retry",
+    (input, id) => ({
+      action: "abandon",
+      confirm: true,
+      confirmation: id,
+      ...input,
+    }),
+    "Failed to abandon Fleet landing"
+  );
 }
 
 export function useArchiveFleetRun(runId: string | null) {
@@ -904,25 +854,25 @@ export function useCompleteFleetWorker(runId: string | null) {
   });
 }
 
-export interface FleetTaskActionPreconditions {
+interface FleetTaskActionPreconditions {
   requestId: string;
   expectedPlanHash: string;
   expectedAttempt: number;
   expectedHeadSha: string | null;
 }
 
-export interface FleetReviewActionPreconditions extends FleetTaskActionPreconditions {
+interface FleetReviewActionPreconditions extends FleetTaskActionPreconditions {
   expectedHeadSha: string;
   expectedVerificationEvidenceHash: string;
 }
 
-export interface FleetWorkerActionPreconditions {
+interface FleetWorkerActionPreconditions {
   requestId: string;
   expectedAttempt: number;
   expectedSessionId: string;
 }
 
-export interface FleetOperatorActionResponse {
+interface FleetOperatorActionResponse {
   ok: true;
   action: string;
   idempotent: boolean;
@@ -931,7 +881,7 @@ export interface FleetOperatorActionResponse {
   run: FleetRunDetailDto;
 }
 
-export interface FleetMergeRequestInput {
+interface FleetMergeRequestInput {
   target: "local" | "github_pr";
   expectedPlanHash: string;
   expectedExecutionHash?: string;
@@ -939,7 +889,7 @@ export interface FleetMergeRequestInput {
   expectedIntegrationHeadSha: string | null;
 }
 
-export interface FleetLandingAuthorizationInput {
+interface FleetLandingAuthorizationInput {
   target: "local" | "github_pr";
   expectedPlanHash: string;
   expectedExecutionHash: string;
@@ -947,22 +897,24 @@ export interface FleetLandingAuthorizationInput {
   expectedIntegrationHeadSha: string;
 }
 
-export interface FleetLandingRecoveryInput extends FleetLandingAuthorizationInput {
+interface FleetLandingRecoveryInput extends FleetLandingAuthorizationInput {
   expectedOperationId: string;
 }
 
-function useFleetTaskOperatorAction<TInput>(
+function useFleetOperatorAction<TInput>(
   runId: string | null,
-  taskId: string | null,
-  action: "retry" | "verification" | "review"
+  kind: "tasks" | "workers",
+  id: string | null,
+  action: string
 ) {
   const qc = useQueryClient();
+  const noun = kind === "tasks" ? "task" : "worker";
   return useMutation({
     retry: 0,
     mutationFn: async (input: TInput) => {
-      if (!runId || !taskId) throw new Error("No Fleet task selected");
+      if (!runId || !id) throw new Error(`No Fleet ${noun} selected`);
       const res = await fetch(
-        `/api/fleet/runs/${encodeURIComponent(runId)}/tasks/${encodeURIComponent(taskId)}/${action}`,
+        `/api/fleet/runs/${encodeURIComponent(runId)}/${kind}/${encodeURIComponent(id)}/${action}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -971,68 +923,7 @@ function useFleetTaskOperatorAction<TInput>(
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || `Failed to ${action} Fleet task`);
-      }
-      return data as FleetOperatorActionResponse;
-    },
-    onSuccess: (result) => {
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-      if (runId) {
-        qc.setQueryData(fleetKeys.run(runId), result.run);
-      }
-    },
-  });
-}
-
-export function useRetryFleetTask(runId: string | null, taskId: string | null) {
-  return useFleetTaskOperatorAction<FleetTaskActionPreconditions>(
-    runId,
-    taskId,
-    "retry"
-  );
-}
-
-export function useReconcileFleetTaskVerification(
-  runId: string | null,
-  taskId: string | null
-) {
-  return useFleetTaskOperatorAction<
-    FleetTaskActionPreconditions & { expectedHeadSha: string }
-  >(runId, taskId, "verification");
-}
-
-export function useReconcileFleetTaskReview(
-  runId: string | null,
-  taskId: string | null
-) {
-  return useFleetTaskOperatorAction<FleetReviewActionPreconditions>(
-    runId,
-    taskId,
-    "review"
-  );
-}
-
-function useFleetWorkerOperatorAction<TInput>(
-  runId: string | null,
-  workerId: string | null,
-  action: "message" | "kill"
-) {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (input: TInput) => {
-      if (!runId || !workerId) throw new Error("No Fleet worker selected");
-      const res = await fetch(
-        `/api/fleet/runs/${encodeURIComponent(runId)}/workers/${encodeURIComponent(workerId)}/${action}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(input),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || `Failed to ${action} Fleet worker`);
+        throw new Error(data.error || `Failed to ${action} Fleet ${noun}`);
       }
       return data as FleetOperatorActionResponse;
     },
@@ -1043,20 +934,50 @@ function useFleetWorkerOperatorAction<TInput>(
   });
 }
 
+export function useRetryFleetTask(runId: string | null, taskId: string | null) {
+  return useFleetOperatorAction<FleetTaskActionPreconditions>(
+    runId,
+    "tasks",
+    taskId,
+    "retry"
+  );
+}
+
+export function useReconcileFleetTaskVerification(
+  runId: string | null,
+  taskId: string | null
+) {
+  return useFleetOperatorAction<
+    FleetTaskActionPreconditions & { expectedHeadSha: string }
+  >(runId, "tasks", taskId, "verification");
+}
+
+export function useReconcileFleetTaskReview(
+  runId: string | null,
+  taskId: string | null
+) {
+  return useFleetOperatorAction<FleetReviewActionPreconditions>(
+    runId,
+    "tasks",
+    taskId,
+    "review"
+  );
+}
+
 export function useMessageFleetWorker(
   runId: string | null,
   workerId: string | null
 ) {
-  return useFleetWorkerOperatorAction<
+  return useFleetOperatorAction<
     FleetWorkerActionPreconditions & { message: string }
-  >(runId, workerId, "message");
+  >(runId, "workers", workerId, "message");
 }
 
 export function useKillFleetWorker(
   runId: string | null,
   workerId: string | null
 ) {
-  return useFleetWorkerOperatorAction<
+  return useFleetOperatorAction<
     FleetWorkerActionPreconditions & { preserveWorktree?: true }
-  >(runId, workerId, "kill");
+  >(runId, "workers", workerId, "kill");
 }
