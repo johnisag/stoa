@@ -5,13 +5,12 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 5 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
+- **Tasks:** 4 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
 
 ## Task index
 
 | ID             | Type     | Severity | Title                                                                                                                                    | Lines removed |
 | -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-B2` | bug      | high     | Unsaved edits in the Files view are discarded silently when the pane switches tab or session                                             |             0 |
 | `app-shell-B3` | bug      | medium   | Shell drawer stays in the previous session's folder while its header shows the new one                                                   |             0 |
 | `app-shell-B4` | bug      | medium   | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                         |             0 |
 | `app-shell-B5` | bug      | medium   | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane |             0 |
@@ -21,29 +20,6 @@
 | `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                                                    |            80 |
 
 ## Bug fixes
-
-### `app-shell-B2` · Unsaved edits in the Files view are discarded silently when the pane switches tab or session
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/Pane/index.tsx`, `test/pane-ui-wiring.test.ts`
-- **Find:** in `components/Pane/index.tsx`, the line `fileEditor.reset();`
-- **Symbol:** `Pane (reset effect on session?.id)`
-
-**Problem.** `useEffect(() => { setViewMode("terminal"); fileEditor.reset(); }, [session?.id]);`. hooks/useFileEditor.ts:207-212 `reset` does `setOpenFiles([])`, which drops `currentContent`. A view tab or a scratch-shell tab has no session, so `session?.id` also changes when the user only looks at another tab. Every other way to discard asks first: FileExplorer/index.tsx:172-180 (`if (isDirty(path)) setPendingClose(path)`), FileExplorerDrawer.tsx:105-137 ("Discard unsaved changes?"). There is no autosave or beforeunload guard for the editor: rg `beforeunload|autosave|autoSave|hasUnsavedChanges` finds only lib/undoable-action.ts, FileExplorerDrawer.tsx and useFileEditor.ts itself. No test references the Pane reset (rg `fileEditor|useFileEditor` test: only hooks-file-editor.test.ts and file-explorer-root-switch.test.tsx).
-
-**Failure scenario.** In a pane, open a file in the Files view (terminal file link, code search, or a file in the Git drawer), type an edit, then click another tab, for example Live Wall or a second session, and come back. The open files are gone and the edit is lost, without any prompt.
-
-**Change.**
-
-In that effect replace `fileEditor.reset();` with `if (!fileEditor.hasUnsavedChanges) fileEditor.reset();`. Leave `setViewMode("terminal")` and the dependency array as they are. Open files keep absolute paths, so they stay visible in the Files view with their unsaved marker and can still be saved. Put any explanatory comment above the effect, not between the two statements.
-
-**Regression test.** test/pane-ui-wiring.test.ts: assert components/Pane/index.tsx contains squash('setViewMode("terminal"); if (!fileEditor.hasUnsavedChanges) fileEditor.reset();'). Fails today.
-
-**Verify.** `npm run test:unit -- test/pane-ui-wiring.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. After a switch to a session in another folder, the Files view still lists the dirty files of the previous session until they are saved or closed (closing asks for confirmation).
-
-**Commit.** `fix(app-shell): Unsaved edits in the Files view are discarded silently when the pane switches tab or sessi`
 
 ### `app-shell-B3` · Shell drawer stays in the previous session's folder while its header shows the new one
 

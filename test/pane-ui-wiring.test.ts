@@ -122,4 +122,12 @@ describe("pane UI wiring", () => {
     );
     expect(page).toContain(squash("}, [sessionsLoaded]);"));
   });
+
+  it("keeps unsaved file edits when the pane's session changes", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash(
+        'setViewMode("terminal"); if (!fileEditor.hasUnsavedChanges) fileEditor.reset();'
+      )
+    );
+  });
 });

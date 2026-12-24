@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **98 tasks in 21 packages**: 63 bug fixes
-(0 critical, 17 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **97 tasks in 21 packages**: 62 bug fixes
+(0 critical, 16 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5551 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -137,9 +137,9 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      7 |         4 |        1 |               1185 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      6 |         2 |        1 |                420 |
-| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      5 |         0 |        3 |                375 |
+| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **63** |    **15** |   **20** |           **5551** |
+|     | **Total**                                                                                                             | **62** |    **15** |   **20** |           **5551** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`app-shell-B2`](packages/21-app-shell.md)                     | Unsaved edits in the Files view are discarded silently when the pane switches tab or session                                                                       | high       |
 | high     | [`fleet-approvals-B1`](packages/05-fleet-approvals.md)         | A successful worker kill leaks host-wide runtime slots and reserved tokens, and never closes the worker's cost account                                             | high       |
 | high     | [`fleet-approvals-B2`](packages/05-fleet-approvals.md)         | Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task)                                      | high       |
 | high     | [`fleet-approvals-B3`](packages/05-fleet-approvals.md)         | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session                                                                      | high       |
@@ -255,7 +254,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `app/api/dispatch/repos/[id]/open-issues/route.ts`: [`dispatch-ui-B5`](packages/12-dispatch-ui.md)
 - `app/api/sessions/[id]/route.ts`: [`session-api-B8`](packages/16-session-api.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `components/GitDrawer/index.tsx`: [`git-ui-B1`](packages/18-git-ui.md), [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
-- `components/Pane/index.tsx`: [`app-shell-B2`](packages/21-app-shell.md), [`app-shell-B3`](packages/21-app-shell.md), [`app-shell-B4`](packages/21-app-shell.md), [`app-shell-B5`](packages/21-app-shell.md), [`app-shell-B6`](packages/21-app-shell.md), [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
+- `components/Pane/index.tsx`: [`app-shell-B3`](packages/21-app-shell.md), [`app-shell-B4`](packages/21-app-shell.md), [`app-shell-B5`](packages/21-app-shell.md), [`app-shell-B6`](packages/21-app-shell.md), [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
 - `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B1`](packages/10-fleet-ui.md), [`fleet-ui-B2`](packages/10-fleet-ui.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
 - `docs/api.md`: [`projects-devservers-B6`](packages/20-projects-devservers.md)
 - `lib/db/queries/workflows-kb.ts`: [`workflows-core-B6`](packages/13-workflows-core.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
