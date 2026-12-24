@@ -47,10 +47,7 @@ type FleetWorkerLocationInput = Pick<
 export function fleetWorkerFeatureName(
   input: FleetWorkerLocationInput
 ): string {
-  return (
-    input.task.branch_name ??
-    `fleet-${input.run.id.slice(0, 8)}-${input.task.id.slice(0, 8)}-${input.attempt}`
-  );
+  return `fleet-${input.run.id.slice(0, 8)}-${input.task.id.slice(0, 8)}-${input.attempt}`;
 }
 
 export function expectedFleetWorkerBranch(

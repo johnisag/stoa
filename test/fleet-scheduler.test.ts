@@ -1543,6 +1543,27 @@ describe("fleet scheduler", () => {
     expect(await first).toBe(1);
   });
 
+  it("launches a fresh branch for an operator retry of a launched task", async () => {
+    const runId = addRun();
+    const taskId = addTask(runId, "lib/a.ts", 1);
+    db.prepare(
+      `UPDATE fleet_tasks SET current_attempt = 1, branch_name = 'feature/fleet-attempt-1' WHERE id = ?`
+    ).run(taskId);
+
+    await reconcileFleetRun(runId, schedulerDeps());
+
+    const task = db
+      .prepare(`SELECT status, branch_name FROM fleet_tasks WHERE id = ?`)
+      .get(taskId) as { status: string; branch_name: string | null };
+    expect(task.status).toBe("running");
+    expect(task.branch_name).toMatch(/-2$/);
+    expect(
+      db
+        .prepare(`SELECT status FROM fleet_workers WHERE task_id = ?`)
+        .get(taskId)
+    ).toEqual({ status: "running" });
+  });
+
   it("does not resurrect a worker canceled during external spawn", async () => {
     const runId = addRun();
     const taskId = addTask(runId, "lib/a.ts", 1);

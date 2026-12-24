@@ -5,45 +5,17 @@
 
 - **Package key:** `fleet-core`
 - **Scope:** Fleet: service, lifecycle, engine, spawn/stop.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −311 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −308 lines
 
 ## Task index
 
 | ID              | Type     | Severity | Title                                                                                                                     | Lines removed |
 | --------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-core-B2` | bug      | high     | An operator retry of a launched task always fails because the new attempt inherits the old branch name                    |             3 |
 | `fleet-core-B3` | bug      | medium   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                   |             5 |
 | `fleet-core-S1` | simplify | high     | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |           198 |
 | `fleet-core-S2` | simplify | high     | Delete the unused remote-executor layer around worker launch                                                              |           105 |
 
 ## Bug fixes
-
-### `fleet-core-B2` · An operator retry of a launched task always fails because the new attempt inherits the old branch name
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/spawn.ts`, `lib/fleet/scheduler.ts`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/spawn.ts`, the line `export function fleetWorkerFeatureName(`
-- **Symbol:** `fleetWorkerFeatureName`
-
-**Problem.** fleetWorkerFeatureName returns `input.task.branch_name ?? fleet-<run8>-<task8>-<attempt>`. task.branch_name is written only after a launch is accepted (scheduler.ts:1519), and retryFleetTask clears worktree_path and head_sha but not branch_name (operator-actions.ts:474-493; test/fleet-operator-actions.test.ts:259 pins that). So attempt 2 is named from `feature/fleet-...-1`, and generateBranchName turns that into `feature/feature-fleet-...-1`. The accept transaction first writes the new branch to the worker row (scheduler.ts:1343-1357), then calls validateFleetOwnedSession (1474), which compares it with the task row that still holds the old branch and returns "Fleet task and worker branch identities differ" (846-852). The launch is then queued for cleanup as session_profile_invalid (1482). Automatic backoff retries are not affected because they only happen when no branch was ever stored.
-
-**Failure scenario.** A worker launches, then fails or needs inspection. The operator clicks Retry. Attempt 2 starts, is rejected right after launch and is stopped, and the task goes back to needs_inspection. With the default max_attempts of 2 (schema.ts:1465, checked at scheduler.ts:1000) the only retry is used up, so the task can never finish.
-
-**Change.**
-
-Make both edits together.
-
-1. lib/fleet/spawn.ts: fleetWorkerFeatureName must not read task.branch_name. Its whole body becomes: return `fleet-${input.run.id.slice(0, 8)}-${input.task.id.slice(0, 8)}-${input.attempt}`;
-2. lib/fleet/scheduler.ts:1298, in the "prepared" transaction: change `UPDATE fleet_tasks SET base_sha = ? WHERE id = ?` to `UPDATE fleet_tasks SET base_sha = ?, branch_name = NULL WHERE id = ?`. The bound values do not change.
-   Do not change retryFleetTask.
-
-**Regression test.** In test/fleet-scheduler.test.ts: `const runId = addRun(); const taskId = addTask(runId, "lib/a.ts", 1);`, then `UPDATE fleet_tasks SET current_attempt = 1, branch_name = 'feature/fleet-attempt-1' WHERE id = ?`, then `await reconcileFleetRun(runId, schedulerDeps())`. Expect the task status "running", its branch_name to match /-2$/, and the worker status "running". Before the fix the worker is cleaned up and the task is needs_inspection.
-
-**Verify.** `npm run test:unit -- test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** First attempts keep the same names, because branch_name is NULL until a launch is accepted. Attempt 1's branch stays on its worker row as evidence. The crash-recovery test at test/fleet-scheduler.test.ts:1641 derives both sides from expectedFleetWorkerBranch, so it stays green only if both edits are made.
-
-**Commit.** `fix(fleet-core): An operator retry of a launched task always fails because the new attempt inherits the old`
 
 ### `fleet-core-B3` · Worktrees of earlier attempts can never be cleaned and hold repository capacity forever
 
