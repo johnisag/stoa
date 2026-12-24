@@ -130,4 +130,10 @@ describe("pane UI wiring", () => {
       )
     );
   });
+
+  it("remounts the shell drawer when the working directory changes", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash("<ShellDrawer key={session.working_directory}")
+    );
+  });
 });

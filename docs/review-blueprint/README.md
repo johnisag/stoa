@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **81 tasks in 21 packages**: 46 bug fixes
-(0 critical, 0 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **80 tasks in 21 packages**: 45 bug fixes
+(0 critical, 0 high, 45 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4955 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -137,9 +137,9 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      4 |         4 |        1 |                597 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
-| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
+| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      3 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **46** |    **15** |   **20** |           **4955** |
+|     | **Total**                                                                                                             | **45** |    **15** |   **20** |           **4955** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| medium   | [`app-shell-B3`](packages/21-app-shell.md)                     | Shell drawer stays in the previous session's folder while its header shows the new one                                                                             | high       |
 | medium   | [`app-shell-B4`](packages/21-app-shell.md)                     | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                                                   | high       |
 | medium   | [`app-shell-B5`](packages/21-app-shell.md)                     | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane                           | high       |
 | medium   | [`app-shell-B6`](packages/21-app-shell.md)                     | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent                                                | high       |
@@ -238,7 +237,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `app/api/dispatch/repos/[id]/open-issues/route.ts`: [`dispatch-ui-B5`](packages/12-dispatch-ui.md)
 - `app/api/sessions/[id]/route.ts`: [`session-api-B8`](packages/16-session-api.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `components/GitDrawer/index.tsx`: [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
-- `components/Pane/index.tsx`: [`app-shell-B3`](packages/21-app-shell.md), [`app-shell-B4`](packages/21-app-shell.md), [`app-shell-B5`](packages/21-app-shell.md), [`app-shell-B6`](packages/21-app-shell.md), [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
+- `components/Pane/index.tsx`: [`app-shell-B4`](packages/21-app-shell.md), [`app-shell-B5`](packages/21-app-shell.md), [`app-shell-B6`](packages/21-app-shell.md), [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
 - `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B2`](packages/10-fleet-ui.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
 - `docs/api.md`: [`projects-devservers-B6`](packages/20-projects-devservers.md)
 - `lib/db/queries/workflows-kb.ts`: [`workflows-core-B6`](packages/13-workflows-core.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
