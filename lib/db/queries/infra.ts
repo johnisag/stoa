@@ -28,12 +28,6 @@ export const infraQueries = {
       `UPDATE dev_servers SET status = ?, updated_at = datetime('now') WHERE id = ?`
     ),
 
-  updateDevServerPid: (db: Database.Database) =>
-    getStmt(
-      db,
-      `UPDATE dev_servers SET pid = ?, status = ?, updated_at = datetime('now') WHERE id = ?`
-    ),
-
   updateDevServer: (db: Database.Database) =>
     getStmt(
       db,

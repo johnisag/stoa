@@ -1,14 +1,13 @@
 /**
  * Listening-port enumeration (Tier-0 / M4, abtop-inspired). Lists every TCP port in the
- * LISTEN state with its owning pid, host-wide — the inverse of lib/dev-servers.ts's
- * single-port `getPidOnPort`. The Agent Monitor (M4) intersects this with each session's
- * process tree (lib/process-tree.ts) to attribute an agent-spawned server to its session
- * and flag the ones Stoa doesn't manage as "orphans".
+ * LISTEN state with its owning pid, host-wide. The Agent Monitor (M4) intersects this
+ * with each session's process tree (lib/process-tree.ts) to attribute an agent-spawned
+ * server to its session and flag the ones Stoa doesn't manage as "orphans".
  *
  * The SNAPSHOT is the only I/O (Windows `netstat -ano`, POSIX `lsof`), best-effort and
- * fail-CLOSED to []. The two parsers are PURE and unit-tested. Mirrors the netstat/lsof
- * approach already established in lib/dev-servers.ts (per-platform branch, execFile argv,
- * JS-side parse) — lsof is used ONLY on the POSIX branch (Windows uses netstat).
+ * fail-CLOSED to []. The two parsers are PURE and unit-tested. Uses a per-platform
+ * branch (execFile argv, JS-side parse) — lsof is used ONLY on the POSIX branch
+ * (Windows uses netstat).
  */
 
 import { execFile } from "child_process";

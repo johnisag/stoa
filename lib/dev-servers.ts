@@ -7,7 +7,7 @@ import {
   isWindows,
   homeDir,
   expandHome,
-  isPortInUse as portInUse,
+  killTreeArgs,
   resolveBinary,
 } from "./platform";
 import {
@@ -84,65 +84,12 @@ async function isPidRunning(pid: number): Promise<boolean> {
   }
 }
 
-// Check if a port is in use
-async function isPortInUse(port: number): Promise<boolean> {
-  return portInUse(port);
-}
-
-// Get PID using a port
-async function getPidOnPort(port: number): Promise<number | null> {
-  try {
-    if (isWindows) {
-      // netstat -ano lists connections with the owning PID in the last column.
-      const { stdout } = await execFileAsync("netstat", ["-ano"], {
-        windowsHide: true,
-      });
-      for (const line of stdout.split(/\r?\n/)) {
-        const cols = line.trim().split(/\s+/);
-        // Columns: Proto  Local Address  Foreign Address  State  PID
-        if (cols.length < 5 || cols[0].toUpperCase() !== "TCP") continue;
-        const local = cols[1];
-        // Match :PORT at the end of the local address (handles IPv4 and IPv6).
-        if (!local.endsWith(`:${port}`)) continue;
-        if (cols[3].toUpperCase() !== "LISTENING") continue;
-        const pid = parseInt(cols[cols.length - 1], 10);
-        if (!isNaN(pid)) return pid;
-      }
-      return null;
-    }
-
-    const { stdout } = await execFileAsync("lsof", ["-i", `:${port}`, "-t"], {
-      windowsHide: true,
-    });
-    const pid = parseInt(stdout.trim().split(/\r?\n/)[0], 10);
-    return isNaN(pid) ? null : pid;
-  } catch {
-    return null;
-  }
-}
-
-// Check Node.js server status
+// Check Node.js server status. Only the process Stoa started counts: another
+// process on the same port is not this server.
 async function checkNodeStatus(server: DevServer): Promise<DevServerStatus> {
-  if (server.pid) {
-    const running = await isPidRunning(server.pid);
-    if (running) return "running";
-  }
-
-  // Check if any of its ports are in use
-  const ports: number[] = JSON.parse(server.ports || "[]");
-  for (const port of ports) {
-    if (await isPortInUse(port)) {
-      // Port is in use, try to get the PID
-      const pid = await getPidOnPort(port);
-      if (pid) {
-        // Update PID in database
-        queries.updateDevServerPid(db).run(pid, "running", server.id);
-        return "running";
-      }
-    }
-  }
-
-  return "stopped";
+  // A stopped row's old pid may belong to another process by now.
+  if (server.status === "stopped" || !server.pid) return "stopped";
+  return (await isPidRunning(server.pid)) ? "running" : "stopped";
 }
 
 // Check Docker service status
@@ -402,10 +349,31 @@ export async function startServer(
   return queries.getDevServer(db).get(id) as DevServer;
 }
 
+// npm, its shell and the real server are separate processes: killing only the
+// recorded pid leaves the server running, so kill the whole tree.
+async function killServerTree(pid: number): Promise<void> {
+  const argv = killTreeArgs(pid, isWindows);
+  if (argv) {
+    await execFileAsync(argv[0], argv.slice(1), { windowsHide: true }).catch(
+      () => {} // already gone
+    );
+    return;
+  }
+  // Spawned detached, so the pid leads its own process group.
+  try {
+    process.kill(-pid, "SIGTERM");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // The whole group is gone
+  }
+}
+
 // Stop a server
 export async function stopServer(id: string): Promise<void> {
   const server = queries.getDevServer(db).get(id) as DevServer | undefined;
-  if (!server) return;
+  if (!server || server.status === "stopped" || server.status === "failed")
+    return;
 
   if (server.type === "docker") {
     if (server.container_id) {
@@ -417,33 +385,8 @@ export async function stopServer(id: string): Promise<void> {
         // Container may already be stopped
       }
     }
-  } else {
-    if (server.pid) {
-      try {
-        process.kill(server.pid, "SIGTERM");
-        // Give it time to gracefully shut down
-        await new Promise((resolve) => setTimeout(resolve, 1000));
-        // Force kill if still running
-        if (await isPidRunning(server.pid)) {
-          process.kill(server.pid, "SIGKILL");
-        }
-      } catch {
-        // Process may already be dead
-      }
-    }
-
-    // Also check ports and kill anything on them
-    const ports: number[] = JSON.parse(server.ports || "[]");
-    for (const port of ports) {
-      const pid = await getPidOnPort(port);
-      if (pid) {
-        try {
-          process.kill(pid, "SIGTERM");
-        } catch {
-          // Ignore
-        }
-      }
-    }
+  } else if (server.pid) {
+    await killServerTree(server.pid);
   }
 
   queries.updateDevServerStatus(db).run("stopped", id);
