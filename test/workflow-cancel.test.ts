@@ -19,6 +19,10 @@ const state = vi.hoisted(() => ({
   pollMs: 5,
   /** Session ids the mocked backend killed (the ONLY backend touch allowed). */
   killedKeys: [] as string[],
+  /** Session ids passed to the fake executor's terminate dep. */
+  terminated: [] as string[],
+  /** Poll count of the fake executor's checkOutcome. */
+  polls: 0,
   /** The fake spawn's promise resolver; the test releases it with a session id. */
   resolveSpawn: null as null | ((v: { sessionId: string }) => void),
   /** When true, spawn waits for resolveSpawn (exact-id reconciliation test). */
@@ -60,8 +64,12 @@ vi.mock("@/lib/pipeline/default-deps", () => ({
       return { sessionId: "sess-a" };
     },
     async checkOutcome(): Promise<"running" | "succeeded"> {
+      state.polls++;
       await new Promise((r) => setTimeout(r, state.pollMs));
       return state.finish ? "succeeded" : "running";
+    },
+    async terminate(sessionId: string): Promise<void> {
+      state.terminated.push(sessionId);
     },
     now: () => 1000,
     sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)),
@@ -151,6 +159,8 @@ beforeEach(() => {
   db().exec("DELETE FROM workflow_runs;");
   db().exec("DELETE FROM sessions;");
   state.killedKeys = [];
+  state.terminated = [];
+  state.polls = 0;
   state.resolveSpawn = null;
   state.gateSpawn = false;
   state.finish = false;
@@ -206,6 +216,27 @@ describe("cancelWorkflowRun", () => {
     expect(after.status).toBe("succeeded");
     expect(after.ended_at).toBe(before.ended_at);
     expect(after.updated_at).toBe(before.updated_at);
+  });
+
+  it("aborts the live executor even when cancel comes from another module copy", async () => {
+    const { run } = startPipeline({ spec });
+    while (getWorkflowRunView(run.id)?.steps.a.sessionId !== "sess-a") {
+      await new Promise((r) => setTimeout(r, 2));
+    }
+    try {
+      // Simulate the route bundle's separate copy of lib/pipeline/start.ts.
+      vi.resetModules();
+      const second = await import("@/lib/pipeline/start");
+      const view = await second.cancelWorkflowRun(run.id);
+      expect(view?.status).toBe("canceled");
+      expect(state.terminated).toEqual(["sess-a"]);
+      const pollsAfterCancel = state.polls;
+      await new Promise((r) => setTimeout(r, 50));
+      expect(state.polls).toBe(pollsAfterCancel);
+    } finally {
+      state.finish = true;
+      await new Promise((r) => setTimeout(r, 30));
+    }
   });
 
   it("an orphan non-terminal row (no live executor) settles canceled directly", async () => {

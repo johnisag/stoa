@@ -5,13 +5,12 @@
 
 - **Package key:** `workflows-core`
 - **Scope:** Workflows: pipeline engine, generation, saved workflows, command layer.
-- **Tasks:** 6 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
+- **Tasks:** 5 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
 
 ## Task index
 
 | ID                  | Type | Severity | Title                                                                                                                       | Lines removed |
 | ------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `workflows-core-B2` | bug  | high     | Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new steps keep launching               |             0 |
 | `workflows-core-B3` | bug  | high     | In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout                    |             0 |
 | `workflows-core-B4` | bug  | high     | Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout  |             0 |
 | `workflows-core-B5` | bug  | high     | A step whose task could not be typed into the agent is reported as succeeded                                                |             0 |
@@ -19,44 +18,6 @@
 | `workflows-core-B7` | bug  | medium   | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted |             0 |
 
 ## Bug fixes
-
-### `workflows-core-B2` · Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new steps keep launching
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/pipeline/start.ts`, `test/workflow-cancel.test.ts`
-- **Find:** in `lib/pipeline/start.ts`, the line `const activeRuns = new Map<`
-- **Symbol:** `activeRuns / cancelWorkflowRun`
-
-**Problem.** `const activeRuns = new Map<...>()` (start.ts:296) is module-level, but two copies of this module live in the server process. server.ts runs under tsx (package.json: `"start": "cross-env NODE_ENV=production tsx server.ts"`) and its scheduler starts runs from that copy: server.ts:45/1395 startScheduler -> lib/schedule-targets.ts:79 `startWorkflowRun: startPipeline`. Cancel runs in the Next route bundle's copy: app/api/pipelines/[id]/cancel/route.ts:19, and the schedule-occurrence cancel through lib/schedule-manual.ts:390-393. There `activeRuns.get(id)` is undefined, so the else branch (332-351) only rewrites the database row. Later executor snapshots are masked by `WHEN status IN (terminal) THEN status` (lib/db/queries/workflows-kb.ts:68-70). The repo already documents the split in lib/agent-updates-server.ts:66-68: "Process-wide state lives on globalThis: route bundles can each hold their own copy of a module" (pattern: lib/fleet/recovery-gate.ts, which server.ts sets and routes read).
-
-**Failure scenario.** A schedule starts a workflow run and the user presses Cancel. The API returns 200 and the run shows Canceled, but the workers, which launch with approvals bypassed, keep editing files and the executor keeps launching the next steps. Cancel cannot be used again because the row is already terminal. Expected: the executor aborts, its workers are terminated and no further step starts.
-
-**Change.**
-
-Keep the map on globalThis, as the two modules above do. Replace start.ts:295-299 with:
-
-/** Live executors by run id: the cancel seam and their settle promises. Kept on
-
-- globalThis because server.ts (scheduled runs) and the route bundles (cancel)
-- each hold their own copy of this module. */
-  const runsGlobal = globalThis as typeof globalThis & {
-  __stoaActiveWorkflowRuns?: Map<
-  string,
-  { controller: AbortController; done: Promise<void> }
-
-> ;
-> };
-> const activeRuns = (runsGlobal.__stoaActiveWorkflowRuns ??= new Map());
-
-Nothing else changes; startPipeline (239-240) and cancelWorkflowRun (325) keep using `activeRuns`.
-
-**Regression test.** test/workflow-cancel.test.ts: add `terminated: [] as string[]` and `polls: 0` to the hoisted state, reset both in beforeEach, let the mocked default-deps increment polls in checkOutcome and push the session id in a new `terminate`. Start a run with the statically imported startPipeline and wait until step a has a session id. Then `vi.resetModules()`, `const second = await import("@/lib/pipeline/start")` and `await second.cancelWorkflowRun(run.id)`. Assert the run is canceled, state.terminated equals ["sess-a"], and state.polls does not grow during the next 50 ms. Today terminated stays empty and polls keeps growing.
-
-**Verify.** `npm run test:unit -- test/workflow-cancel.test.ts` · `npx tsc --noEmit`
-
-**Risk.** The map now survives module resets in tests and hot reload in dev; entries are still deleted when a run settles (start.ts:240). Check test/workflow-cancel.test.ts and test/pipeline-start.test.ts.
-
-**Commit.** `fix(workflows-core): Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new s`
 
 ### `workflows-core-B3` · In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout
 
