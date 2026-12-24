@@ -108,9 +108,17 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
     const row = queries.getDispatch(db).get(id) as IssueDispatch;
     await dispatchOne(repo, row);
-    return NextResponse.json({
-      dispatch: queries.getDispatch(db).get(id) as IssueDispatch,
-    });
+    const updated = queries.getDispatch(db).get(id) as IssueDispatch;
+    if (updated.status === "failed") {
+      return NextResponse.json(
+        {
+          error:
+            "The worker failed to start. Check the server log, then Retry it from In flight.",
+        },
+        { status: 500 }
+      );
+    }
+    return NextResponse.json({ dispatch: updated });
   } catch (error) {
     console.error("dispatch action failed:", error);
     return NextResponse.json(

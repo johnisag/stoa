@@ -110,19 +110,25 @@ function NewIssueForm({ repos }: { repos: DispatchRepo[] }) {
       {
         onSuccess: (d) => {
           const what = d.issue ? `#${d.issue.number}` : `"${taskTitle}"`;
-          const repeats =
-            disposition === "scheduled" && isLocal
-              ? recurrenceLabel(recurrence)
-              : null;
-          const action =
-            disposition === "now"
-              ? "dispatched"
-              : disposition === "scheduled"
-                ? `scheduled${repeats ? ` · ${repeats}` : ""}`
-                : "added to backlog";
-          toast.success(
-            `${what} ${action}${autoMerge ? " · auto-merge on" : ""}`
-          );
+          if (disposition === "now" && d.dispatch.status === "failed") {
+            toast.error(
+              `${what} was created but its worker failed to start. Retry it from In flight.`
+            );
+          } else {
+            const repeats =
+              disposition === "scheduled" && isLocal
+                ? recurrenceLabel(recurrence)
+                : null;
+            const action =
+              disposition === "now"
+                ? "dispatched"
+                : disposition === "scheduled"
+                  ? `scheduled${repeats ? ` · ${repeats}` : ""}`
+                  : "added to backlog";
+            toast.success(
+              `${what} ${action}${autoMerge ? " · auto-merge on" : ""}`
+            );
+          }
           setTitle("");
           setBody("");
           setLabels("");
