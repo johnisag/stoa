@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, afterEach } from "vitest";
 import { readFileSync, existsSync, rmSync } from "fs";
-import { generateInitScript, writeInitScript, getBanner } from "@/lib/banner";
+import { generateInitScript, writeInitScript } from "@/lib/banner";
 
 // Distinctive fragments of each figlet (in the rendered script string):
 //  - Stoa "standard" art line 2 has a double pipe: `/ ___|| |_ ___`
@@ -44,11 +44,5 @@ describe("session banner (lib/banner.ts) — single source of truth", () => {
     const onDisk = readFileSync(scriptPath, "utf-8");
     expect(onDisk).toContain(STOA_ART);
     expect(onDisk).not.toContain(AGENTOS_ART);
-  });
-
-  it("getBanner() is the Stoa art too", () => {
-    const b = getBanner();
-    expect(b).toContain(STOA_ART);
-    expect(b.toLowerCase()).not.toContain("agentos");
   });
 });

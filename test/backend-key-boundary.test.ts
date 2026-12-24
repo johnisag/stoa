@@ -81,7 +81,6 @@ vi.mock("@/lib/channels", () => ({
 vi.mock("@/lib/scheduler", () => ({ deleteSchedulesForSession: vi.fn() }));
 
 import { PATCH as patchSession } from "@/app/api/sessions/[id]/route";
-import { POST as renameSession } from "@/app/api/tmux/rename/route";
 import {
   backendKeyOwners,
   genericBackendKeyAccessFailure,
@@ -91,7 +90,6 @@ const VISIBLE_ID = "11111111-1111-4111-8111-111111111111";
 const INTERNAL_ID = "22222222-2222-4222-8222-222222222222";
 const VISIBLE_KEY = `claude-${VISIBLE_ID}`;
 const INTERNAL_KEY = `claude-${INTERNAL_ID}`;
-const RENAMED_KEY = "codex-33333333-3333-4333-8333-333333333333";
 
 function session(
   id: string,
@@ -157,111 +155,6 @@ describe("backend-key ownership boundary", () => {
     expect(
       genericBackendKeyAccessFailure([unknown] as never, "claude-unknown")
     ).toMatch(/internal sessions/i);
-  });
-
-  it("rejects direct rename of an internal source or onto its reserved key", async () => {
-    const internal = await renameSession(
-      request("http://localhost/api/tmux/rename", {
-        oldName: INTERNAL_KEY,
-        newName: RENAMED_KEY,
-      }) as never
-    );
-    const collision = await renameSession(
-      request("http://localhost/api/tmux/rename", {
-        oldName: VISIBLE_KEY,
-        newName: INTERNAL_KEY,
-      }) as never
-    );
-
-    expect(internal.status).toBe(409);
-    expect(collision.status).toBe(409);
-    expect(state.rename).not.toHaveBeenCalled();
-    expect(state.sql).toHaveLength(0);
-  });
-
-  it("persists a direct rename only after the live backend succeeds", async () => {
-    const response = await renameSession(
-      request("http://localhost/api/tmux/rename", {
-        oldName: VISIBLE_KEY,
-        newName: RENAMED_KEY,
-      }) as never
-    );
-
-    expect(response.status).toBe(200);
-    expect(state.rename).toHaveBeenCalledWith(VISIBLE_KEY, RENAMED_KEY);
-    expect(state.sql).toHaveLength(1);
-    expect(state.sql[0].args).toEqual([RENAMED_KEY, VISIBLE_ID]);
-  });
-
-  it("rejects direct reuse of a completed backend-key tombstone", async () => {
-    state.backendKeyFenced.mockImplementation(
-      (backendKey) => backendKey === RENAMED_KEY
-    );
-
-    const response = await renameSession(
-      request("http://localhost/api/tmux/rename", {
-        oldName: VISIBLE_KEY,
-        newName: RENAMED_KEY,
-      }) as never
-    );
-
-    expect(response.status).toBe(409);
-    expect(state.exists).not.toHaveBeenCalled();
-    expect(state.rename).not.toHaveBeenCalled();
-    expect(state.sql).toHaveLength(0);
-  });
-
-  it("kills both direct-rename identities when deletion fences the source during rename", async () => {
-    state.rename.mockImplementationOnce(async (oldKey, newKey) => {
-      state.liveKeys.delete(oldKey);
-      state.liveKeys.add(newKey);
-      state.backendKeyFenced.mockImplementation(
-        (backendKey) => backendKey === oldKey
-      );
-    });
-
-    const response = await renameSession(
-      request("http://localhost/api/tmux/rename", {
-        oldName: VISIBLE_KEY,
-        newName: RENAMED_KEY,
-      }) as never
-    );
-
-    expect(response.status).toBe(409);
-    expect(state.kill).toHaveBeenCalledWith(RENAMED_KEY);
-    expect(state.kill).toHaveBeenCalledWith(VISIBLE_KEY);
-    expect(state.liveKeys.has(VISIBLE_KEY)).toBe(false);
-    expect(state.liveKeys.has(RENAMED_KEY)).toBe(false);
-    expect(state.sql).toHaveLength(0);
-  });
-
-  it("checks fences after a direct-rename rollback before preserving the source", async () => {
-    state.failNextRun = true;
-    let renameCount = 0;
-    state.rename.mockImplementation(async (oldKey, newKey) => {
-      renameCount += 1;
-      state.liveKeys.delete(oldKey);
-      state.liveKeys.add(newKey);
-      if (renameCount === 2) {
-        state.backendKeyFenced.mockImplementation(
-          (backendKey) => backendKey === VISIBLE_KEY
-        );
-      }
-    });
-
-    const response = await renameSession(
-      request("http://localhost/api/tmux/rename", {
-        oldName: VISIBLE_KEY,
-        newName: RENAMED_KEY,
-      }) as never
-    );
-
-    expect(response.status).toBe(409);
-    expect(state.rename).toHaveBeenNthCalledWith(2, RENAMED_KEY, VISIBLE_KEY);
-    expect(state.kill).toHaveBeenCalledWith(RENAMED_KEY);
-    expect(state.kill).toHaveBeenCalledWith(VISIBLE_KEY);
-    expect(state.liveKeys.has(RENAMED_KEY)).toBe(false);
-    expect(state.liveKeys.has(VISIBLE_KEY)).toBe(false);
   });
 
   it("session PATCH rejects an internal-key collision before backend effects", async () => {

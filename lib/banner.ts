@@ -15,10 +15,11 @@ import {
  * Generate the bash init script that shows the Stoa banner, configures the tmux
  * status bar, then execs the agent.
  *
- * SINGLE SOURCE OF TRUTH for the session banner. Both the tmux interactive path
- * (app/api/sessions/init-script) and orchestration workers (wrapWithBanner) call
- * this — previously each had its own copy and the rebrand updated only one, so
- * tmux sessions kept printing the old "AgentOS" figlet. Keep the art here only.
+ * SINGLE SOURCE OF TRUTH for the session banner. Callers wrap agent commands
+ * with wrapWithBanner — the server tmux launch route
+ * (app/api/sessions/[id]/launch), orchestration (lib/orchestration.ts), and
+ * dispatch workers/reviewers (lib/dispatch) — so launched tmux sessions all use
+ * this art. Keep the art here only.
  *
  * The `agentCommand` string is tokenized and each token is shell-escaped before
  * being written, so metacharacters in the command cannot inject shell code.
@@ -113,21 +114,6 @@ export function writeInitScript(agentCommand: string): {
  */
 export function wrapWithBanner(agentCommand: string): string {
   return writeInitScript(agentCommand).command;
-}
-
-/**
- * Returns just the banner string (for display elsewhere)
- */
-export function getBanner(): string {
-  return `
-      ____  _
-     / ___|| |_ ___   __ _
-     \\___ \\| __/ _ \\ / _\` |
-      ___) | || (_) | (_| |
-     |____/ \\__\\___/ \\__,_|
-
-         AI Coding Session Manager
-`;
 }
 
 // Re-export the error type so callers can distinguish unsafe commands.
