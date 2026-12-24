@@ -82,6 +82,14 @@ describe("Fleet failed landing recovery route", () => {
     expect(state.reconcile).toHaveBeenCalledWith({}, "run-1");
   });
 
+  it("answers 202 without waiting for the landing to finish", async () => {
+    state.reconcile.mockImplementationOnce(() => new Promise<number>(() => {}));
+    const response = await POST(request(exact), {
+      params: Promise.resolve({ id: "run-1" }),
+    });
+    expect(response.status).toBe(202);
+  });
+
   it("requires exact confirmation and terminally abandons without reconciliation", async () => {
     const unconfirmed = await POST(
       request({ ...exact, action: "abandon", confirm: true }),

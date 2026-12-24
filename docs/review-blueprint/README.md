@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **128 tasks in 21 packages**: 93 bug fixes
-(0 critical, 45 high, 48 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **127 tasks in 21 packages**: 92 bug fixes
+(0 critical, 45 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5611 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -125,7 +125,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |      4 |         0 |        1 |                 84 |
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |      3 |         1 |        1 |                141 |
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |      3 |         2 |        1 |                970 |
-| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |      3 |         1 |        3 |                303 |
+| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |      2 |         1 |        3 |                303 |
 | 10  | [Fleet: FleetManagementView (single 5k-line React view)](packages/10-fleet-ui.md)                                     |      3 |         0 |        0 |                  0 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      7 |         0 |        1 |                 75 |
 | 12  | [Dispatch: API routes, client data, DispatchView, webhooks](packages/12-dispatch-ui.md)                               |      6 |         0 |        0 |                  0 |
@@ -139,7 +139,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      7 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      6 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      4 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **93** |    **15** |   **20** |           **5611** |
+|     | **Total**                                                                                                             | **92** |    **15** |   **20** |           **5611** |
 
 ## Bug fixes by severity
 
@@ -204,7 +204,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`dispatch-ui-B5`](packages/12-dispatch-ui.md)                 | A worker that fails to start is reported as "Dispatched"                                                                                                           | high       |
 | medium   | [`dispatch-ui-B6`](packages/12-dispatch-ui.md)                 | Approving a plan again after a mid-way failure files duplicate GitHub issues                                                                                       | high       |
 | medium   | [`files-notes-B1`](packages/19-files-notes.md)                 | Folder picker mangles sibling home folders (/home/johnson becomes ~son): the live toTildePath lacks the B013 fix, which only exists in an unused component         | high       |
-| medium   | [`fleet-api-B1`](packages/09-fleet-api.md)                     | Merge, authorize and retry POSTs hold the request open until verification ends                                                                                     | high       |
 | medium   | [`fleet-api-B2`](packages/09-fleet-api.md)                     | Superseded worker attempts and stale rendered status keep a run flagged "Needs you"                                                                                | high       |
 | medium   | [`fleet-api-B3`](packages/09-fleet-api.md)                     | "Plan automatically" ignores the run's own planner task cap                                                                                                        | high       |
 | medium   | [`fleet-core-B3`](packages/04-fleet-core.md)                   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                                                            | high       |
