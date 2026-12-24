@@ -5,55 +5,22 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 6 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
+- **Tasks:** 5 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
 
 ## Task index
 
-| ID             | Type     | Severity | Title                                                                                                                                        | Lines removed |
-| -------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-B1` | bug      | high     | Launch deep links never work: ?session= always says "Session not found", and ?action=board/live-wall/tasks is overwritten by the saved panes |             0 |
-| `app-shell-B2` | bug      | high     | Unsaved edits in the Files view are discarded silently when the pane switches tab or session                                                 |             0 |
-| `app-shell-B3` | bug      | medium   | Shell drawer stays in the previous session's folder while its header shows the new one                                                       |             0 |
-| `app-shell-B4` | bug      | medium   | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                             |             0 |
-| `app-shell-B5` | bug      | medium   | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane     |             0 |
-| `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent                          |             0 |
-| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                                               |           155 |
-| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                                    |           140 |
-| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                                                        |            80 |
+| ID             | Type     | Severity | Title                                                                                                                                    | Lines removed |
+| -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `app-shell-B2` | bug      | high     | Unsaved edits in the Files view are discarded silently when the pane switches tab or session                                             |             0 |
+| `app-shell-B3` | bug      | medium   | Shell drawer stays in the previous session's folder while its header shows the new one                                                   |             0 |
+| `app-shell-B4` | bug      | medium   | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                         |             0 |
+| `app-shell-B5` | bug      | medium   | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane |             0 |
+| `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent                      |             0 |
+| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                                           |           155 |
+| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                                |           140 |
+| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                                                    |            80 |
 
 ## Bug fixes
-
-### `app-shell-B1` · Launch deep links never work: ?session= always says "Session not found", and ?action=board/live-wall/tasks is overwritten by the saved panes
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `app/page.tsx`, `test/pane-ui-wiring.test.ts`
-- **Find:** in `app/page.tsx`, the line `const appActionHandledRef = useRef(false);`
-- **Symbol:** `HomeContent (launch deep-link effect, appActionHandledRef)`
-
-**Problem.** The effect is mount-only: `if (appActionHandledRef.current) return; appActionHandledRef.current = true; ... }, []);`.
-(1) open-session: `const session = sessions.find((s) => s.id === parsed.sessionId); if (session) {...} else { toast.error("Session not found"); }`. At mount `sessions` is always empty: line 287 `const sessions = sessionsData?.sessions ?? EMPTY_SESSIONS;`, and the QueryClient is created per page load (components/Providers.tsx:33 `useState(() => createQueryClient())`). rg for HydrationBoundary|dehydrate|prefetchQuery|persistQueryClient|initialData|placeholderData finds only data/git/queries.ts:85. So every link fails.
-(2) view actions: `addViewTab(focusedPaneId, "fleet-board")` runs in the CHILD's mount effect. PaneProvider is the parent (page.tsx:1005) and its mount effect (contexts/PaneContext.tsx:77-104) runs afterwards with `setState({ ...saved, panes: migratedPanes })`, a full replacement that drops the tab just added. `stoa-pane-state` exists for everyone who has opened Stoa once.
-The query is then stripped with history.replaceState, so a reload does not help. Producers of these URLs: components/SessionCard.tsx:349 (copy link, `sessionDeepLinkPath`), public/manifest.json:45 and :58 (PWA shortcuts), lib/schedule-notifications.ts:49 (`/?action=tasks&schedule=...`, opened by app/sw.ts openWindow). Tests cover only the parsers (test/session-deep-link.test.ts, test/share-intake.test.ts).
-
-**Failure scenario.** Copy a session's link from its card and open it in a new tab: toast "Session not found" although the session exists, and the URL is stripped. Or, as a returning user, launch the PWA shortcut "Board" or tap a scheduled-task notification while Stoa is closed: the app opens on the previous layout and the Fleet Board / Tasks view never appears.
-
-**Change.**
-
-In the effect at 757-786:
-
-1. Replace `if (appActionHandledRef.current) return;` with `if (!sessionsLoaded || appActionHandledRef.current) return;` (`sessionsLoaded` is defined at line 290; by the time the async session list arrives, PaneProvider has restored the saved panes, so `focusedPaneId` is the pane on screen).
-2. Replace the body of the `parsed.action === "open-session"` branch with:
-   `const session = sessions.find((s) => s.id === parsed.sessionId); if (!session) { toast.error("Session not found"); } else { const target = viewOpenTarget(getPaneData(focusedPaneId), session.id, false); if (target.kind === "show") switchTab(focusedPaneId, target.tab.id); else void openSessionInNewTab(session); }`
-   (all of these are already in scope). Do NOT call handleSelectSession/attachToSession here: the restored tab's terminal registers only when its socket connects, so attachToSession would just toast "Terminal still connecting", and it would race the tab's own `tmux attach`. openSessionInNewTab waits up to 5 s for its own tab's terminal.
-3. Replace the dependency array `[]` with `[sessionsLoaded]`, keep the eslint-disable line, and update the comment at 751-755 ("mount-only, no deps" becomes "once, when the first session list is in").
-
-**Regression test.** test/pane-ui-wiring.test.ts (source contracts, uses its `source`/`squash` helpers): add a test that app/page.tsx contains squash("if (!sessionsLoaded || appActionHandledRef.current) return;") and squash("}, [sessionsLoaded]);"). Both fail today.
-
-**Verify.** `npm run test:unit -- test/pane-ui-wiring.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. ?action=new-session now also waits for the first /api/sessions response. On a phone a session link adds a tab instead of reusing the restored one; that is deliberate (see step 2).
-
-**Commit.** `fix(app-shell): Launch deep links never work: ?session= always says "Session not found", and ?action=board`
 
 ### `app-shell-B2` · Unsaved edits in the Files view are discarded silently when the pane switches tab or session
 

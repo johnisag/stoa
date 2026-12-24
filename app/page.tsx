@@ -749,13 +749,13 @@ function HomeContent() {
   });
 
   // #17: app-shortcut / share-target / session deep links. Read `?action=…` or
-  // `?session=…` ONCE on launch (mount-only, no deps; the ref also guards
+  // `?session=…` ONCE on launch (once, when the first session list is in; the ref also guards
   // StrictMode's dev double-invoke), dispatch to the same handlers the keybindings
   // use, then strip the query from the URL so a reload (or the PWA restoring the
   // location) can't re-fire the action.
   const appActionHandledRef = useRef(false);
   useEffect(() => {
-    if (appActionHandledRef.current) return;
+    if (!sessionsLoaded || appActionHandledRef.current) return;
     appActionHandledRef.current = true;
     const parsed = parseDeepLink(window.location.search);
     if (!parsed) return;
@@ -775,15 +775,21 @@ function HomeContent() {
       addViewTab(focusedPaneId, "live-wall");
     } else if (parsed.action === "open-session") {
       const session = sessions.find((s) => s.id === parsed.sessionId);
-      if (session) {
-        handleSelectSession(parsed.sessionId);
-      } else {
+      if (!session) {
         toast.error("Session not found");
+      } else {
+        const target = viewOpenTarget(
+          getPaneData(focusedPaneId),
+          session.id,
+          false
+        );
+        if (target.kind === "show") switchTab(focusedPaneId, target.tab.id);
+        else void openSessionInNewTab(session);
       }
     }
     window.history.replaceState(null, "", window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [sessionsLoaded]);
 
   // New session in project handler. An empty id (e.g. the Projects empty state)
   // opens New Session without preselecting a project.
