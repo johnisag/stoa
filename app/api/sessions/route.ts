@@ -603,7 +603,18 @@ export async function POST(request: NextRequest) {
       for (const r of workspaceRepos) {
         const repoCheck = await resolveProjectPath(
           String(r.path),
-          effectiveProject ?? null
+          // Compared canonically: picked repo paths arrive in the caller's spelling
+          // (the repo scan joins onto the lexical directory) while an adopted root
+          // may be canonical, and `resolveProjectPath` gates lexically before it
+          // realpaths — so on macOS, or under any symlinked root, an aliased
+          // comparison refused folders that genuinely are inside the project.
+          effectiveProject
+            ? {
+                working_directory: canonicalFolderPath(
+                  effectiveProject.working_directory
+                ),
+              }
+            : null
         );
         if (!repoCheck.allowed) {
           return NextResponse.json(

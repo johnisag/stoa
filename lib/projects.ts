@@ -230,11 +230,11 @@ export function projectFolderKey(dir: string): string {
 }
 
 /**
- * The folder a path REALLY is: `~` expanded, symlinks/junctions followed. Falls
- * back to the expanded input when it cannot be resolved (a folder that doesn't
- * exist yet), so callers can still refuse it. Preserves native case and
- * separators — this is what gets stored and shown; comparisons use
- * `canonicalFolderId` below.
+ * The folder a path REALLY is: `~` expanded, symlinks/junctions followed. For a
+ * path that does not exist yet, the nearest existing ancestor is resolved and the
+ * remainder re-attached, so the result always carries the canonical spelling of the
+ * part of the path that is real. Preserves native case and separators — this is
+ * what gets stored and shown; comparisons use `canonicalFolderId` below.
  *
  * Exported because the session routes need the SAME canonicalization: a project
  * row's root and the session's stored cwd must be spelled identically, or the
@@ -245,7 +245,23 @@ export function canonicalFolderPath(dir: string): string {
   try {
     return fs.realpathSync(expanded);
   } catch {
-    return expanded;
+    // The leaf may simply not exist yet. Resolve the nearest EXISTING ancestor
+    // and re-attach the remainder — falling back to the whole lexical string would
+    // hand comparisons an unalias'd spelling on macOS (/var vs /private/var) and
+    // let a not-yet-created folder under ~/.stoa slip past the refusal rules.
+    const missing: string[] = [];
+    let parent = expanded;
+    for (;;) {
+      const next = path.dirname(parent);
+      if (next === parent) return expanded;
+      missing.unshift(path.basename(parent));
+      parent = next;
+      try {
+        return path.join(fs.realpathSync(parent), ...missing);
+      } catch {
+        // keep walking up
+      }
+    }
   }
 }
 
