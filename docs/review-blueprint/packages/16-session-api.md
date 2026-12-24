@@ -5,14 +5,13 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 5 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −660 lines
+- **Tasks:** 4 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −660 lines
 
 ## Task index
 
 | ID               | Type      | Severity | Title                                                                                                  | Lines removed |
 | ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
 | `session-api-B3` | bug       | high     | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line |            40 |
-| `session-api-B6` | bug       | high     | A renamed live session disappears from status, notifications, the queue and the auto features          |             0 |
 | `session-api-B7` | bug       | medium   | Session summaries never read the Claude transcript, only the last 500 screen lines                     |            45 |
 | `session-api-B8` | bug       | medium   | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks           |             0 |
 | `session-api-B9` | bug       | medium   | The "Stop the agent before rewinding" check can never fire                                             |             0 |
@@ -66,55 +65,6 @@ Import enqueuePrompt from "@/lib/prompt-queue".
 **Risk.** The summary now arrives a tick or two after the agent is idle instead of during the request, and it waits behind a trust or permission prompt. The request returns about 2 to 11 s sooner. Existing tests send `sendContext: false`, so they are unaffected.
 
 **Commit.** `fix(session-api): "Fresh start" opens the new session without the summary unless Claude shows an auto-accept`
-
-### `session-api-B6` · A renamed live session disappears from status, notifications, the queue and the auto features
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `app/api/sessions/status/route.ts`, `lib/session-status.ts`, `app/api/sessions/[id]/route.ts`, `lib/agent-updates-server.ts`, `test/internal-session-status.test.ts`, `test/status-route-cwd.test.ts`, `test/status-route-kimi.test.ts`
-- **Find:** in `app/api/sessions/status/route.ts`, the line `export async function GET() {`
-- **Symbol:** `GET`
-
-**Problem.** Renaming a live session changes its backend key to a slug of the name: `await backend.rename(oldTmuxName, newTmuxName); updates.push("tmux_name = ?")` ([id]/route.ts:252-254).
-
-The status route only accepts keys shaped `{provider}-{uuid}` and reads the id out of the key: `sessions.filter((s) => UUID_PATTERN.test(s))` (290) and `const id = getSessionIdFromName(sessionName)` (308). The server tick does the same: `(name) => MANAGED.test(name) && !protectedBackendKeys.has(name)` and `id: getSessionIdFromName(name)` (lib/session-status.ts:53-55, 66). So a renamed key is dropped in both places, and the client shows the session as dead: `status: (statuses[s.id]?.status || "dead")` (data/statuses/queries.ts:81).
-
-The repo already handles this elsewhere. lib/agent-updates-server.ts:152-153: "Rows first: a renamed session's key is its sanitized name, which no pattern recognises." No test pins the current behavior.
-
-**Failure scenario.** The user renames a running session "My feature" from the session menu. Its tmux session becomes `my-feature`. From the next poll the card shows no running/waiting state. No push is sent when it needs input. Queued prompts, rate-limit resume, auto-answer, channel messages, verify runs and automatic snapshots all skip it, and its conversation id is never captured.
-
-**Change.**
-
-status/route.ts: import `backendKeyForSession`, move `const db = getDb();` above line 290, and resolve rows first:
-
-```ts
-const rowsByKey = new Map(
-  (queries.getAllSessions(db).all() as Session[]).map(
-    (s) => [backendKeyForSession(s), s] as const
-  )
-);
-const managedSessions = sessions.filter(
-  (s) => rowsByKey.has(s) || UUID_PATTERN.test(s)
-);
-// inside the map callback, replacing lines 307-310:
-const keyRow = rowsByKey.get(sessionName);
-const id = keyRow?.id ?? getSessionIdFromName(sessionName);
-const sessionRow =
-  keyRow ?? (getSessionStmt.get(id) as Session | undefined) ?? null;
-const agentType =
-  sessionRow?.agent_type ?? getAgentTypeFromSessionName(sessionName);
-```
-
-The isGenericSessionLaunchAllowed check below stays, so internal rows stay hidden. The row's agent_type must win over the name: a Claude session renamed "codex fix" would otherwise read as Codex.
-
-lib/session-status.ts: keep the rows it already reads. Build `const idByKey = new Map(rows.map((s) => [backendKeyForSession(s), s.id]))`, filter with `(idByKey.has(name) || MANAGED.test(name)) && !protectedBackendKeys.has(name)`, and use `id: idByKey.get(name) ?? getSessionIdFromName(name)`.
-
-**Regression test.** test/internal-session-status.test.ts: add an interactive row with tmux_name "my-feature" and let list() also return "my-feature" and an unrelated "notes". Expect an entry `{ id: <row id>, name: "my-feature" }` and no capture of "notes". Status route test: a live key "my-feature" whose row has agent_type "kimi" gives `body.statuses[ID]` with agentType "kimi".
-
-**Verify.** `npm run test:unit -- test/internal-session-status.test.ts test/status-route-cwd.test.ts test/status-route-kimi.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Keys without a row still need the managed pattern, so a user's own tmux sessions stay ignored. The `@/lib/db` mocks in test/status-route-cwd.test.ts and test/status-route-kimi.test.ts need `getAllSessions`. If the conversation-id fix is applied too, share one getAllSessions read per poll.
-
-**Commit.** `fix(session-api): A renamed live session disappears from status, notifications, the queue and the auto featu`
 
 ### `session-api-B7` · Session summaries never read the Claude transcript, only the last 500 screen lines
 

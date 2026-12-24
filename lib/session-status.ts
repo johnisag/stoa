@@ -33,10 +33,12 @@ const MANAGED = getManagedSessionPattern();
  * at run time (not module load) so it reflects the finalized Tier-1/2 decision.
  */
 export async function computeManagedStatuses(): Promise<ManagedStatus[]> {
+  let rows: Session[];
   let protectedBackendKeys: Set<string>;
   try {
+    rows = queries.getAllSessions(getDb()).all() as Session[];
     protectedBackendKeys = new Set(
-      (queries.getAllSessions(getDb()).all() as Session[])
+      rows
         .filter((session) => !isInteractiveSessionRole(session))
         .map(backendKeyForSession)
     );
@@ -46,12 +48,15 @@ export async function computeManagedStatuses(): Promise<ManagedStatus[]> {
     // notifications, or Ask context.
     return [];
   }
+  const idByKey = new Map(rows.map((s) => [backendKeyForSession(s), s.id]));
 
   const backend = getSessionBackend();
   let names: string[];
   try {
     names = (await backend.list()).filter(
-      (name) => MANAGED.test(name) && !protectedBackendKeys.has(name)
+      (name) =>
+        (idByKey.has(name) || MANAGED.test(name)) &&
+        !protectedBackendKeys.has(name)
     );
   } catch {
     return [];
@@ -63,7 +68,7 @@ export async function computeManagedStatuses(): Promise<ManagedStatus[]> {
         const { status, lastLine, rateLimit, prompt } =
           await statusDetector.getStatusDetail(name);
         out.push({
-          id: getSessionIdFromName(name),
+          id: idByKey.get(name) ?? getSessionIdFromName(name),
           name,
           status,
           lastLine,

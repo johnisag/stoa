@@ -90,6 +90,27 @@ describe("/api/sessions/status — Kimi branch", () => {
     vi.mocked(clearCodexThreadVerification).mockClear();
   });
 
+  it("resolves a renamed live session's row id and agent_type", async () => {
+    const id = "dddddddd-1111-2222-3333-444444444444";
+    const name = "my-feature";
+    const row = {
+      id,
+      name: "My feature",
+      tmux_name: name,
+      working_directory: "C:\\repo",
+      claude_session_id: null,
+      agent_type: "kimi",
+      session_role: "interactive",
+    } as Session;
+    state.sessions = [name];
+    state.dbSessions.set(id, row);
+
+    const res = await GET();
+    expect(res.status).toBe(200);
+    const body = await getBody(res);
+    expect(body.statuses[id]).toMatchObject({ agentType: "kimi" });
+  });
+
   it("resolves and caches the Kimi banner session id", async () => {
     const id = "12345678-1234-1234-1234-123456789abc";
     const name = `kimi-${id}`;

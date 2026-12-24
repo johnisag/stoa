@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **103 tasks in 21 packages**: 68 bug fixes
-(0 critical, 22 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **102 tasks in 21 packages**: 67 bug fixes
+(0 critical, 21 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5591 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -132,14 +132,14 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      5 |         0 |        0 |                  0 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      1 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      3 |         0 |        0 |                  0 |
-| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      5 |         1 |        0 |                495 |
+| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      4 |         1 |        0 |                495 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      2 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      7 |         4 |        1 |               1185 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      6 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      5 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **68** |    **15** |   **20** |           **5591** |
+|     | **Total**                                                                                                             | **67** |    **15** |   **20** |           **5591** |
 
 ## Bug fixes by severity
 
@@ -165,7 +165,6 @@ an edge case; **low** = rare and cosmetic.
 | high     | [`projects-devservers-B3`](packages/20-projects-devservers.md) | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written               | high       |
 | high     | [`schedules-B2`](packages/14-schedules.md)                     | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00'                     | high       |
 | high     | [`session-api-B3`](packages/16-session-api.md)                 | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line                                                             | high       |
-| high     | [`session-api-B6`](packages/16-session-api.md)                 | A renamed live session disappears from status, notifications, the queue and the auto features                                                                      | high       |
 | high     | [`session-automation-B2`](packages/17-session-automation.md)   | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                   | high       |
 | high     | [`views-secondary-B2`](packages/15-views-secondary.md)         | Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works                                                  | high       |
 | high     | [`workflows-core-B3`](packages/13-workflows-core.md)           | In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout                                                           | high       |
@@ -258,7 +257,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 
 - `app/api/dispatch/dispatches/[id]/route.ts`: [`dispatch-ui-B5`](packages/12-dispatch-ui.md)
 - `app/api/dispatch/repos/[id]/open-issues/route.ts`: [`dispatch-ui-B5`](packages/12-dispatch-ui.md)
-- `app/api/sessions/[id]/route.ts`: [`session-api-B6`](packages/16-session-api.md), [`session-api-B8`](packages/16-session-api.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
+- `app/api/sessions/[id]/route.ts`: [`session-api-B8`](packages/16-session-api.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `components/GitDrawer/index.tsx`: [`git-ui-B1`](packages/18-git-ui.md), [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
 - `components/Pane/index.tsx`: [`views-secondary-B2`](packages/15-views-secondary.md), [`app-shell-B2`](packages/21-app-shell.md), [`app-shell-B3`](packages/21-app-shell.md), [`app-shell-B4`](packages/21-app-shell.md), [`app-shell-B5`](packages/21-app-shell.md), [`app-shell-B6`](packages/21-app-shell.md), [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
 - `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B1`](packages/10-fleet-ui.md), [`fleet-ui-B2`](packages/10-fleet-ui.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
