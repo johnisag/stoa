@@ -5,7 +5,7 @@
 
 - **Package key:** `fleet-core`
 - **Scope:** Fleet: service, lifecycle, engine, spawn/stop.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −317 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −311 lines
 
 ## Task index
 

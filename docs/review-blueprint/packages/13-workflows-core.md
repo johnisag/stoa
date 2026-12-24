@@ -5,7 +5,7 @@
 
 - **Package key:** `workflows-core`
 - **Scope:** Workflows: pipeline engine, generation, saved workflows, command layer.
-- **Tasks:** 7 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
+- **Tasks:** 6 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
 
 ## Task index
 

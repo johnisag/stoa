@@ -5,7 +5,7 @@
 
 - **Package key:** `fleet-planning`
 - **Scope:** Fleet: planner, sources, prompts, session profiles.
-- **Tasks:** 5 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
+- **Tasks:** 4 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
 
 ## Task index
 

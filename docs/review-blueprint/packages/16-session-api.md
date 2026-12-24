@@ -5,7 +5,7 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 9 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −685 lines
+- **Tasks:** 8 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −680 lines
 
 ## Task index
 

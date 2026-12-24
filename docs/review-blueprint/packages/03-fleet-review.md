@@ -5,7 +5,7 @@
 
 - **Package key:** `fleet-review`
 - **Scope:** Fleet: task review, task-fix runtime and worker output.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
 
 ## Task index
 
