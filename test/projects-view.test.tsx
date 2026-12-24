@@ -165,6 +165,7 @@ describe("ProjectsView", () => {
     expect(captured.projects?.projects).toEqual([
       expect.objectContaining({ id: "p1" }),
     ]);
+    expect(captured.projects).not.toHaveProperty("groups");
   });
 
   it("threads the per-project actions through from the pane", () => {

@@ -14,7 +14,6 @@ import {
   useDeleteProject,
   useRenameProject,
 } from "@/data/projects";
-import { useToggleGroup, useCreateGroup, useDeleteGroup } from "@/data/groups";
 import {
   useStopDevServer,
   useRestartDevServer,
@@ -64,11 +63,6 @@ export function useSessionListMutations({
   const { mutateAsync: toggleProject } = useToggleProject();
   const { mutateAsync: deleteProject } = useDeleteProject();
   const { mutateAsync: renameProject } = useRenameProject();
-
-  // Group mutations
-  const { mutateAsync: toggleGroup } = useToggleGroup();
-  const { mutateAsync: createGroup } = useCreateGroup();
-  const { mutateAsync: deleteGroup } = useDeleteGroup();
 
   // Dev server mutations
   const { mutateAsync: stopDevServer } = useStopDevServer();
@@ -211,36 +205,6 @@ export function useSessionListMutations({
     [renameProject]
   );
 
-  // Group handlers
-  const handleToggleGroup = useCallback(
-    async (path: string, expanded: boolean) => {
-      await toggleGroup({ path, expanded });
-    },
-    [toggleGroup]
-  );
-
-  const handleCreateGroup = useCallback(
-    async (name: string, parentPath?: string) => {
-      await createGroup({ name, parentPath });
-    },
-    [createGroup]
-  );
-
-  const handleDeleteGroup = useCallback(
-    async (path: string) => {
-      if (
-        !(await confirm({
-          title: "Delete group?",
-          description: "Sessions in this group will be moved to the parent.",
-          confirmLabel: "Delete",
-        }))
-      )
-        return;
-      await deleteGroup(path);
-    },
-    [confirm, deleteGroup]
-  );
-
   // Dev server handlers
   const handleStopDevServer = useCallback(
     async (serverId: string) => {
@@ -344,11 +308,6 @@ export function useSessionListMutations({
     handleToggleProject,
     handleDeleteProject,
     handleRenameProject,
-
-    // Group handlers
-    handleToggleGroup,
-    handleCreateGroup,
-    handleDeleteGroup,
 
     // Dev server handlers
     handleStopDevServer,

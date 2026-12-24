@@ -44,12 +44,6 @@ describe("a11y wiring", () => {
     );
   });
 
-  it("a Best-of-N view remounts when its tab shows another run", () => {
-    expect(source("components", "Pane", "index.tsx")).toContain(
-      squash("key={tab.bonRunId}")
-    );
-  });
-
   it("Space-pan is scoped to the canvas scroll wrapper (the pan surface)", () => {
     expect(
       source("components", "views", "WorkflowsView", "PipelineCanvas.tsx")

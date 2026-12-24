@@ -391,10 +391,6 @@ export class HostClient {
     await this.ensureConnected();
   }
 
-  async ping(): Promise<void> {
-    await this.request<void>({ t: "ping" });
-  }
-
   async spawn(key: string, spec: SpawnSpecMsg): Promise<void> {
     await this.request<void>({ t: "spawn", key, spec });
   }

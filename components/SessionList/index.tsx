@@ -10,7 +10,6 @@ import {
 import { FolderPicker } from "@/components/FolderPicker";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { SidebarTop } from "./SidebarTop";
-import { GroupSection } from "./GroupSection";
 import { KillAllConfirm } from "./KillAllConfirm";
 import { useSessionListMutations } from "./hooks/useSessionListMutations";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -26,7 +25,6 @@ import {
 import { useViewport } from "@/hooks/useViewport";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { cn } from "@/lib/utils";
-import type { Session } from "@/lib/db";
 import type { ProjectWithRepositories } from "@/lib/projects";
 import { baseName } from "@/lib/path-display";
 import { detectSharedCheckouts } from "@/lib/worktree-conflict";
@@ -86,7 +84,6 @@ export function SessionList({
   const hasError = isSessionsError || isProjectsError;
 
   const sessions = sessionsData?.sessions ?? [];
-  const groups = sessionsData?.groups ?? [];
 
   // All mutations via custom hook
   const mutations = useSessionListMutations({
@@ -116,9 +113,6 @@ export function SessionList({
   const [showKillAllConfirm, setShowKillAllConfirm] = useState(false);
   const [logsServerId, setLogsServerId] = useState<string | null>(null);
 
-  // Use projects if available
-  const useProjectsView = projects.length > 0;
-
   // Flatten all session IDs for bulk operations
   const allSessionIds = useMemo(() => sessions.map((s) => s.id), [sessions]);
 
@@ -140,23 +134,6 @@ export function SessionList({
         caseInsensitive: sessionsData?.isWindows,
       }),
     [sessions, sessionStatuses, sessionsData?.homeDir, sessionsData?.isWindows]
-  );
-
-  // Separate workers from regular sessions
-  const workersByConduct = useMemo(
-    () =>
-      sessions.reduce(
-        (acc, session) => {
-          if (session.conductor_session_id) {
-            if (!acc[session.conductor_session_id])
-              acc[session.conductor_session_id] = [];
-            acc[session.conductor_session_id].push(session);
-          }
-          return acc;
-        },
-        {} as Record<string, Session[]>
-      ),
-    [sessions]
   );
 
   // Find server for logs modal
@@ -277,62 +254,39 @@ export function SessionList({
               </div>
             )}
 
-          {/* Content - Projects view */}
-          {!isInitialLoading && !hasError && useProjectsView && (
-            <ProjectsSection
-              projects={projects}
-              sessions={sessions}
-              groups={groups}
-              activeSessionId={activeSessionId}
-              sessionStatuses={sessionStatuses}
-              conflictCounts={conflictCounts}
-              summarizingSessionId={mutations.summarizingSessionId}
-              devServers={devServers}
-              onToggleProject={mutations.handleToggleProject}
-              onEditProject={(projectId) => {
-                const project = projects.find((p) => p.id === projectId);
-                if (project) setEditingProject(project);
-              }}
-              onDeleteProject={mutations.handleDeleteProject}
-              onRenameProject={mutations.handleRenameProject}
-              onNewSession={onNewSessionInProject}
-              onOpenTerminal={onOpenTerminal}
-              onSelectSession={onSelect}
-              onOpenSessionInTab={onOpenInTab}
-              onMoveSession={mutations.handleMoveSessionToProject}
-              onForkSession={mutations.handleForkSession}
-              onSummarize={mutations.handleSummarize}
-              onDeleteSession={mutations.handleDeleteSession}
-              onRenameSession={mutations.handleRenameSession}
-              onStartDevServer={onStartDevServer}
-              onStopDevServer={mutations.handleStopDevServer}
-              onRestartDevServer={mutations.handleRestartDevServer}
-              onRemoveDevServer={mutations.handleRemoveDevServer}
-              onViewDevServerLogs={setLogsServerId}
-            />
-          )}
-
-          {/* Content - Group view (fallback when no projects) */}
+          {/* Content - Projects + Unfiled sessions */}
           {!isInitialLoading &&
             !hasError &&
-            !useProjectsView &&
-            sessions.length > 0 && (
-              <GroupSection
-                groups={groups}
+            (projects.length > 0 || sessions.length > 0) && (
+              <ProjectsSection
+                projects={projects}
                 sessions={sessions}
                 activeSessionId={activeSessionId}
                 sessionStatuses={sessionStatuses}
                 conflictCounts={conflictCounts}
                 summarizingSessionId={mutations.summarizingSessionId}
-                workersByConduct={workersByConduct}
-                onToggleGroup={mutations.handleToggleGroup}
-                onCreateGroup={mutations.handleCreateGroup}
-                onDeleteGroup={mutations.handleDeleteGroup}
+                devServers={devServers}
+                onToggleProject={mutations.handleToggleProject}
+                onEditProject={(projectId) => {
+                  const project = projects.find((p) => p.id === projectId);
+                  if (project) setEditingProject(project);
+                }}
+                onDeleteProject={mutations.handleDeleteProject}
+                onRenameProject={mutations.handleRenameProject}
+                onNewSession={onNewSessionInProject}
+                onOpenTerminal={onOpenTerminal}
                 onSelectSession={onSelect}
+                onOpenSessionInTab={onOpenInTab}
+                onMoveSession={mutations.handleMoveSessionToProject}
                 onForkSession={mutations.handleForkSession}
                 onSummarize={mutations.handleSummarize}
                 onDeleteSession={mutations.handleDeleteSession}
                 onRenameSession={mutations.handleRenameSession}
+                onStartDevServer={onStartDevServer}
+                onStopDevServer={mutations.handleStopDevServer}
+                onRestartDevServer={mutations.handleRestartDevServer}
+                onRemoveDevServer={mutations.handleRemoveDevServer}
+                onViewDevServerLogs={setLogsServerId}
               />
             )}
         </div>

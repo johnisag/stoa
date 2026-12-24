@@ -192,11 +192,11 @@ describe("loadPaneState", () => {
 });
 
 describe("viewOpenTarget — a view opens a session beside itself", () => {
-  // The user switched from the Best-of-N view to terminal tab-a before
-  // "Pick winner" came back; tab-b already shows s1.
+  // The user switched from a view tab to terminal tab-a before an async
+  // open came back; tab-b already shows s1.
   const onTerminal = pane("tab-a", [
     tab("tab-a", { sessionId: "sA", attachedTmux: "stoa-a" }),
-    tab("tab-v", { view: "best-of-n", bonRunId: "r1" }),
+    tab("tab-v", { view: "live-wall" }),
     tab("tab-b", { sessionId: "s1" }),
   ]);
 

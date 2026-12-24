@@ -150,15 +150,6 @@ export function resolveSpawnCommand(
   return { file: resolved, args };
 }
 
-/** Exposed for cross-platform tests of Windows shim routing. */
-export function _resolveSpawnForTests(
-  binary: string,
-  args: string[],
-  deps?: ResolveSpawnDeps
-): { file: string; args: string[] } {
-  return resolveSpawnCommand(binary, args, deps);
-}
-
 /** Build the child environment, preserving the historical overlay by default. */
 function buildEnv(
   extra?: Record<string, string>,
@@ -202,10 +193,6 @@ export function getSession(key: string): PtySession | undefined {
 
 export function listSessions(): PtySession[] {
   return [...sessions.values()];
-}
-
-export function listSessionKeys(): string[] {
-  return [...sessions.keys()];
 }
 
 /**
@@ -309,11 +296,6 @@ export function renameSession(oldKey: string, newKey: string): boolean {
   session.key = newKey; // keep the label in sync (list/listWithActivity report it)
   sessions.set(newKey, session);
   return true;
-}
-
-/** Resolve a leading "~"/path for callers that need the same expansion. */
-export function resolveCwd(cwd: string): string {
-  return expandHome(cwd) || homeDir();
 }
 
 /** Exposed for tests/diagnostics. */

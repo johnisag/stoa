@@ -33,7 +33,6 @@ import {
   workflowRunRowToView,
   reconcileInterruptedWorkflowRows,
 } from "@/lib/pipeline/run-store";
-import { putRun, getRun, clearRuns } from "@/lib/pipeline/registry";
 import { WORKFLOW_STEP_STATUSES } from "@/lib/pipeline/run-contract";
 import type { PipelineSpec } from "@/lib/pipeline/types";
 
@@ -76,7 +75,6 @@ beforeAll(() => {
 
 beforeEach(() => {
   db().exec("DELETE FROM workflow_runs;");
-  clearRuns();
 });
 
 describe("workflow run store", () => {
@@ -223,17 +221,12 @@ describe("workflow run store", () => {
     expect(reconciled).toEqual([{ runId: "r1", sessionIds: ["sess-a"] }]);
   });
 
-  it("a simulated restart: row survives registry loss and reads back interrupted", () => {
+  it("a simulated restart: the SQLite row survives and reads back interrupted", () => {
     insertPending("r1", { key: "k-restart" });
     mirrorWorkflowRunSnapshot(initRun(spec, { id: "r1", now: 1000 }), {
       status: "running",
       nowIso: new Date(2000).toISOString(),
     });
-    putRun(workflowRunRowToView(getWorkflowRunRow("r1")!));
-
-    // Registry loss (cache is only a cache — SQLite still has the truth).
-    clearRuns();
-    expect(getRun("r1")).toBeUndefined();
     expect(getWorkflowRunRow("r1")!.status).toBe("running");
 
     // Restart reconciliation.

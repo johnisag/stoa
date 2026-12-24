@@ -209,8 +209,7 @@ export async function waitForSessionStatus(
  * backend's pasteText, optionally followed by waiting for a target status.
  *
  * Security: the prompt text is sent through the same pasteText path the
- * send-keys route uses — control char filtering and length capping are the
- * caller's responsibility (the API route validates before calling this).
+ * send-keys route uses, including control-char filtering and length capping.
  */
 export async function promptSession(
   sessionId: string,

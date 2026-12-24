@@ -74,7 +74,7 @@ import {
   type RowSignalTone,
 } from "@/lib/session-row";
 import { useSessionMute } from "@/hooks/useSessionMute";
-import type { Session, Group } from "@/lib/db";
+import type { Session } from "@/lib/db";
 import type { ProjectWithDevServers } from "@/lib/projects";
 
 type TmuxStatus = "idle" | "running" | "waiting" | "error" | "dead";
@@ -108,7 +108,6 @@ interface SessionCardProps {
    * can clobber each other. Undefined/0/1 = isolated (worktree or lone) = no badge.
    * A primitive so the card's React.memo still skips unchanged repaints. */
   conflictCount?: number;
-  groups?: Group[];
   projects?: ProjectWithDevServers[];
   // Selection props
   isSelected?: boolean;
@@ -122,7 +121,6 @@ interface SessionCardProps {
   // Navigation
   onSelect?: (id: string) => void;
   onOpenInTab?: (id: string) => void;
-  onMove?: (id: string, groupPath: string) => void;
   onMoveToProject?: (
     id: string,
     projectId: string | null,
@@ -135,10 +133,9 @@ interface SessionCardProps {
   onCreatePR?: (id: string) => void;
 }
 
-// Module-level stable empty arrays for the optional list props. Using a fresh
+// Module-level stable empty array for the optional list prop. Using a fresh
 // `[]` default per render would defeat React.memo's shallow prop compare for
-// any card not passed groups/projects (e.g. worker rows).
-const EMPTY_GROUPS: Group[] = [];
+// any card not passed projects.
 const EMPTY_PROJECTS: ProjectWithDevServers[] = [];
 
 // Tone colours of the row's one signal: its icon (danger or warn only, since
@@ -172,14 +169,12 @@ function SessionCardComponent({
   verifyOutput,
   verifyRanAt,
   conflictCount,
-  groups = EMPTY_GROUPS,
   projects = EMPTY_PROJECTS,
   isSelected,
   isInSelectMode,
   onToggleSelect,
   onSelect,
   onOpenInTab,
-  onMove,
   onMoveToProject,
   onFork,
   onSummarize,
@@ -417,7 +412,7 @@ function SessionCardComponent({
     const MenuSubContent = isContextMenu
       ? ContextMenuSubContent
       : DropdownMenuSubContent;
-    // A long project or group list scrolls instead of running off a phone,
+    // A long project list scrolls instead of running off a phone,
     // where its items are 44 px; the submenu wrappers set no height limit.
     const subMenuScroll = isContextMenu
       ? "max-h-(--radix-context-menu-content-available-height) overflow-y-auto"
@@ -653,27 +648,6 @@ function SessionCardComponent({
                   </MenuItem>
                 </>
               )}
-            </MenuSubContent>
-          </MenuSub>
-        )}
-        {onMove && groups.length > 0 && (
-          <MenuSub>
-            <MenuSubTrigger className={MENU_ITEM}>
-              <FolderInput className="mr-2 h-3 w-3" />
-              Move to group...
-            </MenuSubTrigger>
-            <MenuSubContent className={subMenuScroll}>
-              {groups
-                .filter((g) => g.path !== session.group_path)
-                .map((group) => (
-                  <MenuItem
-                    key={group.path}
-                    className={MENU_ITEM}
-                    onClick={() => onMove(session.id, group.path)}
-                  >
-                    {group.name}
-                  </MenuItem>
-                ))}
             </MenuSubContent>
           </MenuSub>
         )}

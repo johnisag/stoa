@@ -104,12 +104,6 @@ export const sessionsQueries = {
       `SELECT * FROM sessions WHERE group_path = ? ORDER BY updated_at DESC`
     ),
 
-  moveSessionsToGroup: (db: Database.Database) =>
-    getStmt(
-      db,
-      `UPDATE sessions SET group_path = ?, updated_at = datetime('now') WHERE group_path = ?`
-    ),
-
   updateSessionProject: (db: Database.Database) =>
     getStmt(
       db,

@@ -1,11 +1,12 @@
 /**
  * Durable workflow run store — SQLite truth for pipeline runs (migration 88).
  *
- * The in-memory registry stays only as a write-through cache; every read here
- * goes to the workflow_runs table. One row per run: spec_json is the immutable
- * executable input, state_json the latest bounded executor snapshot, and the
- * status column settles terminal exactly once (see mirrorWorkflowRunSnapshot).
- * Timestamps are UTC ISO text, matching the DB convention.
+ * Runs are SQLite-backed: every read here goes to the workflow_runs table.
+ * Live cancellation controllers are held in `activeRuns` in start.ts. One row
+ * per run: spec_json is the immutable executable input, state_json the latest
+ * bounded executor snapshot, and the status column settles terminal exactly
+ * once (see mirrorWorkflowRunSnapshot). Timestamps are UTC ISO text, matching
+ * the DB convention.
  */
 
 import { db, queries, type WorkflowRunRow } from "../db";

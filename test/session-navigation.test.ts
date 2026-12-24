@@ -68,14 +68,13 @@ describe("getSwitchableSessionOrder", () => {
     expect(getSwitchableSessionOrder(sessions, projects)).toEqual(["b", "a"]);
   });
 
-  it("groups by group_path (first-appearance order) when there are no projects", () => {
+  it("ignores group_path and keeps list order when there are no projects", () => {
     const sessions = [
       mk("a", { group_path: "g2" }),
       mk("b", { group_path: "g1" }),
       mk("c", { group_path: "g2" }),
     ];
-    // groups by first appearance: g2 [a, c], then g1 [b]
-    expect(getSwitchableSessionOrder(sessions, [])).toEqual(["a", "c", "b"]);
+    expect(getSwitchableSessionOrder(sessions, [])).toEqual(["a", "b", "c"]);
   });
 
   it("appends sessions whose project_id matches no project (orphans stay reachable)", () => {

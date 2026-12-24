@@ -81,7 +81,6 @@ export function ProjectsView({
   const hasError = isSessionsError || isProjectsError;
 
   const sessions = sessionsData?.sessions ?? sidebarSessions;
-  const groups = sessionsData?.groups ?? [];
 
   const mutations = useSessionListMutations({
     onSelectSession,
@@ -216,7 +215,6 @@ export function ProjectsView({
               <ProjectsSection
                 projects={projects}
                 sessions={sessions}
-                groups={groups}
                 activeSessionId={activeSessionId}
                 sessionStatuses={sessionStatuses}
                 conflictCounts={conflictCounts}

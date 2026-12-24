@@ -53,8 +53,6 @@ export interface PtySessionInit {
   cwd: string;
   cols: number;
   rows: number;
-  /** Optional env var the agent is expected to set (e.g. CLAUDE_SESSION_ID); read later if known. */
-  meta?: Record<string, string>;
 }
 
 export class PtySession {
@@ -70,7 +68,6 @@ export class PtySession {
   private _alive = true;
   private _dying = false;
   private _lastActivity: number;
-  private _exitCode: number | null = null;
   // Last size actually pushed to the pty. A pty.resize() raises SIGWINCH, which
   // makes a TUI (Claude Code, …) repaint its whole screen — so a resize to the
   // SAME dimensions is pure churn that floods output and buries fresh keystrokes.
@@ -78,13 +75,11 @@ export class PtySession {
   // (suggestion strip / layout height flutter), each re-sending an identical
   // size; deduping here kills that redraw storm (the "typing lag" on mobile).
   private _size: { cols: number; rows: number };
-  meta: Record<string, string>;
 
   constructor(init: PtySessionInit) {
     this.key = init.key;
     this.cwd = init.cwd;
     this.pty = init.pty;
-    this.meta = init.meta ?? {};
     this._lastActivity = Date.now();
     this._size = { cols: init.cols, rows: init.rows };
     this.term = new Terminal({
@@ -127,7 +122,6 @@ export class PtySession {
 
     this.pty.onExit(({ exitCode }) => {
       this._alive = false;
-      this._exitCode = exitCode;
       PtySession.fanOut(this.exitListeners, { exitCode });
     });
   }
@@ -177,10 +171,6 @@ export class PtySession {
 
   get rows(): number {
     return this.term.rows;
-  }
-
-  get exitCode(): number | null {
-    return this._exitCode;
   }
 
   get pid(): number {
@@ -301,10 +291,6 @@ export class PtySession {
     return () => this.exitListeners.delete(listener);
   }
 
-  get subscriberCount(): number {
-    return this.outputListeners.size;
-  }
-
   /** Terminate the process. */
   kill(): void {
     this._dying = true;
@@ -342,8 +328,8 @@ export class PtySession {
       // node-pty's kill stops only the conpty wrapper (cmd.exe — agent CLIs are
       // `.cmd` shims), orphaning the shim → node → agent child tree. A plain
       // process.kill(pid) on the wrapper has the same gap. Reap the whole tree
-      // with `taskkill /T /F` (mirrors ClaudeProcessManager.cancelSession and
-      // lib/ask), falling back to a single-process kill if taskkill is missing.
+      // with `taskkill /T /F` (mirrors lib/ask), falling back to a
+      // single-process kill if taskkill is missing.
       await this.forceKillTree(pid);
       return this.waitForExit(1000);
     }

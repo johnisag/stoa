@@ -10,7 +10,7 @@ import {
   killSessionAndWait,
   renameSession,
   _resetRegistryForTests,
-  _resolveSpawnForTests,
+  resolveSpawnCommand,
 } from "@/lib/session-backend/pty/registry";
 
 afterEach(async () => {
@@ -48,7 +48,7 @@ describe("pty registry Windows shim routing", () => {
       'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*',
     ].join("\r\n");
 
-    const result = _resolveSpawnForTests(
+    const result = resolveSpawnCommand(
       "C:\\Users\\dev\\AppData\\Roaming\\npm\\codex.cmd",
       [
         "-c",
@@ -79,7 +79,7 @@ describe("pty registry Windows shim routing", () => {
     const shim =
       '"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*';
 
-    const result = _resolveSpawnForTests(
+    const result = resolveSpawnCommand(
       "C:\\Users\\dev\\AppData\\Roaming\\npm\\claude.cmd",
       ["--model", "opus"],
       {
@@ -104,7 +104,7 @@ describe("pty registry Windows shim routing", () => {
       '"%~dp0..\\share\\prime-agent\\prime-agent.exe" %*',
     ].join("\r\n");
 
-    const result = _resolveSpawnForTests(
+    const result = resolveSpawnCommand(
       "C:\\Users\\dev\\.local\\bin\\prime-agent.cmd",
       ["--model", "kimi-coding/k3.1-pro"],
       {
@@ -122,7 +122,7 @@ describe("pty registry Windows shim routing", () => {
   });
 
   it("unwraps %~dp0 with no separator before the exe name", () => {
-    const result = _resolveSpawnForTests("C:\\tools\\tool.cmd", ["-v"], {
+    const result = resolveSpawnCommand("C:\\tools\\tool.cmd", ["-v"], {
       onWindows: true,
       readFile: () => '@echo off\r\n"%~dp0tool.exe" %*',
       exists: () => false,
@@ -133,7 +133,7 @@ describe("pty registry Windows shim routing", () => {
 
   it("fails closed for unrecognized .cmd shims instead of shelling through cmd.exe", () => {
     expect(() =>
-      _resolveSpawnForTests("C:\\bin\\tool.cmd", ["--cwd", "C:\\tmp\\stoa"], {
+      resolveSpawnCommand("C:\\bin\\tool.cmd", ["--cwd", "C:\\tmp\\stoa"], {
         onWindows: true,
         readFile: () => "@ECHO off\r\nunknown",
         exists: () => false,
