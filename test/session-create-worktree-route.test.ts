@@ -544,14 +544,10 @@ describe("POST /api/sessions auto-registered project durability", () => {
     );
 
     async function waitForWorktreeCalls(count: number) {
-      for (
-        let i = 0;
-        i < 200 && mocks.createWorktree.mock.calls.length < count;
-        i++
-      ) {
-        await new Promise((resolve) => setImmediate(resolve));
-      }
-      expect(mocks.createWorktree).toHaveBeenCalledTimes(count);
+      await vi.waitFor(
+        () => expect(mocks.createWorktree).toHaveBeenCalledTimes(count),
+        { timeout: 5000, interval: 10 }
+      );
     }
 
     const pendingA = POST(
