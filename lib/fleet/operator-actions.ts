@@ -1,7 +1,8 @@
 import { createHash } from "crypto";
 import type Database from "better-sqlite3";
 import { getDb, queries, type Session } from "@/lib/db";
-import { sendToWorker } from "@/lib/orchestration";
+import { backendKeyForSession } from "@/lib/providers/registry";
+import { getSessionBackend } from "@/lib/session-backend";
 import { canReserveFleetBudget } from "./admission";
 import { parseFleetAutomationPolicy } from "./automation-policy";
 import { finalizeFleetWorkerCost } from "./cost-runtime";
@@ -100,10 +101,22 @@ function requestIdHash(requestId: string): string {
 function dependencies(
   overrides: Partial<FleetOperatorDeps> = {}
 ): FleetOperatorDeps {
+  const db = overrides.db ?? getDb();
   return {
-    db: overrides.db ?? getDb(),
+    db,
     now: overrides.now ?? (() => new Date()),
-    sendMessage: overrides.sendMessage ?? sendToWorker,
+    sendMessage:
+      overrides.sendMessage ??
+      (async (sessionId, message) => {
+        const session = queries.getSession(db).get(sessionId) as
+          Session | undefined;
+        if (!session) return false;
+        const backend = getSessionBackend();
+        const key = backendKeyForSession(session);
+        await backend.sendKeysLiteral(key, message);
+        await backend.sendEnter(key);
+        return true;
+      }),
     stopSession:
       overrides.stopSession ??
       ((sessionId) => stopFleetSession(sessionId, "failed")),

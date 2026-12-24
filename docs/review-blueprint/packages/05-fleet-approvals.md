@@ -5,40 +5,16 @@
 
 - **Package key:** `fleet-approvals`
 - **Scope:** Fleet: approval controls, plan review, operator actions, interrupts.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −84 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −84 lines
 
 ## Task index
 
 | ID                   | Type     | Severity | Title                                                                                                    | Lines removed |
 | -------------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-approvals-B3` | bug      | high     | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session            |             0 |
 | `fleet-approvals-B4` | bug      | high     | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever |             0 |
 | `fleet-approvals-S1` | simplify | medium   | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice  |            84 |
 
 ## Bug fixes
-
-### `fleet-approvals-B3` · Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/operator-actions.ts`, `test/fleet-operator-actions.test.ts`
-- **Find:** in `lib/fleet/operator-actions.ts`, the line `function dependencies(`
-- **Symbol:** `dependencies().sendMessage`
-
-**Problem.** `sendMessage: overrides.sendMessage ?? sendToWorker` (line 104). `sendToWorker` (lib/orchestration.ts:861-865) starts with `const session = requireInteractiveWorkerSession(workerId);`, which throws WorkerSessionAccessError for any non-interactive role, and Fleet workers are always `fleet_worker`. The action swallows it: `try { sent = await deps.sendMessage(...) } catch { sent = false; }`, records `worker_message_failed` and returns 502. It is reachable from app/api/fleet/runs/[id]/workers/[workerId]/message/route.ts and the Message button in FleetManagementView. The scheduler already does this correctly for its own notices (scheduler.ts:165-175: `backend.sendKeysLiteral(backendKey, message)` then `backend.sendEnter(backendKey)`). The existing message test injects `sendMessage`, so the default is never exercised.
-
-**Failure scenario.** Operator types a message to a running Fleet worker and sends it -> always 502 'Fleet worker message delivery failed', and nothing reaches the terminal. Repeating the same requestId returns 'previously failed'. Expected: the text and Enter are delivered to the worker's session.
-
-**Change.**
-
-In `dependencies()` compute `const db = overrides.db ?? getDb();` first and return `db`. Replace the sendMessage default with `(async (sessionId, message) => { const session = queries.getSession(db).get(sessionId) as Session | undefined; if (!session) return false; const backend = getSessionBackend(); const key = backendKeyForSession(session); await backend.sendKeysLiteral(key, message); await backend.sendEnter(key); return true; })`. Remove the `sendToWorker` import; import `backendKeyForSession` from "@/lib/providers/registry" and `getSessionBackend` from "@/lib/session-backend". `Session` and `queries` are already imported.
-
-**Regression test.** test/fleet-operator-actions.test.ts, 'Fleet worker operator actions': mock `@/lib/session-backend` so getSessionBackend returns `{ sendKeysLiteral, sendEnter }`, set `session_role = 'fleet_worker'` on the seeded session, and send a message WITHOUT a sendMessage override. Assert ok: true, sendKeysLiteral called with 'stoa-codex-worker' and the message, and a `worker_message_delivered` event.
-
-**Verify.** `npm run test:unit -- test/fleet-operator-actions.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. It uses the SessionBackend interface exactly as the scheduler does, and no tmux command string changes. Literal sending also stops text such as 'C-c' from being read as a key name. Delivery errors are still caught and reported as 502.
-
-**Commit.** `fix(fleet-approvals): Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet sess`
 
 ### `fleet-approvals-B4` · Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever
 

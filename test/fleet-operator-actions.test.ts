@@ -25,6 +25,16 @@ import type {
   FleetTaskRow,
 } from "@/lib/fleet/types";
 
+const backendMocks = vi.hoisted(() => ({
+  sendKeysLiteral: vi.fn(async () => {}),
+  sendEnter: vi.fn(async () => {}),
+}));
+
+vi.mock("@/lib/session-backend", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/session-backend")>()),
+  getSessionBackend: () => backendMocks,
+}));
+
 const RUN_ID = "run-operator";
 const TASK_ID = "task-operator";
 const WORKER_ID = "worker-operator";
@@ -186,14 +196,27 @@ function seedHistoricalEvidence(): void {
   ).run("d".repeat(64), HEAD_SHA, HEAD_SHA, OUTPUT_HASH, TASK_ID);
 }
 
-function seedActiveWorker(): void {
+function seedActiveWorker(sessionRole = "interactive"): void {
+  const launchProfile =
+    sessionRole === "interactive"
+      ? { json: null, hash: null }
+      : { json: JSON.stringify({ role: sessionRole }), hash: "f".repeat(64) };
   db.prepare(
     `INSERT INTO sessions
      (id, name, status, working_directory, group_path, agent_type, worktree_path,
-      branch_name, worker_status, tmux_name)
+      branch_name, worker_status, tmux_name, session_role, launch_profile_json,
+      launch_profile_hash)
      VALUES (?, 'Fleet worker', 'running', ?, 'sessions', 'codex', ?, ?,
-      'running', 'stoa-codex-worker')`
-  ).run(SESSION_ID, WORKTREE, WORKTREE, BRANCH);
+      'running', 'stoa-codex-worker', ?, ?, ?)`
+  ).run(
+    SESSION_ID,
+    WORKTREE,
+    WORKTREE,
+    BRANCH,
+    sessionRole,
+    launchProfile.json,
+    launchProfile.hash
+  );
   db.prepare(
     `INSERT INTO fleet_workers
      (id, fleet_run_id, task_id, session_id, status, provider, attempt,
@@ -212,6 +235,7 @@ function seedActiveWorker(): void {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   db = new Database(":memory:");
   createSchema(db);
 });
@@ -403,6 +427,36 @@ describe("Fleet task operator actions", () => {
 });
 
 describe("Fleet worker operator actions", () => {
+  it("delivers a message to a fleet_worker session through the session backend by default", async () => {
+    seedApprovedTask({ status: "running", headSha: null });
+    seedActiveWorker("fleet_worker");
+    await expect(
+      messageFleetWorker(
+        RUN_ID,
+        WORKER_ID,
+        {
+          requestId: "message-default-backend",
+          expectedAttempt: 1,
+          expectedSessionId: SESSION_ID,
+          message: "Continue with the approved plan.",
+        },
+        "admin",
+        { db, now: () => NOW }
+      )
+    ).resolves.toMatchObject({ ok: true });
+    expect(backendMocks.sendKeysLiteral).toHaveBeenCalledWith(
+      "stoa-codex-worker",
+      "Continue with the approved plan."
+    );
+    expect(backendMocks.sendEnter).toHaveBeenCalledWith("stoa-codex-worker");
+    const delivered = db
+      .prepare(
+        `SELECT id FROM fleet_events WHERE event_type = 'worker_message_delivered'`
+      )
+      .all();
+    expect(delivered).toHaveLength(1);
+  });
+
   it("delivers a bounded message once even when redaction would match the request id", async () => {
     seedApprovedTask({ status: "running", headSha: null });
     seedActiveWorker();
