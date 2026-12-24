@@ -120,12 +120,13 @@ export function DispatchView({
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-4">
-        {showHelp ? (
-          <DispatchHelp onClose={() => setShowHelp(false)} />
-        ) : (
+        {showHelp && <DispatchHelp onClose={() => setShowHelp(false)} />}
+        <div className={showHelp || tab !== "plan" ? "hidden" : undefined}>
+          <PlanConsole open={true} />
+        </div>
+        {!showHelp && (
           <>
             {tab === "allocation" && <AllocationConsole open={true} />}
-            {tab === "plan" && <PlanConsole open={true} />}
             {tab === "backlog" && <Backlog open={true} />}
             {tab === "board" && <InFlightBoard open={true} />}
           </>
