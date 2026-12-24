@@ -60,6 +60,14 @@ describe("pane UI wiring", () => {
     );
   });
 
+  it("re-renders the pane when a terminal connects so actions read its ref", () => {
+    expect(source("components", "Pane", "index.tsx")).toContain(
+      squash(
+        "onRegisterTerminal(paneId, tab.id, handle); bumpTerminals((n) => n + 1);"
+      )
+    );
+  });
+
   it("unregisters a closed tab's terminal from the page registry", () => {
     expect(source("components", "Pane", "index.tsx")).toContain(
       squash(
