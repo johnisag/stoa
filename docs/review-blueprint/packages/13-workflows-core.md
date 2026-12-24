@@ -5,47 +5,17 @@
 
 - **Package key:** `workflows-core`
 - **Scope:** Workflows: pipeline engine, generation, saved workflows, command layer.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
 
 ## Task index
 
 | ID                  | Type | Severity | Title                                                                                                                       | Lines removed |
 | ------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `workflows-core-B4` | bug  | high     | Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout  |             0 |
 | `workflows-core-B5` | bug  | high     | A step whose task could not be typed into the agent is reported as succeeded                                                |             0 |
 | `workflows-core-B6` | bug  | medium   | A server restart while steps are launching leaves unattended workers running that nothing stops                             |            15 |
 | `workflows-core-B7` | bug  | medium   | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted |             0 |
 
 ## Bug fixes
-
-### `workflows-core-B4` · Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/pipeline/default-deps.ts`, `test/pipeline-default-deps.test.ts`
-- **Find:** in `lib/pipeline/default-deps.ts`, the line `workingDirectory: step.workingDirectory || spec.workingDirectory,`
-- **Symbol:** `defaultExecutorDeps.spawn`
-
-**Problem.** spawn passes no branchName, so spawnWorker uses `branchName = taskToBranchName(task)` (lib/orchestration.ts:353): the first four words of the task (only a-z and 0-9 kept, at most 30 characters) plus `Date.now().toString(36).slice(-4)` (195-208). The executor launches all ready steps in one pass, `await Promise.all(ready.map(async (step) => ... deps.spawn(...)))` (executor.ts:175-208), and spawnWorker computes the name before its first await, so the clock suffix is the same. I ran the two naming functions on their own: 4,996 of 5,000 back-to-back pairs got the same branch. createWorkerWorktree then runs the creations one after another (lib/orchestration.ts:157-171), so the second one always hits `Branch already exists` (lib/worktrees.ts:99), and spawnWorker turns that error into the source-checkout fallback (lib/orchestration.ts:455-463).
-
-**Failure scenario.** Two parallel steps with the tasks "You are a researcher. Study the API" and "You are a researcher. Study the UI". Any two tasks written fully in Greek, Cyrillic or Chinese also collide, because all their letters are stripped. The first step gets a worktree; the second runs with approvals bypassed in the user's own checkout, and its output reads as an empty string downstream. Expected: one isolated worktree per step.
-
-**Change.**
-
-In default-deps.ts add `import { randomUUID } from "crypto";` and pass an explicit name in the `useWorktree: true` spawnWorker call:
-
-// Parallel steps launch in the same millisecond, so the default name
-// (task words + clock) can collide.
-branchName: `${step.id.slice(0, 30)}-${randomUUID().slice(0, 8)}`,
-
-createWorktree slugifies it (limit 50 characters, so the random part is never cut) and adds the `feature/` prefix that deleteWorktree relies on for cleanup.
-
-**Regression test.** test/pipeline-default-deps.test.ts: spawn two steps with different ids and the same task text, and assert both spawnWorker calls carry a branchName and that the two differ. Also assert that spawning the same step twice gives two different names.
-
-**Verify.** `npm run test:unit -- test/pipeline-default-deps.test.ts` · `npx tsc --noEmit`
-
-**Risk.** The branch shown in run details changes from the task words to the step id. It is display only (RunDetail.tsx:193, lib/pipeline/worktree-display.ts). The existing tests use objectContaining, so an extra key does not break them.
-
-**Commit.** `fix(workflows-core): Parallel steps whose tasks start with the same words get the same branch name; all but one`
 
 ### `workflows-core-B5` · A step whose task could not be typed into the agent is reported as succeeded
 
