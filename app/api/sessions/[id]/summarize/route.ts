@@ -31,6 +31,7 @@ import {
   settingsFileDecidesModel,
 } from "@/lib/session-launch";
 import { settingsFileIsPresent } from "@/lib/claude-settings";
+import { enqueuePrompt } from "@/lib/prompt-queue";
 
 const backend = getSessionBackend();
 
@@ -169,35 +170,6 @@ async function generateSummary(conversation: string): Promise<string> {
     `${buildSummaryPrompt()}\n\n${conversation}`
   );
   return sanitizeDigest(stdout);
-}
-
-// Wait for Claude prompt to appear in tmux session
-async function waitForClaudeReady(
-  sessionName: string,
-  maxAttempts = 30
-): Promise<boolean> {
-  for (let i = 0; i < maxAttempts; i++) {
-    try {
-      const stdout = await backend.capture(sessionName);
-      // Look for Claude's status line which appears when UI is ready
-      if (stdout.includes("⏵⏵") || stdout.includes("accept edits")) {
-        return true;
-      }
-    } catch {
-      // Ignore errors, keep polling
-    }
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  return false;
-}
-
-// Send text to tmux session using load-buffer + paste-buffer
-async function sendToTmux(
-  sessionName: string,
-  text: string,
-  pressEnter = true
-): Promise<void> {
-  await backend.pasteText(sessionName, text, { enter: pressEnter });
 }
 
 // Read the session's conversation: Claude's JSONL when available, else the
@@ -415,35 +387,26 @@ export async function POST(
       console.log(
         `[summarize] Creating session: ${newTmuxSession} (${command})`
       );
-      await backend.create({
-        name: newTmuxSession,
-        cwd: cwdExpanded,
-        command,
-        binary: agentSpawn.binary,
-        args: agentSpawn.args,
-      });
+      try {
+        await backend.create({
+          name: newTmuxSession,
+          cwd: cwdExpanded,
+          command,
+          binary: agentSpawn.binary,
+          args: agentSpawn.args,
+        });
+      } catch (error) {
+        queries.deleteSession(db).run(newId);
+        throw error;
+      }
       console.log(`[summarize] Tmux session created: ${newTmuxSession}`);
 
-      // Give Claude a moment to start up before polling
-      await new Promise((r) => setTimeout(r, 2000));
-
-      // Wait for Claude to be ready and send context
       if (sendContext) {
-        console.log(`[summarize] Waiting for Claude to be ready...`);
-        const ready = await waitForClaudeReady(newTmuxSession);
-        console.log(`[summarize] Claude ready: ${ready}`);
-        if (ready) {
-          const contextMessage = `Here's a summary of the previous session to continue from:\n\n${summary}\n\nPlease acknowledge you've received this context and are ready to continue.`;
-          console.log(
-            `[summarize] Sending context message (${contextMessage.length} chars)`
-          );
-          await sendToTmux(newTmuxSession, contextMessage, true);
-          console.log(`[summarize] Context sent!`);
-        } else {
-          console.log(
-            `[summarize] WARNING: Claude not ready, skipping context send`
-          );
-        }
+        // The status ticker delivers it at the session's first idle turn.
+        enqueuePrompt(
+          newId,
+          `Here's a summary of the previous session to continue from:\n\n${summary}\n\nPlease acknowledge you've received this context and are ready to continue.`
+        );
       }
     }
 

@@ -91,6 +91,7 @@ vi.mock("@/lib/claude-oneshot", () => ({
 }));
 
 import { queries, type Session } from "@/lib/db";
+import { listQueue } from "@/lib/prompt-queue";
 import { POST as createSession } from "@/app/api/sessions/route";
 import { POST as forkSession } from "@/app/api/sessions/[id]/fork/route";
 import { POST as forkSnapshot } from "@/app/api/sessions/[id]/snapshots/[seq]/fork/route";
@@ -589,5 +590,44 @@ describe("forks keep the parent's settings file", () => {
       const { session, newSession } = await responseBody(response);
       expect((session ?? newSession).settings_file).toBeNull();
     }
+  });
+});
+
+describe("summarize fresh start", () => {
+  it("queues the summary for a session idle on '? for shortcuts'", async () => {
+    const parentId = insertParent(null);
+    mocks.backend.capture.mockResolvedValue(
+      `${"scrollback ".repeat(40)}\n? for shortcuts`
+    );
+    mocks.runClaudeOneshot.mockResolvedValue("A summary of the work.");
+    fireTimersImmediately();
+
+    const response = await summarizeSession(
+      request({ createFork: true }) as never,
+      { params: Promise.resolve({ id: parentId }) }
+    );
+
+    expect(response.status).toBe(200);
+    const { newSession } = await responseBody(response);
+    const queued = listQueue(newSession.id);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toContain("A summary of the work.");
+  });
+
+  it("deletes the new session row when backend.create fails", async () => {
+    const parentId = insertParent(null);
+    mocks.backend.capture.mockResolvedValue("scrollback ".repeat(30));
+    mocks.runClaudeOneshot.mockResolvedValue("A summary of the work.");
+    mocks.backend.create.mockRejectedValueOnce(new Error("boom"));
+    fireTimersImmediately();
+    const before = sessionCount();
+
+    const response = await summarizeSession(
+      request({ createFork: true }) as never,
+      { params: Promise.resolve({ id: parentId }) }
+    );
+
+    expect(response.status).toBe(500);
+    expect(sessionCount()).toBe(before);
   });
 });
