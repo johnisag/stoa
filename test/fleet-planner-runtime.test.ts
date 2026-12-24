@@ -17,6 +17,7 @@ import { runMigrations } from "@/lib/db/migrations";
 import {
   containerPathForMountedHostPath,
   containerPathUnderHome,
+  validateFleetWritableRootLayouts,
 } from "@/lib/container/mounts";
 
 const BASE_A = "a".repeat(40);
@@ -359,6 +360,22 @@ describe("Fleet planner lifecycle", () => {
       ).toBe(expected);
     }
   );
+
+  it("builds host-native planner result paths that pass writable-root validation", () => {
+    const id = { runId: "run-one", requestId: "request-one" };
+    expect(fleetPlannerResultPath(id, "/srv/stoa")).toBe(
+      "/srv/stoa/fleet/run-one/planner/request-one/result.json"
+    );
+    expect(fleetPlannerResultPath(id, "D:\\stoa")).toBe(
+      "D:\\stoa\\fleet\\run-one\\planner\\request-one\\result.json"
+    );
+    expect(() =>
+      validateFleetWritableRootLayouts(
+        ["/srv/stoa/fleet/run-one/planner/request-one"],
+        "/srv/stoa"
+      )
+    ).not.toThrow();
+  });
 
   it("claims one launch, uses an isolated worktree, and rejects a duplicate", async () => {
     const created = createDraftFleetRun({

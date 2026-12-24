@@ -11,7 +11,6 @@
 
 | ID                  | Type      | Severity | Title                                                                                                                              | Lines removed |
 | ------------------- | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-planning-B1` | bug       | high     | Automatic planning can never launch on macOS/Linux: the planner result path is built with Windows separators                       |             0 |
 | `fleet-planning-B2` | bug       | high     | File claims containing [ ] (Next.js routes such as app/api/[id]/route.ts) are rejected or cut in half                              |             0 |
 | `fleet-planning-B3` | bug       | medium   | One planner that throws stops polling of all later planners and all Fleet automation                                               |             0 |
 | `fleet-planning-B4` | bug       | medium   | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree |             0 |
@@ -20,29 +19,6 @@
 | `fleet-planning-S1` | simplify  | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times                          |            65 |
 
 ## Bug fixes
-
-### `fleet-planning-B1` · Automatic planning can never launch on macOS/Linux: the planner result path is built with Windows separators
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/planner.ts`, `lib/orchestration.ts`, `lib/container/mounts.ts`, `test/fleet-planner-runtime.test.ts`
-- **Find:** in `lib/fleet/planner.ts`, the line `export function fleetPlannerResultPath(`
-- **Symbol:** `fleetPlannerResultPath`
-
-**Problem.** planner.ts:174-178 `const pathApi = win32.isAbsolute(stoaHome) ? win32 : posix.isAbsolute(stoaHome) ? posix : { join };`. Evaluated in Node on macOS: `path.win32.isAbsolute("/Users/x/.stoa")` is TRUE, so win32 is always chosen and the path becomes `\Users\x\.stoa\fleet\run\planner\req\result.json`. planner.ts:212 `const attemptDirectory = dirname(resultPath);` then returns "." on POSIX, and planner.ts:903 passes `fleetWritableRoots: [resultContract.attemptDirectory]`. orchestration.ts:383 runs `validateFleetSandboxWritableRoots(options.fleetWritableRoots ?? [])` unconditionally, before any worktree or session exists. I called the real validateFleetWritableRootLayouts(["."], "/Users/x/.stoa") from lib/container/mounts.ts (it only imports path): it throws `Unsafe STOA_HOME: Fleet writable root must be an absolute host path`; the directory built with path.posix.join validates. Sibling code has the right order: task-review.ts:199 `const api = posix.isAbsolute(stoaHome) ? posix : win32;`. CI does not see it because the planner tests mock spawnWorker and compare `dirname(planner.resultPath)` with itself (test lines 393-397), and the STOA_HOME mount test (332-365) normalises both separators.
-
-**Failure scenario.** On macOS or Linux an operator clicks Generate (POST /api/fleet/runs/[id]/generate), or a run has automaticPlanning on. spawnWorker throws before doing anything, the planner goes starting -> failed, and the API returns 500 `Unsafe STOA_HOME: Fleet writable root must be an absolute host path`. It happens every time for any absolute POSIX STOA_HOME. Windows homes (`C:\...`) are not affected.
-
-**Change.**
-
-In fleetPlannerResultPath only, test POSIX first. Replace lines 174-178 with: `const pathApi = posix.isAbsolute(stoaHome) ? posix : win32.isAbsolute(stoaHome) ? win32 : { join };`. Change nothing else.
-
-**Regression test.** In test/fleet-planner-runtime.test.ts, next to `maps the $name planner result through a custom STOA_HOME mount`, add: `const id = { runId: "run-one", requestId: "request-one" }; expect(fleetPlannerResultPath(id, "/srv/stoa")).toBe("/srv/stoa/fleet/run-one/planner/request-one/result.json"); expect(fleetPlannerResultPath(id, "D:\\stoa")).toBe("D:\\stoa\\fleet\\run-one\\planner\\request-one\\result.json");`. Also assert `validateFleetWritableRootLayouts(["/srv/stoa/fleet/run-one/planner/request-one"], "/srv/stoa")` does not throw. The first assertion fails before the fix on every OS.
-
-**Verify.** `npm run test:unit -- test/fleet-planner-runtime.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Very low: `posix.isAbsolute("C:\\...")` is false, so Windows homes still use win32. Once planners launch on POSIX, the CROSS stop.ts bug in out_of_scope_notes becomes the next blocker (cleanup never completes), so fix both together.
-
-**Commit.** `fix(fleet-planning): Automatic planning can never launch on macOS/Linux: the planner result path is built with`
 
 ### `fleet-planning-B2` · File claims containing [ ] (Next.js routes such as app/api/[id]/route.ts) are rejected or cut in half
 
