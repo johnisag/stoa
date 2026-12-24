@@ -5,13 +5,12 @@
 
 - **Package key:** `dispatch-core`
 - **Scope:** Dispatch: server-side engine (reconciler, reviewer, judge, merge train).
-- **Tasks:** 7 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
+- **Tasks:** 6 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
 
 ## Task index
 
 | ID                 | Type     | Severity | Title                                                                                                                                                 | Lines removed |
 | ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-core-B1` | bug      | high     | The review verdict is not tied to the reviewed commit: old approvals pass a rebased PR, and any push after approval blocks the merge for good         |             0 |
 | `dispatch-core-B2` | bug      | high     | Fixers never count as finished: a fixer is 'done' only when its session disappears, but the agents are interactive and never exit                     |             0 |
 | `dispatch-core-B3` | bug      | high     | Auto mode ('Go to auto') never starts while the session's terminal is open, because a finished turn reads 'waiting' and the guard treats that as busy |             0 |
 | `dispatch-core-B4` | bug      | high     | The 60s sweep marks a manually approved task 'failed' while its worktree is still being set up                                                        |             0 |
@@ -21,33 +20,6 @@
 | `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                             |            75 |
 
 ## Bug fixes
-
-### `dispatch-core-B1` · The review verdict is not tied to the reviewed commit: old approvals pass a rebased PR, and any push after approval blocks the merge for good
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/dispatch/reconciler.ts`, `lib/db/queries/dispatch.ts`, `lib/dispatch/merge-train.ts`, `lib/dispatch/reviewer.ts`, `test/dispatch-reconciler.test.ts`
-- **Find:** in `lib/dispatch/reconciler.ts`, the line `let decision = d.review_decision;`
-- **Symbol:** `reviewGatePass`
-
-**Problem.** Two holes with one shared fix.
-(A) After a rebase on a gated repo, merge-train.ts:164-170 calls resetReviewAfterRebase (queries/dispatch.ts:116-120), which clears reviewer_session_id, review_decision and review_sha but leaves fix_rounds unchanged. Verdict comments are matched only by round: reviewer.ts:83 `const round = d.fix_rounds;` and reconciler.ts:650-655 `aggregatePanelVerdict(expandHome(repo.repo_path), d.pr_number, d.fix_rounds, repo.repo_slug)`. The merge train runs only on APPROVED PRs, so three old APPROVE comments with the same round number already exist and satisfy the new panel. The query's own comment says a rebase resolution 'must never auto-merge under the pre-rebase APPROVED'.
-(B) After a verdict, review_sha is never refreshed, because the write is guarded by `verdict.decision !== decision` (reconciler.ts:659). If the head moves (CI fixer, human push, GitHub 'Update branch'), nextReviewAction still returns 'approved', while the merge stays pinned to the old SHA through --match-head-commit and gh refuses it on every tick. No UI action re-runs a review. session-ceremony.ts:285-295 already handles this case ('Approval pinning').
-
-**Failure scenario.** (A) Repo with review_gate and merge_train, row with auto_merge on. The PR is approved in round 0, then conflicts, and a rebase fixer rewrites the diff and ends. Next tick: review columns are cleared. Tick after: three new critics start. About 60s later the old round=0 APPROVE comments complete the panel, APPROVED is pinned to the rebased head, and autoMergePass merges it in the same tick, before the new critics have posted. (B) A PR is approved at commit A, a CI fixer pushes commit B, checks go green: auto-merge and the manual Merge button are both refused by gh on every attempt.
-
-**Change.**
-
-1. In resetReviewAfterRebase add `fix_rounds = fix_rounds + 1` to the SET list, so old markers no longer match, and say so in its comment.
-2. In reviewGatePass, directly after `const verdict = await aggregatePanelVerdict(...)` and BEFORE the caching `if`, insert: `if (d.review_decision && d.review_sha && !d.fixer_session_id && verdict.headRefOid && verdict.headRefOid !== d.review_sha && !isAlive(d.ci_fixer_session_id) && !isAlive(d.rebase_fixer_session_id)) { queries.resetReviewAfterRebase(db).run(d.id); continue; }`.
-   Apply both edits together: the second without the first would let old approvals pass the moved head. Land this BEFORE or together with the 'fixers never finish' fix below, because that fix makes hole A happen without any human action.
-
-**Regression test.** No test covers reviewGatePass today. Extend test/dispatch-reconciler.test.ts (real SQLite): (1) resetReviewAfterRebase clears the review columns and raises fix_rounds by 1. (2) With aggregatePanelVerdict partially mocked to return headRefOid 'B' for a pr_open row APPROVED at 'A', reviewGatePass() leaves review_decision NULL and fix_rounds + 1. (3) With headRefOid 'A' the row is unchanged.
-
-**Verify.** `npm run test:unit -- test/dispatch-reconciler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Each re-review uses one review-fix round (cap MAX_FIX_ROUNDS, default 2), so a PR rebased twice reaches 'stuck' sooner if the panel then requests changes. That fails closed. Model escalation for fixers also starts one step higher.
-
-**Commit.** `fix(dispatch-core): The review verdict is not tied to the reviewed commit: old approvals pass a rebased PR, an`
 
 ### `dispatch-core-B2` · Fixers never count as finished: a fixer is 'done' only when its session disappears, but the agents are interactive and never exit
 
