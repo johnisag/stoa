@@ -1366,6 +1366,14 @@ async function launchLease(
             (current.session_id == null ||
               current.session_id === result.sessionId)
           ) {
+            const liveRun = queries.getFleetRun(deps.db).get(lease.run.id) as
+              FleetRunRow | undefined;
+            if (
+              liveRun?.status === "paused" &&
+              liveRun.pause_mode === "pause-and-interrupt"
+            ) {
+              return queueLaunchCleanup("run_interrupted_during_launch");
+            }
             deps.db
               .prepare(
                 `UPDATE fleet_runtime_leases SET lease_expires_at = NULL
@@ -1596,7 +1604,8 @@ async function launchLease(
             JSON.stringify({
               workerId: lease.workerId,
               sessionId: result.sessionId,
-            })
+            }),
+            { controlPlane: true }
           );
         });
       } catch (stopError) {
@@ -1647,7 +1656,8 @@ async function launchLease(
             JSON.stringify({
               workerId: lease.workerId,
               sessionId: result.sessionId,
-            })
+            }),
+            { controlPlane: true }
           );
         });
       }
@@ -3300,7 +3310,8 @@ async function reconcilePendingCleanup(
           JSON.stringify({
             workerId: worker.id,
             sessionId: session?.id ?? null,
-          })
+          }),
+          { controlPlane: true }
         );
       });
     } catch (error) {
@@ -3565,12 +3576,26 @@ export async function recoverFleetRuns(
             };
         const session = owned.kind === "valid" ? owned.session : undefined;
         if (session && (await deps.sessionExists(session))) {
+          const pauseWithInterrupt =
+            run.status === "paused" && run.pause_mode === "pause-and-interrupt";
+          const interruptDeadline = pauseWithInterrupt
+            ? new Date(
+                deps.now().getTime() + FLEET_INTERRUPT_DEFAULT_GRACE_MS
+              ).toISOString()
+            : null;
           transaction(deps.db, () => {
             const workerUpdate = deps.db
               .prepare(
                 `UPDATE fleet_workers SET status = 'running', session_id = ?, worktree_path = ?,
                branch_name = COALESCE(branch_name, ?), lease_owner = NULL,
-               lease_expires_at = NULL, last_heartbeat_at = ?
+               lease_expires_at = NULL, last_heartbeat_at = ?,
+               interrupt_requested_at = COALESCE(interrupt_requested_at, ?),
+               interrupt_deadline_at = COALESCE(interrupt_deadline_at, ?),
+               interrupt_notice_state = CASE WHEN ? AND interrupt_requested_at IS NULL
+                 THEN 'unattempted' ELSE interrupt_notice_state END,
+               interrupt_stop_state = CASE WHEN ? AND interrupt_requested_at IS NULL
+                 THEN 'unattempted' ELSE interrupt_stop_state END,
+               interrupt_cause = COALESCE(interrupt_cause, ?)
                WHERE id = ? AND status IN ('leasing', 'spawning')`
               )
               .run(
@@ -3578,6 +3603,15 @@ export async function recoverFleetRuns(
                 session.worktree_path,
                 session.branch_name,
                 nowIso,
+                pauseWithInterrupt ? nowIso : null,
+                interruptDeadline,
+                pauseWithInterrupt ? 1 : 0,
+                pauseWithInterrupt ? 1 : 0,
+                pauseWithInterrupt
+                  ? run.pause_reason === "budget_exhausted"
+                    ? "budget_hard_limit"
+                    : "operator_pause"
+                  : null,
                 worker.id
               );
             if (workerUpdate.changes !== 1) return;

@@ -13,6 +13,7 @@ const MAX_ARTIFACT_METADATA_INPUT_BYTES = 256 * 1024;
 const SAFE_DURABLE_KIND = /^[A-Za-z][A-Za-z0-9_.:-]{0,127}$/;
 const CONTROL_PLANE_EVENT_TYPES = new Set([
   "automatic_merge_requested",
+  "cancel_cleanup_completed",
   "cancel_cleanup_pending",
   "cancel_cleanup_recovery_failed",
   "cleanup_action_completed",
@@ -33,14 +34,18 @@ const CONTROL_PLANE_EVENT_TYPES = new Set([
   "manual_merge_landing_authorized",
   "manual_merge_requested",
   "manual_merge_staging_retry_requested",
+  "recovery_late_spawn_stopped",
   "run_archived",
   "run_canceled",
   "run_paused",
   "run_resumed",
   "run_status_reconcile_failed",
+  "spawn_cleanup_completed",
+  "spawn_cleanup_pending",
   "task_integration_failed",
   "worker_interrupt_stop_confirmed",
   "worker_started",
+  "worker_terminal_cleanup_completed",
 ]);
 
 function transaction<T>(db: Database.Database, fn: () => T): T {
