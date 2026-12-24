@@ -24,7 +24,6 @@ import { backendKeyForSession } from "@/lib/providers/registry";
 import { removeConductorMarker } from "@/lib/mcp-config";
 import { clearQueue } from "@/lib/prompt-queue";
 import { deleteChannelMessagesForSession } from "@/lib/channels";
-import { deleteCommentsForSession } from "@/lib/session-comments";
 import { deleteSchedulesForSession } from "@/lib/scheduler";
 import { expandHome } from "@/lib/platform";
 import {
@@ -414,8 +413,8 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       values.push(resolved);
       resolvedWorkingDirectory = resolved;
       if (movedProject) {
-        // Re-file with the folder, so the sidebar bucket, dev servers and
-        // guardrails follow the project that now owns the session.
+        // Re-file with the folder, so the sidebar bucket and dev servers
+        // follow the project that now owns the session.
         updates.push("project_id = ?");
         values.push(movedProject.id);
       }
@@ -632,12 +631,12 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
       // channel_messages + schedules + session_comments have no session FK cascade.
       deleteChannelMessagesForSession(worker.id);
       deleteSchedulesForSession(worker.id);
-      deleteCommentsForSession(worker.id);
+      queries.deleteSessionCommentsForSession(db).run(worker.id);
     }
     clearQueue(id);
     deleteChannelMessagesForSession(id);
     deleteSchedulesForSession(id);
-    deleteCommentsForSession(id);
+    queries.deleteSessionCommentsForSession(db).run(id);
 
     // Drop the conductor marker so a future session in this same dir can't
     // inherit this (now-dead) conductor's id from a stale .stoa-conductor file.

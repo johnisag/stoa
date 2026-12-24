@@ -571,23 +571,6 @@ export function deleteProject(id: string): boolean {
 }
 
 /**
- * Get sessions for a project
- */
-export function getProjectSessions(projectId: string): Session[] {
-  return queries.getSessionsByProject(db).all(projectId) as Session[];
-}
-
-/**
- * Move a session to a project
- */
-export function moveSessionToProject(
-  sessionId: string,
-  projectId: string
-): void {
-  queries.updateSessionProject(db).run(projectId, sessionId);
-}
-
-/**
  * Add a dev server configuration to a project
  */
 export function addProjectDevServer(

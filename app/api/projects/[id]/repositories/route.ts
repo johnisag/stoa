@@ -1,33 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  getProject,
-  getProjectRepositories,
-  addProjectRepository,
-} from "@/lib/projects";
+import { getProject, addProjectRepository } from "@/lib/projects";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
-}
-
-// GET /api/projects/[id]/repositories - List repositories for a project
-export async function GET(request: NextRequest, { params }: RouteParams) {
-  try {
-    const { id } = await params;
-    const project = getProject(id);
-
-    if (!project) {
-      return NextResponse.json({ error: "Project not found" }, { status: 404 });
-    }
-
-    const repositories = getProjectRepositories(id);
-    return NextResponse.json({ repositories });
-  } catch (error) {
-    console.error("Error fetching repositories:", error);
-    return NextResponse.json(
-      { error: "Failed to fetch repositories" },
-      { status: 500 }
-    );
-  }
 }
 
 // POST /api/projects/[id]/repositories - Add a repository to a project
