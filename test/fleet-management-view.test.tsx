@@ -2414,6 +2414,33 @@ describe("FleetManagementView status drilldowns", () => {
     }
   });
 
+  it.each(["src/fleet", "src/fleet/"])(
+    "does not report claim drift for files inside approved directory claim %s",
+    async (claim) => {
+      const detail = state.detail!;
+      detail.run.approvalState = "needs_approval";
+      detail.run.budgetWarningEmittedAt = "2026-08-01T09:50:00.000Z";
+      detail.run.integrationError = "exact CI head moved";
+      const failed = detail.tasks.find(
+        (candidate) => candidate.id === "task-failed"
+      )!;
+      failed.verificationStatus = "fail";
+      const blocked = detail.tasks.find(
+        (candidate) => candidate.id === "task-blocked"
+      )!;
+      blocked.reviewStatus = "changes_requested";
+      const routine = detail.tasks.find(
+        (candidate) => candidate.id === "task-routine"
+      )!;
+      routine.fileClaims = [claim];
+      routine.actualFileClaims = ["src/fleet/view.tsx"];
+
+      render(<FleetManagementView />);
+      const queue = await screen.findByTestId("attention-items");
+      expect(within(queue).queryByText(/unapproved actual claim/)).toBeNull();
+    }
+  );
+
   it("accepts an exact Fleet Board run/task handoff on mobile", async () => {
     render(
       <FleetManagementView

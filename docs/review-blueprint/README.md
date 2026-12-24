@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **89 tasks in 21 packages**: 54 bug fixes
-(0 critical, 8 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **88 tasks in 21 packages**: 53 bug fixes
+(0 critical, 7 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5543 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -126,7 +126,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |      3 |         1 |        1 |                141 |
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |      2 |         2 |        1 |                970 |
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |      2 |         1 |        3 |                303 |
-| 10  | [Fleet: FleetManagementView (single 5k-line React view)](packages/10-fleet-ui.md)                                     |      3 |         0 |        0 |                  0 |
+| 10  | [Fleet: FleetManagementView (single 5k-line React view)](packages/10-fleet-ui.md)                                     |      2 |         0 |        0 |                  0 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      2 |         0 |        1 |                 75 |
 | 12  | [Dispatch: API routes, client data, DispatchView, webhooks](packages/12-dispatch-ui.md)                               |      3 |         0 |        0 |                  0 |
 | 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      2 |         0 |        0 |                  0 |
@@ -139,7 +139,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      6 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **54** |    **15** |   **20** |           **5543** |
+|     | **Total**                                                                                                             | **53** |    **15** |   **20** |           **5543** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`fleet-ui-B1`](packages/10-fleet-ui.md)                       | Attention queue reports "Claim drift" for every task whose approved claim is a directory                                                                           | high       |
 | high     | [`git-ui-B1`](packages/18-git-ui.md)                           | Clicking a deleted file in the desktop Git drawer always errors; replace the Monaco dialog with the existing DiffView                                              | high       |
 | high     | [`git-ui-B2`](packages/18-git-ui.md)                           | Opening the Worktrees dialog can crash the workflow builder: two different shapes are cached under the react-query key ["worktrees"]                               | high       |
 | high     | [`git-ui-B3`](packages/18-git-ui.md)                           | Commit & Push never shows the push result: the form hides itself as soon as the commit lands                                                                       | high       |
@@ -247,7 +246,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `app/api/sessions/[id]/route.ts`: [`session-api-B8`](packages/16-session-api.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `components/GitDrawer/index.tsx`: [`git-ui-B1`](packages/18-git-ui.md), [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
 - `components/Pane/index.tsx`: [`app-shell-B3`](packages/21-app-shell.md), [`app-shell-B4`](packages/21-app-shell.md), [`app-shell-B5`](packages/21-app-shell.md), [`app-shell-B6`](packages/21-app-shell.md), [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
-- `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B1`](packages/10-fleet-ui.md), [`fleet-ui-B2`](packages/10-fleet-ui.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
+- `components/views/FleetManagementView/index.tsx`: [`fleet-scheduler-B5`](packages/02-fleet-scheduler.md), [`fleet-ui-B2`](packages/10-fleet-ui.md), [`fleet-ui-B3`](packages/10-fleet-ui.md)
 - `docs/api.md`: [`projects-devservers-B6`](packages/20-projects-devservers.md)
 - `lib/db/queries/workflows-kb.ts`: [`workflows-core-B6`](packages/13-workflows-core.md), [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `lib/dispatch/session-ceremony.ts`: [`dispatch-core-B6`](packages/11-dispatch-core.md)
