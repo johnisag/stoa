@@ -16,7 +16,7 @@ The in-app **Guide** (in **Settings & tools**) gives a plain-English tour of eve
 - **Fleet coordination & MCP orchestration** — shared memory, notes, direct inter-agent messages, and scoped MCP tools for coordinating agents.
 - **Tasks** — durable scheduled work (prompts, session creation, workflow starts) with an occurrence history and a missed-run policy.
 - **Workflows** — visual DAG builder with draft generation from a specification file or folder, plus durable server-owned runs.
-- **Automation** — GitHub issue Dispatch to PRs with a review gate and Verdict Inbox, custom slash commands, Best-of-N runs, and Fleet Management for goal-to-task plans.
+- **Automation** — GitHub issue Dispatch to PRs with a review gate and Verdict Inbox, custom slash commands, and Fleet Management for goal-to-task plans.
 - **Unattended ops** — self-healing watchdog, rate-limit auto-resume, spend tracking, and an offline prompt queue that replays on reconnect.
 - **Agent updates** — **Settings & tools > Agents** shows installed agent CLI versions and runs each CLI's own updater on demand.
 - **Cross-platform** — native pty backend on Windows, tmux on macOS/Linux by default; `STOA_BACKEND=tmux|pty` overrides.

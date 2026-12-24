@@ -118,10 +118,6 @@ const VerdictInboxView = dynamic(
     ),
   { ssr: false }
 );
-const BestOfNView = dynamic(
-  () => import("@/components/views/BestOfNView").then((mod) => mod.BestOfNView),
-  { ssr: false }
-);
 const LiveWallView = dynamic(
   () =>
     import("@/components/views/LiveWallView").then((mod) => mod.LiveWallView),
@@ -683,15 +679,6 @@ export const Pane = memo(function Pane({
             onClose={() => closeTab(paneId, tab.id)}
           />
         );
-      case "best-of-n":
-        return tab.bonRunId ? (
-          <BestOfNView
-            key={tab.bonRunId}
-            runId={tab.bonRunId}
-            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        ) : null;
       case "live-wall":
         return (
           <LiveWallView

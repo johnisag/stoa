@@ -113,7 +113,6 @@ import { reconcileFleetVerifications } from "./lib/fleet/verification";
 import { reconcileFleetTaskReviews } from "./lib/fleet/task-review";
 import { reconcileFleetMerges } from "./lib/fleet/merge-runtime";
 import { reconcileFleetLifecycle } from "./lib/fleet/lifecycle";
-import { reconcileManagedFleetSupervisors } from "./lib/fleet/supervisor-runtime";
 import { evictStale as evictStaleWarmPool } from "./lib/dispatch/warm-pool";
 import { backendKeyForSession } from "./lib/providers/registry";
 import { reconcileWorkflowRunsAtStartup } from "./lib/pipeline/start";
@@ -1326,11 +1325,6 @@ app.prepare().then(() => {
           console.error("fleet blocked planner poll failed:", err);
         }
         try {
-          await reconcileManagedFleetSupervisors();
-        } catch (err) {
-          console.error("fleet blocked supervisor poll failed:", err);
-        }
-        try {
           await reconcileFleetLifecycle();
         } catch (err) {
           console.error("fleet blocked lifecycle cleanup failed:", err);
@@ -1346,7 +1340,6 @@ app.prepare().then(() => {
         try {
           await reconcileFleetVerifications();
           await reconcileFleetTaskReviews();
-          await reconcileManagedFleetSupervisors();
           await reconcileFleetLifecycle();
         } catch (err) {
           console.error("> Fleet task runtime startup reconcile failed:", err);
@@ -1360,7 +1353,6 @@ app.prepare().then(() => {
         await reconcileFleetRuns();
         await reconcileFleetVerifications();
         await reconcileFleetTaskReviews();
-        await reconcileManagedFleetSupervisors();
         await reconcileFleetLifecycle();
       },
       // Merge verification may legitimately run up to its configured timeout.

@@ -2577,26 +2577,6 @@ export async function reconcileFleetCancellationCleanup(
   return completed;
 }
 
-export async function tickFleetRun(
-  id: string
-): Promise<
-  | { run: FleetRunDetailDto; launched: number }
-  | { error: string; status?: number }
-> {
-  const db = getDb();
-  const recoveryBlocked = fleetLaunchBlockedResult(db, id);
-  if (recoveryBlocked) return recoveryBlocked;
-  const run = queries.getFleetRun(db).get(id) as FleetRunRow | undefined;
-  if (!run) return { error: "Fleet run not found", status: 404 };
-  if (!["running", "reviewing", "merging"].includes(run.status))
-    return { error: "run is not active", status: 409 };
-  const launched = await reconcileFleetRun(id);
-  const detail = getFleetRunDetail(id);
-  return detail
-    ? { run: detail, launched }
-    : { error: "failed to read ticked run" };
-}
-
 export async function completeFleetWorker(
   runId: string,
   workerId: string,

@@ -25,7 +25,6 @@ export type ViewKind =
   | "verdict-inbox"
   | "fleet-board"
   | "fleet-management"
-  | "best-of-n"
   | "live-wall"
   | "agent-monitor"
   | "activity"
@@ -39,8 +38,6 @@ export interface TabData {
   /** Non-terminal tab kind. Undefined is treated as "terminal" for backward
    * compatibility with persisted pane state from before view tabs existed. */
   view?: ViewKind;
-  /** Best-of-N run id — set when view === "best-of-n". */
-  bonRunId?: string;
 }
 
 /** A non-terminal view tab (opens a fleet view as a pane, not a modal). */
@@ -99,9 +96,9 @@ export function attachTarget(
 }
 
 /**
- * Where a session opened FROM A VIEW (Live Wall, Fleet Board, Best-of-N, …)
- * goes: beside the view, never over the active terminal — a late open (Pick
- * winner waits for the server) must not replace a terminal the user switched
+ * Where a session opened FROM A VIEW (Live Wall, Fleet Board, …)
+ * goes: beside the view, never over the active terminal — a late open (it
+ * waits for the server) must not replace a terminal the user switched
  * to meanwhile. A terminal tab already showing it is shown; else a new tab,
  * except in the mobile layout, which reuses a tab as `attachTarget` does.
  */
@@ -195,32 +192,6 @@ export function createTab(view: TabData["view"] = "terminal"): TabData {
     attachedTmux: null,
     view,
   };
-}
-
-/** Show a Best-of-N run in `pane`: focus its tab if it's already open; else,
- * when `reuseTab` (the mobile layout: no tab strip to find or close tabs, so
- * don't pile them up), reuse the pane's Best-of-N tab; else open a new one.
- * A replaced run keeps running, like one whose tab was closed on desktop. */
-export function showBonRun(
-  pane: PaneData,
-  runId: string,
-  reuseTab: boolean
-): PaneData {
-  const bonTabs = pane.tabs.filter((tab) => tab.view === "best-of-n");
-  const existing =
-    bonTabs.find((tab) => tab.bonRunId === runId) ??
-    (reuseTab ? bonTabs[0] : undefined);
-  if (existing) {
-    return {
-      ...pane,
-      tabs: pane.tabs.map((tab) =>
-        tab.id === existing.id ? { ...tab, bonRunId: runId } : tab
-      ),
-      activeTabId: existing.id,
-    };
-  }
-  const newTab: TabData = { ...createTab("best-of-n"), bonRunId: runId };
-  return { ...pane, tabs: [...pane.tabs, newTab], activeTabId: newTab.id };
 }
 
 // Create initial pane data with one tab
@@ -429,11 +400,15 @@ export function loadPaneState(): PaneState | null {
       if (!wellFormed) return null;
       // A view never runs a session; an old bug stamped one onto view tabs,
       // which then mislabeled the pane and Alt+arrow's starting point. The
-      // removed My Stoa view ("ask") sanitizes to a plain terminal tab — its
-      // pane must never come back blank or sessionless-stamped.
+      // removed My Stoa view ("ask") and Best-of-N view ("best-of-n") sanitize
+      // to a plain terminal tab — its pane must never come back blank or
+      // sessionless-stamped.
       for (const pane of panes) {
         for (const tab of Array.isArray(pane.tabs) ? pane.tabs : []) {
-          if (tab.view === ("ask" as ViewKind)) {
+          if (
+            tab.view === ("ask" as ViewKind) ||
+            tab.view === ("best-of-n" as ViewKind)
+          ) {
             tab.view = "terminal";
             tab.sessionId = null;
             tab.attachedTmux = null;

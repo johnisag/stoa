@@ -13,7 +13,7 @@ import { DevServerCard } from "@/components/DevServers/DevServerCard";
 import { ProjectServersRow } from "@/components/DevServers/ProjectServersRow";
 import { selectionStore, selectionActions } from "@/stores/sessionSelection";
 import { capIdleSessions } from "@/lib/session-list-cap";
-import type { Session, Group, DevServer } from "@/lib/db";
+import type { Session, DevServer } from "@/lib/db";
 import type { ProjectWithDevServers } from "@/lib/projects";
 import type { RateLimitState } from "@/lib/rate-limit";
 
@@ -35,7 +35,6 @@ interface SessionStatus {
 interface ProjectsSectionProps {
   projects: ProjectWithDevServers[];
   sessions: Session[];
-  groups: Group[]; // For backward compatibility with SessionCard move feature
   activeSessionId?: string;
   sessionStatuses?: Record<string, SessionStatus>;
   /** session id → # of sessions sharing its working dir (≥2 = clobber warning). */
@@ -70,7 +69,6 @@ interface ProjectsSectionProps {
 export function ProjectsSection({
   projects,
   sessions,
-  groups,
   activeSessionId,
   sessionStatuses,
   conflictCounts,
@@ -323,7 +321,6 @@ export function ProjectsSection({
                     verifyStatus={sessionStatuses?.[session.id]?.verifyStatus}
                     verifyOutput={sessionStatuses?.[session.id]?.verifyOutput}
                     verifyRanAt={sessionStatuses?.[session.id]?.verifyRanAt}
-                    groups={groups}
                     projects={projects}
                     isSelected={selectedIds.has(session.id)}
                     isInSelectMode={isInSelectMode}
@@ -403,7 +400,6 @@ export function ProjectsSection({
                               verifyRanAt={
                                 sessionStatuses?.[worker.id]?.verifyRanAt
                               }
-                              groups={groups}
                               projects={projects}
                               isSelected={selectedIds.has(worker.id)}
                               isInSelectMode={isInSelectMode}

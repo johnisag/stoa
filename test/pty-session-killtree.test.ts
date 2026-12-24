@@ -2,8 +2,8 @@
  * Regression: on Windows, PtySession.killAndWait must reap the WHOLE process tree
  * (`taskkill /T /F`), not just the conpty wrapper. Agent CLIs are `.cmd` shims, so
  * node-pty's kill (and the old `process.kill(pid)` follow-up) stops only cmd.exe and
- * orphans the shim → node → agent descendants. This mirrors the fix already in
- * ClaudeProcessManager.cancelSession; the pty path had been missed.
+ * orphans the shim → node → agent descendants. This mirrors the process-tree
+ * cleanup used by lib/ask; the pty path had been missed.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 

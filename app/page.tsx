@@ -355,9 +355,9 @@ function HomeContent() {
         };
       }
 
-      // Orchestration is configured explicitly at session creation (or repaired
-      // through /api/sessions/[id]/mcp-config) using each provider's native MCP
-      // convention. Generated project files are locally git-excluded.
+      // Orchestration is configured explicitly at session creation using each
+      // provider's native MCP convention. Generated project files are locally
+      // git-excluded.
 
       // Check for pending initial prompt
       const initialPrompt = getPendingPrompt(session.id);
@@ -423,8 +423,8 @@ function HomeContent() {
       }
       attachSession(paneId, tabId, session.id, sessionName);
       // Keyboard focus moves into this terminal, so pane focus follows: a
-      // late open into another pane (Best-of-N's Pick winner) must not
-      // leave keys in one pane and shortcuts aimed at the other.
+      // late view action into another pane must not leave keys in one pane
+      // and shortcuts aimed at the other.
       focusPane(paneId);
       terminal.focus();
     },
@@ -481,8 +481,8 @@ function HomeContent() {
   );
 
   // Show a session in a pane: by default the focused one, which also takes a
-  // pane closed meanwhile (a late Best-of-N "Pick winner"). attachTarget
-  // decides which tab; for a session opened from a view, viewOpenTarget does.
+  // pane closed meanwhile (a late view action). attachTarget decides which
+  // tab; for a session opened from a view, viewOpenTarget does.
   // A pick parked behind an attach (`tabId`) goes into the tab it waited
   // for, without re-deciding from state React may not have re-rendered yet.
   const attachToSession = useCallback(
@@ -570,8 +570,8 @@ function HomeContent() {
       runSessionInTerminal,
     ]
   );
-  // Callers that attach after an await (Best-of-N's "Pick winner", a newly
-  // created session or terminal) use the LATEST attachToSession — one reading
+  // Callers that attach after an await (a view action, a newly created
+  // session or terminal) use the LATEST attachToSession — one reading
   // the current tabs, not those captured before the await.
   const attachToSessionRef = useRef(attachToSession);
   attachToSessionRef.current = attachToSession;
@@ -642,8 +642,8 @@ function HomeContent() {
 
   // Open a session from a view (Workflows, Live Wall, Fleet Board, …) in the
   // view's own pane, beside the view (viewOpenTarget). Through the LATEST
-  // attachToSession: some views open a session long after the click
-  // (Best-of-N's "Pick winner" waits for the server first).
+  // attachToSession: some views open a session long after the click, waiting
+  // for the server first.
   const handleOpenSessionFromView = useCallback(
     (sessionId: string, paneId: string) => {
       const session = sessions.find((s) => s.id === sessionId);

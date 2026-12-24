@@ -170,9 +170,9 @@ export type ClientMessage =
   | {
       t: "ping";
       id: number;
-      /** Explicit negotiation data; legacy daemons ignore these fields. */
-      protocolVersion?: number;
-      requiredCapabilities?: PtyHostCapability[];
+      /** Negotiation data sent on every ping; legacy daemons ignore these fields. */
+      protocolVersion: number;
+      requiredCapabilities: PtyHostCapability[];
     };
 
 // Host -> Client

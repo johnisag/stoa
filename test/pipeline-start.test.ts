@@ -62,7 +62,6 @@ import {
 } from "@/lib/pipeline/start";
 import type { PipelineSpec } from "@/lib/pipeline/types";
 import { getWorkflowRunRow } from "@/lib/pipeline/run-store";
-import { clearRuns, getRun } from "@/lib/pipeline/registry";
 
 function db() {
   return state.db as InstanceType<typeof Database>;
@@ -86,7 +85,6 @@ beforeEach(async () => {
   state.backgroundTasks = [];
   db().exec("DELETE FROM workflow_runs;");
   db().exec("DELETE FROM sessions;");
-  clearRuns();
   // Interactive conductor exists by default.
   db()
     .prepare(
@@ -122,8 +120,6 @@ describe("startPipeline", () => {
     expect(row.name).toBe("p");
     // Background executor scheduled exactly once, not yet run.
     expect(state.backgroundTasks).toHaveLength(1);
-    // Seeded into the registry cache under the same id.
-    expect(getRun(run.id)?.id).toBe(run.id);
   });
 
   it("rejects an invalid spec (400-class) without inserting a row", () => {
@@ -256,13 +252,9 @@ describe("startPipeline", () => {
     expect(seenRunIds).toEqual([run.id]);
   });
 
-  it("snapshots are mirrored to the store (registry loss loses nothing)", async () => {
+  it("snapshots are mirrored durably to SQLite", async () => {
     const { run } = startPipeline({ spec: validSpec });
     await drainBackground();
-    // The in-memory cache is evicted entirely...
-    clearRuns();
-    expect(getRun(run.id)).toBeUndefined();
-    // ...and the DURABLE row still tells the whole story.
     const row = getWorkflowRunRow(run.id)!;
     expect(row.status).toBe("succeeded");
     expect(row.ended_at).toBeTruthy();
@@ -277,7 +269,6 @@ describe("startPipeline", () => {
     // Simulate a crash: the executor never drains, the process restarts.
     expect(getWorkflowRunRow(run.id)!.status).toBe("pending");
     state.backgroundTasks = [];
-    clearRuns();
 
     await reconcileWorkflowRunsAtStartup();
 

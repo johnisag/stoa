@@ -129,7 +129,6 @@ function renderSection(overrides: Partial<Props> = {}) {
     <ProjectsSection
       projects={[project("p1")]}
       sessions={idle(8)}
-      groups={[]}
       onSelectSession={vi.fn()}
       {...overrides}
     />
@@ -207,7 +206,6 @@ describe("ProjectsSection idle cap", () => {
     const props: Props = {
       projects: [project("p1")],
       sessions: [...idle(8), session("w1", { conductor_session_id: "s7" })],
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(
@@ -238,7 +236,6 @@ describe("ProjectsSection idle cap", () => {
     const props: Props = {
       projects: [project("p1")],
       sessions,
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(
@@ -269,7 +266,6 @@ describe("ProjectsSection idle cap", () => {
     const props: Props = {
       projects: [project("p1")],
       sessions: idle(8),
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(
@@ -285,7 +281,6 @@ describe("ProjectsSection idle cap", () => {
     const props: Props = {
       projects: [project("p1")],
       sessions: idle(5),
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(<ProjectsSection {...props} />);
@@ -348,7 +343,6 @@ describe("ProjectsSection idle cap", () => {
     const props: Props = {
       projects: [project("p1")],
       sessions: idle(5),
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(<ProjectsSection {...props} />);
@@ -374,7 +368,6 @@ describe("ProjectsSection idle cap", () => {
     const props: Props = {
       projects: [project("p1")],
       sessions: idle(5),
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(<ProjectsSection {...props} />);
@@ -392,7 +385,6 @@ describe("ProjectsSection idle cap", () => {
     const props: Props = {
       projects: [project("p1")],
       sessions: idle(8),
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(
@@ -491,7 +483,6 @@ describe("ProjectsSection idle cap", () => {
       <ProjectsSection
         projects={[project("p1", false)]}
         sessions={idle(8)}
-        groups={[]}
         onSelectSession={vi.fn()}
         {...handlers}
       />
@@ -505,7 +496,6 @@ describe("ProjectsSection idle cap", () => {
     const base: Props = {
       projects: [project("p1", false)],
       sessions: idle(8),
-      groups: [],
       onSelectSession: vi.fn(),
     };
     const { rerender } = render(<ProjectsSection {...base} />);
@@ -596,6 +586,8 @@ describe("ProjectsSection unfiled sessions", () => {
       onDeleteSession,
       onMoveSession,
     });
+    expect(sessionCard.props.u1).not.toHaveProperty("groups");
+    expect(sessionCard.props.u1).not.toHaveProperty("onMove");
     fireEvent.click(screen.getByRole("button", { name: "u1" }));
     expect(onSelectSession).toHaveBeenCalledWith("u1");
 

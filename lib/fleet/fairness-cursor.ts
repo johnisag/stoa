@@ -8,14 +8,6 @@ const FAIRNESS_TARGETS = {
     table: "fleet_cost_accounts",
     column: "sample_attempt_cursor",
   },
-  supervisorRecovery: {
-    table: "fleet_cost_accounts",
-    column: "fallback_recovery_cursor",
-  },
-  supervisorPoll: {
-    table: "fleet_runs",
-    column: "managed_supervisor_poll_cursor",
-  },
   schedulerPoll: {
     table: "fleet_runs",
     column: "scheduler_poll_cursor",

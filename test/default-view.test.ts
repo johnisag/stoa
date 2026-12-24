@@ -96,6 +96,38 @@ describe("default view", () => {
     ]);
   });
 
+  it("a legacy persisted 'best-of-n' tab sanitizes to a plain terminal tab", () => {
+    const paneId = generatePaneId();
+    const saved: PaneState = {
+      layout: { type: "leaf", paneId },
+      focusedPaneId: paneId,
+      panes: {
+        [paneId]: {
+          tabs: [
+            {
+              id: "bon-tab",
+              sessionId: "stamped",
+              attachedTmux: "stamped-x",
+              view: "best-of-n" as never,
+            },
+          ],
+          activeTabId: "bon-tab",
+        },
+      },
+    };
+    savePaneState(saved);
+    const loaded = loadPaneState();
+    expect(loaded).not.toBeNull();
+    expect(loaded!.panes[paneId].tabs).toEqual([
+      {
+        id: "bon-tab",
+        sessionId: null,
+        attachedTmux: null,
+        view: "terminal",
+      },
+    ]);
+  });
+
   it("PaneContext takes the default from createInitialPaneState (no second seed)", () => {
     // The hydration contract: the initial useState IS lib/panes' seed, so a
     // saved layout (read in the hydration effect) simply replaces it.

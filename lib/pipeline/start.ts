@@ -3,9 +3,8 @@
  *
  * Validates a spec, persists the pending run row (durable truth, BEFORE any
  * spawn), then kicks off the executor loop in the background, mirroring every
- * state snapshot into SQLite (workflow_runs) and the in-memory registry cache.
- * Returns the INITIAL run immediately so the caller (API/MCP) can hand back a
- * run id to poll.
+ * state snapshot into SQLite (workflow_runs). Returns the INITIAL run
+ * immediately so the caller (API/MCP) can hand back a run id to poll.
  *
  * V3-05: no conductor is required. Workers are owned by the run itself via
  * exact `workflow_worker` launch profiles (defaultExecutorDeps(runId)); an
@@ -24,7 +23,6 @@ import {
   type ExecutorDeps,
 } from "./executor";
 import { defaultExecutorDeps } from "./default-deps";
-import { putRun } from "./registry";
 import {
   insertWorkflowRun,
   mirrorWorkflowRunSnapshot,
@@ -235,7 +233,6 @@ export function startPipeline(input: StartPipelineInput): StartPipelineResult {
     }
     throw err;
   }
-  putRun(initial);
 
   const deps = defaultExecutorDeps(runId);
   const { controller, done } = runExecutor(input.spec, runId, deps, input);
@@ -260,9 +257,9 @@ export function startPipeline(input: StartPipelineInput): StartPipelineResult {
 
 /**
  * Launch the executor loop for a persisted run with a cancel signal whose
- * every snapshot is mirrored to the store (and the registry cache). The
- * returned promise never rejects: the executor already drives unexpected
- * faults to a terminal `failed` snapshot before rethrowing.
+ * every snapshot is mirrored to SQLite (workflow_runs). The returned promise
+ * never rejects: the executor already drives unexpected faults to a terminal
+ * `failed` snapshot before rethrowing.
  */
 function runExecutor(
   spec: PipelineSpec,
@@ -276,7 +273,6 @@ function runExecutor(
     {
       ...deps,
       onUpdate: (r: PipelineRun) => {
-        putRun(r);
         mirrorWorkflowRunSnapshot(r, {
           status: r.status,
           nowIso: toIso((input.now ?? Date.now)()),
@@ -347,7 +343,6 @@ export async function cancelWorkflowRun(
           status: canceled.status,
           nowIso: toIso(Date.now()),
         });
-        putRun(canceled);
       }
     } catch {
       // A corrupt snapshot leaves the row for startup reconciliation; report
@@ -360,7 +355,7 @@ export async function cancelWorkflowRun(
     : workflowRunRowToView(current);
 }
 
-/** Read one run (SQLite is the truth; the registry is only a write cache). */
+/** Read one run (SQLite is the truth). */
 export function getWorkflowRunView(id: string): WorkflowRunView | null {
   const row = getWorkflowRunRow(id);
   return row ? workflowRunRowToView(row) : null;

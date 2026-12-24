@@ -53,7 +53,6 @@ import {
   pauseFleetRun,
   reconcileFleetCancellationCleanup,
   resumeFleetRun,
-  tickFleetRun,
 } from "@/lib/fleet/service";
 import { cancelFleetPlanner } from "@/lib/fleet/planner";
 import type {
@@ -325,7 +324,7 @@ describe("Fleet pause and resume interrupt integration", () => {
     ).toEqual({ approval_state: "needs_approval" });
   });
 
-  it("refuses resume and explicit tick without mutating an unresolved recovery run", async () => {
+  it("refuses resume without mutating an unresolved recovery run", async () => {
     const { runId } = addRunningRun();
     db()
       .prepare(
@@ -345,7 +344,6 @@ describe("Fleet pause and resume interrupt integration", () => {
     await expect(resumeFleetRun(runId, {})).resolves.toMatchObject({
       status: 503,
     });
-    await expect(tickFleetRun(runId)).resolves.toMatchObject({ status: 503 });
     expect(
       db()
         .prepare(

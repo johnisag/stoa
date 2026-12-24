@@ -43,42 +43,4 @@ export const messagingQueries = {
       db,
       `SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp ASC`
     ),
-
-  getLastMessage: (db: Database.Database) =>
-    getStmt(
-      db,
-      `SELECT * FROM messages WHERE session_id = ? ORDER BY timestamp DESC LIMIT 1`
-    ),
-
-  updateMessageDuration: (db: Database.Database) =>
-    getStmt(db, `UPDATE messages SET duration_ms = ? WHERE id = ?`),
-
-  // Tool calls
-  createToolCall: (db: Database.Database) =>
-    getStmt(
-      db,
-      `INSERT INTO tool_calls (message_id, session_id, tool_name, tool_input, status)
-       VALUES (?, ?, ?, ?, 'pending')`
-    ),
-
-  updateToolCallResult: (db: Database.Database) =>
-    getStmt(
-      db,
-      `UPDATE tool_calls SET tool_result = ?, status = ? WHERE id = ?`
-    ),
-
-  updateToolCallStatus: (db: Database.Database) =>
-    getStmt(db, `UPDATE tool_calls SET status = ? WHERE id = ?`),
-
-  getSessionToolCalls: (db: Database.Database) =>
-    getStmt(
-      db,
-      `SELECT * FROM tool_calls WHERE session_id = ? ORDER BY timestamp ASC`
-    ),
-
-  getMessageToolCalls: (db: Database.Database) =>
-    getStmt(
-      db,
-      `SELECT * FROM tool_calls WHERE message_id = ? ORDER BY timestamp ASC`
-    ),
 };

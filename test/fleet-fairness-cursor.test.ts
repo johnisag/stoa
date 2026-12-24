@@ -30,15 +30,15 @@ describe("Fleet fairness cursor rebasing", () => {
 
   it("keeps an ordinary safe cursor domain unchanged", () => {
     db.prepare(
-      `UPDATE fleet_runs SET managed_supervisor_poll_cursor = 7
+      `UPDATE fleet_runs SET scheduler_poll_cursor = 7
        WHERE id = 'run-b'`
     ).run();
 
-    expect(prepareFleetFairnessCursor(db, "supervisorPoll")).toBe(7);
+    expect(prepareFleetFairnessCursor(db, "schedulerPoll")).toBe(7);
     expect(
       db
         .prepare(
-          `SELECT managed_supervisor_poll_cursor AS cursor
+          `SELECT scheduler_poll_cursor AS cursor
            FROM fleet_runs ORDER BY id`
         )
         .all()
@@ -50,11 +50,6 @@ describe("Fleet fairness cursor rebasing", () => {
     table: string;
     column: string;
   }>([
-    {
-      target: "supervisorPoll",
-      table: "fleet_runs",
-      column: "managed_supervisor_poll_cursor",
-    },
     {
       target: "schedulerPoll",
       table: "fleet_runs",
@@ -84,11 +79,6 @@ describe("Fleet fairness cursor rebasing", () => {
       target: "costSample",
       table: "fleet_cost_accounts",
       column: "sample_attempt_cursor",
-    },
-    {
-      target: "supervisorRecovery",
-      table: "fleet_cost_accounts",
-      column: "fallback_recovery_cursor",
     },
   ])(
     "rebases $target before SQLite integer overflow",

@@ -1,21 +1,7 @@
 /**
- * General-purpose scheduler — fire a prompt into a session on a cadence. The basis
- * for "AI coding while you sleep": a nightly test run, a scheduled summary, a
- * periodic nudge. Both the agents (the orchestration MCP server's schedule_* tools)
- * and any human UI drive it through the SAME /api/schedules route — amux's "the
- * human UI and the agents call the exact same endpoint" pattern (item #3).
- *
- * At the due time the server (server.ts owns the side effect) ENQUEUES the prompt
- * into the target session's in-memory prompt queue (lib/prompt-queue.ts). The
- * EXISTING status ticker then delivers it the moment the session next goes idle —
- * so a scheduled prompt rides the same safe, turn-boundary path a typed-ahead
- * prompt does; the scheduler adds no new keystroke-injection surface.
- *
- * Cadence reuses Stoa's own tested recurrence math (lib/dispatch/recurrence.ts):
- * "once" (a one-shot, which disables itself after firing) or hourly/daily/weekly.
- * Full cron (a specific time-of-day / weekday) + a closed-loop "watch the output
- * for a done-pattern" follow-up + non-send actions (spawn / run a workflow) are
- * deliberate follow-ups; v1 is the cadence + the send-prompt action.
+ * Legacy schedule row helpers shared by the schedules API and MCP tools.
+ * Live v2 execution belongs to lib/schedule-tick.ts and its guarded queries;
+ * this module handles creation, lookup, deletion, and legacy enable/disable.
  *
  * Thin shell over the prepared statements in lib/db/queries/; id/validation +
  * caps live here (the DB layer stays pure SQL), mirroring lib/notes.ts.
@@ -118,13 +104,6 @@ export function computeFirstRunAt(
   return nowIso;
 }
 
-/** Is a schedule due to fire at `nowMs`? Pure: enabled AND its next run has passed. */
-export function isScheduleDue(row: ScheduleRow, nowMs: number): boolean {
-  if (row.enabled !== 1) return false;
-  const at = Date.parse(row.next_run_at);
-  return !Number.isNaN(at) && at <= nowMs;
-}
-
 /**
  * The next_run_at after a fire, or null when the schedule should stop (a one-shot,
  * or a recurrence whose next occurrence can't be computed). Anchored to the row's
@@ -202,28 +181,6 @@ export function getSchedule(id: string): ScheduleRow | null {
   return row && !hasInternalScheduleTarget(row) ? row : null;
 }
 
-/** List schedules (enabled first, then soonest next-run), bounded. */
-export function listSchedules(): ScheduleRow[] {
-  return (
-    queries.listSchedules(db).all(SCHEDULE_LIST_LIMIT) as ScheduleRow[]
-  ).filter((row) => !hasInternalScheduleTarget(row));
-}
-
-/** The enabled schedules due to fire at `nowMs` (the tick reads these). */
-export function dueSchedules(nowMs: number): ScheduleRow[] {
-  const rows = queries
-    .listDueSchedules(db)
-    .all(new Date(nowMs).toISOString(), SCHEDULE_LIST_LIMIT) as ScheduleRow[];
-  return rows.filter((row) => {
-    if (!hasInternalScheduleTarget(row)) return true;
-    // Legacy rows may predate the internal-session boundary. Disable them the
-    // first time they become due so the ticker cannot repeatedly address a
-    // server-owned or now-missing target.
-    queries.setScheduleEnabled(db).run(0, row.id);
-    return false;
-  });
-}
-
 /** Enable/disable a schedule. Returns the updated row, or null when it's gone. */
 export function setScheduleEnabled(
   id: string,
@@ -252,67 +209,4 @@ export function deleteSchedule(id: string): boolean {
  * Returns the number of rows removed. */
 export function deleteSchedulesForSession(sessionId: string): number {
   return queries.deleteSchedulesForSession(db).run(sessionId).changes;
-}
-
-/**
- * Record that a schedule fired at `nowMs`: a recurring one advances to its next
- * occurrence; a one-shot (or an un-advanceable recurrence) is stamped + disabled.
- * The DB transition only — server.ts owns the enqueue side effect. Returns the
- * updated row, or null if it was deleted concurrently (between the snapshot and
- * the write).
- */
-export function recordScheduleFired(
-  row: ScheduleRow,
-  nowMs: number
-): ScheduleRow | null {
-  if (hasInternalScheduleTarget(row)) {
-    queries.setScheduleEnabled(db).run(0, row.id);
-    return null;
-  }
-  const nowIso = new Date(nowMs).toISOString();
-  const next = computeNextRunAfterFire(row.recurrence, row.next_run_at, nowMs);
-  if (next) {
-    queries.advanceSchedule(db).run(nowIso, next, row.id);
-  } else {
-    queries.markScheduleFiredOnce(db).run(nowIso, row.id);
-  }
-  return getScheduleRow(row.id);
-}
-
-/** The outcome of firing one due schedule (for the tick's logging). */
-export type FireOutcome = "fired" | "skipped-queued" | "session-gone";
-
-/**
- * Fire one due schedule: the per-row body of the server tick, extracted so it's
- * unit-testable (the terminal-side enqueue + queue check are INJECTED, so this
- * stays free of the prompt-queue import). The DB transition runs BEFORE the enqueue
- * so a DB failure can't leave the row "due" AND already delivered (which would
- * double-deliver next tick); a successful advance with a (near-impossible) enqueue
- * failure merely drops that one occurrence, matching the prompt queue's own
- * transience. A schedule whose target session is gone is disabled (a deleted
- * session never returns), so it stops churning the tick instead of enqueuing into a
- * dead session forever.
- *
- * Coalescing: if `isQueued` reports this schedule's prompt is STILL pending in the
- * target's queue (the session hasn't gone idle to drain it since the last fire), we
- * advance the cadence but DON'T enqueue a duplicate — otherwise a recurring schedule
- * against a busy/wedged session grows the queue unbounded and floods the agent with
- * stale copies the moment it recovers. The cadence still advances (so a one-shot
- * disables itself and a recurring schedule won't busy-retry every tick).
- */
-export function fireSchedule(
-  row: ScheduleRow,
-  nowMs: number,
-  enqueue: (sessionId: string, prompt: string) => void,
-  isQueued?: (sessionId: string, prompt: string) => boolean
-): FireOutcome {
-  if (!getInteractiveSession(row.session_id)) {
-    queries.setScheduleEnabled(db).run(0, row.id);
-    return "session-gone";
-  }
-  const duplicate = isQueued?.(row.session_id, row.prompt) ?? false;
-  recordScheduleFired(row, nowMs);
-  if (duplicate) return "skipped-queued";
-  enqueue(row.session_id, row.prompt);
-  return "fired";
 }

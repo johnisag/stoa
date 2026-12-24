@@ -73,9 +73,6 @@ export interface PtyTransport {
   attachStream(req: AttachRequest): Promise<AttachHandle>;
 }
 
-const DEFAULT_COLS = 80;
-const DEFAULT_ROWS = 24;
-
 /** Tier 1 — the in-process registry. */
 export class LocalTransport implements PtyTransport {
   async spawn(key: string, spec: SpawnSpec): Promise<void> {
@@ -238,5 +235,3 @@ export class HostTransport implements PtyTransport {
     };
   }
 }
-
-export { DEFAULT_COLS, DEFAULT_ROWS };

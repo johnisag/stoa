@@ -1,8 +1,7 @@
 /**
  * Playbooks are removed (V3 SES-005/010-012). A legacy create body carrying
  * `playbookId` is refused with a stable REMOVED_FIELD code before the route
- * touches the database or the backend, and the public API manifest lists no
- * playbook endpoint.
+ * touches the database or the backend.
  */
 import {
   afterEach,
@@ -20,7 +19,6 @@ import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
 import { tmpDir } from "@/lib/platform";
-import { PUBLIC_API_ENDPOINTS } from "@/lib/api-manifest";
 
 const holder = vi.hoisted(() => ({
   db: null as unknown as Database.Database,
@@ -167,12 +165,4 @@ describe("POST /api/sessions — the removed playbookId field", () => {
       expect(mocks.createWorktree).not.toHaveBeenCalled();
     }
   );
-});
-
-describe("the playbook API surface is gone", () => {
-  it("lists no playbook endpoint in the public API manifest", () => {
-    expect(
-      PUBLIC_API_ENDPOINTS.filter((e) => e.path.includes("playbook"))
-    ).toEqual([]);
-  });
 });

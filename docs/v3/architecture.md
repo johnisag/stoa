@@ -47,8 +47,7 @@ Canonical module areas:
   `spec-import.ts`, `spec-manifest.ts`, `generation-profiles.ts`; one-shot
   generation in `lib/command/generate-workflow.ts` and `lib/ask.ts` (`runAsk`);
   execution in `lib/pipeline/start.ts`, `executor.ts`, `default-deps.ts`,
-  `worker-sessions.ts`, `run-store.ts`, `registry.ts` (in-memory cache/live
-  controllers only), and `lib/saved-workflows.ts`.
+  `worker-sessions.ts`, `run-store.ts`, and `lib/saved-workflows.ts`.
 - **Scheduled Tasks:** `lib/schedule-service.ts`, `schedule-lifecycle.ts`
   (timer), `schedule-tick.ts`, `schedule-recovery.ts`, `schedule-progression.ts`,
   `schedule-targets.ts` (handler registry), `schedule-rules.ts` and
@@ -291,7 +290,8 @@ back with defaults (agentCount 4, revision 1).
   or identical canonical `spec_json` (Shape B) returns the existing run (200);
   different target fails 409 `IDEMPOTENCY_CONFLICT`; UNIQUE races re-resolve. It
   inserts `pending` into `workflow_runs` before launching `runPipeline`;
-  `registry.ts` holds live controllers/cache only — SQLite is authoritative.
+  `activeRuns` in `start.ts` holds live cancellation controllers only, and
+  runs are SQLite-backed (`workflow_runs` is authoritative).
 - **Parallelism and worktrees.** Ready independent steps run in parallel up to
   `maxParallelism` (Shape A: `executionDefaults.agentCount`; Shape B: default 4).
   If any step uses `worktreePolicy: "shared"`, parallelism clamps to 1 and steps

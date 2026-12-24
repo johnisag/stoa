@@ -37,7 +37,6 @@ import {
   Hand,
   Command,
   FolderGit2,
-  Layers,
   BellOff,
   Settings2,
   ListCollapse,
@@ -185,12 +184,6 @@ const COCKPIT: Item[] = [
     title: "Fork conversation",
     blurb:
       "Branch any agent's session into a new one. Claude forks natively (the full branched conversation); every other agent forks by seeding a fresh session with the parent's recent scrollback.",
-  },
-  {
-    icon: Layers,
-    title: "Best of N",
-    blurb:
-      "Fan one task out to 2–3 Claude agents in parallel, each in its own worktree; when they finish, compare each candidate's diff and pick the winner — the losing sessions and worktrees are cleaned up (commit or push anything you want to keep from a losing branch first).",
   },
   {
     icon: Hand,

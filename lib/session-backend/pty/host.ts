@@ -17,7 +17,6 @@ import {
   spawnSession,
   spawnShellSession,
   getSession,
-  hasSession,
   killSessionAndWait,
   renameSession,
   listSessions,

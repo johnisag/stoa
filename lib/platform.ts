@@ -127,8 +127,8 @@ export function defaultInteractiveShell(): string {
  * the shim → node → agent descendants, which keep running. `taskkill /T` reaps the
  * whole tree, `/F` forces it (SIGTERM is unreliable for `.cmd` shims). POSIX kills
  * the process group via a plain kill, so it returns null. The SINGLE source for
- * the tree-kill argv — used by lib/ask, the pty session, and process-manager so
- * they can't drift. Pure → tested.
+ * the tree-kill argv — used by lib/ask, claude-oneshot, the pty session, and other
+ * server callers so they can't drift. Pure → tested.
  */
 export function killTreeArgs(pid: number, onWindows: boolean): string[] | null {
   return onWindows ? ["taskkill", "/PID", String(pid), "/T", "/F"] : null;
