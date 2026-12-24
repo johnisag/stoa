@@ -49,7 +49,9 @@ export function NewSessionDialog({
   return (
     <>
       <Dialog
-        open={open}
+        // A nested picker can dismiss this sheet as an outside tap on touch.
+        // Suspend the parent modal while preserving the form hook's state.
+        open={open && !form.showDirectoryPicker}
         onOpenChange={(o) => !o && !form.isLoading && form.handleClose()}
       >
         <DialogContent
