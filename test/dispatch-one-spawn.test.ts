@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   ),
   scheduleReplenish: vi.fn(),
   getLessonsBlock: vi.fn(() => ""),
+  branchExists: vi.fn(async () => false),
 }));
 
 vi.mock("@/lib/db", async (importOriginal) => {
@@ -48,6 +49,11 @@ vi.mock("@/lib/worktrees", () => ({
 vi.mock("@/lib/env-setup", () => ({
   setupWorktree: mocks.setupWorktree,
 }));
+
+vi.mock("@/lib/git", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/git")>();
+  return { ...actual, branchExists: mocks.branchExists };
+});
 
 vi.mock("@/lib/dispatch/warm-pool", () => ({
   claimWarm: mocks.claimWarm,
@@ -143,6 +149,7 @@ beforeEach(() => {
   mocks.deleteWorktree.mockResolvedValue(undefined);
   mocks.backendCreate.mockResolvedValue(undefined);
   mocks.getLessonsBlock.mockReturnValue("");
+  mocks.branchExists.mockResolvedValue(false);
 });
 
 afterAll(() => {
@@ -310,5 +317,27 @@ describe("dispatchOne via spawnWorktreeWorker", () => {
     expect(mocks.claimWarm).not.toHaveBeenCalled();
     expect(mocks.backendCreate).not.toHaveBeenCalled();
     expect(allSessions()).toHaveLength(0);
+  });
+
+  it("suffixes featureName when the default branch already exists (retry of dead/reaped worker)", async () => {
+    const { repo, candidate } = seedPending(42, "Fix flaky test");
+    mocks.branchExists.mockResolvedValue(true);
+
+    await dispatchOne(repo, candidate);
+
+    expect(mocks.branchExists).toHaveBeenCalledWith(
+      "/repo",
+      "feature/issue-42"
+    );
+    expect(mocks.createWorktree).toHaveBeenCalledTimes(1);
+    expect(mocks.createWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({
+        featureName: expect.stringMatching(/^issue-42-[0-9a-f]{8}$/),
+      })
+    );
+    const disp = queries
+      .getDispatchByRepoIssue(db())
+      .get("repo-1", 42) as IssueDispatch;
+    expect(disp.status).toBe("dispatched");
   });
 });

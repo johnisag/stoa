@@ -12,13 +12,14 @@
  * that PR by branch name (lib/pr.ts getPRForBranch, polled by the status ticker).
  */
 
+import { randomUUID } from "crypto";
 import { getDb, queries } from "../db";
 import { createWorktree, deleteWorktree } from "../worktrees";
 import { setupWorktree } from "../env-setup";
 import { getLessonsBlock } from "./lessons";
 import { expandHome } from "../platform";
 import { claimWarm, scheduleReplenish } from "./warm-pool";
-import { generateBranchName } from "../git";
+import { branchExists, generateBranchName } from "../git";
 import { spawnWorktreeWorker } from "./reviewer";
 import type { DispatchRepo, IssueDispatch } from "./types";
 
@@ -115,11 +116,13 @@ export async function dispatchOne(
   try {
     // 1. Worktree per task. Try to claim a pre-warmed worktree first (skips the
     // slow git+npm setup). Fall back to on-demand creation when none is ready.
-    const featureName =
+    let featureName =
       issueNumber > 0
         ? `issue-${issueNumber}`
         : `task-${candidate.id.slice(0, 8)}`;
     const sourcePath = expandHome(repo.repo_path);
+    if (await branchExists(sourcePath, generateBranchName(featureName)))
+      featureName += `-${randomUUID().slice(0, 8)}`;
     const realBranchName = generateBranchName(featureName);
 
     const warm = await claimWarm(repo.id, sourcePath, realBranchName);
