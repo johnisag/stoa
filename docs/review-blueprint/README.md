@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **82 tasks in 21 packages**: 47 bug fixes
-(0 critical, 1 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **81 tasks in 21 packages**: 46 bug fixes
+(0 critical, 0 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4955 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -133,13 +133,13 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      0 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      2 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      3 |         1 |        0 |                455 |
-| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      2 |         1 |        0 |                130 |
+| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      1 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      4 |         4 |        1 |                597 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **47** |    **15** |   **20** |           **4955** |
+|     | **Total**                                                                                                             | **46** |    **15** |   **20** |           **4955** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`session-automation-B2`](packages/17-session-automation.md)   | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                   | high       |
 | medium   | [`app-shell-B3`](packages/21-app-shell.md)                     | Shell drawer stays in the previous session's folder while its header shows the new one                                                                             | high       |
 | medium   | [`app-shell-B4`](packages/21-app-shell.md)                     | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                                                   | high       |
 | medium   | [`app-shell-B5`](packages/21-app-shell.md)                     | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane                           | high       |
