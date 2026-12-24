@@ -1647,6 +1647,122 @@ describe("fleet scheduler", () => {
     ).toBe("needs_inspection");
   });
 
+  it("preserves pause-and-interrupt across recovery and idempotent spawn acceptance", async () => {
+    const runId = addRun();
+    const taskId = addTask(runId, "lib/a.ts", 1);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let spawned!: ReturnType<typeof fakeSpawnResult>;
+    const spawn = vi.fn(async (input: FleetSpawnInput) => {
+      spawned = fakeSpawnResult(input);
+      await gate;
+      return spawned;
+    });
+    const stopSession = vi.fn(async () => {});
+    const deps = {
+      ...schedulerDeps(spawn),
+      sessionExists: vi.fn(async () => true),
+      stopSession,
+    };
+    const launch = reconcileFleetRun(runId, deps);
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    db.prepare(
+      `UPDATE fleet_runs SET status = 'paused', desired_state = 'paused',
+       pause_mode = 'pause-and-interrupt', pause_reason = 'operator_pause',
+       recovery_required = 1 WHERE id = ?`
+    ).run(runId);
+
+    await recoverFleetRuns(deps, { markActive: false });
+    const recovered = db
+      .prepare(
+        `SELECT status, interrupt_requested_at FROM fleet_workers
+         WHERE fleet_run_id = ?`
+      )
+      .get(runId);
+    release();
+    await launch;
+
+    expect(recovered).toEqual({
+      status: "running",
+      interrupt_requested_at: expect.any(String),
+    });
+    expect(stopSession).toHaveBeenCalledTimes(1);
+    expect(stopSession).toHaveBeenCalledWith(spawned.sessionId);
+    expect(
+      db
+        .prepare(`SELECT status FROM fleet_workers WHERE fleet_run_id = ?`)
+        .get(runId)
+    ).toEqual({ status: "failed" });
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(taskId)
+    ).toEqual({ status: "needs_inspection" });
+  });
+
+  it("stops a recovered launching worker after restart without a surviving launch", async () => {
+    const runId = addRun();
+    const taskId = addTask(runId, "lib/restart.ts", 1);
+    const deps = schedulerDeps();
+    await reconcileFleetRun(runId, deps);
+    const worker = db
+      .prepare(
+        `SELECT id, session_id FROM fleet_workers WHERE fleet_run_id = ?`
+      )
+      .get(runId) as { id: string; session_id: string };
+    db.prepare(
+      `UPDATE fleet_workers SET status = 'spawning', session_id = NULL,
+       worktree_path = NULL, branch_name = NULL,
+       lease_expires_at = '2026-08-01T12:01:00.000Z',
+       interrupt_requested_at = NULL, interrupt_deadline_at = NULL,
+       interrupt_notice_state = 'unattempted', interrupt_stop_state = 'unattempted',
+       interrupt_cause = NULL WHERE id = ?`
+    ).run(worker.id);
+    db.prepare(`UPDATE fleet_tasks SET status = 'spawning' WHERE id = ?`).run(
+      taskId
+    );
+    db.prepare(
+      `UPDATE fleet_runs SET status = 'paused', desired_state = 'paused',
+       pause_mode = 'pause-and-interrupt', pause_reason = 'operator_pause',
+       recovery_required = 1 WHERE id = ?`
+    ).run(runId);
+    const stopSession = vi.fn(async () => {});
+    const recoveryDeps = {
+      ...deps,
+      sessionExists: vi.fn(async () => true),
+      stopSession,
+    };
+
+    await recoverFleetRuns(recoveryDeps, { markActive: false });
+    expect(
+      db
+        .prepare(
+          `SELECT status, interrupt_requested_at, interrupt_deadline_at,
+                  interrupt_notice_state, interrupt_stop_state, interrupt_cause
+           FROM fleet_workers WHERE id = ?`
+        )
+        .get(worker.id)
+    ).toEqual({
+      status: "running",
+      interrupt_requested_at: "2026-08-01T12:00:00.000Z",
+      interrupt_deadline_at: "2026-08-01T12:00:30.000Z",
+      interrupt_notice_state: "unattempted",
+      interrupt_stop_state: "unattempted",
+      interrupt_cause: "operator_pause",
+    });
+
+    await reconcileFleetRun(runId, {
+      ...recoveryDeps,
+      now: () => new Date("2026-08-01T12:01:00.000Z"),
+    });
+    expect(stopSession).toHaveBeenCalledWith(worker.session_id, "failed");
+    expect(
+      db
+        .prepare(`SELECT interrupt_stop_state FROM fleet_workers WHERE id = ?`)
+        .get(worker.id)
+    ).toEqual({ interrupt_stop_state: "confirmed" });
+  });
+
   it("stops and preserves a successful spawn when post-spawn persistence fails", async () => {
     const runId = addRun();
     const taskId = addTask(runId, "lib/post-spawn.ts", 1);
@@ -2190,6 +2306,49 @@ describe("fleet scheduler", () => {
           .get(broken) as { recovery_required: number }
       ).recovery_required
     ).toBe(1);
+  });
+
+  it("releases cleanup leases even when the run's event quota is exhausted", async () => {
+    const runId = addRun({ id: "broken" });
+    const taskId = addTask(runId, "lib/broken.ts", 1);
+    const deps = schedulerDeps();
+    await reconcileFleetRun(runId, deps);
+    const worker = db
+      .prepare(`SELECT id FROM fleet_workers WHERE fleet_run_id = ?`)
+      .get(runId) as { id: string };
+    db.prepare(
+      `UPDATE fleet_runs SET status = 'canceled', desired_state = 'canceled',
+       resource_limits_json = ? WHERE id = ?`
+    ).run('{"eventBytesTotal":1}', runId);
+    db.prepare(`UPDATE fleet_tasks SET status = 'canceled' WHERE id = ?`).run(
+      taskId
+    );
+    db.prepare(
+      `UPDATE fleet_workers SET status = 'cleanup_pending',
+       terminal_cause = 'operator_cancel' WHERE id = ?`
+    ).run(worker.id);
+
+    await recoverFleetRuns(deps, { markActive: false });
+
+    expect(
+      db.prepare(`SELECT status FROM fleet_workers WHERE id = ?`).get(worker.id)
+    ).toEqual({ status: "cleanup_complete" });
+    expect(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM fleet_runtime_leases
+           WHERE owner_id = ? AND status = 'reserved'`
+        )
+        .get(worker.id)
+    ).toEqual({ n: 0 });
+    expect(
+      db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM fleet_events
+           WHERE fleet_run_id = ? AND event_type = 'cancel_cleanup_completed'`
+        )
+        .get(runId)
+    ).toEqual({ n: 1 });
   });
 
   it("clears recovery_required on reconcile once an unresolved spawn lease expires", async () => {
