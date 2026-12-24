@@ -28,6 +28,7 @@ vi.mock("@/lib/db", () => ({
   queries: {
     getSession: (db: { prepare: (sql: string) => unknown }) =>
       db.prepare("SELECT * FROM sessions WHERE id = ?"),
+    getAllSessions: () => ({ all: () => [...state.dbSessions.values()] }),
   },
 }));
 

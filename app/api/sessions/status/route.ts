@@ -135,19 +135,11 @@ async function getLiveFilesCwd(
   }
 }
 
-// Get Claude session ID from tmux environment variable
-async function getClaudeSessionIdFromEnv(
-  sessionName: string
-): Promise<string | null> {
-  const sessionId = await backend.getEnv(sessionName, "CLAUDE_SESSION_ID");
-  if (sessionId && sessionId !== "null") {
-    return sessionId;
-  }
-  return null;
-}
-
 // Get Claude session ID by looking at session files on disk
-function getClaudeSessionIdFromFiles(projectPath: string): string | null {
+function getClaudeSessionIdFromFiles(
+  projectPath: string,
+  taken: Set<string>
+): string | null {
   const home = os.homedir();
   const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude");
   // Derive the on-disk project dir using the shared, cross-platform encoder.
@@ -173,36 +165,21 @@ function getClaudeSessionIdFromFiles(projectPath: string): string | null {
       if (file.startsWith("agent-")) continue;
       if (!uuidPattern.test(file)) continue;
 
+      const id = file.replace(".jsonl", "");
+      if (taken.has(id)) continue;
+
       const filePath = path.join(projectDir, file);
       const stat = fs.statSync(filePath);
 
       if (stat.mtimeMs > mostRecentTime) {
         mostRecentTime = stat.mtimeMs;
-        mostRecent = file.replace(".jsonl", "");
+        mostRecent = id;
       }
     }
 
     if (mostRecent && Date.now() - mostRecentTime < 5 * 60 * 1000) {
+      taken.add(mostRecent);
       return mostRecent;
-    }
-
-    const configFile = path.join(claudeDir, ".claude.json");
-    if (fs.existsSync(configFile)) {
-      try {
-        const config = JSON.parse(fs.readFileSync(configFile, "utf-8"));
-        if (
-          isClaudeConfig(config) &&
-          typeof config.projects === "object" &&
-          config.projects !== null &&
-          typeof config.projects[projectPath] === "object" &&
-          config.projects[projectPath] !== null &&
-          typeof config.projects[projectPath].lastSessionId === "string"
-        ) {
-          return config.projects[projectPath].lastSessionId;
-        }
-      } catch {
-        // Ignore config parse errors
-      }
     }
 
     return null;
@@ -211,24 +188,8 @@ function getClaudeSessionIdFromFiles(projectPath: string): string | null {
   }
 }
 
-async function getClaudeSessionId(
-  sessionName: string,
-  panePath: string | null
-): Promise<string | null> {
-  const envId = await getClaudeSessionIdFromEnv(sessionName);
-  if (envId) {
-    return envId;
-  }
-
-  if (panePath) {
-    return getClaudeSessionIdFromFiles(panePath);
-  }
-
-  return null;
-}
-
 // Resolve an agent's own session id (used later for `--resume`/`--session <id>`),
-// per provider. Claude reads its env var / on-disk project files; Hermes prints
+// per provider. Claude reads its on-disk project files; Hermes prints
 // the id in its startup banner, which the status detector captures from the
 // rendered screen (Hermes writes no session file until clean exit); Kimi Code
 // ALSO prints its id in its banner, captured the same per-session way. Stored in
@@ -238,13 +199,16 @@ async function getProviderSessionId(
   agentType: AgentType,
   session: Session | null,
   activitySeconds: number | null,
-  panePath: string | null
+  panePath: string | null,
+  takenClaudeIds: Set<string>
 ): Promise<string | null> {
   if (agentType === "hermes") {
     return statusDetector.getHermesSessionId(sessionName);
   }
   if (agentType === "claude") {
-    return getClaudeSessionId(sessionName, panePath);
+    return panePath
+      ? getClaudeSessionIdFromFiles(panePath, takenClaudeIds)
+      : null;
   }
   if (agentType === "kimi") {
     // Per-session id from Kimi Code's startup banner (captured from the rendered
@@ -299,6 +263,11 @@ export async function GET() {
     const statusMap: Record<string, SessionStatusResponse> = {};
 
     const db = getDb();
+    const takenClaudeIds = new Set(
+      (queries.getAllSessions(db).all() as Session[])
+        .map((s) => s.claude_session_id)
+        .filter((v): v is string => Boolean(v))
+    );
     const sessionsToUpdate: string[] = [];
     const getSessionStmt = queries.getSession(db);
 
@@ -326,7 +295,10 @@ export async function GET() {
       // on the same poll the banner is visible rather than one poll behind.
       // Codex still refreshes against live activity so a new thread can replace
       // an older cached id when the terminal session restarts in the same cwd.
-      let claudeSessionId = resolvedSessionIds.get(id) ?? null;
+      let claudeSessionId =
+        resolvedSessionIds.get(id) ??
+        (agentType === "claude" ? sessionRow?.claude_session_id : null) ??
+        null;
       if (agentType === "codex") {
         const activity = activityByName.get(sessionName) ?? null;
         const liveId = await getProviderSessionId(
@@ -334,7 +306,8 @@ export async function GET() {
           agentType,
           sessionRow,
           activity,
-          panePath
+          panePath,
+          takenClaudeIds
         );
         if (liveId) {
           claudeSessionId = liveId;
@@ -351,7 +324,8 @@ export async function GET() {
           agentType,
           sessionRow,
           activityByName.get(sessionName) ?? null,
-          panePath
+          panePath,
+          takenClaudeIds
         );
         if (claudeSessionId) resolvedSessionIds.set(id, claudeSessionId);
       }
@@ -479,12 +453,4 @@ export async function GET() {
       error instanceof Error ? error.message : "Backend status check failed";
     return NextResponse.json({ error: message, statuses: {} }, { status: 503 });
   }
-}
-
-interface ClaudeConfig {
-  projects?: Record<string, { lastSessionId?: string }>;
-}
-
-function isClaudeConfig(value: unknown): value is ClaudeConfig {
-  return typeof value === "object" && value !== null;
 }

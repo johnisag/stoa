@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries, type Session } from "@/lib/db";
 import { backendKeyForSession } from "@/lib/providers/registry";
-import { readFileSync, existsSync, readdirSync, statSync } from "fs";
+import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
 import { getSessionBackend } from "@/lib/session-backend";
@@ -18,48 +18,6 @@ import {
 } from "@/lib/session-route-access";
 
 const backend = getSessionBackend();
-
-const UUID_JSONL =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/;
-
-// Resolve the Claude session id: prefer the live env, fall back to the id
-// persisted in the DB, then to the most recent on-disk JSONL. getEnv is always
-// null on the pty/host backend (can't read a child's env), so the fallbacks are
-// what make this work on Windows.
-async function resolveClaudeSessionId(
-  tmuxSession: string,
-  session: Session,
-  cwdExpanded: string
-): Promise<string | null> {
-  const envId = await backend.getEnv(tmuxSession, "CLAUDE_SESSION_ID");
-  if (envId && envId !== "null") return envId;
-  if (session.claude_session_id) return session.claude_session_id;
-  return findMostRecentSessionId(cwdExpanded);
-}
-
-// Most recent UUID-named transcript in the project dir (skips agent-* sidechain
-// files). Used as the on-disk fallback when env and DB have no session id.
-function findMostRecentSessionId(cwdExpanded: string): string | null {
-  const projectDir = findClaudeProjectDir(cwdExpanded);
-  if (!projectDir || !existsSync(projectDir)) return null;
-
-  try {
-    let mostRecent: string | null = null;
-    let mostRecentTime = 0;
-    for (const file of readdirSync(projectDir)) {
-      if (file.startsWith("agent-")) continue;
-      if (!UUID_JSONL.test(file)) continue;
-      const stat = statSync(join(projectDir, file));
-      if (stat.mtimeMs > mostRecentTime) {
-        mostRecentTime = stat.mtimeMs;
-        mostRecent = file.replace(".jsonl", "");
-      }
-    }
-    return mostRecent;
-  } catch {
-    return null;
-  }
-}
 
 // Read Claude's session JSONL and return the LAST assistant turn's raw markdown.
 // Parsing the lines into entries here keeps lastAssistantText pure (and tested).
@@ -135,11 +93,7 @@ export async function GET(
       (await backend.getPanePath(tmuxSessionName)) || session.working_directory;
     const cwdExpanded = cwd ? expandHome(cwd) : homeDir();
 
-    const claudeSessionId = await resolveClaudeSessionId(
-      tmuxSessionName,
-      session,
-      cwdExpanded
-    );
+    const claudeSessionId = session.claude_session_id;
     if (!claudeSessionId) {
       return NextResponse.json(
         { error: "No Claude transcript found for this session" },
