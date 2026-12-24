@@ -56,13 +56,22 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         : [];
       if (!title || claims.length === 0) continue; // skip malformed (UI validates)
 
-      const issue = await createIssue({
-        repoSlug: repo.repo_slug,
-        repoPath: repo.repo_path,
-        title,
-        body: bodyMd,
-        labels: [],
-      });
+      let issue: { number: number; url: string };
+      try {
+        issue = await createIssue({
+          repoSlug: repo.repo_slug,
+          repoPath: repo.repo_path,
+          title,
+          body: bodyMd,
+          labels: [],
+        });
+      } catch (error) {
+        console.error("plan approve: createIssue failed:", error);
+        return NextResponse.json({
+          created,
+          error: `Filed ${created.length} of ${tasks.length} tasks before gh failed. The rest are still here; approve again to retry.`,
+        });
+      }
       const rowId = randomUUID();
       queries
         .upsertDispatchCandidate(db)

@@ -37,6 +37,8 @@ vi.mock("@/lib/dispatch/planner", () => ({
 
 import { POST } from "@/app/api/dispatch/issues/create/route";
 import { POST as PLAN_POST } from "@/app/api/dispatch/plan/route";
+import { POST as APPROVE_POST } from "@/app/api/dispatch/plan/[id]/approve/route";
+import { getPlanRun, cleanupPlanRun } from "@/lib/dispatch/planner";
 import { queries } from "@/lib/db";
 
 function req(body: unknown): NextRequest {
@@ -58,6 +60,26 @@ beforeAll(() => {
       "repo-linear",
       "/tmp/x",
       "linear:ENG",
+      "claude",
+      5,
+      2,
+      null,
+      "main",
+      "review",
+      1,
+      0,
+      0,
+      0,
+      0,
+      null,
+      null
+    );
+  queries
+    .createDispatchRepo(holder.db)
+    .run(
+      "repo-github",
+      "/tmp/gh",
+      "octo/repo",
       "claude",
       5,
       2,
@@ -103,5 +125,42 @@ describe("POST /api/dispatch/plan — planner is GitHub-only (#34)", () => {
     );
     expect(res.status).toBe(400);
     expect(spawnPlannerSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/dispatch/plan/[id]/approve — mid-way gh failure", () => {
+  it("returns the already-filed tasks and keeps the plan when a later createIssue rejects", async () => {
+    const cleanup = vi.mocked(cleanupPlanRun);
+    vi.mocked(getPlanRun).mockReturnValue({
+      repoId: "repo-github",
+    } as never);
+    cleanup.mockClear();
+    createIssueSpy
+      .mockReset()
+      .mockResolvedValueOnce({
+        number: 101,
+        url: "https://github.com/octo/repo/issues/101",
+      })
+      .mockRejectedValueOnce(new Error("gh timed out"));
+
+    const res = await APPROVE_POST(
+      req({
+        tasks: [
+          { title: "First task", body: "body 1", claims: ["lib/a.ts"] },
+          { title: "Second task", body: "body 2", claims: ["lib/b.ts"] },
+        ],
+      }),
+      { params: Promise.resolve({ id: "plan-1" }) }
+    );
+    const body = await res.json();
+
+    expect(body.created).toHaveLength(1);
+    expect(body.created[0].title).toBe("First task");
+    expect(body.error).toBeTruthy();
+    const count = holder.db
+      .prepare("SELECT COUNT(*) AS n FROM issue_dispatches WHERE repo_id = ?")
+      .get("repo-github") as { n: number };
+    expect(count.n).toBe(1);
+    expect(cleanup).not.toHaveBeenCalled();
   });
 });

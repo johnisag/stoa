@@ -142,6 +142,16 @@ export function PlanConsole({ open }: { open: boolean }) {
     }
     try {
       const res = await approve.mutateAsync({ planId, tasks });
+      if (res.error) {
+        const filed = new Set(
+          res.created.map((c: { title: string }) => c.title)
+        );
+        setDrafts(
+          (ds) => ds?.filter((d) => !filed.has(d.title.trim())) ?? null
+        );
+        toast.error(res.error);
+        return;
+      }
       toast.success(`Filed ${res.created?.length ?? tasks.length} task(s)`);
       setSpec("");
       reset();
