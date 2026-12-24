@@ -23,8 +23,9 @@ const CONTEXT_WINDOWS: Array<{ match: RegExp; window: number }> = [
     window: CODEX_CONTEXT_WINDOW,
   },
   { match: /\bgpt-5\.5\b/i, window: GPT_55_CONTEXT_WINDOW },
-  // Sonnet's 1M-token beta is opt-in; the default surface is 200k like the rest.
-  { match: /opus/i, window: 200_000 },
+  // Claude Code runs Opus with its full 1M window; Sonnet and Haiku keep the
+  // conservative 200k.
+  { match: /opus/i, window: 1_000_000 },
   { match: /sonnet/i, window: 200_000 },
   { match: /haiku/i, window: 200_000 },
 ];
