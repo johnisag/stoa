@@ -5,13 +5,12 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 6 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −303 lines
+- **Tasks:** 5 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −303 lines
 
 ## Task index
 
 | ID                   | Type      | Severity | Title                                                                                                                                                              | Lines removed |
 | -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-scheduler-B2` | bug       | high     | Dependents blocked by a failed upstream never become ready again, even after the upstream is retried and merged                                                    |             0 |
 | `fleet-scheduler-B3` | bug       | medium   | A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission |            70 |
 | `fleet-scheduler-B4` | bug       | medium   | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                                                       |             2 |
 | `fleet-scheduler-B5` | bug       | medium   | 'Pause and stop agents' misses workers that are still launching; they are accepted afterwards and keep running                                                     |             0 |
@@ -22,42 +21,6 @@
 | `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                                                       |            62 |
 
 ## Bug fixes
-
-### `fleet-scheduler-B2` · Dependents blocked by a failed upstream never become ready again, even after the upstream is retried and merged
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/scheduler.ts`, `lib/fleet/operator-actions.ts`, `lib/fleet/merge-runtime.ts`, `components/views/FleetManagementView/index.tsx`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/scheduler.ts`, the line `const admissionNowIso = now().toISOString();`
-- **Symbol:** `leaseOne`
-
-**Problem.** leaseOne (1008-1028) sets a ready dependent to status='blocked', failure_code='dependency_failed' as soon as its upstream is failed, canceled or blocked. `rg dependency_failed` over the repo finds only this writer and one test (test/fleet-scheduler.test.ts:1450), so nothing clears it. The only code that makes an existing task ready again is retryFleetTask (operator-actions.ts:475), which updates one task id and does not cascade, plus the spawn retry of the task itself. The dependent cannot be retried by hand: it was never launched, so current_attempt is 0, and parseTaskInput needs positiveInteger(expectedAttempt) (operator-actions.ts:150-154, 173-176), which returns 400 'expectedAttempt must be a positive integer'. The UI still shows an enabled Retry button for it (index.tsx:608-650). merge-runtime.ts (persistIntegratedTask, UPDATE with status IN ('draft','planned','ready','blocked')) refreshes base_sha on blocked dependents when the upstream lands, so they are meant to come back. The trigger is common: a failed verification sets the upstream to 'blocked' (verification.ts:554).
-
-**Failure scenario.** Task B depends on A. A's verification fails, so A becomes blocked. On the next tick B becomes blocked/dependency_failed. The operator clicks Retry on A; A passes, is reviewed and merged. B stays blocked for good and the run can never finish. Retry on B returns 400. Only Skip (drops B's work) or Cancel remain.
-
-**Change.**
-
-In leaseOne, directly after `const admissionNowIso = now().toISOString();` (line 996) and before the candidates SELECT, add one statement:
-
-db.prepare(
-`UPDATE fleet_tasks SET status = 'ready', failure_code = NULL, ended_at = NULL, updated_at = ?
-   WHERE fleet_run_id = ? AND status = 'blocked' AND failure_code = 'dependency_failed'
-     AND NOT EXISTS (
-       SELECT 1 FROM fleet_task_dependencies d
-       LEFT JOIN fleet_tasks upstream ON upstream.id = d.depends_on_task_id
-       WHERE d.task_id = fleet_tasks.id AND d.dependency_type = 'blocks'
-         AND (upstream.id IS NULL OR upstream.status IN ('failed', 'canceled', 'blocked'))
-     )`
-).run(admissionNowIso, runId);
-
-Nothing else changes: the existing dependenciesSatisfied check still holds the task until the upstream is merged.
-
-**Regression test.** test/fleet-scheduler.test.ts, next to 'surfaces a task whose blocking dependency failed': addRun(); upstream = addTask(run,'lib/a.ts',1); downstream = addTask(run,'lib/b.ts',2); insert a 'blocks' dependency; const deps = schedulerDeps(); set upstream status='blocked', failure_code='verification_failed'; expect reconcileFleetRun(run, deps) to be 0 and downstream to be blocked/dependency_failed. Then set upstream status='merged', failure_code=NULL and downstream base_sha=RUN_BASE_SHA; expect reconcileFleetRun(run, deps) to be 1 and downstream to be { status: 'running', failure_code: null }. Today the second call returns 0.
-
-**Verify.** `npm run test:unit -- test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. While the upstream is still failed the dependent stays blocked, so the existing test keeps passing. Chains (A -> B -> C) recover one level per leaseOne call. Only tasks blocked by the scheduler itself (failure_code='dependency_failed') are touched.
-
-**Commit.** `fix(fleet-scheduler): Dependents blocked by a failed upstream never become ready again, even after the upstream`
 
 ### `fleet-scheduler-B3` · A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission
 
