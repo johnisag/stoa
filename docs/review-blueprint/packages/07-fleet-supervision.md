@@ -5,13 +5,12 @@
 
 - **Package key:** `fleet-supervision`
 - **Scope:** Fleet: supervisor, automation, verification, capabilities.
-- **Tasks:** 3 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −970 lines
+- **Tasks:** 2 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −970 lines
 
 ## Task index
 
 | ID                     | Type      | Severity | Title                                                                                                              | Lines removed |
 | ---------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-supervision-B1` | bug       | high     | Approve button never enables for four-agent runs: the supervisor gate hashes tasks without their default checkout  |             0 |
 | `fleet-supervision-B2` | bug       | medium   | Fleet cannot resolve the base commit of a repository saved as ~/path, so its runs never proceed                    |             0 |
 | `fleet-supervision-B3` | bug       | medium   | A lasting automation failure writes a new event and bumps the run every 5 seconds                                  |             0 |
 | `fleet-supervision-D1` | dead-code | high     | Remove the supervisor recommendation write path, which nothing calls                                               |           690 |
@@ -19,75 +18,6 @@
 | `fleet-supervision-S1` | simplify  | medium   | Collapse the strong-confinement layer, which always evaluates to false                                             |           200 |
 
 ## Bug fixes
-
-### `fleet-supervision-B1` · Approve button never enables for four-agent runs: the supervisor gate hashes tasks without their default checkout
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/supervisor.ts`, `lib/fleet/service.ts`, `test/fleet-automation.test.ts`
-- **Find:** in `lib/fleet/supervisor.ts`, the line `const contract = rowsWithHardCaps(db, runId);`
-- **Symbol:** `buildFleetSupervisorSnapshot`
-
-**Problem.** supervisor.ts:793-799 hashes the raw rows: `hashFleetExecutionContract({ run, tasks: contractTasks, ... })`, and planReviewGate (426-441) only counts reviews with `execution_hash = ?` equal to that hash. The reviews are stored under a different hash: automation.ts:433-437 first fills defaults (`working_directory: task.working_directory ?? target.workingDirectory, base_branch: task.base_branch ?? target.baseBranch`) and plan-review.ts ensureReviewSlots stores that hash. hash.ts:202-203 includes both fields in the hash. Rows stay NULL until approval: service.ts:836-837 writes `task.workingDirectory ?? null, task.baseBranch ?? null`, only source imports set them (source-service.ts:460-461, source-plan.ts:94-95), and service.ts:1265-1268 fills them only during approval. The UI depends on this gate: FleetManagementView/index.tsx:2113 `planReviewsComplete = reviewPolicy === "manual" || planReviewGate?.complete === true`, and line 2831 `disabled={!canApprove || ...}`. The create form defaults to this case: line 4061 `useState(false)` for autoApprove and a four_agent review policy. test/fleet-supervisor.test.ts seeds '/repo' and 'main' on every task, so it never sees the problem.
-
-**Failure scenario.** Create a Fleet run with the default settings (four-agent review, automatic approval off) and paste or generate a plan. All four critics finish clean. The run page keeps showing 'Four independent clean plan critics must finish before approval (0/4 clean lenses, 0 independent reviewers)' and Approve stays disabled forever. The supervisor also never recommends 'exact_plan_gates_ready'. Approving through the HTTP API works, because approval fills in the defaults before hashing.
-
-**Change.**
-
-1. lib/fleet/service.ts line 931: change `function fleetRunBaseTarget(` to `export function fleetRunBaseTarget(`.
-2. lib/fleet/supervisor.ts: add `import { fleetRunBaseTarget } from "./service";`. In buildFleetSupervisorSnapshot replace lines 793-800 with:
-
-```ts
-// Critics and approval hash tasks with the run's default checkout filled in;
-// rows keep NULL until approval persists those defaults.
-const target = contractTasks.some(
-  (task) => !task.working_directory || !task.base_branch
-)
-  ? fleetRunBaseTarget(db, run)
-  : null;
-const executionHash = contract.complete
-  ? hashFleetExecutionContract({
-      run,
-      tasks: contractTasks.map((task) => ({
-        ...task,
-        working_directory:
-          task.working_directory ?? target?.workingDirectory ?? null,
-        base_branch: task.base_branch ?? target?.baseBranch ?? null,
-      })),
-      claims: contract.claims,
-      dependencies: contract.dependencies,
-    })
-  : null;
-```
-
-Leave `contractTasks` itself unchanged for the later taskSummary call. There is no import cycle: only capability-runtime.ts imports ./supervisor.
-
-**Regression test.** In test/fleet-automation.test.ts (its helper leaves both task fields NULL), import getFleetSupervisorSnapshot from "@/lib/fleet/supervisor" and add inside describe("reconcileFleetAutomation"):
-
-```ts
-it("reports the plan gate complete before approval when tasks use the run's default checkout", async () => {
-  const runId = createPlannedAutomationRun(false);
-  await reconcileFleetAutomation(40, {
-    db: db(),
-    resolveBaseSha: async () => BASE_SHA,
-    reconcilePlanReviews: vi.fn(async () => undefined),
-  });
-  insertExactCleanReviews(runId);
-  expect(getFleetSupervisorSnapshot(runId, db())?.gates.planReview).toEqual({
-    required: 4,
-    exactCleanLenses: 4,
-    independentReviewers: 4,
-    complete: true,
-  });
-});
-```
-
-Before the fix this returns 0/0/false.
-
-**Verify.** `npm run test:unit -- test/fleet-automation.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. After approval every row has both fields, so the target is not resolved and the hash is unchanged; the merge and landing capability checks that read bindings.executionHash are unaffected. For project runs that are not yet approved, each 5-second supervisor poll now runs getDefaultBranch (a few short git calls), as the automation tick already does.
-
-**Commit.** `fix(fleet-supervision): Approve button never enables for four-agent runs: the supervisor gate hashes tasks without`
 
 ### `fleet-supervision-B2` · Fleet cannot resolve the base commit of a repository saved as ~/path, so its runs never proceed
 

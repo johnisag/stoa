@@ -928,7 +928,7 @@ interface FleetApprovalPreparation {
 type FleetApprovalPreparationResult =
   FleetApprovalPreparation | { error: string; status?: number };
 
-function fleetRunBaseTarget(
+export function fleetRunBaseTarget(
   db: Database.Database,
   run: FleetRunRow
 ): { workingDirectory: string; baseBranch: string } | null {

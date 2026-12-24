@@ -11,6 +11,7 @@ import {
   approvedExecutionHash,
   inspectFleetMergeReadiness,
 } from "./merge-readiness";
+import { fleetRunBaseTarget } from "./service";
 import {
   compareFleetSupervisorAttention,
   recommendFleetSupervisorActions,
@@ -790,10 +791,22 @@ function buildFleetSupervisorSnapshot(
   const limits = resolveLimits(limitOverrides);
   const contract = rowsWithHardCaps(db, runId);
   const contractTasks = contract.tasks.slice(0, EXECUTION_TASK_CAP);
+  // Critics and approval hash tasks with the run's default checkout filled in;
+  // rows keep NULL until approval persists those defaults.
+  const target = contractTasks.some(
+    (task) => !task.working_directory || !task.base_branch
+  )
+    ? fleetRunBaseTarget(db, run)
+    : null;
   const executionHash = contract.complete
     ? hashFleetExecutionContract({
         run,
-        tasks: contractTasks,
+        tasks: contractTasks.map((task) => ({
+          ...task,
+          working_directory:
+            task.working_directory ?? target?.workingDirectory ?? null,
+          base_branch: task.base_branch ?? target?.baseBranch ?? null,
+        })),
         claims: contract.claims,
         dependencies: contract.dependencies,
       })
