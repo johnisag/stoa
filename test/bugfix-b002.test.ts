@@ -125,5 +125,36 @@ describe("buildServerEnv (B002)", () => {
       expect("SHELL" in env).toBe(false);
       expect("PORT" in env).toBe(false);
     });
+
+    it("does not leak Stoa's NODE_ENV or PORT while keeping cmd.exe keys", () => {
+      const stoaEnv = {
+        ...parentEnv,
+        NODE_ENV: "production",
+        PORT: "3011",
+      } as unknown as NodeJS.ProcessEnv;
+
+      const noPort = buildServerEnv({
+        windows: true,
+        home: "C:\\Users\\alice",
+        parentEnv: stoaEnv,
+      });
+      expect("NODE_ENV" in noPort).toBe(false);
+      expect("PORT" in noPort).toBe(false);
+      expect(noPort.SystemRoot).toBe("C:\\Windows");
+      expect(noPort.ComSpec).toBe("C:\\Windows\\System32\\cmd.exe");
+      expect(noPort.PATHEXT).toBe(".COM;.EXE;.BAT;.CMD");
+
+      const withPort = buildServerEnv({
+        windows: true,
+        home: "C:\\Users\\alice",
+        parentEnv: stoaEnv,
+        port: 5173,
+      });
+      expect("NODE_ENV" in withPort).toBe(false);
+      expect(withPort.PORT).toBe("5173");
+      expect(withPort.SystemRoot).toBe("C:\\Windows");
+      expect(withPort.ComSpec).toBe("C:\\Windows\\System32\\cmd.exe");
+      expect(withPort.PATHEXT).toBe(".COM;.EXE;.BAT;.CMD");
+    });
   });
 });

@@ -5,13 +5,12 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 6 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −530 lines
+- **Tasks:** 5 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −530 lines
 
 ## Task index
 
 | ID                       | Type      | Severity | Title                                                                                                                                                | Lines removed |
 | ------------------------ | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `projects-devservers-B2` | bug       | high     | Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011                                                                            |             0 |
 | `projects-devservers-B3` | bug       | high     | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written |             0 |
 | `projects-devservers-B4` | bug       | medium   | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                                 |            60 |
 | `projects-devservers-B5` | bug       | medium   | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                     |             0 |
@@ -22,40 +21,6 @@
 | `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                                   |            60 |
 
 ## Bug fixes
-
-### `projects-devservers-B2` · Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/dev-servers.ts`, `test/bugfix-b002.test.ts`
-- **Find:** in `lib/dev-servers.ts`, the line `const env: Record<string, string | undefined> = windows`
-- **Symbol:** `buildServerEnv`
-
-**Problem.** The Windows branch copies the full parent env: `? { // Full env so cmd.exe can start and resolve .cmd shims. ...parentEnv, HOME: home }`, and PORT is only overridden `if (port !== undefined)`. The parent is the Stoa server itself. On Windows `stoa start` launches it with `env: serverEnv({ NODE_ENV: "production" })` (scripts/stoa.js:415), and serverEnv returns `{ ...env, PORT: resolvedPort, ...extra }` with a default of "3011" (82-89). `npm start` also sets NODE_ENV=production (package.json:32). The POSIX branch passes only PATH/HOME/USER/SHELL/TERM/LANG, so the child runs "without interference from the parent process env" (comment 214-216). The Windows tests in test/bugfix-b002.test.ts use a parentEnv without NODE_ENV or PORT, so nothing pins the leak.
-
-**Failure scenario.** Installed Stoa on Windows, any dev server started from the UI: `npm run dev` runs with NODE_ENV=production. The next CLI explicitly checks for and warns about that combination (NON_STANDARD_NODE_ENV in node_modules/next/dist/bin/next), and Vite or Express run in production mode. If the server has no port configured (the Port field is optional), it also receives PORT=3011, Stoa's own port, so it fails with EADDRINUSE or moves to an unexpected port. The same project works on macOS and Linux. The child should get neither variable.
-
-**Change.**
-
-In buildServerEnv, directly before `if (port !== undefined) {` (line 247), add:
-
-```ts
-if (windows) {
-  // These two configure Stoa's own server (scripts/stoa.js starts it with
-  // NODE_ENV=production and its PORT); a dev server must not inherit them.
-  delete env.NODE_ENV;
-  delete env.PORT;
-}
-```
-
-Use `delete`; do not assign undefined, because the existing test asserts `"PORT" in env` is false when no port is requested. Leave the POSIX branch unchanged.
-
-**Regression test.** Extend the Windows describe in test/bugfix-b002.test.ts: with parentEnv containing NODE_ENV: "production" and PORT: "3011", buildServerEnv({ windows: true, ... }) without a port returns an env where `"NODE_ENV" in env` and `"PORT" in env` are both false; with port 5173, env.PORT is "5173". SystemRoot, ComSpec and PATHEXT must still survive.
-
-**Verify.** `npm run test:unit -- test/bugfix-b002.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Very low: only two keys are dropped, only on Windows. A user who sets NODE_ENV globally on Windows would no longer see it in dev servers, which matches POSIX today.
-
-**Commit.** `fix(projects-devservers): Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011`
 
 ### `projects-devservers-B3` · Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written
 
