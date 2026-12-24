@@ -5,42 +5,18 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
 
 ## Task index
 
-| ID             | Type     | Severity | Title                                                                                                                                    | Lines removed |
-| -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-B5` | bug      | medium   | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane |             0 |
-| `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent                      |             0 |
-| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                                           |           155 |
-| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                                |           140 |
-| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                                                    |            80 |
+| ID             | Type     | Severity | Title                                                                                                               | Lines removed |
+| -------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------- | ------------: |
+| `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent |             0 |
+| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                      |           155 |
+| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                           |           140 |
+| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                               |            80 |
 
 ## Bug fixes
-
-### `app-shell-B5` · Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/Pane/index.tsx`, `test/pane-ui-wiring.test.ts`
-- **Find:** in `components/Pane/index.tsx`, the line `const paneData = getPaneData(paneId);`
-- **Symbol:** `Pane (terminalRef, getTerminalConnectedHandler)`
-
-**Problem.** `const terminalRef = activeTab ? (terminalRefs.current.get(activeTab.id) ?? null) : null;` is read while rendering, but the Map is filled later, in the commit, by the ref callback (434-443). Nothing then re-renders Pane: `getTerminalConnectedHandler` (446-) only calls `onRegisterTerminal`, which writes another ref Map (app/page.tsx:319-335). So after a mount the closure stays null and these are silent no-ops: `onTerminalCopy={() => terminalRef?.enterSelectMode()}`, `terminalRef?.pasteFromClipboard()`, `terminalRef?.openFilePicker()`, `terminalRef?.attachSelectionToAgent()` (806-811), handleSnippetInsert, handleAddToAgent, the compose onSend (1084-1085) and the jump-block commands. The menu items are shown at that moment (`showTerminalActions`, 800-802, needs no session). Focusing the already focused pane does not re-render either (PaneContext.tsx:113-119 returns the same state).
-
-**Failure scenario.** Desktop, agents idle. Click "+" to open a new tab, wait for the prompt, then use Pane actions > Paste from clipboard (or Snippets, or Select text to copy): nothing happens and there is no message. It starts to work only after an unrelated re-render, such as a session or status poll that returns changed data.
-
-**Change.**
-
-Render the pane once more when a terminal connects. Next to `terminalRefs` (line 252) add `const [, bumpTerminals] = useState(0);`. In `getTerminalConnectedHandler`, directly after `onRegisterTerminal(paneId, tab.id, handle);`, add `bumpTerminals((n) => n + 1);`. `useState` is already imported and the setter is stable, so no dependency array changes. Do not put the setState in the ref callback `getTerminalRef`: it is re-created on every render and would loop.
-
-**Regression test.** test/pane-ui-wiring.test.ts: assert components/Pane/index.tsx contains squash("onRegisterTerminal(paneId, tab.id, handle); bumpTerminals((n) => n + 1);"). Fails today.
-
-**Verify.** `npm run test:unit -- test/pane-ui-wiring.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Very low: one extra Pane render per terminal connect or reconnect.
-
-**Commit.** `fix(app-shell): Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mo`
 
 ### `app-shell-B6` · Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent
 

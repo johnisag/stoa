@@ -251,6 +251,7 @@ export const Pane = memo(function Pane({
   // Full-screen prompt composer — sends straight to this pane's active terminal.
   const [showCompose, setShowCompose] = useState(false);
   const terminalRefs = useRef<Map<string, TerminalHandle | null>>(new Map());
+  const [, bumpTerminals] = useState(0);
   const paneData = getPaneData(paneId);
   const activeTab = getActiveTab(paneId);
 
@@ -453,6 +454,7 @@ export const Pane = memo(function Pane({
       if (!handle) return;
 
       onRegisterTerminal(paneId, tab.id, handle);
+      bumpTerminals((n) => n + 1);
 
       // Determine the session/key to attach
       const session = tab.sessionId
