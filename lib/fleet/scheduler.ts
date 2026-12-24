@@ -1301,7 +1301,9 @@ async function launchLease(
           );
         if (workerUpdate.changes !== 1) return false;
         deps.db
-          .prepare(`UPDATE fleet_tasks SET base_sha = ? WHERE id = ?`)
+          .prepare(
+            `UPDATE fleet_tasks SET base_sha = ?, branch_name = NULL WHERE id = ?`
+          )
           .run(attemptContract.baseSha, lease.task.id);
         return true;
       });
