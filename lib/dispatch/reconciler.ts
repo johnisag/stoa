@@ -14,6 +14,7 @@
 import { randomUUID } from "crypto";
 import { getDb, queries, type Session } from "../db";
 import { getSessionBackend } from "../session-backend";
+import { statusDetector } from "../status-detector";
 import { expandHome } from "../platform";
 import { isWorkerHung, workerMaxAgeMs } from "../watchdog";
 import {
@@ -58,7 +59,12 @@ import {
   aggregatePanelVerdict,
   MAX_FIX_ROUNDS,
 } from "./reviewer";
-import type { DispatchRepo, IssueDispatch, SlotInputs } from "./types";
+import type {
+  DispatchRepo,
+  IssueDispatch,
+  SessionCeremony,
+  SlotInputs,
+} from "./types";
 
 /**
  * How many workers may be spawned for a repo right now: the smaller of the
@@ -337,6 +343,7 @@ export async function reconcileTick(): Promise<void> {
     // 5. Reviewer gate (opt-in per repo): spawn a 3-critic panel on each new PR
     // and aggregate their verdict comments into the cached decision for the
     // cockpit + fix loop. Non-gated repos are skipped (no-op unless review_gate).
+    await stopSettledFixers();
     await reviewGatePass();
 
     // 6. CI auto-fix (opt-in per repo): spawn a fixer on any open PR with red
@@ -604,6 +611,65 @@ export async function maintainerPass(): Promise<void> {
       }
     }
     await cleanupSurveyRun(surveyId);
+  }
+}
+
+/** Fixer session ids that read as settled on the previous tick. */
+const settledFixerIds = new Set<string>();
+
+/**
+ * Fixers run in interactive TUIs and stay at their prompt when their turn ends,
+ * so they never exit on their own and `fixerAlive` wedges every downstream pass.
+ * Once a fixer's turn reads finished on two consecutive ticks, kill its terminal
+ * (the session row stays) so the existing liveness checks see it as done.
+ */
+export async function stopSettledFixers(): Promise<void> {
+  const db = getDb();
+  const ids = new Set<string>();
+  for (const d of queries.listPrOpen(db).all() as IssueDispatch[]) {
+    for (const id of [
+      d.fixer_session_id,
+      d.ci_fixer_session_id,
+      d.rebase_fixer_session_id,
+    ]) {
+      if (id) ids.add(id);
+    }
+  }
+  for (const c of queries.listActiveCeremonies(db).all() as SessionCeremony[]) {
+    for (const id of [c.fixer_session_id, c.ci_fixer_session_id]) {
+      if (id) ids.add(id);
+    }
+  }
+  for (const prev of settledFixerIds) {
+    if (!ids.has(prev)) settledFixerIds.delete(prev);
+  }
+
+  for (const id of ids) {
+    try {
+      const s = queries.getSession(db).get(id) as Session | undefined;
+      if (!s) {
+        settledFixerIds.delete(id);
+        continue;
+      }
+      const { status, prompt, rateLimit } =
+        await statusDetector.getStatusDetail(s.tmux_name);
+      if (
+        !rateLimit &&
+        !prompt &&
+        (status === "idle" || status === "waiting")
+      ) {
+        if (!settledFixerIds.has(id)) {
+          settledFixerIds.add(id);
+        } else {
+          await getSessionBackend().kill(s.tmux_name);
+          settledFixerIds.delete(id);
+        }
+      } else {
+        settledFixerIds.delete(id);
+      }
+    } catch {
+      settledFixerIds.delete(id); // transient read/kill failure → retry next tick
+    }
   }
 }
 

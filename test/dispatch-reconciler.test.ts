@@ -18,11 +18,29 @@ import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
 import { runMigrations } from "@/lib/db/migrations";
 import type { EligibleIssue } from "@/lib/dispatch/types";
+import type { statusDetector } from "@/lib/status-detector";
+
+type StatusDetail = Awaited<ReturnType<typeof statusDetector.getStatusDetail>>;
+const RUNNING_DETAIL: StatusDetail = {
+  status: "running",
+  lastLine: "",
+  rateLimit: null,
+  prompt: null,
+};
 
 // Mutable holder so the db mock can return the in-memory db created in beforeAll.
 const state = vi.hoisted(() => ({ db: null as unknown }));
 // Reconfigurable backend.list() — drives the dead-worker sweep.
 const backendList = vi.hoisted(() => vi.fn(async (): Promise<string[]> => []));
+const backendKill = vi.hoisted(() => vi.fn(async (_name: string) => {}));
+const getStatusDetail = vi.hoisted(() =>
+  vi.fn(async (): Promise<StatusDetail> => ({
+    status: "running",
+    lastLine: "",
+    rateLimit: null,
+    prompt: null,
+  }))
+);
 
 vi.mock("@/lib/dispatch/dispatcher", () => ({ dispatchOne: vi.fn() }));
 vi.mock("@/lib/dispatch/issues", () => ({
@@ -34,8 +52,11 @@ vi.mock("@/lib/dispatch/reviewer", async (importOriginal) => {
     await importOriginal<typeof import("@/lib/dispatch/reviewer")>();
   return { ...actual, aggregatePanelVerdict: vi.fn() };
 });
+vi.mock("@/lib/status-detector", () => ({
+  statusDetector: { getStatusDetail },
+}));
 vi.mock("@/lib/session-backend", () => ({
-  getSessionBackend: () => ({ list: backendList }),
+  getSessionBackend: () => ({ list: backendList, kill: backendKill }),
 }));
 // M2c: control the rate-limit window the reconciler/sweeper reads (server-only reader).
 vi.mock("@/lib/rate-limit-window-source", () => ({
@@ -50,6 +71,7 @@ import { randomUUID } from "crypto";
 import {
   reconcileTick,
   reviewGatePass,
+  stopSettledFixers,
   sweepActiveWorkers,
 } from "@/lib/dispatch/reconciler";
 import { queries } from "@/lib/db";
@@ -130,6 +152,7 @@ beforeEach(() => {
   vi.mocked(listEligibleIssues).mockResolvedValue([]);
   vi.mocked(getPRForBranchAnyState).mockResolvedValue(null);
   backendList.mockResolvedValue([]);
+  getStatusDetail.mockResolvedValue(RUNNING_DETAIL);
   vi.mocked(aggregatePanelVerdict).mockResolvedValue({
     byLens: {},
     complete: false,
@@ -587,5 +610,183 @@ describe("reviewGatePass — verdict pinned to reviewed commit", () => {
     expect(row.review_sha).toBe("A");
     expect(row.reviewer_session_id).toBe("rev-session-1");
     expect(row.fix_rounds).toBe(0);
+  });
+});
+
+describe("stopSettledFixers", () => {
+  function addFixerSession(tmuxName: string): string {
+    const id = randomUUID();
+    queries
+      .createSession(db())
+      .run(
+        id,
+        tmuxName,
+        tmuxName,
+        "/tmp/wt",
+        null,
+        "sonnet",
+        null,
+        "sessions",
+        "claude",
+        1,
+        null
+      );
+    return id;
+  }
+
+  function addPrOpenWithFixers(
+    repoId: string,
+    cols: {
+      fixer?: string | null;
+      ciFixer?: string | null;
+      rebaseFixer?: string | null;
+    }
+  ): string {
+    const id = `disp-${candSeq++}`;
+    db()
+      .prepare(
+        `INSERT INTO issue_dispatches
+           (id, repo_id, issue_number, status, fixer_session_id, ci_fixer_session_id, rebase_fixer_session_id, pr_number)
+         VALUES (?, ?, 1, 'pr_open', ?, ?, ?, 1)`
+      )
+      .run(
+        id,
+        repoId,
+        cols.fixer ?? null,
+        cols.ciFixer ?? null,
+        cols.rebaseFixer ?? null
+      );
+    return id;
+  }
+
+  const settledDetail = (status: "waiting" | "idle" = "waiting") => ({
+    status,
+    lastLine: "",
+    rateLimit: null,
+    prompt: null,
+  });
+
+  it("kills a settled fixer ({status:'waiting', prompt:null, rateLimit:null}) on the second call, once", async () => {
+    const repo = addRepo();
+    const sid = addFixerSession("fixer-waiting");
+    addPrOpenWithFixers(repo, { fixer: sid });
+    getStatusDetail.mockResolvedValue(settledDetail("waiting"));
+
+    await stopSettledFixers();
+    expect(backendKill).not.toHaveBeenCalled();
+
+    await stopSettledFixers();
+    expect(backendKill).toHaveBeenCalledTimes(1);
+    expect(backendKill).toHaveBeenCalledWith("fixer-waiting");
+    // The session row stays so existing liveness logic simply sees it dead.
+    expect(queries.getSession(db()).get(sid)).toBeTruthy();
+
+    await stopSettledFixers();
+    expect(backendKill).toHaveBeenCalledTimes(1);
+  });
+
+  it("also stops an 'idle' fixer on the second tick", async () => {
+    const repo = addRepo();
+    const sid = addFixerSession("fixer-idle");
+    addPrOpenWithFixers(repo, { fixer: sid });
+    getStatusDetail.mockResolvedValue(settledDetail("idle"));
+
+    await stopSettledFixers();
+    expect(backendKill).not.toHaveBeenCalled();
+
+    await stopSettledFixers();
+    expect(backendKill).toHaveBeenCalledWith("fixer-idle");
+  });
+
+  it("never kills when status is 'running'", async () => {
+    const repo = addRepo();
+    const sid = addFixerSession("fixer-running");
+    addPrOpenWithFixers(repo, { fixer: sid });
+    getStatusDetail.mockResolvedValue({
+      ...settledDetail(),
+      status: "running",
+    });
+
+    for (let i = 0; i < 3; i++) await stopSettledFixers();
+    expect(backendKill).not.toHaveBeenCalled();
+  });
+
+  it.each(["waiting", "idle"] as const)(
+    "never kills when prompt is set and status is %s",
+    async (status) => {
+      const repo = addRepo();
+      const sid = addFixerSession("fixer-prompt");
+      addPrOpenWithFixers(repo, { fixer: sid });
+      getStatusDetail.mockResolvedValue({
+        ...settledDetail(status),
+        prompt: { kind: "continue", line: "Press Enter to continue" },
+      });
+
+      for (let i = 0; i < 3; i++) await stopSettledFixers();
+      expect(backendKill).not.toHaveBeenCalled();
+    }
+  );
+
+  it("never kills when rateLimit is set", async () => {
+    const repo = addRepo();
+    const sid = addFixerSession("fixer-ratelimit");
+    addPrOpenWithFixers(repo, { fixer: sid });
+    getStatusDetail.mockResolvedValue({
+      ...settledDetail("idle"),
+      rateLimit: { reason: "usage limit", resetAt: null },
+    });
+
+    for (let i = 0; i < 3; i++) await stopSettledFixers();
+    expect(backendKill).not.toHaveBeenCalled();
+  });
+
+  it("resets the two-tick confirmation when a reading is not settled", async () => {
+    const repo = addRepo();
+    const sid = addFixerSession("fixer-flaky");
+    addPrOpenWithFixers(repo, { fixer: sid });
+
+    getStatusDetail.mockResolvedValueOnce(settledDetail());
+    await stopSettledFixers(); // 1st settled tick
+    getStatusDetail.mockResolvedValueOnce(RUNNING_DETAIL);
+    await stopSettledFixers(); // breaks the streak
+    getStatusDetail.mockResolvedValueOnce(settledDetail());
+    await stopSettledFixers(); // settled again, but not consecutive
+    expect(backendKill).not.toHaveBeenCalled();
+
+    getStatusDetail.mockResolvedValueOnce(settledDetail());
+    await stopSettledFixers(); // 2nd consecutive settled tick
+    expect(backendKill).toHaveBeenCalledTimes(1);
+    expect(backendKill).toHaveBeenCalledWith("fixer-flaky");
+  });
+
+  it("covers ci/rebase fixers on pr_open rows and fixer/ci fixers on active ceremonies", async () => {
+    const repo = addRepo();
+    const ciFixer = addFixerSession("ci-fixer-1");
+    const rebaseFixer = addFixerSession("rebase-fixer-1");
+    const cerFixer = addFixerSession("cer-fixer-1");
+    const cerCiFixer = addFixerSession("cer-ci-fixer-1");
+    addPrOpenWithFixers(repo, { ciFixer, rebaseFixer });
+    const owner = addFixerSession("cer-owner");
+    db()
+      .prepare(
+        `INSERT INTO session_ceremonies (id, session_id, step, fixer_session_id, ci_fixer_session_id)
+         VALUES ('cer-1', ?, 'fixing', ?, ?)`
+      )
+      .run(owner, cerFixer, cerCiFixer);
+    getStatusDetail.mockResolvedValue(settledDetail());
+
+    await stopSettledFixers();
+    expect(backendKill).not.toHaveBeenCalled();
+
+    await stopSettledFixers();
+    expect(backendKill).toHaveBeenCalledTimes(4);
+    for (const name of [
+      "ci-fixer-1",
+      "rebase-fixer-1",
+      "cer-fixer-1",
+      "cer-ci-fixer-1",
+    ]) {
+      expect(backendKill).toHaveBeenCalledWith(name);
+    }
   });
 });
