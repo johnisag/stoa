@@ -112,8 +112,8 @@ export async function claimWarm(
 ): Promise<{ worktreePath: string; branchName: string } | null> {
   const db = getDb();
 
-  // Guard: if the real branch already exists a rename would fail — let on-demand
-  // createWorktree() handle the collision (it has its own uniqueness logic).
+  // Guard: if the real branch already exists a rename would fail — return null so
+  // the caller falls back to on-demand creation.
   try {
     if (await branchExists(projectPath, realBranchName)) return null;
   } catch {

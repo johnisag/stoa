@@ -5,41 +5,17 @@
 
 - **Package key:** `dispatch-core`
 - **Scope:** Dispatch: server-side engine (reconciler, reviewer, judge, merge train).
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
 
 ## Task index
 
 | ID                 | Type     | Severity | Title                                                                                                                                     | Lines removed |
 | ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-core-B5` | bug      | high     | Retry can never succeed for a worker that died or was reaped, because its branch still exists                                             |             0 |
 | `dispatch-core-B6` | bug      | medium   | Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block |            40 |
 | `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                                                                           |             0 |
 | `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                 |            75 |
 
 ## Bug fixes
-
-### `dispatch-core-B5` · Retry can never succeed for a worker that died or was reaped, because its branch still exists
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/dispatch/dispatcher.ts`, `lib/worktrees.ts`, `lib/dispatch/warm-pool.ts`, `app/api/dispatch/dispatches/[id]/route.ts`, `test/dispatch-one-spawn.test.ts`
-- **Find:** in `lib/dispatch/dispatcher.ts`, the line `const featureName =`
-- **Symbol:** `dispatchOne`
-
-**Problem.** The feature name is fixed per task (`issue-${issueNumber}` or `task-${candidate.id.slice(0, 8)}`), and createWorktree throws `Branch already exists: ${branchName}` (worktrees.ts:98-100) or `Worktree path already exists` (107-109). The sweep and the reaper mark a row 'failed' without removing its worktree or branch, and resetDispatchForRetry only clears columns. claimWarm returns null when the branch exists, with the comment 'let on-demand createWorktree() handle the collision (it has its own uniqueness logic)' (warm-pool.ts:115-118), but createWorktree has no such logic. Deleting the dead session does not help, because that path keeps the branch.
-
-**Failure scenario.** A worker on issue #42 crashes or is lost in a restart and its row becomes 'failed'. The user taps Retry, sees 'Re-dispatched', and the row is 'failed' again within a second. This repeats until someone deletes branch feature/issue-42 and its worktree by hand. The same happens for any new dispatch of an issue whose old branch is still in the repo.
-
-**Change.**
-
-Make featureName a `let` and, after sourcePath is computed and before realBranchName: `if (await branchExists(sourcePath, generateBranchName(featureName))) featureName += `-${randomUUID().slice(0, 8)}`;`. Import branchExists from '../git' and randomUUID from 'crypto'. The new name gives a free branch and a free worktree path on both the warm and the cold route. Correct the wrong comment in claimWarm. The old worktree and any commits in it are kept.
-
-**Regression test.** In test/dispatch-one-spawn.test.ts mock branchExists to return true and expect createWorktree to be called with a featureName matching /^issue-42-[0-9a-f]{8}$/. With branchExists false the existing 'issue-42' assertions stay as they are.
-
-**Verify.** `npm run test:unit -- test/dispatch-one-spawn.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Each retry leaves the previous worktree on disk. That is deliberate, since it may hold unpushed work.
-
-**Commit.** `fix(dispatch-core): Retry can never succeed for a worker that died or was reaped, because its branch still exi`
 
 ### `dispatch-core-B6` · Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block
 
