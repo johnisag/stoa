@@ -14,6 +14,7 @@ const { state } = vi.hoisted(() => ({
     mergeable: "CONFLICTING" as string,
     checks: "passing" as string,
     live: [] as string[],
+    listThrows: false,
     sessions: {} as Record<string, { tmux_name: string }>,
     spawns: [] as string[],
     dbCalls: [] as string[],
@@ -35,7 +36,12 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 vi.mock("@/lib/session-backend", () => ({
-  getSessionBackend: () => ({ list: async () => state.live }),
+  getSessionBackend: () => ({
+    list: async () => {
+      if (state.listThrows) throw new Error("backend down");
+      return state.live;
+    },
+  }),
 }));
 vi.mock("@/lib/dispatch/auto-merge", () => ({
   getPrReadiness: async () => ({
@@ -211,6 +217,7 @@ describe("mergeTrainPass", () => {
     state.mergeable = "CONFLICTING";
     state.checks = "passing";
     state.live = [];
+    state.listThrows = false;
     state.sessions = {};
     state.spawns = [];
     state.dbCalls = [];
@@ -268,6 +275,15 @@ describe("mergeTrainPass", () => {
     state.live = ["tmux-ci"];
     await mergeTrainPass();
     expect(state.spawns).toHaveLength(0);
+  });
+
+  it("skips the whole tick when the backend can't list sessions", async () => {
+    state.rows = [row({ rebase_fixer_session_id: "rb" })];
+    state.sessions = { rb: { tmux_name: "tmux-rb" } };
+    state.listThrows = true;
+    await mergeTrainPass();
+    expect(state.dbCalls).toEqual([]);
+    expect(state.spawns).toEqual([]);
   });
 
   it("clears the rebase fixer when it finishes on an ungated repo (no re-review)", async () => {

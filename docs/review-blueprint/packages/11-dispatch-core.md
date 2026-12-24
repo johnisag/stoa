@@ -5,40 +5,16 @@
 
 - **Package key:** `dispatch-core`
 - **Scope:** Dispatch: server-side engine (reconciler, reviewer, judge, merge train).
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −115 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −75 lines
 
 ## Task index
 
-| ID                 | Type     | Severity | Title                                                                                                                                     | Lines removed |
-| ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-core-B6` | bug      | medium   | Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block |            40 |
-| `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                                                                           |             0 |
-| `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards                                                 |            75 |
+| ID                 | Type     | Severity | Title                                                                                     | Lines removed |
+| ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------- | ------------: |
+| `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                           |             0 |
+| `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards |            75 |
 
 ## Bug fixes
-
-### `dispatch-core-B6` · Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes them and replaces six copies of the same block
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/dispatch/merge-train.ts`, `lib/dispatch/reconciler.ts`, `lib/dispatch/ci-fix.ts`, `lib/dispatch/verify.ts`, `lib/dispatch/judge.ts`, `lib/dispatch/session-ceremony.ts`, `test/dispatch-merge-train.test.ts`
-- **Find:** in `lib/dispatch/merge-train.ts`, the line `let liveNames: Set<string>;`
-- **Symbol:** `mergeTrainPass`
-
-**Problem.** The same block is copied six times: reconciler.ts:621-632, ci-fix.ts:117-127, merge-train.ts:142-152, verify.ts:118-128, judge.ts:348-358, session-ceremony.ts:121-134. Five of them do `catch { liveNames = new Set(); }`, so when list() throws, every fixer looks dead. The sixth, session-ceremony.ts:124-129, returns instead and explains why: 'skip this tick rather than mis-read liveness (a false "dead" fixer would clear a review mid-fix...)'. list() does reject on the pty-host backend, the Windows default, on a request timeout or lost connection (lib/session-backend/host-client.ts:331-373).
-
-**Failure scenario.** On Windows the pty-host daemon answers one list() call too slowly while a rebase fixer is working. mergeTrainPass sees `d.rebase_fixer_session_id && !isAlive(...)`, clears the fixer and resets the review; on the next tick it can start a second rebase fixer in the same worktree. In the other passes the same moment resets a review in the middle of a fix, starts a duplicate CI fixer, or verifies a half-pushed tree.
-
-**Change.**
-
-Add one small file lib/dispatch/liveness.ts with a single function, `sessionLiveness(): Promise<((id: string | null) => boolean) | null>`. It calls list() once, returns null if that throws, and otherwise returns the existing isAlive check. In all six passes replace the block with `const isAlive = await sessionLiveness(); if (!isAlive) return;`. In the ceremony, `liveNames.has(session.tmux_name)` becomes `isAlive(session.id)`. Do not put it in reviewer.ts or auto-merge.ts, because the pass tests mock those modules whole. Leave sweepActiveWorkers alone: it needs the raw set.
-
-**Regression test.** In test/dispatch-merge-train.test.ts let the mocked list() reject for a row with rebase_fixer_session_id set, and expect no reset or clear query and no spawn. The existing 'skips the whole tick when the backend can't list sessions' ceremony test must keep passing.
-
-**Verify.** `npm run test:unit -- test/dispatch-merge-train.test.ts` · `npx tsc --noEmit`
-
-**Risk.** While the backend cannot be listed, these passes do nothing for that tick. This matches the worker sweep and the session ceremony today.
-
-**Commit.** `fix(dispatch-core): Five passes read a failed session listing as 'every fixer is dead'; one shared check fixes`
 
 ### `dispatch-core-B7` · A pre-warmed worktree starts the worker from an old base commit
 

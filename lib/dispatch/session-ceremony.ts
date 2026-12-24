@@ -24,9 +24,9 @@
  */
 
 import { getDb, queries, type Session } from "../db";
-import { getSessionBackend } from "../session-backend";
 import { statusDetector } from "../status-detector";
 import { expandHome } from "../platform";
+import { sessionLiveness } from "./liveness";
 import {
   REVIEW_LENSES,
   nextReviewAction,
@@ -118,20 +118,8 @@ export async function sessionCeremonyPass(): Promise<void> {
     .all() as SessionCeremony[];
   if (ceremonies.length === 0) return;
 
-  let liveNames: Set<string>;
-  try {
-    liveNames = new Set(await getSessionBackend().list());
-  } catch {
-    // Can't enumerate sessions → skip this tick rather than mis-read liveness
-    // (a false "dead" fixer would clear a review mid-fix, and an empty set would
-    // bypass the collision guard). Mirrors the reconciler's worker sweep.
-    return;
-  }
-  const isAlive = (sessionId: string | null): boolean => {
-    if (!sessionId) return false;
-    const s = queries.getSession(db).get(sessionId) as Session | undefined;
-    return !!s && liveNames.has(s.tmux_name);
-  };
+  const isAlive = await sessionLiveness();
+  if (!isAlive) return;
   const setStep = (id: string, step: SessionCeremonyStep) =>
     queries.setCeremonyStep(db).run(step, id);
 
@@ -146,7 +134,7 @@ export async function sessionCeremonyPass(): Promise<void> {
 
     // Collision guard: wait while the owner session is still actively working in
     // the worktree (incl. finishing a seed prompt). Only act once it's settled.
-    if (liveNames.has(session.tmux_name)) {
+    if (isAlive(session.id)) {
       let ownerBusy = false;
       try {
         const { status, prompt } = await statusDetector.getStatusDetail(

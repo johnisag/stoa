@@ -36,12 +36,12 @@
 
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { getDb, queries, type Session } from "../db";
-import { getSessionBackend } from "../session-backend";
+import { getDb, queries } from "../db";
 import { resolveBinary, expandHome } from "../platform";
 import { runInBackground } from "../async-operations";
 import { runClaudeOneshot } from "../claude-oneshot";
 import { getPrReadiness } from "./auto-merge";
+import { sessionLiveness } from "./liveness";
 import type { DispatchRepo, IssueDispatch } from "./types";
 
 const execFileAsync = promisify(execFile);
@@ -345,17 +345,8 @@ export async function judgePass(): Promise<void> {
   const prOpen = queries.listPrOpen(db).all() as IssueDispatch[];
   if (prOpen.length === 0) return;
 
-  let liveNames: Set<string>;
-  try {
-    liveNames = new Set(await getSessionBackend().list());
-  } catch {
-    liveNames = new Set();
-  }
-  const isAlive = (sessionId: string | null): boolean => {
-    if (!sessionId) return false;
-    const s = queries.getSession(db).get(sessionId) as Session | undefined;
-    return !!s && liveNames.has(s.tmux_name);
-  };
+  const isAlive = await sessionLiveness();
+  if (!isAlive) return;
 
   for (const d of prOpen) {
     if (d.pr_number == null) continue;
