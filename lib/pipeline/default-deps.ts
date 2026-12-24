@@ -23,7 +23,11 @@
 import path from "path";
 import { readFile } from "fs/promises";
 import { randomUUID } from "crypto";
-import { spawnWorker, terminateWorkflowWorker } from "../orchestration";
+import {
+  spawnWorker,
+  terminateWorkflowWorker,
+  WorkerSpawnError,
+} from "../orchestration";
 import { getDefaultBranch } from "../git";
 import { statusDetector } from "../status-detector";
 import { getProvider } from "../providers";
@@ -57,47 +61,65 @@ export function defaultExecutorDeps(runId: string): ExecutorDeps {
 
   return {
     async spawn(step: PipelineStep, spec: PipelineSpec): Promise<SpawnResult> {
-      // "shared" step reusing the established workflow worktree: spawn straight in
-      // it (no new worktree), and carry that shared path so readOutput reads the
-      // step's output file from there.
-      if (step.worktreePolicy === "shared" && sharedWorktreePath) {
+      try {
+        // "shared" step reusing the established workflow worktree: spawn straight in
+        // it (no new worktree), and carry that shared path so readOutput reads the
+        // step's output file from there.
+        if (step.worktreePolicy === "shared" && sharedWorktreePath) {
+          const session = await spawnWorker({
+            workflowOwner: { runId, stepId: step.id },
+            task: step.task,
+            workingDirectory: sharedWorktreePath,
+            agentType: step.agent,
+            model: step.model,
+            useWorktree: false,
+            requireTaskDelivery: true,
+          });
+          return { sessionId: session.id, worktreePath: sharedWorktreePath };
+        }
+        const workingDirectory = step.workingDirectory || spec.workingDirectory;
         const session = await spawnWorker({
           workflowOwner: { runId, stepId: step.id },
           task: step.task,
-          workingDirectory: sharedWorktreePath,
+          workingDirectory,
           agentType: step.agent,
           model: step.model,
-          useWorktree: false,
+          useWorktree: true,
+          requireTaskDelivery: true,
+          // Not a git repository: getDefaultBranch rejects and spawnWorker keeps its
+          // documented fallback to the working directory.
+          baseBranch: await getDefaultBranch(workingDirectory).catch(
+            () => "main"
+          ),
+          // Parallel steps launch in the same millisecond, so the default name
+          // (task words + clock) can collide.
+          branchName: `${step.id.slice(0, 30)}-${randomUUID().slice(0, 8)}`,
         });
-        return { sessionId: session.id, worktreePath: sharedWorktreePath };
+        // First "shared" step: remember its worktree + owner so later shared steps
+        // reuse it and so the reap never deletes it out from under them.
+        if (step.worktreePolicy === "shared" && session.worktree_path) {
+          sharedWorktreePath = session.worktree_path;
+          sharedWorktreeOwnerId = session.id;
+        }
+        // Carry the worktree path so readOutput can read the step's output file
+        // from it after the step succeeds. (DB row uses snake_case worktree_path;
+        // it's null when the worktree fell back to the source dir.)
+        return { sessionId: session.id, worktreePath: session.worktree_path };
+      } catch (error) {
+        if (!(error instanceof WorkerSpawnError)) throw error;
+        // The agent never got its task: stop it and fail the step. The original
+        // message contains the whole task text, so it is not stored in the run.
+        if (error.sessionId) {
+          await terminateWorkflowWorker(error.sessionId, {
+            runId,
+            cleanupWorktree: true,
+            finalStatus: "failed",
+          });
+        }
+        throw new Error("the agent did not start or did not receive its task", {
+          cause: error,
+        });
       }
-      const workingDirectory = step.workingDirectory || spec.workingDirectory;
-      const session = await spawnWorker({
-        workflowOwner: { runId, stepId: step.id },
-        task: step.task,
-        workingDirectory,
-        agentType: step.agent,
-        model: step.model,
-        useWorktree: true,
-        // Not a git repository: getDefaultBranch rejects and spawnWorker keeps its
-        // documented fallback to the working directory.
-        baseBranch: await getDefaultBranch(workingDirectory).catch(
-          () => "main"
-        ),
-        // Parallel steps launch in the same millisecond, so the default name
-        // (task words + clock) can collide.
-        branchName: `${step.id.slice(0, 30)}-${randomUUID().slice(0, 8)}`,
-      });
-      // First "shared" step: remember its worktree + owner so later shared steps
-      // reuse it and so the reap never deletes it out from under them.
-      if (step.worktreePolicy === "shared" && session.worktree_path) {
-        sharedWorktreePath = session.worktree_path;
-        sharedWorktreeOwnerId = session.id;
-      }
-      // Carry the worktree path so readOutput can read the step's output file
-      // from it after the step succeeds. (DB row uses snake_case worktree_path;
-      // it's null when the worktree fell back to the source dir.)
-      return { sessionId: session.id, worktreePath: session.worktree_path };
     },
 
     async readOutput(result: SpawnResult, step: PipelineStep): Promise<string> {
