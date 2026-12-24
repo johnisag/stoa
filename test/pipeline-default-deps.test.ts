@@ -11,6 +11,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const state = vi.hoisted(() => ({
   status: "running" as string,
+  prompt: null as { kind: string; line: string } | null,
+  rateLimit: null as { resetAt: number | null } | null,
   sessionExists: true,
 }));
 const spawnWorkerMock = vi.hoisted(() =>
@@ -18,15 +20,33 @@ const spawnWorkerMock = vi.hoisted(() =>
     id: "worker-1",
   }))
 );
-const getStatusMock = vi.hoisted(() => vi.fn(async () => state.status));
+const getStatusDetailMock = vi.hoisted(() =>
+  vi.fn(async () => ({
+    status: state.status,
+    lastLine: "",
+    prompt: state.prompt,
+    rateLimit: state.rateLimit,
+  }))
+);
+const acknowledgeMock = vi.hoisted(() => vi.fn());
 const terminateWorkerMock = vi.hoisted(() => vi.fn(async () => {}));
+const backend = vi.hoisted(() => ({
+  listWithActivity: vi.fn(),
+  capture: vi.fn(),
+}));
 
+vi.mock("@/lib/session-backend", () => ({
+  getSessionBackend: () => backend,
+}));
 vi.mock("@/lib/orchestration", () => ({
   spawnWorker: spawnWorkerMock,
   terminateWorkflowWorker: terminateWorkerMock,
 }));
 vi.mock("@/lib/status-detector", () => ({
-  statusDetector: { getStatus: getStatusMock },
+  statusDetector: {
+    getStatusDetail: getStatusDetailMock,
+    acknowledge: acknowledgeMock,
+  },
 }));
 vi.mock("@/lib/providers", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/providers")>();
@@ -62,9 +82,12 @@ const spec: PipelineSpec = {
 
 beforeEach(() => {
   state.status = "running";
+  state.prompt = null;
+  state.rateLimit = null;
   state.sessionExists = true;
   spawnWorkerMock.mockClear();
-  getStatusMock.mockClear();
+  getStatusDetailMock.mockClear();
+  acknowledgeMock.mockClear();
   terminateWorkerMock.mockClear();
 });
 
@@ -224,6 +247,36 @@ describe("defaultExecutorDeps.checkOutcome", () => {
     expect(await deps.checkOutcome("worker-1", step)).toBe("running");
   });
 
+  it("acknowledges a settled promptless/rate-limit-free waiting turn so a later idle succeeds", async () => {
+    const deps = defaultExecutorDeps("c");
+    state.status = "running";
+    expect(await deps.checkOutcome("worker-1", step)).toBe("running");
+
+    state.status = "waiting";
+    expect(await deps.checkOutcome("worker-1", step)).toBe("running");
+    expect(acknowledgeMock).toHaveBeenCalledTimes(1);
+    expect(acknowledgeMock).toHaveBeenCalledWith("claude-worker-1");
+
+    state.status = "idle";
+    expect(await deps.checkOutcome("worker-1", step)).toBe("succeeded");
+  });
+
+  it("never acknowledges waiting when a prompt is on screen", async () => {
+    const deps = defaultExecutorDeps("c");
+    state.status = "waiting";
+    state.prompt = { kind: "freeform", line: "Do you want to proceed?" };
+    expect(await deps.checkOutcome("worker-1", step)).toBe("running");
+    expect(acknowledgeMock).not.toHaveBeenCalled();
+  });
+
+  it("never acknowledges waiting when a rate limit is on screen", async () => {
+    const deps = defaultExecutorDeps("c");
+    state.status = "waiting";
+    state.rateLimit = { resetAt: null };
+    expect(await deps.checkOutcome("worker-1", step)).toBe("running");
+    expect(acknowledgeMock).not.toHaveBeenCalled();
+  });
+
   it("tracks running per-session independently", async () => {
     const deps = defaultExecutorDeps("c");
     // worker-1 seen running; a different session's idle must not inherit it.
@@ -233,5 +286,52 @@ describe("defaultExecutorDeps.checkOutcome", () => {
     // worker-1 → succeeded; but a fresh session id idles without being seen.
     expect(await deps.checkOutcome("worker-1", step)).toBe("succeeded");
     expect(await deps.checkOutcome("worker-2", step)).toBe("running");
+  });
+});
+
+describe("defaultExecutorDeps.checkOutcome (real statusDetector)", () => {
+  it("reaches succeeded within a few 3s polls after a busy screen settles", async () => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    // Pass the REAL status-detector module to a fresh default-deps import.
+    vi.doMock("@/lib/status-detector", () =>
+      vi.importActual("@/lib/status-detector")
+    );
+    const screens = new Map<string, string>();
+    try {
+      backend.listWithActivity.mockImplementation(async () =>
+        Array.from(screens.keys(), (name) => ({ name, activity: 1_000 }))
+      );
+      backend.capture.mockImplementation(
+        async (name: string) => screens.get(name) ?? ""
+      );
+      vi.advanceTimersByTime(60_000);
+
+      const { defaultExecutorDeps: freshDeps } =
+        await import("@/lib/pipeline/default-deps");
+      const deps = freshDeps(RUN_ID);
+      const name = "claude-worker-1";
+
+      screens.set(name, "Working...\nesc to interrupt\n");
+      const outcomes = [await deps.checkOutcome("worker-1", step)];
+
+      // Turn finished: spinner + busy indicator gone, no prompt/rate limit.
+      screens.set(name, "All done. Wrote STOA_OUTPUT.md.\n");
+      for (
+        let i = 0;
+        i < 10 && outcomes[outcomes.length - 1] === "running";
+        i++
+      ) {
+        vi.advanceTimersByTime(3_000);
+        outcomes.push(await deps.checkOutcome("worker-1", step));
+      }
+      expect(outcomes).toEqual(["running", "running", "succeeded"]);
+    } finally {
+      vi.useRealTimers();
+      vi.doUnmock("@/lib/status-detector");
+      vi.resetModules();
+      backend.listWithActivity.mockReset();
+      backend.capture.mockReset();
+    }
   });
 });

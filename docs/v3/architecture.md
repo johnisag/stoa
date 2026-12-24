@@ -312,9 +312,10 @@ back with defaults (agentCount 4, revision 1).
   (missing/unreadable -> `""`). Step outcome comes from rendered-screen status:
   `dead`/`error` -> failed; `running` sets `seenRunning`; `idle` succeeds only
   after `seenRunning` (initial at-prompt idle is ignored); `waiting` keeps
-  polling (auto-approve handles prompts). Failed steps skip transitive
-  dependents. Run statuses: `pending`, `running`, `succeeded`, `failed`,
-  `partial`, `canceled`, `interrupted`.
+  polling (auto-approve handles prompts), acknowledging a `waiting` with no
+  prompt or rate limit so a finished turn reads `idle` on a later poll. Failed
+  steps skip transitive dependents. Run statuses: `pending`, `running`,
+  `succeeded`, `failed`, `partial`, `canceled`, `interrupted`.
 - **Persistence and views.** Every executor update mirrors `state_json`,
   `status`, and `updated_at` to `workflow_runs` in one write; `ended_at` is set
   once on first terminal status. List endpoints return paginated summaries
