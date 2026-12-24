@@ -131,6 +131,23 @@ describe("getStatusDetail — status + last line from a single capture", () => {
     });
     expect(backend.capture).not.toHaveBeenCalled();
   });
+
+  it("keeps the first parsed reset while the same limit notice stays on screen", async () => {
+    const name = "unit-rl-anchor";
+    const reset = new Date(2040, 0, 1, 15, 0, 0).getTime();
+    vi.setSystemTime(reset - 60_000);
+    screens.set(name, "Claude usage limit reached. Try again at 3pm.\n");
+    expect(
+      (await statusDetector.getStatusDetail(name)).rateLimit?.resetAt
+    ).toBe(reset);
+    vi.setSystemTime(reset + 5_000);
+    expect(
+      (await statusDetector.getStatusDetail(name)).rateLimit?.resetAt
+    ).toBe(reset); // before the fix: 3pm the next day
+    screens.set(name, "> \n");
+    vi.advanceTimersByTime(5_000);
+    expect((await statusDetector.getStatusDetail(name)).rateLimit).toBeNull();
+  });
 });
 
 describe("rate-limit vs error precedence (#51)", () => {

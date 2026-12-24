@@ -278,6 +278,11 @@ class SessionStatusDetector {
   // PREVIOUS status to decide whether a working→idle transition should be held.
   private lastStatuses = new Map<string, SessionStatus>();
 
+  // First parsed reset per session while its limit notice stays on screen. The
+  // notice is static text: re-parsing it against a later "now" would push the
+  // reset into the future forever.
+  private rateLimitResets = new Map<string, number>();
+
   // Cache management
   async refreshCache(): Promise<void> {
     if (Date.now() - this.cache.updatedAt < CONFIG.CACHE_VALIDITY_MS) return;
@@ -424,13 +429,21 @@ class SessionStatusDetector {
     prompt: PromptState | null;
   }> {
     const { status, content } = await this.evaluate(sessionName);
+    const rateLimit = detectRateLimit(content);
+    if (!rateLimit) {
+      this.rateLimitResets.delete(sessionName);
+    } else if (rateLimit.resetAt != null) {
+      const first = this.rateLimitResets.get(sessionName) ?? rateLimit.resetAt;
+      this.rateLimitResets.set(sessionName, first);
+      rateLimit.resetAt = first;
+    }
     // Rate-limit AND prompt detection both ride on the SAME rendered capture (no
     // extra round-trip). Surfaced always-on; the auto-resume / auto-answer
     // decisions + actions live upstream (server.ts status tick).
     return {
       status,
       lastLine: lastNonEmptyLine(content),
-      rateLimit: detectRateLimit(content),
+      rateLimit,
       prompt: detectPrompt(content),
     };
   }
@@ -563,6 +576,9 @@ class SessionStatusDetector {
     }
     for (const [name] of this.lastStatuses) {
       if (!this.sessionExists(name)) this.lastStatuses.delete(name);
+    }
+    for (const [name] of this.rateLimitResets) {
+      if (!this.sessionExists(name)) this.rateLimitResets.delete(name);
     }
   }
 }
