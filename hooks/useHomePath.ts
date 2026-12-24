@@ -26,12 +26,12 @@ export function useHomePath() {
 
   useEffect(() => {
     if (cachedHomePath) return;
-    fetch("/api/files?path=~")
+    fetch("/api/sessions")
       .then((res) => res.json())
       .then((data) => {
-        if (data.path) {
-          cachedHomePath = data.path;
-          setHomePath(data.path);
+        if (data.homeDir) {
+          cachedHomePath = data.homeDir;
+          setHomePath(data.homeDir);
         }
       })
       .catch(() => {});

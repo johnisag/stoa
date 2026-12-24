@@ -70,7 +70,7 @@ describe("useHomePath toTildePath", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
-        json: () => Promise.resolve({ path: "/home/john" }),
+        json: () => Promise.resolve({ homeDir: "/home/john" }),
       })
     );
     const { result } = renderHook(() => useHomePath());

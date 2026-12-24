@@ -68,9 +68,8 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      const body = url.startsWith("/api/files?path=~")
-        ? { path: HOME }
-        : { isGitRepo: false };
+      const body =
+        url === "/api/sessions" ? { homeDir: HOME } : { isGitRepo: false };
       return new Response(JSON.stringify(body), { status: 200 });
     })
   );
