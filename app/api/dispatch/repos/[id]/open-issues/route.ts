@@ -123,10 +123,18 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     // working / in PR / merged (the board owns retrying a failed one).
     if (canDispatchExisting(row.status)) {
       await dispatchOne(repo, row);
+      row = queries.getDispatch(db).get(row.id) as IssueDispatch;
+      if (row.status === "failed") {
+        return NextResponse.json(
+          {
+            error:
+              "The worker failed to start. Check the server log, then Retry it from In flight.",
+          },
+          { status: 500 }
+        );
+      }
     }
-    return NextResponse.json({
-      dispatch: queries.getDispatch(db).get(row.id) as IssueDispatch,
-    });
+    return NextResponse.json({ dispatch: row });
   } catch (error) {
     console.error("dispatch open-issues triage failed:", error);
     return NextResponse.json(

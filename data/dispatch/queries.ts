@@ -250,7 +250,10 @@ export function useCreateIssue() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Failed to create issue");
       // `issue` is null for a local (GitHub-free) task.
-      return data as { issue: { number: number; url: string } | null };
+      return data as {
+        issue: { number: number; url: string } | null;
+        dispatch: IssueDispatch;
+      };
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: dispatchKeys.pending() });
@@ -412,7 +415,7 @@ export function useDispatchAction() {
       if (!res.ok) throw new Error(data.error || `Failed to ${action}`);
       return data;
     },
-    onSuccess: () => {
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: dispatchKeys.pending() });
       qc.invalidateQueries({ queryKey: dispatchKeys.board() });
       qc.invalidateQueries({ queryKey: dispatchKeys.scheduled() });
@@ -473,7 +476,7 @@ export function useTriageDispatch() {
       if (!res.ok) throw new Error(data.error || "Failed to dispatch issue");
       return data as { dispatch: IssueDispatch };
     },
-    onSuccess: (_data, v) => {
+    onSettled: (_data, _error, v) => {
       qc.invalidateQueries({ queryKey: dispatchKeys.openIssues(v.repoId) });
       qc.invalidateQueries({ queryKey: dispatchKeys.pending() });
       qc.invalidateQueries({ queryKey: dispatchKeys.board() });
