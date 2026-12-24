@@ -5,13 +5,12 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
 
 ## Task index
 
 | ID             | Type     | Severity | Title                                                                                                                                    | Lines removed |
 | -------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-B3` | bug      | medium   | Shell drawer stays in the previous session's folder while its header shows the new one                                                   |             0 |
 | `app-shell-B4` | bug      | medium   | Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session                                         |             0 |
 | `app-shell-B5` | bug      | medium   | Paste, Snippets, Select text and Attach file in the tab bar do nothing after a terminal mounts, until something else re-renders the pane |             0 |
 | `app-shell-B6` | bug      | medium   | Detach does not detach on the native pty backend (Windows default): the tab says New Tab but still drives the agent                      |             0 |
@@ -20,29 +19,6 @@
 | `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once                                                    |            80 |
 
 ## Bug fixes
-
-### `app-shell-B3` · Shell drawer stays in the previous session's folder while its header shows the new one
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/Pane/index.tsx`, `test/pane-ui-wiring.test.ts`
-- **Find:** in `components/Pane/index.tsx`, the line `<ResizablePanelHandle className="bg-border/30 hover:bg-primary/30 active:bg-primary/50 h-px cursor-row-resize transition-colors" />`
-- **Symbol:** `Pane (ShellDrawer usage)`
-
-**Problem.** `<ShellDrawer open={true} onOpenChange={setShellDrawerOpen} workingDirectory={session.working_directory} />` has no `key`, so it stays mounted when the pane's active session changes. components/ShellDrawer/index.tsx:37-39 starts the shell only when the socket connects and only once: `if (!terminalRef.current || hasInitialized.current) return; hasInitialized.current = true;`. Its header (line 85) and copy button (line 88) render the current `workingDirectory` prop. The sibling Git surfaces already remount for this reason: Pane 900-902 and 1049-1050 (`// Remount on a repo switch`, `key={gitRoot}`).
-
-**Failure scenario.** Desktop, shell drawer open on session A (/work/a). Click the tab of session B (/work/b) in the same pane. The drawer header now reads /work/b, but the shell is still in /work/a, so a command such as `git reset --hard` or `rm` typed there runs in the wrong repository.
-
-**Change.**
-
-Add `key={session.working_directory}` as the FIRST prop of `<ShellDrawer` (line 1031), with no comment between the tag name and the key.
-
-**Regression test.** test/pane-ui-wiring.test.ts: assert components/Pane/index.tsx contains squash('<ShellDrawer key={session.working_directory}'). Fails today.
-
-**Verify.** `npm run test:unit -- test/pane-ui-wiring.test.ts` · `npx tsc --noEmit`
-
-**Risk.** On the tmux backend the drawer shell lives with its socket, so a program running in it ends when the user switches to a session in a different folder (closing the drawer or going to a view tab already does that). On the pty backend the shell is keyed `shell:<cwd>` and survives. Sessions in the same folder keep sharing the drawer.
-
-**Commit.** `fix(app-shell): Shell drawer stays in the previous session's folder while its header shows the new one`
 
 ### `app-shell-B4` · Phone: an edge swipe that opens the sidebar, or a slanted vertical scroll, also switches session
 
