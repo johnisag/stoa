@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { access, mkdtemp, readFile, rm, unlink, writeFile } from "fs/promises";
 import { promisify } from "util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
 import { resolve } from "path";
 import { createSchema } from "@/lib/db/schema";
@@ -2090,6 +2090,38 @@ describe("Fleet exact-SHA merge runtime", () => {
       });
     }
   );
+
+  it("shares the per-run merge lock across module copies", async () => {
+    seed(db);
+    const fake = fakeRuntime();
+    await requestFleetMerge(RUN_ID, "local", "admin", {
+      db,
+      ...fake.overrides,
+    });
+    vi.resetModules();
+    const serverCopy = await import("@/lib/fleet/merge-runtime");
+
+    await reconcileFleetMerges(
+      {
+        db,
+        ...fake.overrides,
+        verify: async () => {
+          fake.mutateIntegration("untracked");
+          await serverCopy.reconcileFleetMerges(
+            { db, ...fake.overrides, leaseOwner: "server-tick" },
+            RUN_ID
+          );
+          await fake.overrides.git(fake.integration.worktree, ["clean", "-fd"]);
+          return { status: "pass" as const, output: "" };
+        },
+      },
+      RUN_ID
+    );
+
+    expect(
+      db.prepare(`SELECT status FROM fleet_tasks WHERE id = ?`).get(TASK_ID)
+    ).toEqual({ status: "merged" });
+  });
 
   it("removes ignored verifier output before a later verifier can observe it", async () => {
     const gitBinary = resolveBinary("git");

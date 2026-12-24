@@ -5512,7 +5512,12 @@ async function cleanupTerminalIntegration(
   }
 }
 
-const mergeLocks = new Set<string>();
+// Route bundles and server.ts each load their own copy of this module, so the
+// per-run guard must be process-wide (pattern: recovery-gate.ts).
+const mergeGlobal = globalThis as typeof globalThis & {
+  __stoaFleetMergeLocks?: Set<string>;
+};
+const mergeLocks = (mergeGlobal.__stoaFleetMergeLocks ??= new Set<string>());
 
 async function reconcileOneMerge(
   deps: FleetMergeRuntimeDeps,
