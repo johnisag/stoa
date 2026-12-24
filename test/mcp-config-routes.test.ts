@@ -107,7 +107,6 @@ vi.mock("@/lib/mcp-config", async (importOriginal) => {
 });
 
 import { POST as createSession } from "@/app/api/sessions/route";
-import { POST as repairMcpConfig } from "@/app/api/sessions/[id]/mcp-config/route";
 import { sessionLaunchEnv } from "@/lib/session-launch";
 import { McpConfigSetupError } from "@/lib/mcp-config";
 
@@ -117,25 +116,6 @@ function request(body: Record<string, unknown>): Request {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-}
-
-function routeContext(id: string) {
-  return { params: Promise.resolve({ id }) };
-}
-
-function setSession(
-  id: string,
-  agentType: AgentType,
-  workingDirectory: string
-): void {
-  state.session = {
-    id,
-    name: `${agentType} session`,
-    working_directory: workingDirectory,
-    agent_type: agentType,
-    mcp_launch_args: null,
-  };
-  state.sessions.set(id, state.session);
 }
 
 async function createConductor(agentType: AgentType, workingDirectory: string) {
@@ -251,24 +231,6 @@ describe("session routes use provider-native orchestration wiring", () => {
     expect(created.body.error).toMatch(/add failed/);
     expect(state.sessions.size).toBe(0);
     expect(state.persistedMcpArgs).toEqual([]);
-
-    setSession("hermes-repair-failed", "hermes", dir);
-    hermes.register.mockImplementationOnce(() => {
-      throw new McpConfigSetupError(
-        "Cannot configure Hermes orchestration: verification failed"
-      );
-    });
-    const repaired = await repairMcpConfig(
-      request({}) as never,
-      routeContext("hermes-repair-failed")
-    );
-    expect(repaired.status).toBe(503);
-    expect(await repaired.json()).toEqual({
-      error: "Cannot configure Hermes orchestration: verification failed",
-    });
-    expect(
-      state.sessions.get("hermes-repair-failed")?.mcp_launch_args
-    ).toBeNull();
   });
 
   it("allows two conductors to share a cwd without baking either identity", async () => {
@@ -332,146 +294,6 @@ describe("session routes use provider-native orchestration wiring", () => {
       )
     ).toEqual({ STOA_CONDUCTOR_SESSION_ID: secondHermes.body.session?.id });
     expect(existsSync(path.join(hermesDir, ".stoa-conductor"))).toBe(false);
-  });
-
-  it("the repair endpoint dispatches every provider strategy and fails closed for shell", async () => {
-    const kiloDir = path.join(dir, "repair-kilo");
-    const kimiDir = path.join(dir, "repair-kimi");
-    const claudeDir = path.join(dir, "repair-claude");
-    const codexDir = path.join(dir, "repair-codex");
-    const hermesDir = path.join(dir, "repair-hermes");
-    const shellDir = path.join(dir, "repair-shell");
-    mkdirSync(kiloDir);
-    mkdirSync(kimiDir);
-    mkdirSync(claudeDir);
-    mkdirSync(codexDir);
-    mkdirSync(hermesDir);
-    mkdirSync(shellDir);
-
-    setSession("kilo-id", "kilo", kiloDir);
-    expect(
-      (await repairMcpConfig(request({}) as never, routeContext("kilo-id")))
-        .status
-    ).toBe(200);
-    expect(
-      JSON.parse(
-        readFileSync(path.join(kiloDir, ".kilo", "kilo.json"), "utf-8")
-      ).mcp.stoa.environment.CONDUCTOR_SESSION_ID
-    ).toBe("{env:STOA_CONDUCTOR_SESSION_ID}");
-    expect(state.sessions.get("kilo-id")?.mcp_launch_args).toBe("[]");
-
-    setSession("kimi-id", "kimi", kimiDir);
-    expect(
-      (await repairMcpConfig(request({}) as never, routeContext("kimi-id")))
-        .status
-    ).toBe(200);
-    expect(
-      JSON.parse(
-        readFileSync(path.join(kimiDir, ".kimi-code", "mcp.json"), "utf-8")
-      ).mcpServers.stoa.env.CONDUCTOR_SESSION_ID
-    ).toBe("${STOA_CONDUCTOR_SESSION_ID}");
-    expect(state.sessions.get("kimi-id")?.mcp_launch_args).toBe("[]");
-
-    setSession("claude-id", "claude", claudeDir);
-    expect(
-      (await repairMcpConfig(request({}) as never, routeContext("claude-id")))
-        .status
-    ).toBe(200);
-    expect(
-      JSON.parse(readFileSync(path.join(claudeDir, ".mcp.json"), "utf-8"))
-        .mcpServers.stoa.env.CONDUCTOR_SESSION_ID
-    ).toBe("${STOA_CONDUCTOR_SESSION_ID}");
-    expect(state.sessions.get("claude-id")?.mcp_launch_args).toBe("[]");
-
-    setSession("codex-id", "codex", codexDir);
-    expect(
-      (await repairMcpConfig(request({}) as never, routeContext("codex-id")))
-        .status
-    ).toBe(200);
-    expect(
-      JSON.parse(
-        state.persistedMcpArgs.find((entry) => entry.id === "codex-id")!.json
-      ).join(" ")
-    ).toContain("mcp_servers.stoa");
-    expect(existsSync(path.join(codexDir, ".mcp.json"))).toBe(false);
-
-    setSession("hermes-id", "hermes", hermesDir);
-    expect(
-      (await repairMcpConfig(request({}) as never, routeContext("hermes-id")))
-        .status
-    ).toBe(200);
-    expect(hermes.register).toHaveBeenCalledTimes(1);
-    expect(state.sessions.get("hermes-id")?.mcp_launch_args).toBe("[]");
-
-    setSession("shell-id", "shell", shellDir);
-    const shell = await repairMcpConfig(
-      request({}) as never,
-      routeContext("shell-id")
-    );
-    expect(shell.status).toBe(400);
-    expect(await shell.json()).toEqual({
-      error: "Provider shell does not support orchestration",
-    });
-    expect(existsSync(path.join(shellDir, ".mcp.json"))).toBe(false);
-  });
-
-  it("the repair endpoint preserves malformed provider config and returns 409", async () => {
-    const configDir = path.join(dir, ".kimi-code");
-    const configPath = path.join(configDir, "mcp.json");
-    const malformed = '{ "mcpServers": [] }';
-    mkdirSync(configDir);
-    writeFileSync(configPath, malformed);
-    setSession("kimi-malformed", "kimi", dir);
-    const response = await repairMcpConfig(
-      request({}) as never,
-      routeContext("kimi-malformed")
-    );
-    expect(response.status).toBe(409);
-    expect(readFileSync(configPath, "utf-8")).toBe(malformed);
-  });
-
-  it("adopts legacy Claude config only for a durable conductor in the same directory", async () => {
-    const legacyId = "11111111-1111-4111-8111-111111111111";
-    const targetId = "22222222-2222-4222-8222-222222222222";
-    const configPath = path.join(dir, ".mcp.json");
-    const original = JSON.stringify({
-      mcpServers: {
-        stoa: {
-          command: "npx",
-          args: [
-            "tsx",
-            path.join(process.cwd(), "mcp", "orchestration-server.ts"),
-          ],
-          env: {
-            STOA_URL: "http://localhost:3011",
-            CONDUCTOR_SESSION_ID: legacyId,
-          },
-        },
-      },
-    });
-    writeFileSync(configPath, original);
-    setSession(legacyId, "claude", dir);
-    setSession(targetId, "claude", dir);
-
-    const unowned = await repairMcpConfig(
-      request({}) as never,
-      routeContext(targetId)
-    );
-    expect(unowned.status).toBe(409);
-    expect(readFileSync(configPath, "utf-8")).toBe(original);
-
-    state.sessions.get(legacyId)!.mcp_launch_args = "[]";
-    const owned = await repairMcpConfig(
-      request({}) as never,
-      routeContext(targetId)
-    );
-    expect(owned.status).toBe(200);
-    expect(
-      JSON.parse(readFileSync(configPath, "utf-8")).mcpServers.stoa.env
-    ).toEqual({
-      STOA_URL: "http://localhost:3011",
-      CONDUCTOR_SESSION_ID: "${STOA_CONDUCTOR_SESSION_ID}",
-    });
   });
 
   it("session creation preserves malformed Claude config and rolls back the session", async () => {

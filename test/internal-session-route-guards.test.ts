@@ -83,7 +83,6 @@ import { POST as forkSession } from "@/app/api/sessions/[id]/fork/route";
 import { POST as forkSnapshot } from "@/app/api/sessions/[id]/snapshots/[seq]/fork/route";
 import { POST as sendKeys } from "@/app/api/sessions/[id]/send-keys/route";
 import { POST as respond } from "@/app/api/sessions/[id]/respond/route";
-import { POST as repairMcp } from "@/app/api/sessions/[id]/mcp-config/route";
 import { POST as queuePrompt } from "@/app/api/sessions/[id]/queue/route";
 import { GET as preview } from "@/app/api/sessions/[id]/preview/route";
 import { genericSessionRouteFailure } from "@/lib/session-route-access";
@@ -190,19 +189,18 @@ describe("internal session generic-route isolation", () => {
     expect(state.capture).not.toHaveBeenCalled();
   });
 
-  it("rejects generic input, orchestration repair, queueing, and preview before backend side effects", async () => {
+  it("rejects generic input, queueing, and preview before backend side effects", async () => {
     const responses = await Promise.all([
       sendKeys(
         request({ text: "hostile", pressEnter: true }) as never,
         context
       ),
       respond(request({ action: "stop" }) as never, context),
-      repairMcp(request({}) as never, context),
       queuePrompt(request({ text: "hostile queue" }) as never, context),
       preview(request({}, "GET") as never, context),
     ]);
     expect(responses.map((response) => response.status)).toEqual([
-      409, 409, 409, 409, 409,
+      409, 409, 409, 409,
     ]);
     expect(state.exists).not.toHaveBeenCalled();
     expect(state.capture).not.toHaveBeenCalled();
@@ -217,7 +215,6 @@ describe("internal session generic-route isolation", () => {
       "app/api/sessions/[id]/launch/route.ts",
       "app/api/sessions/[id]/send-keys/route.ts",
       "app/api/sessions/[id]/respond/route.ts",
-      "app/api/sessions/[id]/mcp-config/route.ts",
       "app/api/sessions/[id]/queue/route.ts",
       "app/api/sessions/[id]/messages/route.ts",
       "app/api/sessions/[id]/checkpoints/route.ts",
