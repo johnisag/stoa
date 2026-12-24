@@ -28,6 +28,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { getDb, queries } from "@/lib/db";
 import { checkRateLimit } from "@/lib/api-security";
+import { readCappedText } from "@/lib/fleet/http";
 import {
   getWebhookSecret,
   verifyStoaSignature,
@@ -51,26 +52,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 2. Read raw body as text BEFORE parsing JSON — HMAC must be over the exact bytes.
-  let rawBody: string;
-  try {
-    rawBody = await request.text();
-  } catch {
-    return NextResponse.json(
-      { error: "Failed to read request body" },
-      { status: 400 }
-    );
-  }
-
-  // 3. Enforce body size cap before any crypto work (DoS guard).
-  if (Buffer.byteLength(rawBody, "utf8") > MAX_BODY_BYTES) {
-    return NextResponse.json(
-      { error: "Request body too large" },
-      { status: 413 }
-    );
-  }
-
-  // 4. Require secret; fail closed if not configured.
+  // 2. Require secret; fail closed if not configured.
   const secret = getWebhookSecret();
   if (!secret) {
     return NextResponse.json(
@@ -79,7 +61,22 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 5. Detect source and verify signature.
+  // 3. Read capped raw body as text BEFORE parsing JSON — HMAC must be over the exact bytes.
+  let rawBody: string;
+  try {
+    const read = await readCappedText(request, MAX_BODY_BYTES);
+    if ("error" in read) {
+      return NextResponse.json({ error: read.error }, { status: read.status });
+    }
+    rawBody = read.text;
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to read request body" },
+      { status: 400 }
+    );
+  }
+
+  // 4. Detect source and verify signature.
   const githubEvent = request.headers.get("x-github-event");
   const hubSig = request.headers.get("x-hub-signature-256");
   const stoaSig = request.headers.get("x-stoa-signature");
@@ -96,7 +93,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // 6. Parse JSON payload.
+  // 5. Parse JSON payload.
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawBody);
@@ -104,7 +101,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  // 7. Normalise payload to a task descriptor.
+  // 6. Normalise payload to a task descriptor.
   const task = isGitHub
     ? parseGitHubWebhook(parsed, githubEvent!)
     : parseStoaWebhook(parsed);
@@ -120,7 +117,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // 8. Resolve the target dispatch repo from the task.repo field.
+  // 7. Resolve the target dispatch repo from the task.repo field.
   const db = getDb();
   let repo: DispatchRepo | undefined;
 
@@ -149,7 +146,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // 9. Insert the dispatch row.
+  // 8. Insert the dispatch row.
   const id = randomUUID();
   const nowIso = new Date().toISOString();
 

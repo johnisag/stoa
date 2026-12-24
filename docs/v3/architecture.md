@@ -432,7 +432,8 @@ timestamps are UTC ISO strings.
 ## 8. Security boundaries
 
 - **Auth, scopes, and tunnels.** `server.ts` enforces token/origin gates on HTTP
-  and WebSockets (except the delegated Fleet capability endpoint); loopback is
+  and WebSockets (except the delegated Fleet capability endpoint and
+  `POST /api/webhooks/intake`, which checks its own HMAC signature); loopback is
   trusted unless `STOA_REQUIRE_AUTH=1` and Tailscale trust is handled in
   `lib/auth.ts`. Tokens are instance-wide `admin` or `observer` only (SHA-256
   hashed at rest; no per-project token allowlist). `server.ts` stamps and

@@ -10,8 +10,9 @@ the [setup guide](setup/README.md); contributor rules in [AGENTS.md](../AGENTS.m
 ## Authentication, scopes, and access rules
 
 When a server token exists, `server.ts` applies its auth gate to every request
-except the delegated Fleet capability-action endpoint. Loopback callers are
-trusted unless `STOA_REQUIRE_AUTH=1`; trusted Tailscale callers follow
+except the delegated Fleet capability-action endpoint and the webhook intake
+(`POST /api/webhooks/intake`, which checks its own HMAC signature). Loopback
+callers are trusted unless `STOA_REQUIRE_AUTH=1`; trusted Tailscale callers follow
 `lib/auth.ts`. Pass a token via `Authorization: Bearer <token>`, the auth cookie,
 or `?token=<token>` on a first page load (sets the cookie and redirects to the
 clean URL). Unauthorized requests get `401`.
