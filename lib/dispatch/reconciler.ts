@@ -654,6 +654,18 @@ export async function reviewGatePass(): Promise<void> {
         repo.repo_slug
       );
       if (
+        d.review_decision &&
+        d.review_sha &&
+        !d.fixer_session_id &&
+        verdict.headRefOid &&
+        verdict.headRefOid !== d.review_sha &&
+        !isAlive(d.ci_fixer_session_id) &&
+        !isAlive(d.rebase_fixer_session_id)
+      ) {
+        queries.resetReviewAfterRebase(db).run(d.id);
+        continue;
+      }
+      if (
         verdict.complete &&
         verdict.decision &&
         verdict.decision !== decision

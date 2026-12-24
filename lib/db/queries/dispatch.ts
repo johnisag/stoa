@@ -113,10 +113,11 @@ export const dispatchQueries = {
   // the cached panel verdict + SHA so a fresh critic re-reviews the REBASED head. A
   // rebase resolution rewrites the diff; it must never auto-merge under the pre-rebase
   // APPROVED (the same "never merge unreviewed code" rule the session ceremony pins).
+  // Bumps fix_rounds too so old round-matched verdict markers cannot match the new panel.
   resetReviewAfterRebase: (db: Database.Database) =>
     getStmt(
       db,
-      `UPDATE issue_dispatches SET reviewer_session_id = NULL, review_decision = NULL, review_sha = NULL, rebase_fixer_session_id = NULL, updated_at = datetime('now') WHERE id = ?`
+      `UPDATE issue_dispatches SET reviewer_session_id = NULL, review_decision = NULL, review_sha = NULL, rebase_fixer_session_id = NULL, fix_rounds = fix_rounds + 1, updated_at = datetime('now') WHERE id = ?`
     ),
 
   // Merge train: the PR is MERGEABLE again — zero the rebase counter so the cap

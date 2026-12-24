@@ -29,6 +29,11 @@ vi.mock("@/lib/dispatch/issues", () => ({
   listEligibleIssues: vi.fn(async () => []),
   getPRForBranchAnyState: vi.fn(async () => null),
 }));
+vi.mock("@/lib/dispatch/reviewer", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/lib/dispatch/reviewer")>();
+  return { ...actual, aggregatePanelVerdict: vi.fn() };
+});
 vi.mock("@/lib/session-backend", () => ({
   getSessionBackend: () => ({ list: backendList }),
 }));
@@ -42,9 +47,14 @@ vi.mock("@/lib/db", async (importOriginal) => {
 });
 
 import { randomUUID } from "crypto";
-import { reconcileTick, sweepActiveWorkers } from "@/lib/dispatch/reconciler";
+import {
+  reconcileTick,
+  reviewGatePass,
+  sweepActiveWorkers,
+} from "@/lib/dispatch/reconciler";
 import { queries } from "@/lib/db";
 import { dispatchOne } from "@/lib/dispatch/dispatcher";
+import { aggregatePanelVerdict } from "@/lib/dispatch/reviewer";
 import { readRateLimitWindow } from "@/lib/rate-limit-window-source";
 import type { RateLimitWindow } from "@/lib/rate-limit-window";
 import {
@@ -120,6 +130,12 @@ beforeEach(() => {
   vi.mocked(listEligibleIssues).mockResolvedValue([]);
   vi.mocked(getPRForBranchAnyState).mockResolvedValue(null);
   backendList.mockResolvedValue([]);
+  vi.mocked(aggregatePanelVerdict).mockResolvedValue({
+    byLens: {},
+    complete: false,
+    decision: null,
+    headRefOid: null,
+  });
   vi.mocked(readRateLimitWindow).mockReturnValue(null); // no window unless a test sets one
 });
 
@@ -496,5 +512,80 @@ describe("reconcileTick — M2c proactive rate-limit backoff", () => {
 
     expect(vi.mocked(dispatchOne)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(readRateLimitWindow)).not.toHaveBeenCalled();
+  });
+});
+
+describe("reviewGatePass — verdict pinned to reviewed commit", () => {
+  function addApprovedPrOpen(repoId: string): string {
+    const id = `disp-${candSeq++}`;
+    db()
+      .prepare(
+        `INSERT INTO issue_dispatches
+           (id, repo_id, issue_number, status, worktree_path, branch_name, pr_number, reviewer_session_id, review_decision, review_sha, fix_rounds, dispatched_at)
+         VALUES (?, ?, 42, 'pr_open', '/tmp/wt', 'feature/x', 7, 'rev-session-1', 'APPROVED', 'A', 0, datetime('now'))`
+      )
+      .run(id, repoId);
+    return id;
+  }
+
+  const getReviewRow = (id: string) =>
+    queries.getDispatch(db()).get(id) as IssueDispatch;
+
+  it("resetReviewAfterRebase clears review columns and raises fix_rounds by 1", () => {
+    const repo = addRepo({ review_gate: 1 });
+    const id = addApprovedPrOpen(repo);
+
+    queries.resetReviewAfterRebase(db()).run(id);
+
+    const row = getReviewRow(id);
+    expect(row.reviewer_session_id).toBeNull();
+    expect(row.review_decision).toBeNull();
+    expect(row.review_sha).toBeNull();
+    expect(row.fix_rounds).toBe(1);
+  });
+
+  it("resets a cached approval when headRefOid moved to 'B' from review_sha 'A'", async () => {
+    const repo = addRepo({ review_gate: 1 });
+    const id = addApprovedPrOpen(repo);
+    vi.mocked(aggregatePanelVerdict).mockResolvedValue({
+      byLens: {
+        correctness: "APPROVE",
+        conventions: "APPROVE",
+        simplicity: "APPROVE",
+      },
+      complete: true,
+      decision: "APPROVED",
+      headRefOid: "B",
+    });
+
+    await reviewGatePass();
+
+    const row = getReviewRow(id);
+    expect(row.review_decision).toBeNull();
+    expect(row.review_sha).toBeNull();
+    expect(row.fix_rounds).toBe(1);
+  });
+
+  it("leaves the cached approval unchanged when headRefOid matches review_sha 'A'", async () => {
+    const repo = addRepo({ review_gate: 1 });
+    const id = addApprovedPrOpen(repo);
+    vi.mocked(aggregatePanelVerdict).mockResolvedValue({
+      byLens: {
+        correctness: "APPROVE",
+        conventions: "APPROVE",
+        simplicity: "APPROVE",
+      },
+      complete: true,
+      decision: "APPROVED",
+      headRefOid: "A",
+    });
+
+    await reviewGatePass();
+
+    const row = getReviewRow(id);
+    expect(row.review_decision).toBe("APPROVED");
+    expect(row.review_sha).toBe("A");
+    expect(row.reviewer_session_id).toBe("rev-session-1");
+    expect(row.fix_rounds).toBe(0);
   });
 });
