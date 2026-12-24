@@ -11,7 +11,7 @@ interface SwipeSidebarProps {
 }
 
 /** px from the left screen edge that starts an open-swipe when closed. */
-const EDGE_ZONE = 20;
+export const EDGE_ZONE = 20;
 /** px a drag must travel to commit (open or close). */
 const COMMIT_THRESHOLD = 50;
 /** px a drag travels before it picks an axis. A mostly vertical drag is a

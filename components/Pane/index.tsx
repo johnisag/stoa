@@ -54,6 +54,7 @@ import {
 } from "@/lib/git-change-editor-path";
 import { ShellDrawer } from "@/components/ShellDrawer";
 import { PromptQueueModal } from "@/components/PromptQueueModal";
+import { EDGE_ZONE } from "@/components/mobile/SwipeSidebar";
 import { useSnapshot } from "valtio";
 import { fileOpenStore, fileOpenActions } from "@/stores/fileOpen";
 import { paneCommandStore, paneCommandActions } from "@/stores/paneCommands";
@@ -584,7 +585,7 @@ export const Pane = memo(function Pane({
   // Swipe gesture handling for mobile session switching (terminal view only).
   // Cycle over the shared sidebar order so swipe agrees with More's Previous/Next
   // and Alt+arrows (worker sessions excluded).
-  const touchStartX = useRef<number | null>(null);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
   const switchOrder = useMemo(
     () => getSwitchableSessionOrder(sessions, projects),
     [sessions, projects]
@@ -595,22 +596,24 @@ export const Pane = memo(function Pane({
   const handleTouchStart = useCallback(
     (e: React.TouchEvent) => {
       if (viewMode !== "terminal") return;
-      touchStartX.current = e.touches[0].clientX;
+      const { clientX: x, clientY: y } = e.touches[0];
+      touchStart.current = x < EDGE_ZONE ? null : { x, y };
     },
     [viewMode]
   );
 
   const handleTouchEnd = useCallback(
     (e: React.TouchEvent) => {
-      if (viewMode !== "terminal" || touchStartX.current === null) return;
-
-      const diff = e.changedTouches[0].clientX - touchStartX.current;
-      touchStartX.current = null;
-
-      if (Math.abs(diff) <= SWIPE_THRESHOLD) return;
+      const start = touchStart.current;
+      if (viewMode !== "terminal" || !start) return;
+      touchStart.current = null;
+      const dx = e.changedTouches[0].clientX - start.x;
+      const dy = e.changedTouches[0].clientY - start.y;
+      if (Math.abs(dx) <= SWIPE_THRESHOLD || Math.abs(dy) >= Math.abs(dx))
+        return;
 
       if (currentIndex === -1) return;
-      const nextIndex = diff > 0 ? currentIndex - 1 : currentIndex + 1;
+      const nextIndex = dx > 0 ? currentIndex - 1 : currentIndex + 1;
       if (nextIndex >= 0 && nextIndex < switchOrder.length) {
         onSelectSession?.(switchOrder[nextIndex]);
       }
