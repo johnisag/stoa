@@ -5,57 +5,17 @@
 
 - **Package key:** `views-secondary`
 - **Scope:** Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −100 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −100 lines
 
 ## Task index
 
 | ID                   | Type | Severity | Title                                                                                                             | Lines removed |
 | -------------------- | ---- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
-| `views-secondary-B1` | bug  | high     | Activity view stays on Loading in the 24h/7d/30d windows and refetches in an endless loop                         |             0 |
 | `views-secondary-B2` | bug  | high     | Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works |             0 |
 | `views-secondary-B3` | bug  | medium   | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened         |            60 |
 | `views-secondary-B4` | bug  | medium   | Cost panel "By provider" lists models and session-name fragments instead of providers                             |            40 |
 
 ## Bug fixes
-
-### `views-secondary-B1` · Activity view stays on Loading in the 24h/7d/30d windows and refetches in an endless loop
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `components/views/ActivityView/index.tsx`, `test/activity-view.test.tsx` (new)
-- **Find:** in `components/views/ActivityView/index.tsx`, the line `const win = WINDOWS.find((w) => w.key === windowKey) ?? WINDOWS[1];`
-- **Symbol:** `ActivityView`
-
-**Problem.** Line 116: `const since = win.days != null ? Date.now() - win.days * DAY : undefined;` runs on every render, and `since` is part of the query key (data/audit/keys.ts: `fleet: (filters) => ["audit", "fleet", filters]`). So each render makes a new query: data is undefined, a fetch starts, its completion re-renders, and the next key is new again. The default window is "7d".
-Reproduced by bundling the real component and running it in jsdom against a fake 20 ms server: default 7d window, 3 s = 137 requests, 137 different keys, no row ever shown. The "All" window (since = undefined) = 1 request, rows shown. With the fix below applied in memory: 1 request in 3 s, row shown, and switching window or category costs exactly one more request each.
-The loop only ends if a response lands in the same millisecond as the render, which happens with an instantly resolving test stub but not with a real server.
-
-**Failure scenario.** Open Activity from the navigation (default window 7d). The list stays on "Loading…", the header says "0 events" and both export buttons are disabled. Meanwhile the browser sends back-to-back GET /api/audit requests for as long as the tab is open; each one runs a SELECT, a COUNT(*) and getAllSessions on the server.
-
-**Change.**
-
-In components/views/ActivityView/index.tsx only:
-
-1. Line 10: `import { useState } from "react";` -> `import { useMemo, useState } from "react";`
-2. Replace line 116 with:
-
-```ts
-// Fixed per window choice: a new Date.now() on every render would be a new
-// query key every time, so the query would restart forever.
-const since = useMemo(
-  () => (win.days != null ? Date.now() - win.days * DAY : undefined),
-  [win]
-);
-```
-
-`win` is an element of the module-level WINDOWS array, so its reference is stable. Do not change data/audit/keys.ts.
-
-**Regression test.** New file test/activity-view.test.tsx starting with `// @vitest-environment jsdom`. Stub global fetch with a vi.fn that WAITS about 20 ms (setTimeout) and then returns JSON `{ events: [{ id: 1, session_key: "k", session_name: "Alpha", event_type: "input_enter", payload: null, created_at: Date.now() }], total: 1, limit: 200, offset: 0 }`. Render `<QueryClientProvider client={new QueryClient()}><ActivityView /></QueryClientProvider>` (no TooltipProvider needed). Assert `await screen.findByText("Alpha")`, wait 100 ms, then `expect(fetchMock).toHaveBeenCalledTimes(1)`. The delay matters: with an instantly resolving stub the broken code can show the row by luck. With a 20 ms stub the current code made 64 requests in 1.5 s and never showed the row.
-
-**Verify.** `npm run test:unit -- test/activity-view.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** The window start is fixed while that window stays selected, so a tab left open for days on "24h" keeps some older rows at the bottom. New events still arrive because no `until` is sent.
-
-**Commit.** `fix(views-secondary): Activity view stays on Loading in the 24h/7d/30d windows and refetches in an endless loop`
 
 ### `views-secondary-B2` · Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works
 

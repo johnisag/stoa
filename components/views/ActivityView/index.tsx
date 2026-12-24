@@ -7,7 +7,7 @@
  * Insight (AnalyticsView) summarizes the same ledger; this shows the individual rows.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { History, RefreshCw, HelpCircle, X, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -113,7 +113,12 @@ export function ActivityView({ onClose }: { onClose?: () => void }) {
 
   const win = WINDOWS.find((w) => w.key === windowKey) ?? WINDOWS[1];
   const cat = CATEGORIES.find((c) => c.key === category) ?? CATEGORIES[0];
-  const since = win.days != null ? Date.now() - win.days * DAY : undefined;
+  // Fixed per window choice: a new Date.now() on every render would be a new
+  // query key every time, so the query would restart forever.
+  const since = useMemo(
+    () => (win.days != null ? Date.now() - win.days * DAY : undefined),
+    [win]
+  );
 
   const filters: AuditFilters = { types: cat.types, since, limit };
   const { data, isLoading, isError, refetch, isFetching } = useFleetAuditQuery(
