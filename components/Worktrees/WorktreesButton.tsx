@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Trash2, Loader2, AlertTriangle } from "lucide-react";
 import {
   Dialog,
@@ -10,19 +10,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { useConfirm } from "@/components/ConfirmProvider";
-
-interface WorktreeRow {
-  path: string;
-  branch: string;
-  projectId: string;
-  projectName: string;
-  attached: boolean;
-  sessionId: string | null;
-  sessionName: string | null;
-  dirty: boolean;
-  ahead: number;
-  behind: number;
-}
+import { useWorktrees, type StoaWorktree } from "@/data/worktrees/queries";
+import { worktreesKeys } from "@/data/worktrees/keys";
 
 const baseName = (p: string) => p.split(/[/\\]/).filter(Boolean).pop() || p;
 
@@ -31,8 +20,8 @@ function WorktreeRowItem({
   onReclaim,
   reclaiming,
 }: {
-  wt: WorktreeRow;
-  onReclaim: (wt: WorktreeRow) => void;
+  wt: StoaWorktree;
+  onReclaim: (wt: StoaWorktree) => void;
   reclaiming: boolean;
 }) {
   return (
@@ -101,14 +90,12 @@ export function WorktreesDialog({
   const confirm = useConfirm();
   const queryClient = useQueryClient();
 
-  const { data, isLoading, isError } = useQuery({
-    queryKey: ["worktrees"],
-    queryFn: async (): Promise<{ worktrees: WorktreeRow[] }> => {
-      const res = await fetch("/api/worktrees");
-      if (!res.ok) throw new Error("Failed to load worktrees");
-      return res.json();
-    },
-    enabled: open, // only hit git when the panel is open
+  const {
+    data: worktrees = [],
+    isLoading,
+    isError,
+  } = useWorktrees({
+    enabled: open,
   });
 
   const reclaim = useMutation({
@@ -123,11 +110,11 @@ export function WorktreesDialog({
       return d;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["worktrees"] });
+      queryClient.invalidateQueries({ queryKey: worktreesKeys.all });
     },
   });
 
-  const onReclaim = async (wt: WorktreeRow) => {
+  const onReclaim = async (wt: StoaWorktree) => {
     const ok = await confirm({
       title: `Reclaim ${wt.branch}?`,
       description: (
@@ -148,7 +135,6 @@ export function WorktreesDialog({
     if (ok) reclaim.mutate(wt.path);
   };
 
-  const worktrees = data?.worktrees ?? [];
   const orphans = worktrees.filter((w) => !w.attached).length;
 
   return (

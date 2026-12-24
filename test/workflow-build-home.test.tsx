@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { WorkflowsView } from "@/components/views/WorkflowsView";
 import { WorkflowsHelp } from "@/components/views/WorkflowsView/WorkflowsHelp";
+import { WorktreesDialog } from "@/components/Worktrees/WorktreesButton";
 import { savedRow, step, docWith } from "./workflow-fixtures";
 
 vi.mock("sonner", () => ({
@@ -310,6 +311,35 @@ describe("Build home", () => {
       ).value
     ).toBe("Edited before help");
     expect(screen.getByText("Unsaved")).toBeTruthy();
+  });
+});
+
+describe("Worktrees dialog query cache sharing", () => {
+  it("does not poison the worktrees cache shape for the open workflow builder", async () => {
+    render(
+      <>
+        <WorktreesDialog open onOpenChange={() => {}} />
+        <WorkflowsView tabId="t1" sessions={[]} />
+      </>,
+      { wrapper: createWrapper() }
+    );
+
+    // Wait for the dialog's own /api/worktrees fetch to resolve and cache.
+    await screen.findByText(/No worktrees yet/);
+    await waitFor(() => {
+      const calls = vi.mocked(fetch).mock.calls;
+      expect(
+        calls.some(([url]) => String(url).startsWith("/api/worktrees"))
+      ).toBe(true);
+    });
+
+    fireEvent.click(await screen.findByText("Ship the fleet"));
+    expect(
+      await screen.findByRole("region", {
+        name: "Workflow builder",
+        hidden: true,
+      })
+    ).toBeTruthy();
   });
 });
 

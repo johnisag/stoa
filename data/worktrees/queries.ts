@@ -21,10 +21,11 @@ async function fetchWorktrees(): Promise<StoaWorktree[]> {
   return data.worktrees || [];
 }
 
-export function useWorktrees() {
+export function useWorktrees({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: worktreesKeys.all,
     queryFn: fetchWorktrees,
+    enabled,
     staleTime: 10000,
   });
 }
