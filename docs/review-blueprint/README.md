@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **122 tasks in 21 packages**: 87 bug fixes
-(0 critical, 40 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **121 tasks in 21 packages**: 86 bug fixes
+(0 critical, 39 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5611 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -130,7 +130,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      6 |         0 |        1 |                 75 |
 | 12  | [Dispatch: API routes, client data, DispatchView, webhooks](packages/12-dispatch-ui.md)                               |      3 |         0 |        0 |                  0 |
 | 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      5 |         0 |        0 |                  0 |
-| 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      2 |         0 |        1 |                 90 |
+| 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      1 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      4 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      8 |         1 |        0 |                515 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      5 |         1 |        0 |                130 |
@@ -139,7 +139,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      7 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      6 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      4 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **87** |    **15** |   **20** |           **5611** |
+|     | **Total**                                                                                                             | **86** |    **15** |   **20** |           **5611** |
 
 ## Bug fixes by severity
 
@@ -173,7 +173,6 @@ an edge case; **low** = rare and cosmetic.
 | high     | [`projects-devservers-B1`](packages/20-projects-devservers.md) | Dev servers are identified by port: Stop/Start/Remove can kill a browser or another project's server, while the real server can survive                            | high       |
 | high     | [`projects-devservers-B2`](packages/20-projects-devservers.md) | Windows: dev servers inherit Stoa's own NODE_ENV=production and PORT=3011                                                                                          | high       |
 | high     | [`projects-devservers-B3`](packages/20-projects-devservers.md) | Project Settings: saved dev servers, startup commands and repositories do not show up, because the project list is refetched before they are written               | high       |
-| high     | [`schedules-B1`](packages/14-schedules.md)                     | Editing a task to a different action kind keeps the old action_kind, so the task breaks and disables itself                                                        | high       |
 | high     | [`schedules-B2`](packages/14-schedules.md)                     | One-shot tasks created through the default MCP/legacy shape cannot be paused, enabled or renamed (422), and Edit turns them into 'Daily 09:00'                     | high       |
 | high     | [`session-api-B2`](packages/16-session-api.md)                 | Status poll stores another session's Claude conversation id when two sessions share a folder                                                                       | high       |
 | high     | [`session-api-B3`](packages/16-session-api.md)                 | "Fresh start" opens the new session without the summary unless Claude shows an auto-accept status line                                                             | high       |
@@ -302,7 +301,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/task-review.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-review-B2`](packages/03-fleet-review.md), [`fleet-review-B3`](packages/03-fleet-review.md), [`fleet-review-B4`](packages/03-fleet-review.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/git.ts`: [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-planning-B5`](packages/06-fleet-planning.md), [`session-api-B4`](packages/16-session-api.md)
 - `lib/orchestration.ts`: [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/schedule-manual.ts`: [`schedules-B1`](packages/14-schedules.md), [`schedules-S1`](packages/14-schedules.md), [`session-api-B5`](packages/16-session-api.md)
+- `lib/schedule-manual.ts`: [`schedules-S1`](packages/14-schedules.md), [`session-api-B5`](packages/16-session-api.md)
 - `lib/session-cost.ts`: [`views-secondary-B4`](packages/15-views-secondary.md), [`session-automation-B5`](packages/17-session-automation.md), [`session-automation-D1`](packages/17-session-automation.md)
 - `lib/status-detector.ts`: [`dispatch-core-B3`](packages/11-dispatch-core.md), [`session-api-B9`](packages/16-session-api.md), [`session-automation-B1`](packages/17-session-automation.md)
 - `lib/worktrees.ts`: [`fleet-planning-B4`](packages/06-fleet-planning.md), [`dispatch-core-B5`](packages/11-dispatch-core.md), [`dispatch-core-B7`](packages/11-dispatch-core.md)

@@ -553,11 +553,3 @@ export function handlerForScheduleRow(row: ScheduleRow): ScheduleTargetHandler {
     ? HANDLERS[row.action_kind as ScheduleActionKind]!
     : sendPromptHandler;
 }
-
-/** True while a target of this kind keeps its occurrence open past the launch
- * (the tick reconciles these against their canonical state). assistant_turn
- * stays listed so a legacy in-flight occurrence is settled canceled by the
- * progression pass instead of blocking forever. */
-export function isLongRunningKind(kind: string): boolean {
-  return kind === "assistant_turn" || kind === "start_workflow";
-}

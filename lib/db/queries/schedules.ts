@@ -34,7 +34,7 @@ export const scheduleQueries = {
     getStmt(
       db,
       `UPDATE schedules
-       SET name = ?, session_id = ?, prompt = ?, target_json = ?,
+       SET name = ?, session_id = ?, prompt = ?, target_json = ?, action_kind = ?,
            recurrence = ?, schedule_json = ?, timezone = ?, missed_policy = ?,
            next_run_at = ?, action_hash = ?, version = ?, enabled = ?,
            updated_at = datetime('now')

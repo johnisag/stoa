@@ -20,9 +20,9 @@ import {
   isScheduleRunTerminal,
 } from "./schedule-contract";
 import { SCHEDULE_LIST_LIMIT } from "./scheduler";
-import { actionFromRow, elapsedInstants } from "./schedule-definition";
+import { actionFromRun, elapsedInstants } from "./schedule-definition";
 import {
-  handlerForScheduleRow,
+  getTargetHandler,
   type ScheduleDispatchDeps,
   type ScheduleExecuteResult,
 } from "./schedule-targets";
@@ -61,8 +61,8 @@ function resolveInFlightRun(
   const row =
     (queries.getSchedule(db).get(run.schedule_id) as ScheduleRow | undefined) ??
     null;
-  const action = row ? actionFromRow(row) : null;
-  const handler = row && action ? handlerForScheduleRow(row) : null;
+  const action = row ? actionFromRun(run, row) : null;
+  const handler = action ? getTargetHandler(action.kind) : null;
   const lease = parseLease(run.dispatch_lease_json);
   const leaseOwned =
     lease !== null &&
