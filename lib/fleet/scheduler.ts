@@ -3473,7 +3473,7 @@ export async function reconcileFleetRuns(
     throw new Error("fleet scheduler recovery has not completed");
   }
   const deps = schedulerDeps(overrides);
-  await reconcilePendingCleanup(deps);
+  await recoverFleetRuns(deps, { markActive: false });
   // Sampling and aggregate budget enforcement are control-plane work, not a
   // worker phase. Planners and reviewers can accrue cost while a run is still
   // draft, and fixers remain paid owners while the presentation status is
@@ -3747,13 +3747,6 @@ export async function recoverFleetRuns(
       });
     }
   }
-}
-
-export async function recoverFleetRun(
-  runId: string,
-  overrides: Partial<FleetSchedulerDeps> = {}
-): Promise<void> {
-  await recoverFleetRuns(overrides, { runId, markActive: false });
 }
 
 export async function initializeFleetScheduler(): Promise<void> {

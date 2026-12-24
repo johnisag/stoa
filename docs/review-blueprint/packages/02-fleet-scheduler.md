@@ -11,7 +11,6 @@
 
 | ID                   | Type      | Severity | Title                                                                                                                                                              | Lines removed |
 | -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-scheduler-B1` | bug       | high     | recovery_required is cleared only at process start, so a run left unresolved by recovery (or by a failed worker kill) stays locked until the next restart          |             6 |
 | `fleet-scheduler-B2` | bug       | high     | Dependents blocked by a failed upstream never become ready again, even after the upstream is retried and merged                                                    |             0 |
 | `fleet-scheduler-B3` | bug       | medium   | A run's own PTY and provider limits are compared with host-wide usage, so a run with a low limit is starved by other runs; the pre-checks also duplicate admission |            70 |
 | `fleet-scheduler-B4` | bug       | medium   | Every budget-denied reviewer attempt leaves six permanent lease rows, on every 5-second tick                                                                       |             2 |
@@ -23,29 +22,6 @@
 | `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                                                       |            62 |
 
 ## Bug fixes
-
-### `fleet-scheduler-B1` · recovery_required is cleared only at process start, so a run left unresolved by recovery (or by a failed worker kill) stays locked until the next restart
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/scheduler.ts`, `lib/fleet/service.ts`, `lib/fleet/operator-actions.ts`, `lib/auto-features.ts`, `components/views/FleetManagementView/index.tsx`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/scheduler.ts`, the line `export async function reconcileFleetRuns(`
-- **Symbol:** `reconcileFleetRuns / recoverFleetRuns / recoverFleetRun`
-
-**Problem.** recoverFleetRuns leaves a run flagged when a spawning worker's 2-minute lease (LEASE_MS, line 110) has not expired: `if (!expired) { unresolved = true; continue; }`, then sets the run to paused/recovery_unresolved with recovery_required still 1. initializeFleetScheduler then calls setFleetSchedulerReady(true), and startRecoverableFleetRuntime stops the recovery timer after that first success (auto-features.ts, activate()). After that nothing re-checks the run: claimFleetRunsForReconciliation filters recovery_required = 0 and reconcileFleetRun returns 0 at line 3366 (its comment refers to a recovery loop that no longer runs). `rg recovery_required` shows the flag is set to 0 only in recoverFleetRuns and in cancel (service.ts:2070). Resume is refused with 503 (service.ts:1471, fleetLaunchBlockedResult), and that is exactly what the UI button 'Retry recovery' calls (index.tsx:2484-2497). killFleetWorker sets the same flag at runtime when the stop fails (operator-actions.ts:933-937), with the same dead end. recoverFleetRun (3752-3757) was exported for this case and has no caller.
-
-**Failure scenario.** The server restarts within two minutes of a worker launch whose session did not survive. The run is paused with 'recovery_unresolved'. Even after the lease expires, 'Retry recovery', task retry, merge and skip all return 503 until the server is restarted again or the run is canceled. The same happens to a running run right after a 'Kill worker' whose stop fails.
-
-**Change.**
-
-1. In reconcileFleetRuns replace `await reconcilePendingCleanup(deps);` (line 3476) with `await recoverFleetRuns(deps, { markActive: false });`. recoverFleetRuns already begins with reconcilePendingCleanup, and with no flagged run it is one extra SELECT. 2) Delete the unused export recoverFleetRun (3752-3757). Do not change the 503 on resume (pinned by test/fleet-service.test.ts). An unresolved run stays paused, but its flag clears once the lease has expired, so Resume works.
-
-**Regression test.** test/fleet-scheduler.test.ts: addRun(); one task with status 'leasing', current_attempt 1, lease_expires_at '2026-08-01T12:01:00.000Z'; one worker with status 'spawning', the same lease and no session. `await recoverFleetRuns(deps)` (now 12:00:00) leaves the run paused with recovery_required 1. Then `await reconcileFleetRuns({ ...deps, now: () => new Date('2026-08-01T12:01:01.000Z') })` must give recovery_required 0, worker failed/recovery_expired and task ready. Today the flag stays 1.
-
-**Verify.** `npm run test:unit -- test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Do not add a launchingWorkers skip to recoverFleetRuns: it would break 'recovers the exact owned session across the post-insert crash window'. If a flagged run has a launch in flight from another loop, it may be paused once and need a Resume. Land it with the per-run isolation finding below, so that one failing flagged run cannot abort the tick.
-
-**Commit.** `fix(fleet-scheduler): recovery_required is cleared only at process start, so a run left unresolved by recovery (`
 
 ### `fleet-scheduler-B2` · Dependents blocked by a failed upstream never become ready again, even after the upstream is retried and merged
 
