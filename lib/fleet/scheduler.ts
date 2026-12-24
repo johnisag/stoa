@@ -1258,15 +1258,11 @@ async function launchLease(
     let attemptContract: FleetWorkerAttemptContract;
     let result: FleetSpawnResult;
     try {
-      const expectedBaseSha = lease.dependencies.length
-        ? lease.task.base_sha
-        : lease.run.automation_base_sha;
+      const expectedBaseSha =
+        (lease.dependencies.length ? lease.task.base_sha : null) ??
+        lease.run.automation_base_sha;
       if (!FULL_GIT_SHA.test(expectedBaseSha ?? "")) {
-        throw new Error(
-          lease.dependencies.length
-            ? "Fleet dependency task has no exact integrated base commit"
-            : "Fleet run has no exact approved base commit"
-        );
+        throw new Error("Fleet run has no exact approved base commit");
       }
       attemptContract = await deps.prepareAttempt({
         runId: lease.run.id,

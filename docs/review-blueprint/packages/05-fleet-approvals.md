@@ -5,41 +5,17 @@
 
 - **Package key:** `fleet-approvals`
 - **Scope:** Fleet: approval controls, plan review, operator actions, interrupts.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −86 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −84 lines
 
 ## Task index
 
-| ID                   | Type     | Severity | Title                                                                                                                         | Lines removed |
-| -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-approvals-B2` | bug      | high     | Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task) |             2 |
-| `fleet-approvals-B3` | bug      | high     | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session                                 |             0 |
-| `fleet-approvals-B4` | bug      | high     | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever                      |             0 |
-| `fleet-approvals-S1` | simplify | medium   | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice                       |            84 |
+| ID                   | Type     | Severity | Title                                                                                                    | Lines removed |
+| -------------------- | -------- | -------- | -------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-approvals-B3` | bug      | high     | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session            |             0 |
+| `fleet-approvals-B4` | bug      | high     | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever |             0 |
+| `fleet-approvals-S1` | simplify | medium   | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice  |            84 |
 
 ## Bug fixes
-
-### `fleet-approvals-B2` · Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task)
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/approval-controls.ts`, `lib/fleet/scheduler.ts`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/approval-controls.ts`, the line `export function convertFleetTaskToReadOnly(`
-- **Symbol:** `convertFleetTaskToReadOnly (root cause: launchLease in lib/fleet/scheduler.ts)`
-
-**Problem.** convertFleetTaskToReadOnly sets `task_type = 'explore', file_claims_json = '[]'` and deletes the task's claims. A claim-free task ends as `completed` (report-runtime.ts:318-325: `const readOnly = input.plannedClaims.length === 0; if (readOnly) { ... taskStatus: "completed"`) and is never integrated (merge-readiness.ts:344: `if (["completed", "skipped"].includes(task.status)) continue;`). `completed` satisfies dependents (scheduler.ts:100 and 553-565), so they are leased. launchLease then computes `const expectedBaseSha = lease.dependencies.length ? lease.task.base_sha : lease.run.automation_base_sha;` and throws "Fleet dependency task has no exact integrated base commit" when it is null. `rg "base_sha = " lib/fleet` shows only two writers of fleet_tasks.base_sha: merge-runtime.ts:1825, which runs only when an upstream is integrated, and scheduler.ts:1298, which runs after this check. Planner plans hit it too: the prompt says `Use taskType "explore" or "review" for read-only work` and lets dependencies name any earlier task (planner-plan.ts:84-87). No test covers a claim-free upstream (`rg "explore|milestone"` in the scheduler, merge-runtime and e2e tests returns nothing). Skipping is not affected: skipFleetTaskWithApproval also skips every dependent.
-
-**Failure scenario.** Plan: task A, then task B which depends on A. The operator converts A to read-only, or the planner made A an `explore` task. A completes. B is leased, launchLease throws, B goes to provider backoff, the second attempt throws again, and B becomes `failed` (spawn_failed) with its attempts used up. Retry is refused ('Fleet task has reached its maximum attempts'), everything after B is blocked, and only cancel is left. Expected: nothing was integrated upstream, so B starts from the approved run base commit.
-
-**Change.**
-
-In lib/fleet/scheduler.ts launchLease, replace the expectedBaseSha expression with `const expectedBaseSha = (lease.dependencies.length ? lease.task.base_sha : null) ?? lease.run.automation_base_sha;` and reduce the error below it to the single message "Fleet run has no exact approved base commit". No change in approval-controls.ts.
-
-**Regression test.** test/fleet-scheduler.test.ts, next to 'uses the exact integrated task SHA for a dependency task' (line 1202): same setup with the upstream `completed`, but do not set the dependent's base_sha. Assert prepareAttempt was called with `{ taskId: dependentId, baseRef: RUN_BASE_SHA }` and that the dependent's base_sha is RUN_BASE_SHA afterwards.
-
-**Verify.** `npm run test:unit -- test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. An integrated upstream writes the dependent's base_sha in the same transaction that records the integration, so a null value means nothing was integrated. Keep the existing test at line 1202: it proves an integrated SHA still wins. Root tasks keep using automation_base_sha.
-
-**Commit.** `fix(fleet-approvals): Tasks that depend only on read-only work can never launch (operator read-only conversion,`
 
 ### `fleet-approvals-B3` · Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session
 

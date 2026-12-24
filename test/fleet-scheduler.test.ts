@@ -1237,6 +1237,44 @@ describe("fleet scheduler", () => {
     );
   });
 
+  it("uses the run base SHA for a dependency task with only read-only upstream work", async () => {
+    const runId = addRun();
+    const upstreamId = addTask(runId, "lib/upstream.ts", 1);
+    const dependentId = addTask(runId, "lib/dependent.ts", 2);
+    db.prepare(`UPDATE fleet_tasks SET status = 'completed' WHERE id = ?`).run(
+      upstreamId
+    );
+    db.prepare(
+      `INSERT INTO fleet_task_dependencies
+       (id, fleet_run_id, task_id, depends_on_task_id, dependency_type)
+       VALUES ('read-only-base-dependency', ?, ?, ?, 'blocks')`
+    ).run(runId, dependentId, upstreamId);
+    const prepareAttempt = vi.fn(
+      async ({ runId: rid, taskId, attempt, baseRef }) => ({
+        attemptDirectory: `C:\\fleet\\${rid}\\${taskId}\\${attempt}`,
+        reportPath: `C:\\fleet\\${rid}\\${taskId}\\${attempt}\\report.json`,
+        nonce: "n".repeat(43),
+        nonceHash: "a".repeat(64),
+        baseSha: baseRef,
+      })
+    );
+
+    expect(
+      await reconcileFleetRun(runId, {
+        ...schedulerDeps(),
+        prepareAttempt,
+      })
+    ).toBe(1);
+    expect(prepareAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: dependentId, baseRef: RUN_BASE_SHA })
+    );
+    expect(
+      db
+        .prepare(`SELECT base_sha FROM fleet_tasks WHERE id = ?`)
+        .get(dependentId)
+    ).toEqual({ base_sha: RUN_BASE_SHA });
+  });
+
   it("rechecks the current target branch before leasing any worker", async () => {
     const runId = addRun();
     addTask(runId, "lib/base-drift.ts", 1);
