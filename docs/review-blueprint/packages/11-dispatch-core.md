@@ -5,39 +5,15 @@
 
 - **Package key:** `dispatch-core`
 - **Scope:** Dispatch: server-side engine (reconciler, reviewer, judge, merge train).
-- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −75 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −75 lines
 
 ## Task index
 
 | ID                 | Type     | Severity | Title                                                                                     | Lines removed |
 | ------------------ | -------- | -------- | ----------------------------------------------------------------------------------------- | ------------: |
-| `dispatch-core-B7` | bug      | medium   | A pre-warmed worktree starts the worker from an old base commit                           |             0 |
 | `dispatch-core-S1` | simplify | medium   | Issue intake has two methods that do the same thing, plus a class file that only forwards |            75 |
 
 ## Bug fixes
-
-### `dispatch-core-B7` · A pre-warmed worktree starts the worker from an old base commit
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/dispatch/warm-pool.ts`, `lib/dispatch/dispatcher.ts`, `lib/worktrees.ts`, `test/warm-worktree.test.ts`
-- **Find:** in `lib/dispatch/warm-pool.ts`, the line `export async function claimWarm(`
-- **Symbol:** `claimWarm`
-
-**Problem.** The pool worktree is created right after the PREVIOUS dispatch (dispatcher.ts:201 `scheduleReplenish(repo)`) from the base as it was then. It survives restarts, because evictStale only removes 'warming' rows. claimWarm only renames the branch: `["branch", "-m", row.branch_name, realBranchName]`. The on-demand route resolves `origin/<base>` at dispatch time (worktrees.ts:147-159), so the two routes give a worker different starting points.
-
-**Failure scenario.** A task is dispatched on Monday and the pool is refilled from Monday's main. By Thursday 20 commits have landed and origin/main has moved locally. Thursday's task claims the pool worktree, so the agent works on Monday's code, repeats or contradicts merged changes, and opens a PR that conflicts straight away.
-
-**Change.**
-
-Add a baseBranch parameter to claimWarm. After the rename, run `git reset --hard` in row.worktree_path to the first of `origin/<base>`, `refs/heads/<base>`, `<base>` that works, the same order as addWorktreeWithBranch. If none resolves, keep the worktree as it is. Pass repo.base_branch from dispatchOne. The worktree is unused at this point, and ignored files such as node_modules and copied env files survive the reset.
-
-**Regression test.** In test/warm-worktree.test.ts record the arguments passed to the mocked runGit and expect a `reset --hard origin/main` in the claimed worktree after the rename. The existing claimWarm calls need the new fourth argument.
-
-**Verify.** `npm run test:unit -- test/warm-worktree.test.ts` · `npx tsc --noEmit`
-
-**Risk.** node_modules can lag behind a changed lockfile, so the agent may need to run install itself. The code already accepts that when setup fails.
-
-**Commit.** `fix(dispatch-core): A pre-warmed worktree starts the worker from an old base commit`
 
 ## Simplifications
 

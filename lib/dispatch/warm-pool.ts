@@ -6,7 +6,7 @@
  *   replenish(repo) → create worktree with placeholder branch "warm/<id>" →
  *   setupWorktree → mark ready in DB.
  *
- *   dispatchOne() calls claimWarm(repoId, repoPath, realBranchName) → gets
+ *   dispatchOne() calls claimWarm(repoId, repoPath, realBranchName, baseBranch) → gets
  *   worktreePath or null (fall back to on-demand creation).
  *
  *   evictStale() runs once at startup to delete 'warming' rows left by a crash.
@@ -99,7 +99,7 @@ export async function replenish(repo: DispatchRepo): Promise<void> {
 
 /**
  * Atomically claim a ready warm worktree, rename its placeholder branch to the
- * real branch name, and return the worktree path.
+ * real branch name, reset it to the current base, and return the worktree path.
  *
  * Returns null when:
  *   - no ready warm worktree is available (fall back to on-demand creation), OR
@@ -108,7 +108,8 @@ export async function replenish(repo: DispatchRepo): Promise<void> {
 export async function claimWarm(
   repoId: string,
   projectPath: string,
-  realBranchName: string
+  realBranchName: string,
+  baseBranch: string
 ): Promise<{ worktreePath: string; branchName: string } | null> {
   const db = getDb();
 
@@ -132,6 +133,22 @@ export async function claimWarm(
       ["branch", "-m", row.branch_name, realBranchName],
       10000
     );
+    // The pool entry may have been warmed from an old base commit. Reset to the
+    // current base tip (same ref order as addWorktreeWithBranch); ignored files
+    // such as node_modules and copied env files survive. If none resolves, keep
+    // the warm base as it is.
+    for (const ref of [
+      `origin/${baseBranch}`,
+      `refs/heads/${baseBranch}`,
+      baseBranch,
+    ]) {
+      try {
+        await runGit(row.worktree_path, ["reset", "--hard", ref], 30000);
+        break;
+      } catch {
+        // try the next ref format
+      }
+    }
     return { worktreePath: row.worktree_path, branchName: realBranchName };
   } catch (err) {
     console.warn(
