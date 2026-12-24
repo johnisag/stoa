@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   rmSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
   existsSync,
   mkdirSync,
@@ -684,7 +685,10 @@ describe("provider-native project MCP configs", () => {
   });
 
   it("keeps exact field error paths byte-identical across providers", () => {
-    const claudePath = path.join(dir, CLAUDE_MCP_CONFIG_PATH);
+    const claudePath = path.join(
+      realpathSync.native(dir),
+      CLAUDE_MCP_CONFIG_PATH
+    );
     writeFileSync(
       claudePath,
       JSON.stringify({ mcpServers: { stoa: { env: "bad" } } })
@@ -695,7 +699,10 @@ describe("provider-native project MCP configs", () => {
 
     const kiloDir = path.join(dir, "kilo-exact");
     mkdirSync(kiloDir);
-    const kiloPath = path.join(kiloDir, KILO_MCP_CONFIG_PATH);
+    const kiloPath = path.join(
+      realpathSync.native(kiloDir),
+      KILO_MCP_CONFIG_PATH
+    );
     mkdirSync(path.dirname(kiloPath));
     writeFileSync(kiloPath, JSON.stringify({ mcp: [1] }));
     expect(() => ensureKilo(kiloDir, "s1")).toThrow(
