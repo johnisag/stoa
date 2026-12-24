@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PROVIDER_IDS } from "@/lib/providers/registry";
 import {
   AGENT_BADGE,
@@ -8,6 +8,7 @@ import {
 import {
   AGENT_BADGE as DISPATCH_AGENT_BADGE,
   STATUS_META,
+  timeAgo,
 } from "@/components/views/DispatchView/shared";
 import { AGENT_BADGE as WORKFLOW_AGENT_BADGE } from "@/components/views/WorkflowsView/shared";
 
@@ -57,5 +58,19 @@ describe("agent-badges shared palette", () => {
       APPROVED: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
       CHANGES_REQUESTED: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
     });
+  });
+});
+
+describe("timeAgo", () => {
+  it("parses SQLite UTC timestamps independent of the viewer's time zone", () => {
+    try {
+      vi.stubEnv("TZ", "Europe/Athens");
+      const iso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+      const sqliteTime = iso.slice(0, 19).replace("T", " ");
+      expect(timeAgo(sqliteTime)).toBe(timeAgo(iso));
+      expect(timeAgo(sqliteTime)).toBe("2h ago");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
