@@ -5,42 +5,18 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 2 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
+- **Tasks:** 1 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
 
 ## Task index
 
-| ID                   | Type      | Severity | Title                                                                                                                                   | Lines removed |
-| -------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-scheduler-B6` | bug       | medium   | One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart |             0 |
-| `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                                    |             0 |
-| `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                               |            89 |
-| `fleet-scheduler-D2` | dead-code | medium   | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave          |            80 |
-| `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                            |            62 |
+| ID                   | Type      | Severity | Title                                                                                                                          | Lines removed |
+| -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------: |
+| `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                           |             0 |
+| `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                      |            89 |
+| `fleet-scheduler-D2` | dead-code | medium   | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave |            80 |
+| `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                   |            62 |
 
 ## Bug fixes
-
-### `fleet-scheduler-B6` · One run that uses up its own event quota aborts the scheduler tick for every run, and blocks Fleet for the whole server after a restart
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/scheduler.ts`, `lib/fleet/durable-write.ts`, `server.ts`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/scheduler.ts`, the line `for (const run of runs) enforceFleetBudget(deps, run.id);`
-- **Symbol:** `reconcileFleetRuns / recoverFleetRuns / reconcilePendingCleanup / enforceAllFleetBudgets`
-
-**Problem.** insertFleetEvent throws FleetRuntimeQuotaExceededError once a run's eventBytesTotal, eventBytesPerMinute or eventFanoutPerMinute is used up (durable-write.ts, insertFleetEvent). These are ordinary per-run fields in the UI (index.tsx, FLEET_RESOURCE_FIELDS: 'Event total limit' and so on). The scheduler's own events worker_leased, recovery_completed, spawn_cleanup_completed and worker_terminal_cleanup_completed are not in CONTROL_PLANE_EVENT_TYPES, so they are charged and can throw. reconcileFleetRuns awaits `Promise.all(... reconcileFleetRun(run.id, deps))` with no catch, and reconcilePendingCleanup and enforceAllFleetBudgets are bare loops over all runs. In server.ts schedulerTick, verifications, task reviews and lifecycle run after reconcileFleetRuns, so they are skipped too. recoverFleetRuns writes 'recovery_completed' for every flagged run in a bare loop; if one throws, initializeFleetScheduler rejects before setFleetSchedulerReady(true). Sibling reconcilers already isolate each run: automation.ts:1084, merge-runtime.ts:5791, lifecycle.ts:2411-2435.
-
-**Failure scenario.** Run X has an 'Event total limit' and reaches it. From then on every 5-second tick rejects at X: later batches of runs are not reconciled, and no verification, review or lifecycle step runs for any run. After a server restart, recovery throws at X on every attempt, the scheduler never becomes ready, and all launch, resume, retry and merge controls of every run return 503.
-
-**Change.**
-
-Contain errors per item, log them and continue; no new helper. (a) reconcileFleetRuns: `.map((run) => reconcileFleetRun(run.id, deps).catch((error) => { console.error(`fleet run ${run.id} reconcile failed:`, error); return 0; }))`. (b) enforceAllFleetBudgets: wrap `enforceFleetBudget(deps, run.id)` in try/catch with console.error. (c) reconcilePendingCleanup: wrap the body of `for (const worker of workers)` in try/catch with console.error. (d) recoverFleetRuns: wrap the body of `for (const run of runs)` the same way. A run that fails there keeps recovery_required = 1, so only that run stays locked. Leave the single-run function reconcileFleetRun throwing (pinned by 'recovers a completed auxiliary stop without issuing it twice or double charging').
-
-**Regression test.** test/fleet-scheduler.test.ts, two cases, each with a 'broken' run whose resource_limits_json is '{"eventBytesTotal":1}' and a healthy run, one ready task each, limits set before schedulerDeps() computes the hashes. (1) `await expect(reconcileFleetRuns({ ...deps, sampleCosts: async () => 0 })).resolves.toBe(1)` and the healthy task is running. (2) `await recoverFleetRuns(deps)` resolves, the healthy run has recovery_required 0 and the broken run has 1. Today both calls reject with 'event_bytes_total quota exceeded'.
-
-**Verify.** `npm run test:unit -- test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. A transient database error on one run during startup recovery no longer blocks the server, but that run stays flagged, so this needs the previous finding (flagged runs are retried on every tick).
-
-**Commit.** `fix(fleet-scheduler): One run that uses up its own event quota aborts the scheduler tick for every run, and bloc`
 
 ### `fleet-scheduler-B7` · One denied task ends the launch wave, so ready tasks of other providers wait although slots are free
 
