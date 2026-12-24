@@ -17,30 +17,6 @@ export function providerConcurrencyCap(
   return 2;
 }
 
-export function availableFleetSlots(input: {
-  requestedConcurrency: number;
-  runActiveWorkers: number;
-  localActiveWorkers: number;
-  providerActiveWorkers: number;
-  totalWorkers: number;
-  provider: string;
-  providerCaps?: Readonly<Record<string, number>>;
-  localCapacity?: number;
-  totalCapacity?: number;
-}): number {
-  return Math.max(
-    0,
-    Math.min(
-      Math.max(1, input.requestedConcurrency) - input.runActiveWorkers,
-      (input.localCapacity ?? FLEET_DEFAULT_PARALLEL_WORKERS) -
-        input.localActiveWorkers,
-      providerConcurrencyCap(input.provider, input.providerCaps) -
-        input.providerActiveWorkers,
-      (input.totalCapacity ?? FLEET_MAX_TOTAL_WORKERS) - input.totalWorkers
-    )
-  );
-}
-
 export function canReserveFleetBudget(input: {
   budgetUsd: number | null;
   reservedBudgetUsd: number;

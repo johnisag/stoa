@@ -2314,6 +2314,20 @@ describe("fleet scheduler", () => {
     expect(await reconcileFleetRun(runId, schedulerDeps(spawn))).toBe(2);
   });
 
+  it("does not starve a run's low PTY limit with another run's workers", async () => {
+    const busy = addRun({ id: "busy" });
+    const small = addRun({ id: "small" });
+    addTask(busy, "lib/busy.ts", 1);
+    addTask(small, "lib/small.ts", 1);
+    db.prepare(
+      `UPDATE fleet_runs SET resource_limits_json = ? WHERE id = ?`
+    ).run('{"pty":1}', small);
+    const deps = schedulerDeps();
+
+    expect(await reconcileFleetRun(busy, deps)).toBe(1);
+    expect(await reconcileFleetRun(small, deps)).toBe(1);
+  });
+
   it("counts active planners against worker provider capacity", async () => {
     const runId = addRun({ concurrency: 6, provider: "hermes" });
     addTask(runId, "lib/a.ts", 1);
