@@ -24,13 +24,11 @@ import {
   type PromptState,
 } from "./auto-steer";
 import {
-  deriveConfidence,
   shouldHoldWorkingToIdle,
   isInStartupGrace,
   createDebounceState,
-  type StatusConfidence,
   type DebounceState,
-} from "./detection";
+} from "./detection/debounce";
 
 // Resolve the backend lazily (per use). Capturing it at module load would lock
 // in the wrong choice before server.ts finalizes the pty-host fallback decision.
@@ -495,30 +493,6 @@ class SessionStatusDetector {
     return { status, content };
   }
 
-  /**
-   * Status, the last rendered line, rate-limit/prompt detail, AND confidence
-   * signals — all from a SINGLE screen capture. The confidence flags tell
-   * callers WHY the detector classified the screen a certain way.
-   */
-  async getStatusDetailWithConfidence(sessionName: string): Promise<{
-    status: SessionStatus;
-    lastLine: string;
-    rateLimit: RateLimitState | null;
-    prompt: PromptState | null;
-    confidence: StatusConfidence;
-  }> {
-    const { status, content } = await this.evaluate(sessionName);
-    const busy = checkBusyIndicators(content);
-    const waiting = checkWaitingPatterns(content);
-    return {
-      status,
-      lastLine: lastNonEmptyLine(content),
-      rateLimit: detectRateLimit(content),
-      prompt: detectPrompt(content),
-      confidence: deriveConfidence(content, busy, waiting),
-    };
-  }
-
   // Pure-ish classification over an already-captured screen (mutates the
   // tracker's activity/spike state as a side effect, exactly as before).
   private classify(
@@ -572,14 +546,6 @@ class SessionStatusDetector {
   acknowledge(sessionName: string): void {
     const tracker = this.trackers.get(sessionName);
     if (tracker) tracker.acknowledged = true;
-  }
-
-  async getAllStatuses(names: string[]): Promise<Map<string, SessionStatus>> {
-    await this.refreshCache();
-    const results = await Promise.all(
-      names.map(async (name) => ({ name, status: await this.getStatus(name) }))
-    );
-    return new Map(results.map((r) => [r.name, r.status]));
   }
 
   cleanup(): void {
