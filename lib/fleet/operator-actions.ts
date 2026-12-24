@@ -4,12 +4,14 @@ import { getDb, queries, type Session } from "@/lib/db";
 import { sendToWorker } from "@/lib/orchestration";
 import { canReserveFleetBudget } from "./admission";
 import { parseFleetAutomationPolicy } from "./automation-policy";
+import { finalizeFleetWorkerCost } from "./cost-runtime";
 import {
   hashFleetAutomationPolicy,
   hashFleetExecutionContract,
   hashFleetTaskRows,
 } from "./hash";
 import { approvedExecutionHash } from "./merge-readiness";
+import { releaseFleetRuntimeResources } from "./resource-runtime";
 import { stopFleetSession } from "./stop";
 import { reconcileFleetTaskReviews } from "./task-review";
 import type {
@@ -964,17 +966,7 @@ export async function killFleetWorker(
           )
           .run(nowIso, workerId, runId, prepared.sessionId);
         if (changed.changes !== 1) return "changed";
-        deps.db
-          .prepare(
-            `UPDATE fleet_runs SET reserved_budget_usd = MAX(0, reserved_budget_usd - ?),
-             spent_budget_usd = spent_budget_usd + ?, updated_at = ? WHERE id = ?`
-          )
-          .run(
-            current.reservation_usd ?? 0,
-            current.reservation_usd ?? 0,
-            nowIso,
-            runId
-          );
+        finalizeFleetWorkerCost(deps.db, current, deps.now(), true);
         deps.db
           .prepare(
             `UPDATE fleet_resource_leases SET status = 'released', released_at = ?
@@ -982,6 +974,12 @@ export async function killFleetWorker(
                AND resource_type <> 'worktree'`
           )
           .run(nowIso, workerId);
+        releaseFleetRuntimeResources(deps.db, {
+          ownerType: "worker",
+          ownerId: workerId,
+          now: deps.now(),
+          preserveResourceTypes: ["repo_worktree", "disk_bytes"],
+        });
         deps.db
           .prepare(
             `UPDATE sessions SET worker_status = 'failed', updated_at = ? WHERE id = ?`

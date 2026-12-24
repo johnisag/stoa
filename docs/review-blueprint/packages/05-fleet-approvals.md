@@ -5,42 +5,18 @@
 
 - **Package key:** `fleet-approvals`
 - **Scope:** Fleet: approval controls, plan review, operator actions, interrupts.
-- **Tasks:** 4 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −89 lines
+- **Tasks:** 3 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −86 lines
 
 ## Task index
 
 | ID                   | Type     | Severity | Title                                                                                                                         | Lines removed |
 | -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-approvals-B1` | bug      | high     | A successful worker kill leaks host-wide runtime slots and reserved tokens, and never closes the worker's cost account        |             3 |
 | `fleet-approvals-B2` | bug      | high     | Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task) |             2 |
 | `fleet-approvals-B3` | bug      | high     | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session                                 |             0 |
 | `fleet-approvals-B4` | bug      | high     | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever                      |             0 |
 | `fleet-approvals-S1` | simplify | medium   | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice                       |            84 |
 
 ## Bug fixes
-
-### `fleet-approvals-B1` · A successful worker kill leaks host-wide runtime slots and reserved tokens, and never closes the worker's cost account
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/fleet/operator-actions.ts`, `test/fleet-operator-actions.test.ts`
-- **Find:** in `lib/fleet/operator-actions.ts`, the line `if (current.status === "cleanup_pending") {`
-- **Symbol:** `killFleetWorker`
-
-**Problem.** The success branch settles by hand: `UPDATE fleet_runs SET reserved_budget_usd = MAX(0, reserved_budget_usd - ?), spent_budget_usd = spent_budget_usd + ?` and releases only the old `fleet_resource_leases`. It never releases `fleet_runtime_leases`, never reduces `reserved_budget_tokens` (reserved at scheduler.ts:1198-1203), never sets `cost_reconciled_at`, and never makes the `fleet_cost_accounts` row terminal. Running workers hold runtime leases with `lease_expires_at = NULL`, and resource-runtime.ts:322-333 counts reserved leases across all runs. The scheduler's own cleanup does it correctly with `releaseWorkerResourcesExceptWorktree` (scheduler.ts:323-338, which also calls releaseFleetRuntimeResources) and `finalizeFleetWorkerCost` (scheduler.ts:350). `rg` shows operator-actions.ts uses neither. This branch is masked today by the stop bug in the first finding; it goes live as soon as that is fixed, so fix both together.
-
-**Failure scenario.** Operator kills a few workers and the stops succeed -> their provider, pty and transport leases stay reserved with no expiry, so after a handful of kills (provider caps: claude 4, codex 6, others 2) no run on the host can start a worker for that provider until those runs are canceled or cleaned up. The run also keeps the killed worker's token reservation, is charged the full reservation, and cost telemetry adds the observed cost on top because the account is still open. Expected: the same settlement as the scheduler's cleanup path.
-
-**Change.**
-
-Replace the manual `UPDATE fleet_runs SET reserved_budget_usd ...` statement (lines 967-977) with `finalizeFleetWorkerCost(deps.db, current, deps.now(), true);`. After the existing `UPDATE fleet_resource_leases` statement add `releaseFleetRuntimeResources(deps.db, { ownerType: "worker", ownerId: workerId, now: deps.now(), preserveResourceTypes: ["repo_worktree", "disk_bytes"] });`. Import them from ./cost-runtime and ./resource-runtime.
-
-**Regression test.** Extend 'persists restart-safe inspection state when kill cannot prove stop, then recovers idempotently' in test/fleet-operator-actions.test.ts: seed reserved fleet_runtime_leases rows for the worker (provider, pty, repo_worktree) and a token reservation on worker and run. After the successful kill assert provider and pty are released, repo_worktree is still reserved, reserved_budget_tokens is 0, cost_reconciled_at is set, and the reservation is charged to spent_budget_usd exactly once.
-
-**Verify.** `npm run test:unit -- test/fleet-operator-actions.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Both helpers are already used for the same transition in the scheduler. finalizeFleetWorkerCost returns early when cost_reconciled_at is set, so a race with the scheduler's cleanup cannot charge twice, and the surrounding compare-and-swap on `cleanup_pending` is unchanged. Keep the worktree lease reserved; the existing test pins that.
-
-**Commit.** `fix(fleet-approvals): A successful worker kill leaks host-wide runtime slots and reserved tokens, and never clos`
 
 ### `fleet-approvals-B2` · Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task)
 

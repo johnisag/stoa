@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **96 tasks in 21 packages**: 61 bug fixes
-(0 critical, 15 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
-an estimated 5551 lines.
+The result is **95 tasks in 21 packages**: 60 bug fixes
+(0 critical, 14 high, 46 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+an estimated 5548 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -122,7 +122,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      5 |         2 |        1 |                231 |
 | 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |      2 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |      2 |         0 |        2 |                303 |
-| 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |      4 |         0 |        1 |                 84 |
+| 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |      3 |         0 |        1 |                 81 |
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |      3 |         1 |        1 |                141 |
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |      3 |         2 |        1 |                970 |
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |      2 |         1 |        3 |                303 |
@@ -139,7 +139,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      6 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      4 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **61** |    **15** |   **20** |           **5551** |
+|     | **Total**                                                                                                             | **60** |    **15** |   **20** |           **5548** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                              | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| high     | [`fleet-approvals-B1`](packages/05-fleet-approvals.md)         | A successful worker kill leaks host-wide runtime slots and reserved tokens, and never closes the worker's cost account                                             | high       |
 | high     | [`fleet-approvals-B2`](packages/05-fleet-approvals.md)         | Tasks that depend only on read-only work can never launch (operator read-only conversion, or any planner explore/review task)                                      | high       |
 | high     | [`fleet-approvals-B3`](packages/05-fleet-approvals.md)         | Message worker always fails with 502: it uses sendToWorker, which rejects every Fleet session                                                                      | high       |
 | high     | [`fleet-approvals-B4`](packages/05-fleet-approvals.md)         | Approving a claim expansion strands the task: its old blocker artifacts keep it out of the merge forever                                                           | high       |
@@ -264,7 +263,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/durable-write.ts`: [`fleet-scheduler-B6`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/lifecycle.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-core-B3`](packages/04-fleet-core.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/merge-runtime.ts`: [`fleet-merge-B3`](packages/01-fleet-merge.md), [`fleet-merge-B4`](packages/01-fleet-merge.md), [`fleet-merge-S1`](packages/01-fleet-merge.md), [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/operator-actions.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-approvals-B1`](packages/05-fleet-approvals.md), [`fleet-approvals-B3`](packages/05-fleet-approvals.md)
+- `lib/fleet/operator-actions.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-approvals-B3`](packages/05-fleet-approvals.md)
 - `lib/fleet/plan-review.ts`: [`fleet-scheduler-B4`](packages/02-fleet-scheduler.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/planner.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-B3`](packages/06-fleet-planning.md), [`fleet-planning-B4`](packages/06-fleet-planning.md), [`fleet-planning-B5`](packages/06-fleet-planning.md), [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md), [`fleet-api-B3`](packages/09-fleet-api.md)
 - `lib/fleet/resource-runtime.ts`: [`fleet-scheduler-B3`](packages/02-fleet-scheduler.md), [`fleet-scheduler-B7`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
