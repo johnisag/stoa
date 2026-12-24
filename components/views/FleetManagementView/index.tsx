@@ -2110,7 +2110,11 @@ function RunDetail({
       }
       closeDestructiveAction();
     } catch {
-      // React Query owns the rendered error state.
+      // The server refuses a stale digest: load the new targets and ask again.
+      setDestructiveConfirmation("");
+      void (destructiveAction === "cancel-and-clean"
+        ? cancellationPreview.refetch()
+        : cleanupPreview.refetch());
     }
   }
 
@@ -2701,9 +2705,13 @@ function RunDetail({
         }
         error={
           destructiveAction === "cancel-and-clean"
-            ? (cancellationPreview.error?.message ?? null)
+            ? (cancelRun.error?.message ??
+              cancellationPreview.error?.message ??
+              null)
             : destructiveAction === "cleanup"
-              ? (cleanupPreview.error?.message ?? null)
+              ? (cleanupRun.error?.message ??
+                cleanupPreview.error?.message ??
+                null)
               : null
         }
         isPending={
