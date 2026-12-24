@@ -550,7 +550,7 @@ export function mergeScheduleUpdate(
   if (schedule && recurrence) {
     fieldError("provide either schedule or recurrence, not both");
   }
-  if (!schedule && !recurrence) {
+  if (!schedule && !recurrence && (scheduleIn || recurrenceIn)) {
     fieldError("a task needs a schedule rule or a legacy recurrence");
   }
 

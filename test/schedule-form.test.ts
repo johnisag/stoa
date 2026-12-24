@@ -234,6 +234,12 @@ describe("describeCadence and describeNextRun", () => {
     ).toBe("Legacy hourly cadence");
   });
 
+  it("describes a legacy one-shot without a recurrence as Once", () => {
+    expect(
+      describeCadence(makeSchedule({ schedule: null, recurrence: null }))
+    ).toBe("Once");
+  });
+
   it("next run: formatted, Paused, or No future run", () => {
     expect(describeNextRun(makeSchedule())).toBe("Dec 22, 09:00");
     expect(describeNextRun(makeSchedule({ enabled: false }))).toBe("Paused");
@@ -647,6 +653,20 @@ describe("formFromSchedule — edit prefill", () => {
       makeSchedule({ schedule: null, recurrence: "weekly" })
     );
     expect(form.legacyRecurrence).toBe("weekly");
+  });
+
+  it("prefills a legacy one-shot without a rule or recurrence from nextRunAt", () => {
+    const form = formFromSchedule(
+      makeSchedule({
+        schedule: null,
+        recurrence: null,
+        timezone: "UTC",
+        nextRunAt: "2027-06-01T10:30:00.000Z",
+      })
+    );
+    expect(form.scheduleKind).toBe("once");
+    expect(form.onceDate).toBe("2027-06-01");
+    expect(form.onceTime).toBe("10:30");
   });
 
   it("keeps a follow-latest workflow policy and a pinned revision", () => {

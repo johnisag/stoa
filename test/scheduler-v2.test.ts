@@ -497,6 +497,28 @@ describe("legacy rows stay on legacy math", () => {
     expect(runs[0].dispatch_lease_json).toBeNull();
     expect(runs[0].definition_snapshot).toContain("hourly");
   });
+
+  it("pauses and re-enables a legacy one-shot without touching its cadence", () => {
+    const s = createSchedule({
+      sessionId: "sess-1",
+      prompt: "p",
+      runAt: iso(T0 + HOUR),
+      nowMs: T0,
+    });
+    const paused = updateScheduledTask(
+      s.id,
+      { enabled: false, version: 1 },
+      T0 + 1
+    );
+    expect(paused.enabled).toBe(0);
+    expect(paused.next_run_at).toBe(iso(T0 + HOUR));
+    expect(updateScheduledTask(s.id, { enabled: true }, T0 + 2).enabled).toBe(
+      1
+    );
+    expect(
+      statusOf(() => updateScheduledTask(s.id, { schedule: null }, T0 + 3))
+    ).toBe(422);
+  });
 });
 
 describe("the dispatch transaction (DB before side effects)", () => {
