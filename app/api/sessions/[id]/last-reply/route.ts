@@ -22,10 +22,10 @@ const backend = getSessionBackend();
 const UUID_JSONL =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jsonl$/;
 
-// Resolve the Claude session id the same robust way the claude-session route
-// does: prefer the live env, fall back to the id persisted in the DB, then to
-// the most recent on-disk JSONL. getEnv is always null on the pty/host backend
-// (can't read a child's env), so the fallbacks are what make this work on Windows.
+// Resolve the Claude session id: prefer the live env, fall back to the id
+// persisted in the DB, then to the most recent on-disk JSONL. getEnv is always
+// null on the pty/host backend (can't read a child's env), so the fallbacks are
+// what make this work on Windows.
 async function resolveClaudeSessionId(
   tmuxSession: string,
   session: Session,
@@ -38,7 +38,7 @@ async function resolveClaudeSessionId(
 }
 
 // Most recent UUID-named transcript in the project dir (skips agent-* sidechain
-// files). Mirrors the claude-session route's on-disk fallback.
+// files). Used as the on-disk fallback when env and DB have no session id.
 function findMostRecentSessionId(cwdExpanded: string): string | null {
   const projectDir = findClaudeProjectDir(cwdExpanded);
   if (!projectDir || !existsSync(projectDir)) return null;
