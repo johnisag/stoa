@@ -1899,6 +1899,57 @@ describe("Fleet list attention and readiness presentation", () => {
     expect(getFleetRunDetail(runId)?.run.attentionCount).toBe(3);
   });
 
+  it("ignores superseded worker attempts and stale rendered status", () => {
+    const created = createDraftFleetRun({
+      name: "Attention summary",
+      goal: "Surface every durable layer",
+      repoId: "repo-fleet",
+      provider: "codex",
+    });
+    if ("error" in created) throw new Error(created.error);
+    const runId = created.run.run.id;
+    const taskId = created.run.tasks[0].id;
+    db()
+      .prepare(
+        `UPDATE fleet_runs SET status = 'running', approval_state = 'approved'
+         WHERE id = ?`
+      )
+      .run(runId);
+    db()
+      .prepare(
+        `UPDATE fleet_tasks SET status = 'running', current_attempt = 2
+         WHERE id = ?`
+      )
+      .run(taskId);
+    db()
+      .prepare(
+        `INSERT INTO fleet_workers
+         (id, fleet_run_id, task_id, status, provider, attempt)
+         VALUES
+           ('superseded-worker', ?, ?, 'failed', 'codex', 1),
+           ('current-worker', ?, ?, 'running', 'codex', 2)`
+      )
+      .run(runId, taskId, runId, taskId);
+
+    expect(listFleetRuns().find((run) => run.id === runId)).toMatchObject({
+      attentionCount: 0,
+    });
+    expect(getFleetRunDetail(runId)?.run.attentionCount).toBe(0);
+
+    db()
+      .prepare(
+        `UPDATE fleet_workers
+         SET status = 'completed', rendered_status = 'waiting'
+         WHERE id = 'current-worker'`
+      )
+      .run();
+
+    expect(listFleetRuns().find((run) => run.id === runId)).toMatchObject({
+      attentionCount: 0,
+    });
+    expect(getFleetRunDetail(runId)?.run.attentionCount).toBe(0);
+  });
+
   it("keeps terminal and archived run history out of ambient attention", () => {
     const created = createDraftFleetRun({
       name: "Historical failure",

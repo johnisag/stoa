@@ -165,10 +165,17 @@ export const fleetQueries = {
                t.retry_not_before IS NOT NULL
              )) +
             (SELECT COUNT(*) FROM fleet_workers w
-             WHERE w.fleet_run_id = r.id AND (
+             WHERE w.fleet_run_id = r.id AND NOT EXISTS (
+               SELECT 1 FROM fleet_workers newer
+               WHERE newer.fleet_run_id = w.fleet_run_id
+                 AND newer.task_id = w.task_id
+                 AND newer.attempt > w.attempt
+             ) AND (
                w.status IN ('waiting_for_operator', 'failed', 'dead', 'cleanup_pending') OR
-               w.rendered_status IN ('waiting', 'error', 'dead') OR
-               w.rendered_status_error IS NOT NULL
+               (w.status = 'running' AND (
+                 w.rendered_status IN ('waiting', 'error', 'dead') OR
+                 w.rendered_status_error IS NOT NULL
+               ))
              ))
           )
         ELSE 0 END AS attention_count,

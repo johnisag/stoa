@@ -4,82 +4,19 @@
 
 - **Package key:** `fleet-api`
 - **Scope:** The Fleet HTTP routes in `app/api/fleet/`, the client hooks in `data/fleet/` and `data/fleet-board/`, the Fleet SQL and schema helpers in `lib/db/`, and the Fleet board and nav components.
-- **Tasks:** 2 bug fixes · 1 dead-code removals · 3 simplifications · ≈ −303 lines
+- **Tasks:** 1 bug fixes · 1 dead-code removals · 3 simplifications · ≈ −303 lines
 
 ## Task index
 
-| ID             | Type      | Severity | Title                                                                               | Lines removed |
-| -------------- | --------- | -------- | ----------------------------------------------------------------------------------- | ------------: |
-| `fleet-api-B2` | bug       | medium   | Superseded worker attempts and stale rendered status keep a run flagged "Needs you" |             0 |
-| `fleet-api-B3` | bug       | medium   | "Plan automatically" ignores the run's own planner task cap                         |             0 |
-| `fleet-api-D1` | dead-code | medium   | NavIconButton label mode, footer variant, count badge and tooltip hint              |           115 |
-| `fleet-api-S1` | simplify  | medium   | Use the server's response types instead of three hand-written copies                |            80 |
-| `fleet-api-S2` | simplify  | medium   | Seven mutation hooks repeat the two helpers in the same file                        |            58 |
-| `fleet-api-S3` | simplify  | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions      |            50 |
+| ID             | Type      | Severity | Title                                                                          | Lines removed |
+| -------------- | --------- | -------- | ------------------------------------------------------------------------------ | ------------: |
+| `fleet-api-B3` | bug       | medium   | "Plan automatically" ignores the run's own planner task cap                    |             0 |
+| `fleet-api-D1` | dead-code | medium   | NavIconButton label mode, footer variant, count badge and tooltip hint         |           115 |
+| `fleet-api-S1` | simplify  | medium   | Use the server's response types instead of three hand-written copies           |            80 |
+| `fleet-api-S2` | simplify  | medium   | Seven mutation hooks repeat the two helpers in the same file                   |            58 |
+| `fleet-api-S3` | simplify  | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions |            50 |
 
 ## Bug fixes
-
-### `fleet-api-B2` · Superseded worker attempts and stale rendered status keep a run flagged "Needs you"
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/db/queries/fleet.ts`, `lib/fleet/engine.ts`, `test/fleet-service.test.ts`
-- **Find:** in `lib/db/queries/fleet.ts`, the line `w.status IN ('waiting_for_operator', 'failed', 'dead', 'cleanup_pending') OR`
-- **Find:** in `lib/fleet/engine.ts`, the line `const workerAttention = attentionActive`
-
-**Problem.** The attention count adds one for every worker row in a bad state. Every attempt of a task inserts a new `fleet_workers` row, and neither the automatic spawn retry nor the operator's Retry changes the old row, so it stays `failed` or `dead`. Also, `rendered_status` and `rendered_status_error` are written only while a worker runs and are never cleared, so a completed worker can keep `waiting`. Both rows count until the whole run ends.
-
-**Failure scenario.** Attempt 1 of a task fails to start. Stoa retries and attempt 2 works. The run still shows "Needs you", sorts first, and adds 1 to the board count, the phone badge and the Verdict Inbox banner until the run ends. No control clears it. Expected: only the newest attempt of a task counts, and rendered status counts only while the worker is running.
-
-**Change.**
-
-1. In `lib/db/queries/fleet.ts`, in the `listFleetRuns` query, replace the whole `(SELECT COUNT(*) FROM fleet_workers w ... )` subquery that contains the Find line with the SQL below. Do not touch the other subquery that computes `worker_count`.
-2. In `lib/fleet/engine.ts`, in `composeFleetRunDetail`, replace the whole `workerAttention` statement with the TypeScript below.
-
-```sql
-            (SELECT COUNT(*) FROM fleet_workers w
-             WHERE w.fleet_run_id = r.id AND NOT EXISTS (
-               SELECT 1 FROM fleet_workers newer
-               WHERE newer.fleet_run_id = w.fleet_run_id
-                 AND newer.task_id = w.task_id
-                 AND newer.attempt > w.attempt
-             ) AND (
-               w.status IN ('waiting_for_operator', 'failed', 'dead', 'cleanup_pending') OR
-               (w.status = 'running' AND (
-                 w.rendered_status IN ('waiting', 'error', 'dead') OR
-                 w.rendered_status_error IS NOT NULL
-               ))
-             ))
-```
-
-```ts
-const workerAttention = attentionActive
-  ? input.workers.filter(
-      (worker) =>
-        // Only the newest attempt of a task can need the operator.
-        !input.workers.some(
-          (newer) =>
-            newer.task_id != null &&
-            newer.task_id === worker.task_id &&
-            newer.attempt > worker.attempt
-        ) &&
-        (["waiting_for_operator", "failed", "dead", "cleanup_pending"].includes(
-          worker.status
-        ) ||
-          (worker.status === "running" &&
-            ((worker.rendered_status != null &&
-              ["waiting", "error", "dead"].includes(worker.rendered_status)) ||
-              worker.rendered_status_error != null)))
-    ).length
-  : 0;
-```
-
-**Regression test.** In `test/fleet-service.test.ts`, in the describe block "Fleet list attention and readiness presentation", add a test "ignores superseded worker attempts and stale rendered status". Create a draft run exactly like the test "summarizes one run plus each task and worker that needs attention" does and take `runId` and `taskId` from it. Set the run to `status = 'running', approval_state = 'approved'` and the task to `status = 'running', current_attempt = 2`. Insert two rows into `fleet_workers (id, fleet_run_id, task_id, status, provider, attempt)`: `superseded-worker` with status `failed` and attempt 1, and `current-worker` with status `running` and attempt 2. Expect `attentionCount` 0 from `listFleetRuns().find((run) => run.id === runId)` and from `getFleetRunDetail(runId)?.run.attentionCount`. Then set `current-worker` to `status = 'completed', rendered_status = 'waiting'` and expect 0 from both again. The test fails before the change (both report 1, then 2).
-
-**Verify.** `npm run test:unit -- test/fleet-service.test.ts test/fleet-queries.test.ts test/fleet-engine.test.ts`
-
-**Risk.** A failed or waiting newest attempt must still count: the existing test that expects 3 must stay green unchanged.
-
-**Commit.** `fix(fleet): count only the newest worker attempt as attention`
 
 ### `fleet-api-B3` · "Plan automatically" ignores the run's own planner task cap
 
