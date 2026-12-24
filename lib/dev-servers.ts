@@ -191,6 +191,13 @@ export function buildServerEnv(opts: {
         LANG: parentEnv.LANG || "en_US.UTF-8",
       };
 
+  if (windows) {
+    // These two configure Stoa's own server (scripts/stoa.js starts it with
+    // NODE_ENV=production and its PORT); a dev server must not inherit them.
+    delete env.NODE_ENV;
+    delete env.PORT;
+  }
+
   if (port !== undefined) {
     env.PORT = String(port);
   }
