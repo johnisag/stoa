@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **123 tasks in 21 packages**: 88 bug fixes
-(0 critical, 41 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **122 tasks in 21 packages**: 87 bug fixes
+(0 critical, 40 high, 47 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 5611 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -129,7 +129,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 10  | [Fleet: FleetManagementView (single 5k-line React view)](packages/10-fleet-ui.md)                                     |      3 |         0 |        0 |                  0 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      6 |         0 |        1 |                 75 |
 | 12  | [Dispatch: API routes, client data, DispatchView, webhooks](packages/12-dispatch-ui.md)                               |      3 |         0 |        0 |                  0 |
-| 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      6 |         0 |        0 |                  0 |
+| 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      5 |         0 |        0 |                  0 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      2 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      4 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      8 |         1 |        0 |                515 |
@@ -139,7 +139,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      7 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      6 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      4 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **88** |    **15** |   **20** |           **5611** |
+|     | **Total**                                                                                                             | **87** |    **15** |   **20** |           **5611** |
 
 ## Bug fixes by severity
 
@@ -186,7 +186,6 @@ an edge case; **low** = rare and cosmetic.
 | high     | [`session-automation-B4`](packages/17-session-automation.md)   | Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it                                              | high       |
 | high     | [`views-secondary-B1`](packages/15-views-secondary.md)         | Activity view stays on Loading in the 24h/7d/30d windows and refetches in an endless loop                                                                          | high       |
 | high     | [`views-secondary-B2`](packages/15-views-secondary.md)         | Agent Monitor and Live Wall always show every session as idle, so the monitor's attention-first order never works                                                  | high       |
-| high     | [`workflows-core-B2`](packages/13-workflows-core.md)           | Cancelling a scheduled workflow run shows Canceled, but its workers keep running and new steps keep launching                                                      | high       |
 | high     | [`workflows-core-B3`](packages/13-workflows-core.md)           | In a repository without a `main` branch, every workflow step runs unattended in the user's live checkout                                                           | high       |
 | high     | [`workflows-core-B4`](packages/13-workflows-core.md)           | Parallel steps whose tasks start with the same words get the same branch name; all but one run in the user's live checkout                                         | high       |
 | high     | [`workflows-core-B5`](packages/13-workflows-core.md)           | A step whose task could not be typed into the agent is reported as succeeded                                                                                       | medium     |

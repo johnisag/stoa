@@ -292,11 +292,16 @@ function runExecutor(
   return { controller, done: promise };
 }
 
-/** Live executors by run id — the cancel seam and their settle promises. */
-const activeRuns = new Map<
-  string,
-  { controller: AbortController; done: Promise<void> }
->();
+/** Live executors by run id: the cancel seam and their settle promises. Kept on
+ * globalThis because server.ts (scheduled runs) and the route bundles (cancel)
+ * each hold their own copy of this module. */
+const runsGlobal = globalThis as typeof globalThis & {
+  __stoaActiveWorkflowRuns?: Map<
+    string,
+    { controller: AbortController; done: Promise<void> }
+  >;
+};
+const activeRuns = (runsGlobal.__stoaActiveWorkflowRuns ??= new Map());
 
 /** Bounded wait for an aborting executor to settle its terminal snapshot. */
 const CANCEL_SETTLE_WAIT_MS = 5000;
