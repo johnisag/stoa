@@ -9,7 +9,8 @@ import {
 
 describe("contextWindowFor", () => {
   it("matches Stoa's stored model values: bare aliases, full ids, and free-text", () => {
-    expect(contextWindowFor("opus")).toBe(200_000);
+    expect(contextWindowFor("opus")).toBe(1_000_000);
+    expect(contextWindowFor("claude-opus-4-7")).toBe(1_000_000);
     expect(contextWindowFor("claude-sonnet-4-6")).toBe(200_000);
     expect(contextWindowFor("anthropic/claude-haiku-4.5")).toBe(200_000);
   });

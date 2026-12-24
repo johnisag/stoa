@@ -5,14 +5,13 @@
 
 - **Package key:** `session-automation`
 - **Scope:** Session automation and cost: auto-features, watchdog, rate limits, cost, monitor.
-- **Tasks:** 4 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
+- **Tasks:** 3 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
 
 ## Task index
 
 | ID                      | Type      | Severity | Title                                                                                                                                                           | Lines removed |
 | ----------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
 | `session-automation-B2` | bug       | high     | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                |             0 |
-| `session-automation-B3` | bug       | high     | Opus context window is capped at 200k, but Claude Code runs Opus with 1M: the meter shows 'full' and auto-compact fires at about 17% of the real window         |             0 |
 | `session-automation-B4` | bug       | high     | Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it                                           |             0 |
 | `session-automation-B5` | bug       | medium   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session |             0 |
 | `session-automation-D1` | dead-code | medium   | Fork-baseline netting of split standard/long-context token buckets can never run                                                                                |           130 |
@@ -81,43 +80,6 @@ All existing cases must stay unchanged.
 **Risk.** A detected limit holds the prompt queue until the notice leaves the last 8 screen lines. With STOA_AUTO_RESUME off that means until someone touches the session, exactly as for the older wording today. The time is read in the host's local zone, like the other absolute forms; the zone name in brackets is ignored. The weekly form 'resets Oct 24 at 6pm' stays detected with resetAt null.
 
 **Commit.** `fix(session-automation): Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not de`
-
-### `session-automation-B3` · Opus context window is capped at 200k, but Claude Code runs Opus with 1M: the meter shows 'full' and auto-compact fires at about 17% of the real window
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/context-window.ts`, `test/context-window.test.ts`
-- **Find:** in `lib/context-window.ts`, the line `{ match: /opus/i, window: 200_000 },`
-- **Symbol:** `CONTEXT_WINDOWS (opus row)`
-
-**Problem.** `{ match: /opus/i, window: 200_000 }` with the comment `// Sonnet's 1M-token beta is opt-in; the default surface is 200k like the rest.` The row dates from 2026-06-12 (733b4fc).
-
-Measured on local Claude Code transcripts (input + cache read + cache write per turn): claude-opus-5-5 has 14,956 of 29,557 turns above 200k, max 966,672. claude-opus-5-6 has 3,757 of 5,337 above 200k, max 966,720. claude-opus-4-8 has 23 of 23 above 200k, max 308,441. Anthropic's model table (claude-api reference, cached 2026-12-10) lists 1M for every Opus from 4.6 to 5.6.
-
-Consumers with no other source for Claude: components/ContextMeter.tsx:66-70, lib/agent-monitor.ts:117-121 and the auto-compact tick at server.ts:970-975. The default auto-compact threshold is 0.85 (lib/auto-compact.ts:103), i.e. 170k tokens.
-
-test/context-window.test.ts:12 does expect 200_000 for 'opus', but as a sample value in a test named "matches Stoa's stored model values: bare aliases, full ids, and free-text", so I read it as a fixture that went stale, not a decision.
-
-**Failure scenario.** Any Opus session at 300k tokens (30% of its window) shows a red 100% gauge with 'Near the limit — use “Fresh start” to summarize into a new session'. With STOA_AUTO_COMPACT=1, Stoa sends /compact at 170k tokens every time the session refills, throwing away detail that still had about 800k tokens of room.
-
-**Change.**
-
-In lib/context-window.ts replace lines 26-27 with:
-
-```ts
-  // Claude Code runs Opus with its full 1M window; Sonnet and Haiku keep the
-  // conservative 200k.
-  { match: /opus/i, window: 1_000_000 },
-```
-
-Leave the sonnet and haiku rows as they are. In test/context-window.test.ts line 12 change the expected value for "opus" from 200_000 to 1_000_000. No other test uses an Opus window (test/agent-monitor.test.ts uses claude-sonnet-4-6).
-
-**Regression test.** test/context-window.test.ts: `expect(contextWindowFor("opus")).toBe(1_000_000);` and `expect(contextWindowFor("claude-opus-4-7")).toBe(1_000_000);` (both return 200_000 today). Keep the Sonnet and Haiku expectations at 200_000.
-
-**Verify.** `npm run test:unit -- test/context-window.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. An account whose plan gives Opus only 200k, or the deprecated Opus 4.5, would see a gauge that reads low; Claude Code's own auto-compaction still protects those sessions. Sonnet and Haiku are deliberately left out (see out_of_scope_notes).
-
-**Commit.** `fix(session-automation): Opus context window is capped at 200k, but Claude Code runs Opus with 1M: the meter shows`
 
 ### `session-automation-B4` · Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it
 
