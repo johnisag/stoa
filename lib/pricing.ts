@@ -2,7 +2,7 @@
  * Approximate per-model token pricing for the session-board cost estimate.
  * Values are USD per MILLION tokens — an ESTIMATE for a glanceable "what is this
  * run costing" signal, NOT billing-grade. Prices move; update them here. Cache
- * write ≈ 1.25× input and cache read ≈ 0.1× input (Anthropic's published
+ * write ≈ 1.25× input and cache read ≈ 0.05-0.1× input (Anthropic's published
  * multipliers). An unknown model returns null (the UI shows "—").
  */
 
@@ -71,17 +71,30 @@ const MODEL_PRICES: Array<{ match: RegExp; price: ModelPrice }> = [
     match: /\bgpt-5(?:\.3)?-codex(?:-spark)?\b/i,
     price: { input: 1.75, output: 14, cacheWrite: 1.75, cacheRead: 0.175 },
   },
+  // 4.x ids keep their own list price; bare aliases follow the current 5.x models.
   {
-    match: /opus/i,
-    price: { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.5 },
+    match: /opus-4/i,
+    price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 },
   },
   {
-    match: /sonnet/i,
+    match: /opus/i,
+    price: { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 },
+  },
+  {
+    match: /sonnet-4/i,
     price: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 },
   },
   {
+    match: /sonnet/i,
+    price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },
+  },
+  {
+    match: /haiku-4/i,
+    price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 },
+  },
+  {
     match: /haiku/i,
-    price: { input: 0.8, output: 4, cacheWrite: 1, cacheRead: 0.08 },
+    price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 },
   },
 ];
 

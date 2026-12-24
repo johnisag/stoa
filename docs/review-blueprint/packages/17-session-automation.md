@@ -5,14 +5,13 @@
 
 - **Package key:** `session-automation`
 - **Scope:** Session automation and cost: auto-features, watchdog, rate limits, cost, monitor.
-- **Tasks:** 3 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
+- **Tasks:** 2 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
 
 ## Task index
 
 | ID                      | Type      | Severity | Title                                                                                                                                                           | Lines removed |
 | ----------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
 | `session-automation-B2` | bug       | high     | Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not detected as rate-limited                                                |             0 |
-| `session-automation-B4` | bug       | high     | Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it                                           |             0 |
 | `session-automation-B5` | bug       | medium   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session |             0 |
 | `session-automation-D1` | dead-code | medium   | Fork-baseline netting of split standard/long-context token buckets can never run                                                                                |           130 |
 
@@ -80,47 +79,6 @@ All existing cases must stay unchanged.
 **Risk.** A detected limit holds the prompt queue until the notice leaves the last 8 screen lines. With STOA_AUTO_RESUME off that means until someone touches the session, exactly as for the older wording today. The time is read in the host's local zone, like the other absolute forms; the zone name in brackets is ignored. The weekly form 'resets Oct 24 at 6pm' stays detected with resetAt null.
 
 **Commit.** `fix(session-automation): Current Claude Code limit notices ("You've hit your 5-hour limit · resets 3pm") are not de`
-
-### `session-automation-B4` · Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets stop runs early because of it
-
-- **Severity:** high · **Confidence:** high
-- **Files:** `lib/pricing.ts`, `test/pricing.test.ts`
-- **Find:** in `lib/pricing.ts`, the line `match: /opus/i,`
-- **Symbol:** `MODEL_PRICES (opus / sonnet / haiku rows)`
-
-**Problem.** Current rows, in $/Mtok as input/output/cacheWrite/cacheRead: opus 15/75/18.75/1.5, sonnet 3/15/3.75/0.3, haiku 0.8/4/1/0.08. The Opus row dates from 2026-06-04 (2343541).
-
-Anthropic's price table (claude-api reference, cached 2026-12-10): Opus 5.5 and 5.6 $4/$20, cache read $0.20. Opus 4.6 to 5 $5/$25. Sonnet 5.5 and 5.6 $2/$10, cache read $0.10. Sonnet 4.6 $3/$15. Haiku 5.5 $0.10/$0.50. Haiku 4.5 $1/$5. Five-minute cache writes are 1.25x input. Cache reads are 0.1x input except the values given above.
-
-Stoa stores bare aliases, and lib/model-catalog.ts:9-10 says `'opus' resolves to the latest Opus`. Pricing the local Opus transcripts with both tables gives 5.44x (Opus 5.5) and 4.95x (Opus 5.6) the list price.
-
-The number is acted on, not only shown: lib/fleet/scheduler.ts:176-181 persists computeSessionCosts output as run spend, and lib/fleet/budgets.ts:249 reserves budget from the same table. The file header says 'Prices move; update them here', and test/pricing.test.ts:14-20 and 71-76 use the old numbers as sample values in name-matching and arithmetic tests.
-
-**Failure scenario.** A Fleet run on Opus with a $10 budget reaches its budget stop after roughly $2 of list-price usage and pauses, or interrupts its workers in hard-stop mode. Every Opus session in the UI shows about five times its API list-price cost.
-
-**Change.**
-
-Data change only. In lib/pricing.ts replace the three Claude rows (lines 74-85) with six. The first match wins, so each `-4` row must come before the bare tier row:
-
-```ts
-  // 4.x ids keep their own list price; bare aliases follow the current 5.x models.
-  { match: /opus-4/i, price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
-  { match: /opus/i, price: { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 } },
-  { match: /sonnet-4/i, price: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 } },
-  { match: /sonnet/i, price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 } },
-  { match: /haiku-4/i, price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
-  { match: /haiku/i, price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 } },
-```
-
-(run prettier on the file). In the header comment change 'cache read ≈ 0.1× input' to 'cache read ≈ 0.05-0.1× input'. Update test/pricing.test.ts as listed under regression_test. Tests that use claude-sonnet-4-6 keep their numbers (test/agent-monitor.test.ts:72, test/session-cost.test.ts, test/pricing.test.ts:64-68 and 151-157).
-
-**Regression test.** test/pricing.test.ts: line 14 opus -> 4; line 15 sonnet -> 2; line 16 haiku -> 0.1; line 18 claude-opus-4-8 -> 5; line 19 claude-sonnet-4-6 stays 3; line 20 anthropic/claude-haiku-4.5 -> 1. In 'prices cache read + write at their discounted/premium rates' (lines 71-76, claude-opus-4-8) change the comment and expected total from 20.25 to 6.75 (0.50 + 6.25). The changed assertions fail against today's table.
-
-**Verify.** `npm run test:unit -- test/pricing.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Spend already stored in session_costs keeps the old numbers. The fleet history chart books increases over the previous peak, so a session that spans the change shows no new spend until its recomputed cumulative cost passes the old one. Haiku 5.5 costs $0.50/$2.50 for prompts over 100K tokens, which this table cannot express, so long Haiku sessions read low. An exact 'claude-opus-5' id ($5/$25, not offered by Stoa) would be priced at $4/$20.
-
-**Commit.** `fix(session-automation): Claude price table is outdated: Opus cost is overstated about 5x, and Fleet USD budgets st`
 
 ### `session-automation-B5` · After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session
 

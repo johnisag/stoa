@@ -11,13 +11,13 @@ import {
 describe("priceForModel", () => {
   it("matches Stoa's stored model values: bare aliases, full ids, and free-text", () => {
     // The DB stores bare aliases — the regression that shipped null cost.
-    expect(priceForModel("opus")?.input).toBe(15);
-    expect(priceForModel("sonnet")?.input).toBe(3);
-    expect(priceForModel("haiku")?.input).toBe(0.8);
+    expect(priceForModel("opus")?.input).toBe(4);
+    expect(priceForModel("sonnet")?.input).toBe(2);
+    expect(priceForModel("haiku")?.input).toBe(0.1);
     // Full ids + Hermes free-text still match.
-    expect(priceForModel("claude-opus-4-8")?.input).toBe(15);
+    expect(priceForModel("claude-opus-4-8")?.input).toBe(5);
     expect(priceForModel("claude-sonnet-4-6")?.input).toBe(3);
-    expect(priceForModel("anthropic/claude-haiku-4.5")?.input).toBe(0.8);
+    expect(priceForModel("anthropic/claude-haiku-4.5")?.input).toBe(1);
   });
   it("returns null for unknown / empty models", () => {
     expect(priceForModel("gpt-unknown")).toBeNull();
@@ -68,12 +68,12 @@ describe("computeCostUsd", () => {
     expect(cost).toBeCloseTo(18, 6);
   });
   it("prices cache read + write at their discounted/premium rates", () => {
-    // Opus: 1M cacheRead ($1.50) + 1M cacheWrite ($18.75) = $20.25.
+    // Opus: 1M cacheRead ($0.50) + 1M cacheWrite ($6.25) = $6.75.
     const cost = computeCostUsd(
       { input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 1_000_000 },
       "claude-opus-4-8"
     );
-    expect(cost).toBeCloseTo(20.25, 6);
+    expect(cost).toBeCloseTo(6.75, 6);
   });
   it("is null when the model is unpriced", () => {
     expect(
