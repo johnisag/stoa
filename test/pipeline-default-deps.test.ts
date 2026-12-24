@@ -132,6 +132,29 @@ describe("defaultExecutorDeps.spawn", () => {
     );
   });
 
+  it("passes distinct branchName values for identical tasks and repeat spawns", async () => {
+    const deps = defaultExecutorDeps(RUN_ID);
+    const task = "You are a researcher. Study the API";
+    await deps.spawn({ id: "step-a", agent: "claude", task }, spec);
+    await deps.spawn({ id: "step-b", agent: "claude", task }, spec);
+    await deps.spawn({ id: "step-a", agent: "claude", task }, spec);
+
+    const branchNameAt = (i: number) =>
+      (
+        (spawnWorkerMock.mock.calls[i] as unknown[])[0] as Record<
+          string,
+          unknown
+        >
+      ).branchName;
+    const b0 = branchNameAt(0);
+    const b1 = branchNameAt(1);
+    const b2 = branchNameAt(2);
+    expect(typeof b0).toBe("string");
+    expect(typeof b1).toBe("string");
+    expect(typeof b2).toBe("string");
+    expect(new Set([b0, b1, b2]).size).toBe(3);
+  });
+
   it("shares ONE worktree across worktreePolicy:'shared' steps (create once, reuse)", async () => {
     const deps = defaultExecutorDeps(RUN_ID);
     const shared = (id: string): PipelineStep => ({

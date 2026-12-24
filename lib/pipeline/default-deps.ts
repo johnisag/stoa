@@ -22,6 +22,7 @@
 
 import path from "path";
 import { readFile } from "fs/promises";
+import { randomUUID } from "crypto";
 import { spawnWorker, terminateWorkflowWorker } from "../orchestration";
 import { getDefaultBranch } from "../git";
 import { statusDetector } from "../status-detector";
@@ -83,6 +84,9 @@ export function defaultExecutorDeps(runId: string): ExecutorDeps {
         baseBranch: await getDefaultBranch(workingDirectory).catch(
           () => "main"
         ),
+        // Parallel steps launch in the same millisecond, so the default name
+        // (task words + clock) can collide.
+        branchName: `${step.id.slice(0, 30)}-${randomUUID().slice(0, 8)}`,
       });
       // First "shared" step: remember its worktree + owner so later shared steps
       // reuse it and so the reap never deletes it out from under them.
