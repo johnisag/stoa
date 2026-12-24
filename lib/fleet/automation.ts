@@ -4,6 +4,7 @@ import type { DispatchRepo } from "@/lib/dispatch/types";
 import type { Project } from "@/lib/db/types";
 import { runGit } from "@/lib/git";
 import { getDefaultBranch } from "@/lib/git-status";
+import { expandHome } from "@/lib/platform";
 import { parseFleetAutomationPolicy } from "./automation-policy";
 import { fleetStrongConfinementAvailable } from "./confinement";
 import {
@@ -404,7 +405,7 @@ async function resolveFleetBaseSha(
   const target = runTarget(db, run);
   if (!target) throw new Error("automation requires a repository or project");
   const result = await runGit(
-    target.workingDirectory,
+    expandHome(target.workingDirectory),
     ["rev-parse", `${target.baseBranch}^{commit}`],
     5000
   );
