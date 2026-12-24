@@ -5,6 +5,7 @@ import {
   respondErrorMessage,
   type RespondAction,
 } from "@/lib/notification-actions";
+import { projectKeys } from "@/data/projects/keys";
 import { sessionKeys } from "./keys";
 import {
   removeSessionFromCache,
@@ -288,6 +289,8 @@ export function useMoveSessionToProject() {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: sessionKeys.list() });
+      // A working-directory move can auto-register the target folder as a project.
+      queryClient.invalidateQueries({ queryKey: projectKeys.list() });
     },
   });
 }
@@ -341,6 +344,8 @@ export function useCreateSession() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: sessionKeys.list() });
+      // Creating in a new folder can auto-register it as a project.
+      queryClient.invalidateQueries({ queryKey: projectKeys.list() });
     },
   });
 }

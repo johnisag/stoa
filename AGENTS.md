@@ -116,9 +116,9 @@ macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have
    a row in `lib/agent-updates.ts` (`AGENT_UPDATERS`): the CLI's own updater
    argv, read from its `--help`, or `null` when it has none.
 3. Add the provider id to `lib/command/actions.ts` (`SESSION_AGENT_IDS`) for
-   scheduled `create_session` targets and workflow action validation. Also
-   review agent-specific allowlists such as `ASK_PROVIDERS` in
-   `lib/ask-provider.ts`, Fleet eligibility, and summarize-fork model clamping.
+   scheduled `create_session` targets. Also review agent-specific allowlists
+   such as `ASK_PROVIDERS` in `lib/ask-provider.ts`, workflow execution profiles,
+   Fleet eligibility, and summarize-fork model clamping.
 4. argv comes from `buildAgentArgs` — **clean tokens, no shell quoting** (it runs
    through a direct spawn). Only wire a flag you've verified.
 5. **Don't impose a static model list** if the agent's models are dynamic. A

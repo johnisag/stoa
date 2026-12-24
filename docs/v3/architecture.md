@@ -127,9 +127,10 @@ worktree:
 3. Re-authorize `target` against the adopted root via the realpath sandbox,
    keeping session cwd at `target`. An explicit project pick confines cwd to
    that project and inherits its defaults instead.
-4. On later failure, `deleteUnusedAutoProject` removes the auto-created row only
-   if still referenced by zero sessions (in-transaction); pre-existing projects
-   are never rolled back.
+4. Auto-registration is durable even if a later creation or move step fails:
+   another in-flight request may already have adopted the folder project, so
+   Stoa never deletes it as a rollback. The failed session update itself is not
+   persisted.
 
 **Registrable limits (`isRegistrableFolder`):** existing directory that is not a
 volume/drive/UNC root, `homeDir()` itself, or inside `~/.stoa` / `stoaHomeDir()`
@@ -139,13 +140,13 @@ Refused folders still allow sessions under home or a known project root; else 40
 ### Moving sessions and project lifecycle
 
 - **`PATCH /api/sessions/[id]` moves:**
-  - A `workingDirectory` outside the current project root (or home when unfiled)
-    auto re-files only when no explicit `projectId` was sent, the session is
-    interactive (`isInteractiveSessionRole`), it has no `worktree_path` or
-    `worktree_paths`, and the destination is an existing registrable directory.
+  - A `workingDirectory`-only move (no explicit `projectId`) auto re-files to any
+    existing registrable destination, including a home subdirectory for an
+    unfiled session. The session must be interactive
+    (`isInteractiveSessionRole`) with no `worktree_path` or `worktree_paths`.
     Stoa runs `ensureProjectForDirectory` and re-judges cwd against that root,
-    keeping cwd at the destination; otherwise 403. Unused auto-created rows roll
-    back on later failure.
+    keeping cwd at the destination; otherwise 403. Auto-registered projects
+    remain durable even if a later step fails.
   - Explicit `projectId` validates both cwd and stored `worktree_path` under that
     project's root (403 on escape). Explicit `projectId: null` requires both
     under home (403 otherwise).

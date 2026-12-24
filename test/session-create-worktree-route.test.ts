@@ -511,3 +511,111 @@ describe("POST /api/sessions existing-worktree ownership", () => {
     expect(mocks.runInBackground).toHaveBeenCalledOnce();
   });
 });
+
+describe("POST /api/sessions auto-registered project durability", () => {
+  it("cannot delete a project adopted by another in-flight create when creator A fails", async () => {
+    const looseRoot = createDirectory(fixtureRoot, "loose-project");
+    const createdWorktree = createDirectory(fixtureRoot, "adopted-worktree");
+
+    let rejectA!: (error: Error) => void;
+    let resolveB!: (value: {
+      worktreePath: string;
+      branchName: string;
+      baseBranch: string;
+      projectPath: string;
+      projectName: string;
+    }) => void;
+    const worktreeA = new Promise<never>((_, reject) => {
+      rejectA = reject;
+    });
+    const worktreeB = new Promise<{
+      worktreePath: string;
+      branchName: string;
+      baseBranch: string;
+      projectPath: string;
+      projectName: string;
+    }>((resolve) => {
+      resolveB = resolve;
+    });
+
+    mocks.createWorktree.mockImplementation(
+      ({ featureName }: { featureName: string }) =>
+        featureName === "feat-a" ? worktreeA : worktreeB
+    );
+
+    async function waitForWorktreeCalls(count: number) {
+      for (
+        let i = 0;
+        i < 200 && mocks.createWorktree.mock.calls.length < count;
+        i++
+      ) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(mocks.createWorktree).toHaveBeenCalledTimes(count);
+    }
+
+    const pendingA = POST(
+      request({
+        name: "Creator A",
+        projectId: null,
+        workingDirectory: looseRoot,
+        useWorktree: true,
+        featureName: "feat-a",
+        useTmux: false,
+      })
+    );
+
+    // A has registered the folder and is inside slow worktree creation.
+    await waitForWorktreeCalls(1);
+    const project = holder.db
+      .prepare("SELECT id FROM projects WHERE id != 'proj1'")
+      .get() as { id: string } | undefined;
+    expect(project).toBeDefined();
+
+    // Creator B adopts the same project row while it still has zero sessions.
+    const pendingB = POST(
+      request({
+        name: "Creator B",
+        projectId: null,
+        workingDirectory: looseRoot,
+        useWorktree: true,
+        featureName: "feat-b",
+        useTmux: false,
+      })
+    );
+    await waitForWorktreeCalls(2);
+    expect(
+      holder.db
+        .prepare("SELECT COUNT(*) n FROM sessions WHERE project_id = ?")
+        .get(project!.id)
+    ).toMatchObject({ n: 0 });
+
+    // A fails; B has already adopted effectiveProjectId, so deleting the project
+    // here would FK-fail B's session insert (the old rollback bug).
+    rejectA(new Error("git worktree add failed"));
+    const responseA = await pendingA;
+    expect(responseA.status).toBe(400);
+    expect(await responseA.json()).toEqual({
+      error: "Failed to create worktree: git worktree add failed",
+    });
+
+    resolveB({
+      worktreePath: createdWorktree,
+      branchName: "feat-b",
+      baseBranch: "main",
+      projectPath: looseRoot,
+      projectName: "loose-project",
+    });
+    const responseB = await pendingB;
+    expect(responseB.status).toBe(201);
+    expect((await responseB.json()).session.project_id).toBe(project!.id);
+
+    expect(
+      holder.db.prepare("SELECT 1 FROM projects WHERE id = ?").get(project!.id)
+    ).toBeDefined();
+    const sessions = holder.db
+      .prepare("SELECT name, project_id FROM sessions")
+      .all() as Array<{ name: string; project_id: string }>;
+    expect(sessions).toEqual([{ name: "Creator B", project_id: project!.id }]);
+  });
+});

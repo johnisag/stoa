@@ -23,7 +23,6 @@ import { findAvailablePort } from "@/lib/ports";
 import { runInBackground } from "@/lib/async-operations";
 import {
   canonicalFolderPath,
-  deleteUnusedAutoProject,
   ensureProjectForDirectory,
   getProject,
   isRegistrableFolder,
@@ -371,24 +370,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let autoCreatedProjectId: string | null = null;
-  const rollbackAutoProject = () => {
-    if (!autoCreatedProjectId) return;
-    try {
-      deleteUnusedAutoProject(autoCreatedProjectId);
-    } catch (error) {
-      console.error(
-        "Failed to roll back automatic project registration:",
-        error
-      );
-    }
-    autoCreatedProjectId = null;
-  };
-  const rejectAfterRegistration = (error: string, status: number) => {
-    rollbackAutoProject();
-    return NextResponse.json({ error }, { status });
-  };
-
   try {
     const db = getDb();
 
@@ -527,7 +508,8 @@ export async function POST(request: NextRequest) {
         });
         if (ensured) {
           const auto = ensured.project;
-          if (ensured.created) autoCreatedProjectId = auto.id;
+          // Registration is durable: never roll this row back on later failure.
+          // A concurrent create may already have adopted it (or be about to).
           // Authorize the caller's folder against the adopted root CANONICALLY.
           // The shared realpath sandbox accepts legacy alias-spelled roots too.
           const bound = await resolveProjectPath(target, {
@@ -537,8 +519,6 @@ export async function POST(request: NextRequest) {
             effectiveProject = auto;
             effectiveProjectId = auto.id;
             cwdCheck = bound;
-          } else {
-            rollbackAutoProject();
           }
         }
       }
@@ -551,30 +531,35 @@ export async function POST(request: NextRequest) {
       requestedModelValue || effectiveProject?.default_model
     );
     if (model && !isSafeModel(model)) {
-      return rejectAfterRegistration(`Invalid model: ${model}`, 400);
+      return NextResponse.json(
+        { error: `Invalid model: ${model}` },
+        { status: 400 }
+      );
     }
 
     if (!cwdCheck.allowed) {
       // A project-less session may sit under the home folder or in a folder Stoa
       // already knows. Reaching here means the folder could not register itself:
       // a shell session, an existing-worktree attach, or a path that doesn't exist.
-      return rejectAfterRegistration(
-        scopedProject
-          ? "workingDirectory is outside the project workspace"
-          : "workingDirectory is outside your home folder and known projects",
-        403
+      return NextResponse.json(
+        {
+          error: scopedProject
+            ? "workingDirectory is outside the project workspace"
+            : "workingDirectory is outside your home folder and known projects",
+        },
+        { status: 403 }
       );
     }
     if (!existsSync(cwdCheck.resolved)) {
-      return rejectAfterRegistration(
-        `workingDirectory does not exist: ${workingDirectory}`,
-        400
+      return NextResponse.json(
+        { error: `workingDirectory does not exist: ${workingDirectory}` },
+        { status: 400 }
       );
     }
     if (!statSync(cwdCheck.resolved).isDirectory()) {
-      return rejectAfterRegistration(
-        `workingDirectory is not a directory: ${workingDirectory}`,
-        400
+      return NextResponse.json(
+        { error: `workingDirectory is not a directory: ${workingDirectory}` },
+        { status: 400 }
       );
     }
 
@@ -583,7 +568,7 @@ export async function POST(request: NextRequest) {
       requestedSettingsFile
     );
     if (!settingsFile.ok) {
-      return rejectAfterRegistration(settingsFile.error, 400);
+      return NextResponse.json({ error: settingsFile.error }, { status: 400 });
     }
     // A fork requested through this route resumes the parent's conversation
     // natively, so it keeps the parent's file unless the request sends a value
@@ -603,9 +588,9 @@ export async function POST(request: NextRequest) {
       typeof systemPrompt === "string" &&
       systemPrompt.length > SYSTEM_PROMPT_MAX_LENGTH
     ) {
-      return rejectAfterRegistration(
-        "systemPrompt exceeds maximum length",
-        400
+      return NextResponse.json(
+        { error: "systemPrompt exceeds maximum length" },
+        { status: 400 }
       );
     }
 
@@ -636,9 +621,11 @@ export async function POST(request: NextRequest) {
       // Validate each picked repo path is inside the project workspace.
       for (const r of workspaceRepos) {
         if (!r || typeof r.path !== "string" || !r.path.trim()) {
-          return rejectAfterRegistration(
-            "workspaceRepos entries must include a repository path",
-            400
+          return NextResponse.json(
+            {
+              error: "workspaceRepos entries must include a repository path",
+            },
+            { status: 400 }
           );
         }
         const repoCheck = await resolveProjectPath(
@@ -648,9 +635,11 @@ export async function POST(request: NextRequest) {
             : null
         );
         if (!repoCheck.allowed) {
-          return rejectAfterRegistration(
-            `workspace repo path is outside the project workspace: ${r.path}`,
-            403
+          return NextResponse.json(
+            {
+              error: `workspace repo path is outside the project workspace: ${r.path}`,
+            },
+            { status: 403 }
           );
         }
       }
@@ -670,9 +659,9 @@ export async function POST(request: NextRequest) {
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unknown error";
-        return rejectAfterRegistration(
-          `Failed to create workspace: ${message}`,
-          400
+        return NextResponse.json(
+          { error: `Failed to create workspace: ${message}` },
+          { status: 400 }
         );
       }
     } else if (isExistingWorktreeAttach) {
@@ -687,7 +676,10 @@ export async function POST(request: NextRequest) {
         repositoryRoot
       );
       if (!resolved.ok) {
-        return rejectAfterRegistration(resolved.error, resolved.status);
+        return NextResponse.json(
+          { error: resolved.error },
+          { status: resolved.status }
+        );
       }
       worktreePath = resolved.path;
       branchName = resolved.branch;
@@ -740,9 +732,9 @@ export async function POST(request: NextRequest) {
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unknown error";
-        return rejectAfterRegistration(
-          `Failed to create worktree: ${message}`,
-          400
+        return NextResponse.json(
+          { error: `Failed to create worktree: ${message}` },
+          { status: 400 }
         );
       }
     }
@@ -793,15 +785,15 @@ export async function POST(request: NextRequest) {
       insertResult = "inserted";
     }
     if (insertResult === "attached") {
-      return rejectAfterRegistration(
-        "Worktree is already attached to another session",
-        409
+      return NextResponse.json(
+        { error: "Worktree is already attached to another session" },
+        { status: 409 }
       );
     }
     if (insertResult === "missing") {
-      return rejectAfterRegistration(
-        `Worktree no longer exists: ${existingWorktreePath}`,
-        400
+      return NextResponse.json(
+        { error: `Worktree no longer exists: ${existingWorktreePath}` },
+        { status: 400 }
       );
     }
 
@@ -894,14 +886,14 @@ export async function POST(request: NextRequest) {
       } catch (err) {
         if (err instanceof McpConfigSetupError) {
           queries.deleteSession(db).run(id);
-          return rejectAfterRegistration(err.message, 503);
+          return NextResponse.json({ error: err.message }, { status: 503 });
         }
         if (err instanceof McpConfigConflictError) {
           // Never leave a launchable session that could inherit another
           // conductor's MCP identity. The generated/attached worktree remains
           // recoverable; only the not-yet-launched session row is rolled back.
           queries.deleteSession(db).run(id);
-          return rejectAfterRegistration(err.message, 409);
+          return NextResponse.json({ error: err.message }, { status: 409 });
         }
         console.error("Failed to write orchestration MCP config:", err);
       }
@@ -979,7 +971,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(response, { status: 201 });
   } catch (error) {
-    rollbackAutoProject();
     console.error("Error creating session:", error);
     return NextResponse.json(
       { error: "Failed to create session" },

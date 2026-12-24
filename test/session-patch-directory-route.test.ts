@@ -277,7 +277,7 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     expect(row.project_id).toBeNull();
   });
 
-  it("rolls back registration when a later field is invalid", async () => {
+  it("keeps the registered project when a later field is invalid", async () => {
     addSession("loose", fixtureRoot, null);
     const before = (
       holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
@@ -294,7 +294,9 @@ describe("PATCH /api/sessions/[id] working directory", () => {
         n: number;
       }
     ).n;
-    expect(after).toBe(before);
+    // Registration is durable: the new row survives, but the failed PATCH does
+    // not move or re-file the session itself.
+    expect(after).toBe(before + 1);
     const row = holder.db
       .prepare(
         "SELECT project_id, working_directory FROM sessions WHERE id = 'loose'"
@@ -302,6 +304,22 @@ describe("PATCH /api/sessions/[id] working directory", () => {
       .get() as { project_id: string | null; working_directory: string };
     expect(row.project_id).toBeNull();
     expect(row.working_directory).toBe(fixtureRoot);
+
+    // A later move to the same folder reuses the surviving project.
+    const retry = await patch("loose", { workingDirectory: foreignRoot });
+    expect(retry.status).toBe(200);
+    const moved = await sessionRow(retry);
+    expect(
+      holder.db
+        .prepare("SELECT id FROM projects WHERE working_directory = ?")
+        .get(realpathSync(foreignRoot))
+    ).toMatchObject({ id: moved.project_id });
+    const finalCount = (
+      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
+        n: number;
+      }
+    ).n;
+    expect(finalCount).toBe(before + 1);
   });
 
   it("does not re-file a session that owns a worktree", async () => {

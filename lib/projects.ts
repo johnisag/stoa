@@ -342,7 +342,7 @@ export interface EnsureProjectOptions {
 
 export interface EnsureProjectResult {
   project: Project;
-  /** True only for the row this call inserted, so a failed request can undo it. */
+  /** True only for the row this call inserted. */
   created: boolean;
 }
 
@@ -411,19 +411,6 @@ export function ensureProjectForDirectory(
     });
     const project = getProject(created.id);
     return project ? { project, created: true } : null;
-  });
-  return tx.immediate();
-}
-
-/** Roll back an unused auto-registration without ever deleting a claimed row. */
-export function deleteUnusedAutoProject(id: string): boolean {
-  const d = getDb();
-  const tx = d.transaction((): boolean => {
-    const claimed = d
-      .prepare("SELECT 1 FROM sessions WHERE project_id = ? LIMIT 1")
-      .get(id);
-    if (claimed) return false;
-    return queries.deleteProject(d).run(id).changes > 0;
   });
   return tx.immediate();
 }

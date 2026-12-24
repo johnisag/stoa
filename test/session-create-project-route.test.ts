@@ -465,7 +465,7 @@ describe("POST /api/sessions working directory", () => {
     }
   });
 
-  it("rolls back auto-registration when later validation rejects the request", async () => {
+  it("keeps the auto-registered project when later validation rejects the request", async () => {
     const badSettings = await POST(
       request({
         name: "Bad settings",
@@ -476,7 +476,17 @@ describe("POST /api/sessions working directory", () => {
       })
     );
     expect(badSettings.status).toBe(400);
-    expect(realProjects()).toBe(1);
+    // Registration is durable: the empty project stays so a concurrent create
+    // that already adopted it never loses it.
+    expect(realProjects()).toBe(2);
+    const empty = holder.db
+      .prepare("SELECT id FROM projects WHERE id != 'proj1'")
+      .get() as { id: string };
+    expect(
+      holder.db
+        .prepare("SELECT COUNT(*) n FROM sessions WHERE project_id = ?")
+        .get(empty.id)
+    ).toMatchObject({ n: 0 });
 
     const oversized = await POST(
       request({
@@ -488,7 +498,20 @@ describe("POST /api/sessions working directory", () => {
       })
     );
     expect(oversized.status).toBe(400);
-    expect(realProjects()).toBe(1);
+    expect(realProjects()).toBe(2); // reused, not re-minted
+
+    // A subsequent create adopts/reuses the surviving empty project.
+    const created = await POST(
+      request({
+        name: "Retry",
+        projectId: null,
+        workingDirectory: looseRoot,
+        useTmux: false,
+      })
+    );
+    expect(created.status).toBe(201);
+    expect((await created.json()).session.project_id).toBe(empty.id);
+    expect(realProjects()).toBe(2);
   });
 
   it("accepts an aliased workspace repo inside a canonical project root", async () => {
@@ -514,7 +537,7 @@ describe("POST /api/sessions working directory", () => {
     expect((await response.json()).session.project_id).toBe("proj1");
   });
 
-  it("rolls back registration when a workspace repo is outside or malformed", async () => {
+  it("keeps registration when a workspace repo is outside or malformed", async () => {
     const outside = await POST(
       request({
         name: "Outside workspace",
@@ -526,7 +549,7 @@ describe("POST /api/sessions working directory", () => {
       })
     );
     expect(outside.status).toBe(403);
-    expect(realProjects()).toBe(1);
+    expect(realProjects()).toBe(2);
 
     const malformed = await POST(
       request({
@@ -539,7 +562,8 @@ describe("POST /api/sessions working directory", () => {
       })
     );
     expect(malformed.status).toBe(400);
-    expect(realProjects()).toBe(1);
+    expect(realProjects()).toBe(2); // reused, not re-minted
+    expect(queries.getAllSessions(holder.db).all()).toHaveLength(0);
   });
 
   it("accepts a project-less session in a registered root", async () => {

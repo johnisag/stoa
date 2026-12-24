@@ -189,7 +189,7 @@ npm run typecheck                    # tsc --noEmit
 npm run test:changed                 # Changed unit tests while iterating
 npm run test:unit -- test/providers.test.ts # One unit/integration test file
 npm run test:pty                     # Real-PTY integration tests (sequential files)
-npm test                             # Full unit + PTY gate (PTY crash retries)
+npm test                             # Full unit + PTY gate (local PTY retries)
 npm run build                        # Production build
 npx prettier --check .               # Format check (matches CI)
 ```

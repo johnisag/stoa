@@ -186,7 +186,7 @@ switching kind clears the other), **Manifest preview**, **Agents**, profile
 controls, optional **Summary** (≤4,000 chars), **Generate**. Manifest preview
 posts `{ projectId, source }` to `POST /api/command/generate-workflow/manifest`
 (import/bounds only, no model) for file/size/ignored counts and limits or errors.
-**Generate** re-validates source then launches the planner (WF-002). Preview,
+**Generate** re-validates source then launches the one-shot generator (WF-002). Preview,
 open, load, Save, and Validate launch no model (WF-020).
 
 ### Import and trust boundary
@@ -219,7 +219,7 @@ files to fit limits:
 ### Lifecycle and validation
 
 - **One-shot child:** `runAsk` spawns a non-interactive child (`claude -p`,
-  `codex exec`, Hermes without toolsets, `prime -p`) with prompt on stdin and no
+  `codex exec`, Hermes without toolsets, `prime-agent -p`) with prompt on stdin and no
   workflow approval grants. The model proposes ids, names, tasks, `dependsOn`,
   `outputFile`, and `exitCriteria` — never `worktreePolicy`, `agent`, or `model`.
 - **Concurrency, cancel, timeout (WF-021, WF-022):** client phases `idle`,

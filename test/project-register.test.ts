@@ -75,7 +75,6 @@ vi.mock("@/lib/platform", async (importOriginal) => {
 import { tmpDir } from "@/lib/platform";
 import { queries, type Project } from "@/lib/db";
 import {
-  deleteUnusedAutoProject,
   ensureProjectForDirectory,
   isRegistrableFolder,
   projectFolderKey,
@@ -332,34 +331,6 @@ describe("ensureProjectForDirectory", () => {
     if (process.platform === "win32") {
       expect(isRegistrableFolder("\\\\nas\\share")).toBe(false);
     }
-  });
-
-  it("rolls back only an unused auto-created row", () => {
-    const dir = path.join(holder.code, "rollback");
-    mkdirSync(dir);
-    const first = ensureProjectForDirectory({ directory: dir });
-    expect(first?.created).toBe(true);
-    expect(deleteUnusedAutoProject(first!.project.id)).toBe(true);
-    expect(projectCount()).toBe(0);
-
-    const second = ensureProjectForDirectory({ directory: dir })!;
-    queries
-      .createSession(holder.db)
-      .run(
-        "claimed",
-        "claimed",
-        "claude-claimed",
-        dir,
-        null,
-        "sonnet",
-        null,
-        "sessions",
-        "claude",
-        0,
-        second.project.id
-      );
-    expect(deleteUnusedAutoProject(second.project.id)).toBe(false);
-    expect(projectCount()).toBe(1);
   });
 
   it("canonicalizes a concurrent row inserted after the first scan", () => {

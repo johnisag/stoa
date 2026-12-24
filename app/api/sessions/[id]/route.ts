@@ -4,7 +4,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries, type Project, type Session } from "@/lib/db";
 import {
   canonicalFolderPath,
-  deleteUnusedAutoProject,
   ensureProjectForDirectory,
   getProject,
   isRegistrableFolder,
@@ -159,20 +158,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     projectId?: string | null;
   }>(request);
   if (!parsed.ok) return parsed.response;
-
-  let autoCreatedProjectId: string | null = null;
-  const rollbackAutoProject = () => {
-    if (!autoCreatedProjectId) return;
-    try {
-      deleteUnusedAutoProject(autoCreatedProjectId);
-    } catch (error) {
-      console.error(
-        "Failed to roll back automatic project registration:",
-        error
-      );
-    }
-    autoCreatedProjectId = null;
-  };
 
   try {
     const { id } = await params;
@@ -401,7 +386,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       ) {
         const ensured = ensureProjectForDirectory({ directory: target });
         const candidate = ensured?.project ?? null;
-        if (ensured?.created) autoCreatedProjectId = candidate?.id ?? null;
+        // Registration is durable: never roll this row back on later failure.
         // Authorize the folder the session is MOVING TO against the adopted
         // project, and keep it as the cwd. The realpath sandbox accepts aliases.
         const retry = candidate
@@ -413,12 +398,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           allowed = true;
           resolved = retry.resolved;
           movedProject = candidate;
-        } else if (ensured?.created) {
-          rollbackAutoProject();
         }
       }
       if (!allowed) {
-        rollbackAutoProject();
         return NextResponse.json(
           {
             error: judgedBy.bound
@@ -443,7 +425,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         typeof body.systemPrompt === "string" &&
         body.systemPrompt.length > SYSTEM_PROMPT_MAX_LENGTH
       ) {
-        rollbackAutoProject();
         return NextResponse.json(
           { error: "systemPrompt exceeds maximum length" },
           { status: 400 }
@@ -455,7 +436,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     if (body.groupPath !== undefined) {
       const sanitized = sanitizeGroupPath(body.groupPath);
       if (!sanitized) {
-        rollbackAutoProject();
         return NextResponse.json(
           { error: "Invalid groupPath" },
           { status: 400 }
@@ -570,7 +550,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     const session = queries.getSession(db).get(id) as Session;
     return NextResponse.json({ session });
   } catch (error) {
-    rollbackAutoProject();
     console.error("Error updating session:", error);
     if (error instanceof SessionRenameDeletionRaceError) {
       return NextResponse.json(
