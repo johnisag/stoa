@@ -126,6 +126,41 @@ interface PanelComment {
   author?: { login?: unknown } | null;
 }
 
+function incompleteVerdict(): PanelVerdict {
+  return { byLens: {}, complete: false, decision: null, headRefOid: null };
+}
+
+/** Shared per-lens aggregation over actor-owned comments pre-sorted oldest→newest
+ * (latest wins). The caller's `extract` owns the exact marker regex + key match
+ * (round vs sha) so those semantics can't drift. */
+function collectVerdicts(
+  comments: PanelComment[],
+  lensKeys: readonly string[],
+  actor: string,
+  extract: (
+    body: string
+  ) => Array<readonly [lens: string, verdict: "APPROVE" | "REQUEST_CHANGES"]>
+): PanelVerdict {
+  const byLens: Record<string, "APPROVE" | "REQUEST_CHANGES"> = {};
+  for (const c of comments) {
+    const login =
+      c?.author && typeof c.author.login === "string" ? c.author.login : "";
+    if (!actor || login !== actor) continue; // not Stoa's comment → ignore
+    const body = typeof c.body === "string" ? c.body : "";
+    for (const [lens, verdict] of extract(body)) {
+      if (!lensKeys.includes(lens)) continue;
+      byLens[lens] = verdict;
+    }
+  }
+  const complete = lensKeys.every((k) => k in byLens);
+  const decision = !complete
+    ? null
+    : lensKeys.some((k) => byLens[k] === "REQUEST_CHANGES")
+      ? "CHANGES_REQUESTED"
+      : "APPROVED";
+  return { byLens, complete, decision, headRefOid: null };
+}
+
 /**
  * Aggregate the panel's verdict markers out of a PR's comments. Pure + tested.
  * SECURITY: only comments authored by `actor` (Stoa's gh account) count — without
@@ -141,28 +176,20 @@ export function parsePanelComments(
   round: number,
   actor: string
 ): PanelVerdict {
-  const byLens: Record<string, "APPROVE" | "REQUEST_CHANGES"> = {};
-  for (const c of comments) {
-    const login =
-      c?.author && typeof c.author.login === "string" ? c.author.login : "";
-    if (!actor || login !== actor) continue; // not Stoa's comment → ignore
-    const body = typeof c.body === "string" ? c.body : "";
+  return collectVerdicts(comments, lensKeys, actor, (body) => {
+    const found: Array<
+      readonly [lens: string, verdict: "APPROVE" | "REQUEST_CHANGES"]
+    > = [];
     // Fresh regex per body so the /g lastIndex can never leak across comments.
     const marker =
       /STOA_REVIEW\s+lens=(\w+)\s+round=(\d+)\s+verdict=(APPROVE|REQUEST_CHANGES)/g;
     for (const m of body.matchAll(marker)) {
       const [, lens, r, verdict] = m;
-      if (Number(r) !== round || !lensKeys.includes(lens)) continue;
-      byLens[lens] = verdict as "APPROVE" | "REQUEST_CHANGES";
+      if (Number(r) !== round) continue;
+      found.push([lens, verdict as "APPROVE" | "REQUEST_CHANGES"]);
     }
-  }
-  const complete = lensKeys.every((k) => k in byLens);
-  const decision = !complete
-    ? null
-    : lensKeys.some((k) => byLens[k] === "REQUEST_CHANGES")
-      ? "CHANGES_REQUESTED"
-      : "APPROVED";
-  return { byLens, complete, decision, headRefOid: null };
+    return found;
+  });
 }
 
 // Stoa's own gh login, resolved once and cached for the process (constant for a
@@ -194,36 +221,34 @@ interface RawComment {
   createdAt?: unknown;
 }
 
-/** Read the panel's aggregated verdict for a PR from its comments (this round).
- * Returns an incomplete verdict on any gh failure — or if Stoa's own login can't
- * be resolved (so a forged comment can never stand in for the panel) — so the
- * caller keeps polling rather than acting on an unverifiable verdict. */
-export async function aggregatePanelVerdict(
+/** Shared gh PR-comment read for the three verdict/finding readers: resolves
+ * Stoa's actor first, fetches comments, and sorts oldest→newest so "latest wins
+ * per lens" holds regardless of gh's order. Returns null on unresolvable actor
+ * or any gh/parse failure (callers map null to their empty/incomplete value).
+ * Only `aggregatePanelVerdict` requests headRefOid in the same invocation as
+ * the comments (so the pinned SHA cannot race a push); the other two keep their
+ * exact `--json comments` argv. */
+async function readSortedPrComments(
   cwd: string,
   prNumber: number,
-  round: number,
-  repoSlug?: string | null
-): Promise<PanelVerdict> {
-  const incomplete: PanelVerdict = {
-    byLens: {},
-    complete: false,
-    decision: null,
-    headRefOid: null,
-  };
+  opts: { withHeadSha?: boolean; repoSlug?: string | null } = {}
+): Promise<{
+  actor: string;
+  comments: RawComment[];
+  headRefOid: string | null;
+} | null> {
   try {
     const actor = await getGhActor(cwd);
-    if (!actor) return incomplete;
+    if (!actor) return null;
     // --repo makes the read worktree-independent (run from the stable checkout).
-    // Read headRefOid in the SAME invocation as the comments so the pinned SHA
-    // cannot race a push that lands between a verdict read and a separate SHA read.
     const args = [
       "pr",
       "view",
       String(prNumber),
       "--json",
-      "comments,headRefOid",
+      opts.withHeadSha ? "comments,headRefOid" : "comments",
     ];
-    if (repoSlug) args.push("--repo", repoSlug);
+    if (opts.repoSlug) args.push("--repo", opts.repoSlug);
     const { stdout } = await execFileAsync(gh, args, {
       cwd,
       encoding: "utf-8",
@@ -235,20 +260,42 @@ export async function aggregatePanelVerdict(
       headRefOid?: unknown;
     };
     const comments = Array.isArray(parsed.comments) ? parsed.comments : [];
-    // Sort oldest→newest so parsePanelComments' "latest wins per lens" is correct
-    // regardless of the order gh happens to return them in.
     comments.sort((a, b) =>
       String(a?.createdAt ?? "").localeCompare(String(b?.createdAt ?? ""))
     );
-    const verdict = parsePanelComments(comments, LENS_KEYS, round, actor);
     return {
-      ...verdict,
+      actor,
+      comments,
       headRefOid:
         typeof parsed.headRefOid === "string" ? parsed.headRefOid : null,
     };
   } catch {
-    return incomplete;
+    return null;
   }
+}
+
+/** Read the panel's aggregated verdict for a PR from its comments (this round).
+ * Returns an incomplete verdict on any gh failure — or if Stoa's own login can't
+ * be resolved (so a forged comment can never stand in for the panel) — so the
+ * caller keeps polling rather than acting on an unverifiable verdict. */
+export async function aggregatePanelVerdict(
+  cwd: string,
+  prNumber: number,
+  round: number,
+  repoSlug?: string | null
+): Promise<PanelVerdict> {
+  const snap = await readSortedPrComments(cwd, prNumber, {
+    withHeadSha: true,
+    repoSlug,
+  });
+  if (!snap) return incompleteVerdict();
+  const verdict = parsePanelComments(
+    snap.comments,
+    LENS_KEYS,
+    round,
+    snap.actor
+  );
+  return { ...verdict, headRefOid: snap.headRefOid };
 }
 
 /**
@@ -278,29 +325,20 @@ export function parseSessionComments(
   reviewSha: string,
   actor: string
 ): PanelVerdict {
-  const byLens: Record<string, "APPROVE" | "REQUEST_CHANGES"> = {};
-  if (!reviewSha)
-    return { byLens, complete: false, decision: null, headRefOid: null };
-  for (const c of comments) {
-    const login =
-      c?.author && typeof c.author.login === "string" ? c.author.login : "";
-    if (!actor || login !== actor) continue; // not Stoa's comment → ignore
-    const body = typeof c.body === "string" ? c.body : "";
+  if (!reviewSha) return incompleteVerdict();
+  return collectVerdicts(comments, lensKeys, actor, (body) => {
+    const found: Array<
+      readonly [lens: string, verdict: "APPROVE" | "REQUEST_CHANGES"]
+    > = [];
     const marker =
       /STOA_SESSION_REVIEW\s+sha=([0-9a-fA-F]+)\s+lens=(\w+)\s+verdict=(APPROVE|REQUEST_CHANGES)/g;
     for (const m of body.matchAll(marker)) {
       const [, sha, lens, verdict] = m;
-      if (sha !== reviewSha || !lensKeys.includes(lens)) continue;
-      byLens[lens] = verdict as "APPROVE" | "REQUEST_CHANGES";
+      if (sha !== reviewSha) continue;
+      found.push([lens, verdict as "APPROVE" | "REQUEST_CHANGES"]);
     }
-  }
-  const complete = lensKeys.every((k) => k in byLens);
-  const decision = !complete
-    ? null
-    : lensKeys.some((k) => byLens[k] === "REQUEST_CHANGES")
-      ? "CHANGES_REQUESTED"
-      : "APPROVED";
-  return { byLens, complete, decision, headRefOid: null };
+    return found;
+  });
 }
 
 /** Read the session panel's verdict for an EXACT reviewSha from the PR comments.
@@ -310,29 +348,9 @@ export async function aggregateSessionVerdict(
   prNumber: number,
   reviewSha: string
 ): Promise<PanelVerdict> {
-  const incomplete: PanelVerdict = {
-    byLens: {},
-    complete: false,
-    decision: null,
-    headRefOid: null,
-  };
-  try {
-    const actor = await getGhActor(cwd);
-    if (!actor) return incomplete;
-    const { stdout } = await execFileAsync(
-      gh,
-      ["pr", "view", String(prNumber), "--json", "comments"],
-      { cwd, encoding: "utf-8", timeout: 15000, windowsHide: true }
-    );
-    const parsed = JSON.parse(stdout) as { comments?: RawComment[] };
-    const comments = Array.isArray(parsed.comments) ? parsed.comments : [];
-    comments.sort((a, b) =>
-      String(a?.createdAt ?? "").localeCompare(String(b?.createdAt ?? ""))
-    );
-    return parseSessionComments(comments, LENS_KEYS, reviewSha, actor);
-  } catch {
-    return incomplete;
-  }
+  const snap = await readSortedPrComments(cwd, prNumber);
+  if (!snap) return incompleteVerdict();
+  return parseSessionComments(snap.comments, LENS_KEYS, reviewSha, snap.actor);
 }
 
 /** One lens's finding for the Verdict Inbox: the verdict + the critic's prose
@@ -386,23 +404,8 @@ export async function readReviewerFindings(
   cwd: string,
   prNumber: number
 ): Promise<ReviewerFinding[]> {
-  try {
-    const actor = await getGhActor(cwd);
-    if (!actor) return [];
-    const { stdout } = await execFileAsync(
-      gh,
-      ["pr", "view", String(prNumber), "--json", "comments"],
-      { cwd, encoding: "utf-8", timeout: 15000, windowsHide: true }
-    );
-    const parsed = JSON.parse(stdout) as { comments?: RawComment[] };
-    const comments = Array.isArray(parsed.comments) ? parsed.comments : [];
-    comments.sort((a, b) =>
-      String(a?.createdAt ?? "").localeCompare(String(b?.createdAt ?? ""))
-    );
-    return parseReviewerFindings(comments, actor);
-  } catch {
-    return [];
-  }
+  const snap = await readSortedPrComments(cwd, prNumber);
+  return snap ? parseReviewerFindings(snap.comments, snap.actor) : [];
 }
 
 /** Max worker fix rounds before a PR is left for a human (env-overridable;

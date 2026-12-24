@@ -1,7 +1,7 @@
 /**
- * Locks the provider-native orchestration MCP-config writers that the "Enable
- * orchestration" option drives: each must write `stoa` with THIS session's id,
- * merge non-destructively, and locally git-exclude generated project files.
+ * Locks the provider-native orchestration MCP-config writers behind
+ * `ensureProviderMcpConfig`: each must merge a generic `stoa` entry non-destructively
+ * and locally git-exclude generated project files.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
@@ -18,17 +18,12 @@ import { tmpdir } from "os";
 import path from "path";
 import { pathToFileURL } from "url";
 import {
-  ensureMcpConfig,
-  ensureKiloMcpConfig,
-  ensureKimiMcpConfig,
   ensureProviderMcpConfig,
   CLAUDE_MCP_CONFIG_PATH,
   KILO_MCP_CONFIG_PATH,
   KIMI_MCP_CONFIG_PATH,
-  hasMcpConfig,
   buildCodexOrchestrationArgs,
   buildHermesRegisterArgs,
-  writeConductorMarker,
   removeConductorMarker,
   planHermesRegistration,
   _parseRegisteredHermesIdentityMarkerForTests,
@@ -36,8 +31,25 @@ import {
   _findStoaInstallRootForTests,
   _ensureHermesMcpRegisteredForTests,
   McpConfigSetupError,
+  type McpConfigOwnershipDeps,
 } from "@/lib/mcp-config";
 import { CONDUCTOR_MARKER_FILE } from "@/lib/conductor-marker";
+
+function ensureClaude(
+  dir: string,
+  sessionId: string,
+  ownership?: McpConfigOwnershipDeps
+) {
+  ensureProviderMcpConfig("claude", dir, sessionId, ownership);
+}
+
+function ensureKilo(dir: string, sessionId: string) {
+  ensureProviderMcpConfig("kilo", dir, sessionId);
+}
+
+function ensureKimi(dir: string, sessionId: string) {
+  ensureProviderMcpConfig("kimi", dir, sessionId);
+}
 
 const EXPECTED_TSX_CLI = path.join(
   process.cwd(),
@@ -60,7 +72,7 @@ function expectedTomlString(v: string) {
   return `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
-describe("ensureMcpConfig", () => {
+describe("ensureClaude", () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "stoa-mcp-"));
@@ -70,7 +82,7 @@ describe("ensureMcpConfig", () => {
   });
 
   it("writes a strict generic stoa server using Stoa's pinned tsx", () => {
-    ensureMcpConfig(dir, "session-abc");
+    ensureClaude(dir, "session-abc");
     const cfg = JSON.parse(readFileSync(path.join(dir, ".mcp.json"), "utf-8"));
     expect(cfg.mcpServers.stoa).toBeTruthy();
     expect(cfg.mcpServers.stoa.command).toBe(expectedMcpCommand());
@@ -91,7 +103,6 @@ describe("ensureMcpConfig", () => {
       "CONDUCTOR_SESSION_ID",
       "STOA_URL",
     ]);
-    expect(hasMcpConfig(dir)).toBe(true);
   });
 
   it("merges non-destructively — preserves a user's existing server", () => {
@@ -101,7 +112,7 @@ describe("ensureMcpConfig", () => {
         mcpServers: { github: { command: "gh-mcp", args: [] } },
       })
     );
-    ensureMcpConfig(dir, "s1");
+    ensureClaude(dir, "s1");
     const cfg = JSON.parse(readFileSync(path.join(dir, ".mcp.json"), "utf-8"));
     expect(cfg.mcpServers.github).toBeTruthy(); // preserved
     expect(cfg.mcpServers.stoa).toBeTruthy(); // added
@@ -115,7 +126,7 @@ describe("ensureMcpConfig", () => {
     ]) {
       const configPath = path.join(dir, ".mcp.json");
       writeFileSync(configPath, malformed);
-      expect(() => ensureMcpConfig(dir, "s1")).toThrow(
+      expect(() => ensureClaude(dir, "s1")).toThrow(
         /Cannot update Claude MCP config/
       );
       expect(readFileSync(configPath, "utf-8")).toBe(malformed);
@@ -128,7 +139,7 @@ describe("ensureMcpConfig", () => {
       mcpServers: { stoa: { command: "user-server", args: ["--stdio"] } },
     });
     writeFileSync(configPath, original);
-    expect(() => ensureMcpConfig(dir, "s1")).toThrow(/user-owned stoa/);
+    expect(() => ensureClaude(dir, "s1")).toThrow(/user-owned stoa/);
     expect(readFileSync(configPath, "utf-8")).toBe(original);
   });
 
@@ -157,7 +168,7 @@ describe("ensureMcpConfig", () => {
     );
     const observed: Array<[string, string]> = [];
 
-    ensureMcpConfig(dir, "new-session", {
+    ensureClaude(dir, "new-session", {
       isLegacyClaudeSessionOwned: (sessionId, workingDirectory) => {
         observed.push([sessionId, workingDirectory]);
         return sessionId === legacySessionId && workingDirectory === dir;
@@ -192,7 +203,7 @@ describe("ensureMcpConfig", () => {
     writeFileSync(configPath, original);
 
     expect(() =>
-      ensureMcpConfig(dir, "new-session", {
+      ensureClaude(dir, "new-session", {
         isLegacyClaudeSessionOwned: () => false,
       })
     ).toThrow(/user-owned stoa/);
@@ -200,16 +211,16 @@ describe("ensureMcpConfig", () => {
   });
 
   it("stays byte-identical for two conductor sessions sharing one cwd", () => {
-    ensureMcpConfig(dir, "session-one");
+    ensureClaude(dir, "session-one");
     const first = readFileSync(path.join(dir, ".mcp.json"), "utf-8");
-    ensureMcpConfig(dir, "session-two");
+    ensureClaude(dir, "session-two");
     expect(readFileSync(path.join(dir, ".mcp.json"), "utf-8")).toBe(first);
   });
 
   it("git-excludes .mcp.json locally so it doesn't pollute the repo", () => {
     // Make the temp dir a git repo so the exclude path resolves.
     execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
-    ensureMcpConfig(dir, "s1");
+    ensureClaude(dir, "s1");
     const exclude = readFileSync(
       path.join(dir, ".git", "info", "exclude"),
       "utf-8"
@@ -219,8 +230,8 @@ describe("ensureMcpConfig", () => {
 
   it("does not double-add the exclude entry on repeat enables", () => {
     execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
-    ensureMcpConfig(dir, "s1");
-    ensureMcpConfig(dir, "s1");
+    ensureClaude(dir, "s1");
+    ensureClaude(dir, "s1");
     const exclude = readFileSync(
       path.join(dir, ".git", "info", "exclude"),
       "utf-8"
@@ -232,7 +243,7 @@ describe("ensureMcpConfig", () => {
   });
 
   it("is a no-op-safe write on a non-git dir (no throw, config still written)", () => {
-    expect(() => ensureMcpConfig(dir, "s1")).not.toThrow();
+    expect(() => ensureClaude(dir, "s1")).not.toThrow();
     expect(existsSync(path.join(dir, ".mcp.json"))).toBe(true);
   });
 
@@ -256,7 +267,7 @@ describe("ensureMcpConfig", () => {
         throw error;
       }
 
-      expect(() => ensureMcpConfig(dir, "s1")).toThrow(/symlink or junction/);
+      expect(() => ensureClaude(dir, "s1")).toThrow(/symlink or junction/);
       expect(readFileSync(outside, "utf-8")).toBe(original);
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });
@@ -276,7 +287,7 @@ describe("provider-native project MCP configs", () => {
   });
 
   it("writes Kilo's supported .kilo/kilo.json local-server shape", () => {
-    ensureKiloMcpConfig(dir, "kilo-session");
+    ensureKilo(dir, "kilo-session");
 
     const configPath = path.join(dir, ".kilo", "kilo.json");
     const config = JSON.parse(readFileSync(configPath, "utf-8"));
@@ -297,7 +308,7 @@ describe("provider-native project MCP configs", () => {
   });
 
   it("writes Kimi's required .kimi-code/mcp.json stdio shape", () => {
-    ensureKimiMcpConfig(dir, "kimi-session");
+    ensureKimi(dir, "kimi-session");
 
     const configPath = path.join(dir, ".kimi-code", "mcp.json");
     const config = JSON.parse(readFileSync(configPath, "utf-8"));
@@ -322,12 +333,12 @@ describe("provider-native project MCP configs", () => {
       {
         directory: ".kilo",
         file: "kilo.json",
-        write: ensureKiloMcpConfig,
+        write: ensureKilo,
       },
       {
         directory: ".kimi-code",
         file: "mcp.json",
-        write: ensureKimiMcpConfig,
+        write: ensureKimi,
       },
     ];
 
@@ -355,7 +366,7 @@ describe("provider-native project MCP configs", () => {
   it("preserves unrelated Kilo keys and is generic across two sessions", () => {
     const configDir = path.join(dir, ".kilo");
     const configPath = path.join(configDir, "kilo.json");
-    ensureKiloMcpConfig(dir, "initial-session");
+    ensureKilo(dir, "initial-session");
     const initial = JSON.parse(readFileSync(configPath, "utf-8"));
     initial.model = "user/default";
     initial.mcp.github = {
@@ -365,9 +376,9 @@ describe("provider-native project MCP configs", () => {
     };
     writeFileSync(configPath, JSON.stringify(initial));
 
-    ensureKiloMcpConfig(dir, "session-one");
+    ensureKilo(dir, "session-one");
     const once = readFileSync(configPath, "utf-8");
-    ensureKiloMcpConfig(dir, "session-two");
+    ensureKilo(dir, "session-two");
     expect(readFileSync(configPath, "utf-8")).toBe(once);
 
     const config = JSON.parse(once);
@@ -392,15 +403,15 @@ describe("provider-native project MCP configs", () => {
   it("preserves unrelated Kimi keys and is generic across two sessions", () => {
     const configDir = path.join(dir, ".kimi-code");
     const configPath = path.join(configDir, "mcp.json");
-    ensureKimiMcpConfig(dir, "initial-session");
+    ensureKimi(dir, "initial-session");
     const initial = JSON.parse(readFileSync(configPath, "utf-8"));
     initial.metadata = { owner: "user" };
     initial.mcpServers.github = { command: "github-mcp", args: ["--stdio"] };
     writeFileSync(configPath, JSON.stringify(initial));
 
-    ensureKimiMcpConfig(dir, "session-one");
+    ensureKimi(dir, "session-one");
     const once = readFileSync(configPath, "utf-8");
-    ensureKimiMcpConfig(dir, "session-two");
+    ensureKimi(dir, "session-two");
     expect(readFileSync(configPath, "utf-8")).toBe(once);
 
     const config = JSON.parse(once);
@@ -452,7 +463,7 @@ describe("provider-native project MCP configs", () => {
             },
           },
         },
-        write: ensureMcpConfig,
+        write: ensureClaude,
       },
       {
         relativePath: KILO_MCP_CONFIG_PATH,
@@ -476,7 +487,7 @@ describe("provider-native project MCP configs", () => {
             },
           },
         },
-        write: ensureKiloMcpConfig,
+        write: ensureKilo,
       },
       {
         relativePath: KIMI_MCP_CONFIG_PATH,
@@ -497,7 +508,7 @@ describe("provider-native project MCP configs", () => {
             },
           },
         },
-        write: ensureKimiMcpConfig,
+        write: ensureKimi,
       },
     ];
 
@@ -517,19 +528,19 @@ describe("provider-native project MCP configs", () => {
     const cases = [
       {
         relativePath: CLAUDE_MCP_CONFIG_PATH,
-        write: ensureMcpConfig,
+        write: ensureClaude,
         entry: (config: Record<string, any>) => config.mcpServers.stoa,
         environment: (entry: Record<string, any>) => entry.env,
       },
       {
         relativePath: KILO_MCP_CONFIG_PATH,
-        write: ensureKiloMcpConfig,
+        write: ensureKilo,
         entry: (config: Record<string, any>) => config.mcp.stoa,
         environment: (entry: Record<string, any>) => entry.environment,
       },
       {
         relativePath: KIMI_MCP_CONFIG_PATH,
-        write: ensureKimiMcpConfig,
+        write: ensureKimi,
         entry: (config: Record<string, any>) => config.mcpServers.stoa,
         environment: (entry: Record<string, any>) => entry.env,
       },
@@ -560,25 +571,25 @@ describe("provider-native project MCP configs", () => {
         dirName: ".kilo",
         fileName: "kilo.json",
         malformed: '{ "mcp": [1, 2] }',
-        write: ensureKiloMcpConfig,
+        write: ensureKilo,
       },
       {
         dirName: ".kilo",
         fileName: "kilo.json",
         malformed: "{ definitely-not-json",
-        write: ensureKiloMcpConfig,
+        write: ensureKilo,
       },
       {
         dirName: ".kimi-code",
         fileName: "mcp.json",
         malformed: "{ definitely-not-json",
-        write: ensureKimiMcpConfig,
+        write: ensureKimi,
       },
       {
         dirName: ".kimi-code",
         fileName: "mcp.json",
         malformed: '{ "mcpServers": { "stoa": false } }',
-        write: ensureKimiMcpConfig,
+        write: ensureKimi,
       },
     ];
 
@@ -600,14 +611,14 @@ describe("provider-native project MCP configs", () => {
       {
         relativePath: KILO_MCP_CONFIG_PATH,
         config: { mcp: { stoa: { command: ["user-kilo"] } } },
-        write: ensureKiloMcpConfig,
+        write: ensureKilo,
       },
       {
         relativePath: KIMI_MCP_CONFIG_PATH,
         config: {
           mcpServers: { stoa: { command: "user-kimi", args: [] } },
         },
-        write: ensureKimiMcpConfig,
+        write: ensureKimi,
       },
     ];
     for (const testCase of cases) {
@@ -631,7 +642,7 @@ describe("provider-native project MCP configs", () => {
     writeFileSync(rootJsoncPath, rootJsonc);
     writeFileSync(nestedJsoncPath, nestedJsonc);
 
-    ensureKiloMcpConfig(dir, "session");
+    ensureKilo(dir, "session");
 
     expect(readFileSync(rootJsoncPath, "utf-8")).toBe(rootJsonc);
     expect(readFileSync(nestedJsoncPath, "utf-8")).toBe(nestedJsonc);
@@ -641,10 +652,10 @@ describe("provider-native project MCP configs", () => {
   it("git-excludes the exact generated provider paths once", () => {
     execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
 
-    ensureKiloMcpConfig(dir, "session");
-    ensureKiloMcpConfig(dir, "session");
-    ensureKimiMcpConfig(dir, "session");
-    ensureKimiMcpConfig(dir, "session");
+    ensureKilo(dir, "session");
+    ensureKilo(dir, "session");
+    ensureKimi(dir, "session");
+    ensureKimi(dir, "session");
 
     const lines = readFileSync(
       path.join(dir, ".git", "info", "exclude"),
@@ -661,13 +672,35 @@ describe("provider-native project MCP configs", () => {
   });
 
   it("dispatches only project-config providers", () => {
+    ensureProviderMcpConfig("claude", dir, "claude-session");
     ensureProviderMcpConfig("kilo", dir, "kilo-session");
     ensureProviderMcpConfig("kimi", dir, "kimi-session");
+    expect(existsSync(path.join(dir, ".mcp.json"))).toBe(true);
     expect(existsSync(path.join(dir, ".kilo", "kilo.json"))).toBe(true);
     expect(existsSync(path.join(dir, ".kimi-code", "mcp.json"))).toBe(true);
     expect(() =>
       ensureProviderMcpConfig("codex", dir, "codex-session")
     ).toThrow(/does not use a project MCP config file/);
+  });
+
+  it("keeps exact field error paths byte-identical across providers", () => {
+    const claudePath = path.join(dir, CLAUDE_MCP_CONFIG_PATH);
+    writeFileSync(
+      claudePath,
+      JSON.stringify({ mcpServers: { stoa: { env: "bad" } } })
+    );
+    expect(() => ensureClaude(dir, "s1")).toThrow(
+      `Cannot update Claude MCP config: ${claudePath}.mcpServers.stoa.env must be a JSON object`
+    );
+
+    const kiloDir = path.join(dir, "kilo-exact");
+    mkdirSync(kiloDir);
+    const kiloPath = path.join(kiloDir, KILO_MCP_CONFIG_PATH);
+    mkdirSync(path.dirname(kiloPath));
+    writeFileSync(kiloPath, JSON.stringify({ mcp: [1] }));
+    expect(() => ensureKilo(kiloDir, "s1")).toThrow(
+      `Cannot update Kilo MCP config: ${kiloPath}.mcp must be a JSON object`
+    );
   });
 });
 
@@ -1089,7 +1122,7 @@ describe("removeConductorMarker (F5 + ownership check)", () => {
   it("deletes the marker when the id matches (the conductor's own delete)", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "stoa-cond-"));
     try {
-      writeConductorMarker(dir, "sess-1");
+      writeFileSync(path.join(dir, CONDUCTOR_MARKER_FILE), "sess-1\n", "utf-8");
       expect(existsSync(path.join(dir, CONDUCTOR_MARKER_FILE))).toBe(true);
       removeConductorMarker(dir, "sess-1");
       expect(existsSync(path.join(dir, CONDUCTOR_MARKER_FILE))).toBe(false);
@@ -1103,7 +1136,11 @@ describe("removeConductorMarker (F5 + ownership check)", () => {
     // project dir; deleting a plain sibling session in that dir must leave it.
     const dir = mkdtempSync(path.join(tmpdir(), "stoa-cond-"));
     try {
-      writeConductorMarker(dir, "conductor-id");
+      writeFileSync(
+        path.join(dir, CONDUCTOR_MARKER_FILE),
+        "conductor-id\n",
+        "utf-8"
+      );
       removeConductorMarker(dir, "some-other-sibling-id");
       expect(existsSync(path.join(dir, CONDUCTOR_MARKER_FILE))).toBe(true);
     } finally {
@@ -1137,34 +1174,5 @@ describe("Hermes conductor wiring", () => {
       "/abs/orchestration-server.ts",
     ]);
     expect(args).not.toContain("tsx");
-  });
-
-  it("writeConductorMarker drops the session id in a .stoa-conductor file", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "stoa-cond-"));
-    try {
-      writeConductorMarker(dir, "sess-77");
-      const marker = readFileSync(
-        path.join(dir, CONDUCTOR_MARKER_FILE),
-        "utf-8"
-      );
-      expect(marker.trim()).toBe("sess-77");
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("git-excludes the marker so it never pollutes the repo", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "stoa-cond-"));
-    try {
-      execFileSync("git", ["init", "-q", dir], { stdio: "ignore" });
-      writeConductorMarker(dir, "s1");
-      const exclude = readFileSync(
-        path.join(dir, ".git", "info", "exclude"),
-        "utf-8"
-      );
-      expect(exclude.split(/\r?\n/)).toContain(CONDUCTOR_MARKER_FILE);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });

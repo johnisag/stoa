@@ -542,15 +542,26 @@ describe("SessionCard row", () => {
 
   it("menu carries the touch path", () => {
     h.muted = true;
+    const projects = [
+      {
+        id: "p1",
+        name: "Other project",
+        working_directory: "/repo-b",
+        devServers: [],
+      },
+    ] as unknown as Props["projects"];
     renderCard({
       session: makeSession({ auto_approve: 1, ...PR }),
       verifyStatus: "fail",
+      projects,
+      onMoveToProject: vi.fn(),
     });
     const menu = openMenu();
 
     const items = menuItemTexts();
     expect(items).toContain("Stop session");
     expect(items).toContain("Open pull request #12");
+    expect(items).not.toContain("Export");
     for (const line of [
       "Auto-approve is on: this agent runs tool calls without asking",
       "Verify failed",
@@ -560,11 +571,14 @@ describe("SessionCard row", () => {
       expect(within(menu).getByText(line)).toBeTruthy();
     }
 
-    // Touch height on every item, a submenu's items included.
-    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Export" }), {
-      key: "ArrowRight",
-    });
-    expect(menuItemTexts()).toContain("Markdown (.md)");
+    // Touch height on every item, a surviving submenu's items included.
+    fireEvent.keyDown(
+      screen.getByRole("menuitem", { name: "Move to project..." }),
+      {
+        key: "ArrowRight",
+      }
+    );
+    expect(menuItemTexts()).toContain("Other project");
     expectTouchHeight();
 
     fireEvent.click(screen.getByRole("menuitem", { name: "Stop session" }));

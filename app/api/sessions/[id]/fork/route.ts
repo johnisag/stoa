@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import { getDb, queries, type Session, type Message } from "@/lib/db";
+import { getDb, queries, type Session } from "@/lib/db";
 import { sessionKey, backendKeyForSession } from "@/lib/providers/registry";
 import { parseJsonBody, sanitizeSessionName } from "@/lib/api-security";
 import {
@@ -144,22 +144,11 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       }
     }
 
-    // Copy any local messages from parent (for logging purposes)
-    const parentMessages = queries
-      .getSessionMessages(db)
-      .all(parentId) as Message[];
-    for (const msg of parentMessages) {
-      queries
-        .createMessage(db)
-        .run(newId, msg.role, msg.content, msg.duration_ms);
-    }
-
     const session = queries.getSession(db).get(newId) as Session;
 
     return NextResponse.json(
       {
         session,
-        messagesCopied: parentMessages.length,
         forkMode,
         seeded,
       },

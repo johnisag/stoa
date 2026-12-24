@@ -26,7 +26,6 @@ import type {
   FleetRunStatus,
   FleetTaskRow,
 } from "./types";
-import { reconcileFleetCancellationCleanup } from "./service";
 import { prepareFleetFairnessCursor } from "./fairness-cursor";
 import { fleetIntegrationIdentity } from "./merge-contract";
 import { resolveFleetMergeTarget } from "./merge-readiness";
@@ -325,6 +324,10 @@ function payload(value: unknown): Record<string, unknown> {
   return value && typeof value === "object"
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function textValue(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 function actor(value: unknown): string {
@@ -1947,6 +1950,140 @@ async function reconcileDestructiveCancelCleanup(
       }
     }
   }
+}
+
+/** Retry crash-safe cleanup for canceled runs without requiring another POST. */
+export async function reconcileFleetCancellationCleanup(
+  overrides: {
+    db?: Database.Database;
+    stopSession?: typeof stopFleetSession;
+    maxRuns?: number;
+  } = {}
+): Promise<number> {
+  // Deferred like service.ts's import of this module — keeps lifecycle free of
+  // static value imports from service.
+  const { cancelFleetRun } = await import("./service");
+  const db = overrides.db ?? getDb();
+  const maxRuns =
+    Number.isSafeInteger(overrides.maxRuns) && Number(overrides.maxRuns) > 0
+      ? Math.min(Number(overrides.maxRuns), 16)
+      : 8;
+  const claimRuns = () => {
+    let nextCursor = prepareFleetFairnessCursor(db, "cancellationPoll");
+    const selected = db
+      .prepare(
+        `SELECT id, cancel_mode, settings_json FROM fleet_runs r
+       WHERE r.status = 'canceled' AND (
+         r.reserved_budget_usd > 0.000000001 OR
+         r.reserved_budget_tokens > 0 OR
+         EXISTS (SELECT 1 FROM fleet_workers w
+           WHERE w.fleet_run_id = r.id AND w.status = 'cleanup_pending') OR
+         EXISTS (SELECT 1 FROM fleet_reviews v
+           WHERE v.fleet_run_id = r.id AND v.state = 'cleanup_pending') OR
+         EXISTS (SELECT 1 FROM fleet_task_reviews tr
+           WHERE tr.fleet_run_id = r.id AND tr.state = 'cleanup_pending') OR
+         EXISTS (SELECT 1 FROM fleet_task_fixes f
+           WHERE f.fleet_run_id = r.id AND f.state = 'cleanup_pending') OR
+         EXISTS (SELECT 1 FROM fleet_cost_accounts c
+           WHERE c.fleet_run_id = r.id AND c.terminal_at IS NULL)
+       )
+       ORDER BY r.cancellation_poll_cursor, r.id LIMIT ?`
+      )
+      .all(maxRuns) as Array<{
+      id: string;
+      cancel_mode: string | null;
+      settings_json: string;
+    }>;
+    const advance = db.prepare(
+      `UPDATE fleet_runs SET cancellation_poll_cursor = ?
+       WHERE id = ? AND status = 'canceled'`
+    );
+    return selected.filter(
+      (run) => advance.run(++nextCursor, run.id).changes === 1
+    );
+  };
+  const runs = db.inTransaction
+    ? claimRuns()
+    : db.transaction(claimRuns).immediate();
+  const recordRecoveryFailure = (runId: string, error: string): void => {
+    try {
+      const alreadyRecorded = db
+        .prepare(
+          `SELECT 1 FROM fleet_events WHERE fleet_run_id = ?
+           AND event_type = 'cancel_cleanup_recovery_failed' LIMIT 1`
+        )
+        .get(runId);
+      if (alreadyRecorded) return;
+      queries
+        .createFleetEvent(db)
+        .run(
+          runId,
+          "cancel_cleanup_recovery_failed",
+          "cancel-recovery",
+          JSON.stringify({ error: redactAndCapFleetText(error, 500).text }),
+          { controlPlane: true }
+        );
+    } catch {
+      // Failure evidence is best-effort: the already-advanced durable cursor
+      // retries this run after a bounded rotation, while later candidates in
+      // the current claim must still make progress.
+    }
+  };
+  let completed = 0;
+  for (const run of runs) {
+    const destructive = run.cancel_mode === "cancel-and-clean-owned-worktrees";
+    let previewDigest = "";
+    if (destructive) {
+      try {
+        previewDigest = textValue(
+          payload(
+            payload(JSON.parse(run.settings_json)).destructiveCancellation
+          ).previewDigest
+        );
+      } catch {
+        previewDigest = "";
+      }
+      if (!/^[0-9a-f]{64}$/.test(previewDigest)) {
+        recordRecoveryFailure(
+          run.id,
+          "destructive cancellation preview authorization is invalid"
+        );
+        continue;
+      }
+    }
+    try {
+      const result = await cancelFleetRun(
+        run.id,
+        {
+          mode: destructive
+            ? "cancel-and-clean-owned-worktrees"
+            : "cancel-preserve-worktrees",
+          ...(destructive
+            ? {
+                confirm: true,
+                confirmation: run.id,
+                previewDigest,
+              }
+            : {}),
+          actor: "cancel-recovery",
+        },
+        { db, stopSession: overrides.stopSession }
+      );
+      if (!("error" in result)) {
+        completed += 1;
+        continue;
+      }
+      if (result.status !== 409) {
+        recordRecoveryFailure(run.id, result.error);
+      }
+    } catch (error) {
+      recordRecoveryFailure(
+        run.id,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+  }
+  return completed;
 }
 
 interface ReportCleanupCandidate {

@@ -57,6 +57,15 @@ install_codex() {
     echo "Get your key at: https://platform.openai.com/api-keys"
 }
 
+skip_ai_cli_install() {
+    log_info "Skipping AI CLI installation"
+    echo ""
+    echo "Install one of these before using Stoa:"
+    echo "  Claude Code: npm install -g @anthropic-ai/claude-code"
+    echo "  Codex:       npm install -g @openai/codex"
+    echo ""
+}
+
 prompt_ai_cli_install() {
     local installed
     installed=$(detect_ai_clis)
@@ -76,10 +85,11 @@ prompt_ai_cli_install() {
     echo "  3) Skip - I'll install one myself"
     echo ""
 
+    # Non-interactive installs skip the AI CLI rather than running a guarded
+    # remote installer by default (which would fail closed and abort set -e).
     if ! is_interactive; then
-        log_info "Non-interactive mode: Installing Claude Code by default"
-        install_claude_code
-        return
+        skip_ai_cli_install
+        return 0
     fi
 
     read -p "Which would you like to install? [1-3, default: 1] " -r choice
@@ -88,14 +98,7 @@ prompt_ai_cli_install() {
     case "${choice:-1}" in
         1) install_claude_code ;;
         2) install_codex ;;
-        3)
-            log_info "Skipping AI CLI installation"
-            echo ""
-            echo "Install one of these before using Stoa:"
-            echo "  Claude Code: npm install -g @anthropic-ai/claude-code"
-            echo "  Codex:       npm install -g @openai/codex"
-            echo ""
-            ;;
+        3) skip_ai_cli_install ;;
         *) log_warn "Invalid choice, skipping" ;;
     esac
 }

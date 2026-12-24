@@ -51,9 +51,9 @@ import {
   ingestGeneratedFleetRunPlan,
   listFleetRuns,
   pauseFleetRun,
-  reconcileFleetCancellationCleanup,
   resumeFleetRun,
 } from "@/lib/fleet/service";
+import { reconcileFleetCancellationCleanup } from "@/lib/fleet/lifecycle";
 import { cancelFleetPlanner } from "@/lib/fleet/planner";
 import type {
   FleetRunRow,

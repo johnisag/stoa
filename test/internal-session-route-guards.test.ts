@@ -39,8 +39,6 @@ vi.mock("@/lib/db", () => {
       getAllSessions: () => ({ all: () => [state.session] }),
       getAllGroups: () => ({ all: () => [] }),
       createSession: () => ({ run: state.createSession }),
-      getSessionMessages: () => ({ all: () => [] }),
-      createMessage: () => ({ run: vi.fn() }),
       updateSessionForkBaseline: () => ({ run: vi.fn() }),
     },
   };
@@ -216,7 +214,6 @@ describe("internal session generic-route isolation", () => {
       "app/api/sessions/[id]/send-keys/route.ts",
       "app/api/sessions/[id]/respond/route.ts",
       "app/api/sessions/[id]/queue/route.ts",
-      "app/api/sessions/[id]/messages/route.ts",
       "app/api/sessions/[id]/checkpoints/route.ts",
       "app/api/sessions/[id]/snapshots/[seq]/restore/route.ts",
       "app/api/sessions/[id]/ceremony/route.ts",

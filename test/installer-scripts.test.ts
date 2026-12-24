@@ -1,4 +1,4 @@
-import { readFileSync } from "fs";
+import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
 import { PROVIDERS } from "@/lib/providers/registry";
@@ -133,6 +133,60 @@ describe("bash stoa wrapper", () => {
       "Usage: stoa uninstall [--yes]"
     );
   });
+
+  it("forwards update options so --channel is never silently dropped", () => {
+    const arm = dispatcherArms.find((candidate) =>
+      candidate.names.includes("update")
+    );
+    expect(arm?.body, "stoa update passes its options on").toBe(
+      `shift; cmd_update "$@"`
+    );
+
+    const update = functionLines(commands, "cmd_update").join(LF);
+    // Options are read and refused rather than ignored by an unparameterized body.
+    expect(update).toContain("while [[ $# -gt 0 ]]; do");
+    expect(update).toMatch(/--channel=\*\)/);
+    expect(update).toContain('[[ "$channel" != "main" ]]');
+    expect(update).toContain('(got: $channel)."');
+    expect(update).toContain("Option --channel requires a value (main).");
+    expect(update).toMatch(/Unknown option: \$1[\s\S]*?exit 1/);
+  });
+
+  it("force-rebuilds native modules after dependency install on install and update", () => {
+    const rebuild =
+      "npm rebuild better-sqlite3 node-pty --ignore-scripts=false";
+    for (const name of ["cmd_install", "cmd_update"]) {
+      const lines = functionLines(commands, name);
+      const installIdx = lines.findIndex((line) =>
+        line.includes("npm install --include=dev --legacy-peer-deps")
+      );
+      const rebuildIdx = lines.findIndex((line) => line.includes(rebuild));
+      const buildIdx = lines.findIndex((line) =>
+        line.includes("npm run build")
+      );
+      expect(installIdx, `${name} installs dependencies`).toBeGreaterThan(0);
+      expect(
+        rebuildIdx,
+        `${name} force-rebuilds native modules`
+      ).toBeGreaterThan(installIdx);
+      expect(buildIdx, `${name} builds after the rebuild`).toBeGreaterThan(
+        rebuildIdx
+      );
+    }
+
+    // Update rebuilds inside the failure-guarded block that restarts on failure.
+    const update = functionLines(commands, "cmd_update").join(LF);
+    expect(update.replace(/\\/g, " ").replace(/\s+/g, " ")).toContain(
+      `npm install --include=dev --legacy-peer-deps && ${rebuild} && npm run build`
+    );
+
+    // Same modules and flag as the Node CLI's nativeRebuildArgs().
+    const nodeCli = read("scripts", "stoa.js");
+    expect(nodeCli).toContain(
+      'const NATIVE_MODULES = ["better-sqlite3", "node-pty"];'
+    );
+    expect(nodeCli).toContain('"--ignore-scripts=false"');
+  });
 });
 
 describe("macOS and Linux installer", () => {
@@ -165,5 +219,44 @@ describe("macOS and Linux installer", () => {
     );
     expect(actions).toEqual(menu);
     expect(aiClis).toContain(`[1-${menu.length}, default: 1]`);
+  });
+
+  it("skips AI CLI installation with success when non-interactive, keeping the remote guard fail-closed", () => {
+    const prompt = functionLines(aiClis, "prompt_ai_cli_install");
+    const start = prompt.findIndex(
+      (line) => line.trim() === "if ! is_interactive; then"
+    );
+    expect(start, "non-interactive branch exists").toBeGreaterThan(0);
+    const end = prompt.findIndex(
+      (line, index) => index > start && line.trim() === "fi"
+    );
+    const nonInteractive = prompt.slice(start + 1, end).join(LF);
+    expect(nonInteractive).not.toContain("install_claude_code");
+    expect(nonInteractive).toContain("skip_ai_cli_install");
+    expect(nonInteractive.trimEnd().endsWith("return 0")).toBe(true);
+
+    // Menu option 3 shares the skip path and it is also the interactive default
+    // prompt text, so a non-interactive skip and menu Skip behave the same.
+    expect(prompt.join(LF)).toContain("3) skip_ai_cli_install ;;");
+    const skip = functionLines(aiClis, "skip_ai_cli_install").join(LF);
+    expect(skip).not.toContain("curl");
+    expect(skip).not.toMatch(/^ *(npm|curl)\b/m);
+
+    // Explicit Claude Code installs still refuse without STOA_ALLOW_REMOTE_INSTALL.
+    expect(functionLines(aiClis, "install_claude_code").join(LF)).toContain(
+      'remote_install_guard "Claude Code" || return 1'
+    );
+    const common = read("scripts", "lib", "common.sh");
+    const guard = functionLines(common, "remote_install_guard").join(LF);
+    expect(guard).toContain('"${STOA_ALLOW_REMOTE_INSTALL:-}" == "1"');
+    expect(guard.trimEnd().endsWith("return 1")).toBe(true);
+  });
+});
+
+describe("dev setup script", () => {
+  it("has no dead setup.sh duplicate or references to it", () => {
+    expect(existsSync(join(process.cwd(), "scripts", "setup.sh"))).toBe(false);
+    expect(read("scripts", "setup.js")).not.toContain("setup.sh");
+    expect(read("docs", "setup", "README.md")).not.toContain("setup.sh");
   });
 });

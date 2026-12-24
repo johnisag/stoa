@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
     diff: "session diff",
   })),
   getSnapshotDiff: vi.fn(async () => "snapshot diff"),
-  getBonRunStatus: vi.fn(() => ({ run: { id: "run-1" }, candidates: [] })),
   getServerLogs: vi.fn(async () => ["server output"]),
   listDirectory: vi.fn(() => []),
   discoverGitRepos: vi.fn(async () => []),
@@ -88,9 +87,6 @@ vi.mock("@/lib/session-diff", () => ({
 vi.mock("@/lib/snapshots", () => ({
   getSnapshotDiff: mocks.getSnapshotDiff,
 }));
-vi.mock("@/lib/best-of-n", () => ({
-  getBonRunStatus: mocks.getBonRunStatus,
-}));
 vi.mock("@/lib/dev-servers", () => ({
   getServerLogs: mocks.getServerLogs,
 }));
@@ -137,7 +133,6 @@ import { GET as getCommitDiff } from "@/app/api/git/history/[hash]/diff/route";
 import { GET as getCommitDetail } from "@/app/api/git/history/[hash]/route";
 import { GET as getSessionDiffRoute } from "@/app/api/sessions/[id]/diff/route";
 import { GET as getSnapshotDiffRoute } from "@/app/api/sessions/[id]/snapshots/[seq]/diff/route";
-import { GET as getBestOfNRun } from "@/app/api/best-of-n/[runId]/route";
 import { GET as getDevServerLogs } from "@/app/api/dev-servers/[id]/logs/route";
 import { GET as getSkills } from "@/app/api/skills/route";
 import { GET as getFiles } from "@/app/api/files/route";
@@ -288,12 +283,7 @@ describe("content-bearing GET observer boundaries", () => {
     ).toBe(200);
   });
 
-  it("protects Best-of-N content and dev-server logs", async () => {
-    await expectAdminRequired(
-      await getBestOfNRun(request("/api/best-of-n/run-1", "observer"), {
-        params: Promise.resolve({ runId: "run-1" }),
-      })
-    );
+  it("protects dev-server logs", async () => {
     await expectAdminRequired(
       await getDevServerLogs(
         request("/api/dev-servers/server-1/logs", "observer"),
@@ -302,16 +292,8 @@ describe("content-bearing GET observer boundaries", () => {
         }
       )
     );
-    expect(mocks.getBonRunStatus).not.toHaveBeenCalled();
     expect(mocks.getServerLogs).not.toHaveBeenCalled();
 
-    expect(
-      (
-        await getBestOfNRun(request("/api/best-of-n/run-1", "admin"), {
-          params: Promise.resolve({ runId: "run-1" }),
-        })
-      ).status
-    ).toBe(200);
     expect(
       (
         await getDevServerLogs(

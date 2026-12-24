@@ -117,7 +117,7 @@ case "${1:-}" in
     run)              cmd_run ;;
     status)           cmd_status ;;
     logs)             cmd_logs ;;
-    update)           cmd_update ;;
+    update)           shift; cmd_update "$@" ;;
     uninstall)        shift; cmd_uninstall "$@" ;;
     doctor)           shift; cmd_node_cli doctor "$@" ;;
     share)            shift; cmd_node_cli share "$@" ;;
