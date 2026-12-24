@@ -2321,7 +2321,13 @@ function enforceAllFleetBudgets(deps: FleetSchedulerDeps): void {
        ORDER BY updated_at, id`
     )
     .all() as { id: string }[];
-  for (const run of runs) enforceFleetBudget(deps, run.id);
+  for (const run of runs) {
+    try {
+      enforceFleetBudget(deps, run.id);
+    } catch (error) {
+      console.error(`fleet run ${run.id} budget enforcement failed:`, error);
+    }
+  }
 }
 
 async function processFleetInterrupts(
@@ -3158,143 +3164,148 @@ async function reconcilePendingCleanup(
     )
     .all() as (FleetWorkerRow & { run_status: string })[];
   for (const worker of workers) {
-    const reportCleanup = worker.terminal_cause === "report_collection_pending";
-    const successfulReport =
-      worker.report_state === "accepted" &&
-      worker.report_status === "succeeded";
-    const completionCleanup =
-      worker.terminal_cause?.startsWith("operator_completion") === true ||
-      worker.terminal_cause?.startsWith("session_completed") === true ||
-      (reportCleanup && successfulReport);
-    const run = queries.getFleetRun(deps.db).get(worker.fleet_run_id) as
-      FleetRunRow | undefined;
-    const task = worker.task_id
-      ? (deps.db
-          .prepare(`SELECT * FROM fleet_tasks WHERE id = ?`)
-          .get(worker.task_id) as FleetTaskRow | undefined)
-      : undefined;
-    const owned =
-      run && task
-        ? findFleetOwnedSession({ db: deps.db, run, task, worker })
-        : {
-            kind: "invalid" as const,
-            error: "Fleet cleanup owner graph is incomplete",
-          };
-    const session = owned.kind === "valid" ? owned.session : undefined;
-    let stopped =
-      owned.kind === "missing" &&
-      worker.session_id == null &&
-      worker.worktree_path == null &&
-      !launchingWorkers.has(worker.id);
-    if (session) {
-      try {
-        await deps.stopSession(
-          session.id,
-          completionCleanup ? "completed" : "failed"
-        );
-        stopped = true;
-      } catch {
-        stopped = false;
+    try {
+      const reportCleanup =
+        worker.terminal_cause === "report_collection_pending";
+      const successfulReport =
+        worker.report_state === "accepted" &&
+        worker.report_status === "succeeded";
+      const completionCleanup =
+        worker.terminal_cause?.startsWith("operator_completion") === true ||
+        worker.terminal_cause?.startsWith("session_completed") === true ||
+        (reportCleanup && successfulReport);
+      const run = queries.getFleetRun(deps.db).get(worker.fleet_run_id) as
+        FleetRunRow | undefined;
+      const task = worker.task_id
+        ? (deps.db
+            .prepare(`SELECT * FROM fleet_tasks WHERE id = ?`)
+            .get(worker.task_id) as FleetTaskRow | undefined)
+        : undefined;
+      const owned =
+        run && task
+          ? findFleetOwnedSession({ db: deps.db, run, task, worker })
+          : {
+              kind: "invalid" as const,
+              error: "Fleet cleanup owner graph is incomplete",
+            };
+      const session = owned.kind === "valid" ? owned.session : undefined;
+      let stopped =
+        owned.kind === "missing" &&
+        worker.session_id == null &&
+        worker.worktree_path == null &&
+        !launchingWorkers.has(worker.id);
+      if (session) {
+        try {
+          await deps.stopSession(
+            session.id,
+            completionCleanup ? "completed" : "failed"
+          );
+          stopped = true;
+        } catch {
+          stopped = false;
+        }
       }
-    }
-    if (!stopped && owned.kind !== "valid") {
-      deps.db
-        .prepare(
-          `UPDATE fleet_workers SET failure_code = ?
+      if (!stopped && owned.kind !== "valid") {
+        deps.db
+          .prepare(
+            `UPDATE fleet_workers SET failure_code = ?
            WHERE id = ? AND status = 'cleanup_pending'`
-        )
-        .run(`session_ownership: ${owned.error}`.slice(0, 500), worker.id);
-    }
-    transaction(deps.db, () => {
-      const nowIso = deps.now().toISOString();
-      if (!stopped) return;
-      const terminalSessionCleanup =
-        completionCleanup ||
-        reportCleanup ||
-        worker.terminal_cause?.startsWith("session_failed") === true;
-      const finalStatus =
-        worker.run_status === "canceled"
-          ? "cleanup_complete"
-          : reportCleanup
-            ? successfulReport
-              ? "completed"
-              : "failed"
-            : completionCleanup
-              ? "completed"
-              : "failed";
-      const finalCause =
-        worker.run_status === "canceled"
-          ? "operator_cancel"
-          : reportCleanup
-            ? successfulReport
-              ? "report_collected"
-              : worker.report_state === "invalid"
-                ? "report_invalid"
-                : `report_attention_${worker.report_status ?? "unknown"}`
-            : completionCleanup
-              ? "session_completed"
-              : terminalSessionCleanup
-                ? "session_failed"
-                : "spawn_failed_preserved";
-      const cleanupUpdate = deps.db
-        .prepare(
-          `UPDATE fleet_workers SET status = ?, terminal_cause = ?,
+          )
+          .run(`session_ownership: ${owned.error}`.slice(0, 500), worker.id);
+      }
+      transaction(deps.db, () => {
+        const nowIso = deps.now().toISOString();
+        if (!stopped) return;
+        const terminalSessionCleanup =
+          completionCleanup ||
+          reportCleanup ||
+          worker.terminal_cause?.startsWith("session_failed") === true;
+        const finalStatus =
+          worker.run_status === "canceled"
+            ? "cleanup_complete"
+            : reportCleanup
+              ? successfulReport
+                ? "completed"
+                : "failed"
+              : completionCleanup
+                ? "completed"
+                : "failed";
+        const finalCause =
+          worker.run_status === "canceled"
+            ? "operator_cancel"
+            : reportCleanup
+              ? successfulReport
+                ? "report_collected"
+                : worker.report_state === "invalid"
+                  ? "report_invalid"
+                  : `report_attention_${worker.report_status ?? "unknown"}`
+              : completionCleanup
+                ? "session_completed"
+                : terminalSessionCleanup
+                  ? "session_failed"
+                  : "spawn_failed_preserved";
+        const cleanupUpdate = deps.db
+          .prepare(
+            `UPDATE fleet_workers SET status = ?, terminal_cause = ?,
            session_id = COALESCE(session_id, ?), worktree_path = COALESCE(worktree_path, ?), ended_at = ?
            WHERE id = ? AND status = 'cleanup_pending' AND terminal_cause IS ?`
-        )
-        .run(
-          finalStatus,
-          finalCause,
-          session?.id ?? null,
-          session?.worktree_path ?? null,
-          nowIso,
-          worker.id,
-          worker.terminal_cause ?? null
-        );
-      if (cleanupUpdate.changes !== 1) return;
-      if (worker.run_status === "canceled") {
-        releaseWorkerResources(deps.db, worker.id, nowIso);
-      } else {
-        releaseWorkerResourcesExceptWorktree(deps.db, worker.id, nowIso);
-      }
-      if (terminalSessionCleanup) {
-        settleWorkerBudget(
-          deps.db,
-          worker.id,
-          new Date(nowIso),
-          worker.run_status !== "canceled"
-        );
-        if (!reportCleanup) {
-          deps.db
-            .prepare(
-              `UPDATE fleet_tasks SET status = ?, failure_code = ?, ended_at = ?, updated_at = ?
-               WHERE id = ? AND status IN ('running', 'waiting_for_operator')`
-            )
-            .run(
-              completionCleanup ? "needs_inspection" : "failed",
-              finalCause,
-              nowIso,
-              nowIso,
-              worker.task_id
-            );
+          )
+          .run(
+            finalStatus,
+            finalCause,
+            session?.id ?? null,
+            session?.worktree_path ?? null,
+            nowIso,
+            worker.id,
+            worker.terminal_cause ?? null
+          );
+        if (cleanupUpdate.changes !== 1) return;
+        if (worker.run_status === "canceled") {
+          releaseWorkerResources(deps.db, worker.id, nowIso);
+        } else {
+          releaseWorkerResourcesExceptWorktree(deps.db, worker.id, nowIso);
         }
-      } else if (worker.run_status === "canceled") {
-        settleWorkerBudget(deps.db, worker.id, new Date(nowIso), false);
-      }
-      queries.createFleetEvent(deps.db).run(
-        worker.fleet_run_id,
-        worker.run_status === "canceled"
-          ? "cancel_cleanup_completed"
-          : terminalSessionCleanup
-            ? "worker_terminal_cleanup_completed"
-            : "spawn_cleanup_completed",
-        "recovery",
-        JSON.stringify({
-          workerId: worker.id,
-          sessionId: session?.id ?? null,
-        })
-      );
-    });
+        if (terminalSessionCleanup) {
+          settleWorkerBudget(
+            deps.db,
+            worker.id,
+            new Date(nowIso),
+            worker.run_status !== "canceled"
+          );
+          if (!reportCleanup) {
+            deps.db
+              .prepare(
+                `UPDATE fleet_tasks SET status = ?, failure_code = ?, ended_at = ?, updated_at = ?
+               WHERE id = ? AND status IN ('running', 'waiting_for_operator')`
+              )
+              .run(
+                completionCleanup ? "needs_inspection" : "failed",
+                finalCause,
+                nowIso,
+                nowIso,
+                worker.task_id
+              );
+          }
+        } else if (worker.run_status === "canceled") {
+          settleWorkerBudget(deps.db, worker.id, new Date(nowIso), false);
+        }
+        queries.createFleetEvent(deps.db).run(
+          worker.fleet_run_id,
+          worker.run_status === "canceled"
+            ? "cancel_cleanup_completed"
+            : terminalSessionCleanup
+              ? "worker_terminal_cleanup_completed"
+              : "spawn_cleanup_completed",
+          "recovery",
+          JSON.stringify({
+            workerId: worker.id,
+            sessionId: session?.id ?? null,
+          })
+        );
+      });
+    } catch (error) {
+      console.error(`fleet worker ${worker.id} cleanup failed:`, error);
+    }
   }
 }
 
@@ -3492,9 +3503,12 @@ export async function reconcileFleetRuns(
     offset += FLEET_RUN_RECONCILE_CONCURRENCY
   ) {
     const results = await Promise.all(
-      runs
-        .slice(offset, offset + FLEET_RUN_RECONCILE_CONCURRENCY)
-        .map((run) => reconcileFleetRun(run.id, deps))
+      runs.slice(offset, offset + FLEET_RUN_RECONCILE_CONCURRENCY).map((run) =>
+        reconcileFleetRun(run.id, deps).catch((error) => {
+          console.error(`fleet run ${run.id} reconcile failed:`, error);
+          return 0;
+        })
+      )
     );
     total += results.reduce((sum, count) => sum + count, 0);
   }
@@ -3530,219 +3544,226 @@ export async function recoverFleetRuns(
     )
     .all(...(options.runId ? [options.runId] : [])) as FleetRunRow[];
   for (const run of runs) {
-    const workers = deps.db
-      .prepare(
-        `SELECT * FROM fleet_workers WHERE fleet_run_id = ? AND status IN ('leasing', 'spawning')`
-      )
-      .all(run.id) as FleetWorkerRow[];
-    let unresolved = false;
-    for (const worker of workers) {
-      const task = worker.task_id
-        ? (deps.db
-            .prepare(`SELECT * FROM fleet_tasks WHERE id = ?`)
-            .get(worker.task_id) as FleetTaskRow | undefined)
-        : undefined;
-      const owned = task
-        ? findFleetOwnedSession({ db: deps.db, run, task, worker })
-        : {
-            kind: "invalid" as const,
-            error: "Fleet recovery task identity is missing",
-          };
-      const session = owned.kind === "valid" ? owned.session : undefined;
-      if (session && (await deps.sessionExists(session))) {
-        transaction(deps.db, () => {
-          const workerUpdate = deps.db
-            .prepare(
-              `UPDATE fleet_workers SET status = 'running', session_id = ?, worktree_path = ?,
+    try {
+      const workers = deps.db
+        .prepare(
+          `SELECT * FROM fleet_workers WHERE fleet_run_id = ? AND status IN ('leasing', 'spawning')`
+        )
+        .all(run.id) as FleetWorkerRow[];
+      let unresolved = false;
+      for (const worker of workers) {
+        const task = worker.task_id
+          ? (deps.db
+              .prepare(`SELECT * FROM fleet_tasks WHERE id = ?`)
+              .get(worker.task_id) as FleetTaskRow | undefined)
+          : undefined;
+        const owned = task
+          ? findFleetOwnedSession({ db: deps.db, run, task, worker })
+          : {
+              kind: "invalid" as const,
+              error: "Fleet recovery task identity is missing",
+            };
+        const session = owned.kind === "valid" ? owned.session : undefined;
+        if (session && (await deps.sessionExists(session))) {
+          transaction(deps.db, () => {
+            const workerUpdate = deps.db
+              .prepare(
+                `UPDATE fleet_workers SET status = 'running', session_id = ?, worktree_path = ?,
                branch_name = COALESCE(branch_name, ?), lease_owner = NULL,
                lease_expires_at = NULL, last_heartbeat_at = ?
                WHERE id = ? AND status IN ('leasing', 'spawning')`
-            )
-            .run(
-              session.id,
-              session.worktree_path,
-              session.branch_name,
-              nowIso,
-              worker.id
-            );
-          if (workerUpdate.changes !== 1) return;
-          deps.db
-            .prepare(
-              `UPDATE fleet_tasks SET status = 'running', worktree_path = ?,
+              )
+              .run(
+                session.id,
+                session.worktree_path,
+                session.branch_name,
+                nowIso,
+                worker.id
+              );
+            if (workerUpdate.changes !== 1) return;
+            deps.db
+              .prepare(
+                `UPDATE fleet_tasks SET status = 'running', worktree_path = ?,
                 branch_name = ?, lease_owner = NULL,
                lease_expires_at = NULL, retry_not_before = NULL,
                provider_failure_count = 0, provider_state = 'running',
                provider_last_error = NULL, provider_backoff_event_at = NULL,
                updated_at = ?
                WHERE id = ? AND status IN ('leasing', 'spawning')`
-            )
-            .run(
-              session.worktree_path,
-              session.branch_name,
-              nowIso,
-              worker.task_id
-            );
-          if (session.worktree_path) {
-            deps.db
-              .prepare(
-                `UPDATE fleet_resource_leases SET resource_key = ?
+              )
+              .run(
+                session.worktree_path,
+                session.branch_name,
+                nowIso,
+                worker.task_id
+              );
+            if (session.worktree_path) {
+              deps.db
+                .prepare(
+                  `UPDATE fleet_resource_leases SET resource_key = ?
                  WHERE worker_id = ? AND resource_type = 'worktree'
                    AND status = 'reserved'`
-              )
-              .run(session.worktree_path, worker.id);
-          }
-          deps.db
-            .prepare(
-              `UPDATE fleet_runtime_leases SET lease_expires_at = NULL
+                )
+                .run(session.worktree_path, worker.id);
+            }
+            deps.db
+              .prepare(
+                `UPDATE fleet_runtime_leases SET lease_expires_at = NULL
                WHERE owner_type = 'worker' AND owner_id = ? AND status = 'reserved'`
-            )
-            .run(worker.id);
-          if (
-            !registerFleetCostAccount(deps.db, {
-              runId: run.id,
-              ownerType: "worker",
-              ownerId: worker.id,
-              taskId: worker.task_id,
-              session,
-              provider: worker.provider ?? run.provider,
-              model: worker.model ?? run.model,
-              confidence: worker.reservation_confidence,
-              reservation: {
-                usd: worker.reservation_usd ?? 0,
-                tokens: worker.reservation_tokens ?? 0,
-                confidence: worker.reservation_confidence ?? "unknown",
-                basis: (worker.reservation_basis ??
-                  "unknown-provider") as FleetTaskReservation["basis"],
-                sampleCount: 0,
-              },
-            })
-          ) {
-            throw new Error(
-              "recovered worker session is already owned by another Fleet cost account"
+              )
+              .run(worker.id);
+            if (
+              !registerFleetCostAccount(deps.db, {
+                runId: run.id,
+                ownerType: "worker",
+                ownerId: worker.id,
+                taskId: worker.task_id,
+                session,
+                provider: worker.provider ?? run.provider,
+                model: worker.model ?? run.model,
+                confidence: worker.reservation_confidence,
+                reservation: {
+                  usd: worker.reservation_usd ?? 0,
+                  tokens: worker.reservation_tokens ?? 0,
+                  confidence: worker.reservation_confidence ?? "unknown",
+                  basis: (worker.reservation_basis ??
+                    "unknown-provider") as FleetTaskReservation["basis"],
+                  sampleCount: 0,
+                },
+              })
+            ) {
+              throw new Error(
+                "recovered worker session is already owned by another Fleet cost account"
+              );
+            }
+            clearFleetProviderCooldown(
+              deps.db,
+              worker.provider ?? run.provider
             );
-          }
-          clearFleetProviderCooldown(deps.db, worker.provider ?? run.provider);
-          releaseWorkerResources(deps.db, worker.id, nowIso, "git_operation");
-        });
-        continue;
-      }
-      const expired =
-        !worker.lease_expires_at || worker.lease_expires_at <= nowIso;
-      if (!expired) {
-        unresolved = true;
-        continue;
-      }
-      const committed =
-        owned.kind === "valid" ||
-        owned.kind === "invalid" ||
-        owned.kind === "ambiguous" ||
-        worker.session_id != null ||
-        worker.worktree_path != null;
-      const retry =
-        !committed &&
-        !!task &&
-        (task.current_attempt ?? worker.attempt) < (task.max_attempts ?? 2);
-      const providerFailureCount = (task?.provider_failure_count ?? 0) + 1;
-      const retryNotBefore = retry
-        ? fleetProviderRetryNotBefore(new Date(nowIso), providerFailureCount)
-        : null;
-      transaction(deps.db, () => {
-        const workerUpdate = deps.db
-          .prepare(
-            `UPDATE fleet_workers SET status = 'failed', terminal_cause = 'recovery_expired',
+            releaseWorkerResources(deps.db, worker.id, nowIso, "git_operation");
+          });
+          continue;
+        }
+        const expired =
+          !worker.lease_expires_at || worker.lease_expires_at <= nowIso;
+        if (!expired) {
+          unresolved = true;
+          continue;
+        }
+        const committed =
+          owned.kind === "valid" ||
+          owned.kind === "invalid" ||
+          owned.kind === "ambiguous" ||
+          worker.session_id != null ||
+          worker.worktree_path != null;
+        const retry =
+          !committed &&
+          !!task &&
+          (task.current_attempt ?? worker.attempt) < (task.max_attempts ?? 2);
+        const providerFailureCount = (task?.provider_failure_count ?? 0) + 1;
+        const retryNotBefore = retry
+          ? fleetProviderRetryNotBefore(new Date(nowIso), providerFailureCount)
+          : null;
+        transaction(deps.db, () => {
+          const workerUpdate = deps.db
+            .prepare(
+              `UPDATE fleet_workers SET status = 'failed', terminal_cause = 'recovery_expired',
              session_id = COALESCE(session_id, ?), worktree_path = COALESCE(worktree_path, ?),
              ended_at = ?, lease_owner = NULL, lease_expires_at = NULL
              WHERE id = ? AND status IN ('leasing', 'spawning')`
-          )
-          .run(
-            session?.id ?? null,
-            session?.worktree_path ?? worker.worktree_path ?? null,
-            nowIso,
-            worker.id
-          );
-        if (workerUpdate.changes !== 1) return;
-        if (committed) {
-          releaseWorkerResourcesExceptWorktree(deps.db, worker.id, nowIso);
-        } else {
-          releaseWorkerResources(deps.db, worker.id, nowIso);
-        }
-        deps.db
-          .prepare(
-            `UPDATE fleet_tasks SET status = ?, lease_owner = NULL, lease_expires_at = NULL,
+            )
+            .run(
+              session?.id ?? null,
+              session?.worktree_path ?? worker.worktree_path ?? null,
+              nowIso,
+              worker.id
+            );
+          if (workerUpdate.changes !== 1) return;
+          if (committed) {
+            releaseWorkerResourcesExceptWorktree(deps.db, worker.id, nowIso);
+          } else {
+            releaseWorkerResources(deps.db, worker.id, nowIso);
+          }
+          deps.db
+            .prepare(
+              `UPDATE fleet_tasks SET status = ?, lease_owner = NULL, lease_expires_at = NULL,
              spawn_request_id = CASE WHEN ? THEN NULL ELSE spawn_request_id END,
              retry_not_before = ?, provider_failure_count = ?, provider_state = ?,
              provider_last_error = 'spawn lease expired during recovery',
              provider_backoff_event_at = ?,
              failure_code = 'recovery_expired', ended_at = CASE WHEN ? THEN NULL ELSE ? END,
              updated_at = ? WHERE id = ? AND status IN ('leasing', 'spawning')`
-          )
-          .run(
-            committed ? "needs_inspection" : retry ? "ready" : "failed",
-            retry ? 1 : 0,
-            retryNotBefore,
-            providerFailureCount,
-            retry ? "backoff" : "failed",
-            retry ? nowIso : null,
-            retry ? 1 : 0,
-            nowIso,
-            nowIso,
-            worker.task_id
-          );
-        if (committed) {
-          deps.db
-            .prepare(
-              `UPDATE fleet_tasks SET worktree_path = COALESCE(worktree_path, ?) WHERE id = ?`
             )
             .run(
-              session?.worktree_path ?? worker.worktree_path ?? null,
+              committed ? "needs_inspection" : retry ? "ready" : "failed",
+              retry ? 1 : 0,
+              retryNotBefore,
+              providerFailureCount,
+              retry ? "backoff" : "failed",
+              retry ? nowIso : null,
+              retry ? 1 : 0,
+              nowIso,
+              nowIso,
               worker.task_id
             );
-        }
-        settleWorkerBudget(deps.db, worker.id, new Date(nowIso), committed);
-        queries.createFleetEvent(deps.db).run(
-          run.id,
-          "recovery_expired",
-          "recovery",
-          JSON.stringify({
-            workerId: worker.id,
-            retry,
-            retryNotBefore,
-            providerFailureCount,
-            committed,
-          })
-        );
-      });
-    }
-    await pollActiveWorkers(deps, run.id);
-    if (unresolved) {
-      transaction(deps.db, () => {
-        const paused = deps.db
-          .prepare(
-            `UPDATE fleet_runs SET status = 'paused', desired_state = 'paused',
+          if (committed) {
+            deps.db
+              .prepare(
+                `UPDATE fleet_tasks SET worktree_path = COALESCE(worktree_path, ?) WHERE id = ?`
+              )
+              .run(
+                session?.worktree_path ?? worker.worktree_path ?? null,
+                worker.task_id
+              );
+          }
+          settleWorkerBudget(deps.db, worker.id, new Date(nowIso), committed);
+          queries.createFleetEvent(deps.db).run(
+            run.id,
+            "recovery_expired",
+            "recovery",
+            JSON.stringify({
+              workerId: worker.id,
+              retry,
+              retryNotBefore,
+              providerFailureCount,
+              committed,
+            })
+          );
+        });
+      }
+      await pollActiveWorkers(deps, run.id);
+      if (unresolved) {
+        transaction(deps.db, () => {
+          const paused = deps.db
+            .prepare(
+              `UPDATE fleet_runs SET status = 'paused', desired_state = 'paused',
              pause_mode = 'pause-new', pause_reason = 'recovery_unresolved', updated_at = ?
              WHERE id = ? AND (status <> 'paused' OR pause_reason IS NOT 'recovery_unresolved')`
-          )
-          .run(nowIso, run.id);
-        if (paused.changes === 1) {
-          queries
-            .createFleetEvent(deps.db)
-            .run(run.id, "recovery_needs_operator", "recovery", null);
-        }
-      });
-    } else {
-      transaction(deps.db, () => {
-        const cleared = deps.db
-          .prepare(
-            `UPDATE fleet_runs SET recovery_required = 0, updated_at = ?
+            )
+            .run(nowIso, run.id);
+          if (paused.changes === 1) {
+            queries
+              .createFleetEvent(deps.db)
+              .run(run.id, "recovery_needs_operator", "recovery", null);
+          }
+        });
+      } else {
+        transaction(deps.db, () => {
+          const cleared = deps.db
+            .prepare(
+              `UPDATE fleet_runs SET recovery_required = 0, updated_at = ?
              WHERE id = ? AND recovery_required = 1`
-          )
-          .run(nowIso, run.id);
-        if (cleared.changes === 1) {
-          queries
-            .createFleetEvent(deps.db)
-            .run(run.id, "recovery_completed", "recovery", null);
-        }
-      });
+            )
+            .run(nowIso, run.id);
+          if (cleared.changes === 1) {
+            queries
+              .createFleetEvent(deps.db)
+              .run(run.id, "recovery_completed", "recovery", null);
+          }
+        });
+      }
+    } catch (error) {
+      console.error(`fleet run ${run.id} recovery failed:`, error);
     }
   }
 }
