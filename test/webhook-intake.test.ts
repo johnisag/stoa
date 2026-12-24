@@ -429,6 +429,71 @@ describe("POST /api/webhooks/intake — integration", () => {
     return mod.POST;
   }
 
+  // --- label filter ---
+  it("ignores GitHub issues that lack the repo's label filter", async () => {
+    const filteredId = randomUUID();
+    queries
+      .createDispatchRepo(_intDb!)
+      .run(
+        filteredId,
+        "filtered-repo-path",
+        "o/filtered",
+        "claude",
+        5,
+        5,
+        null,
+        "main",
+        "auto",
+        1,
+        0,
+        0,
+        0,
+        0,
+        null,
+        null
+      );
+    _intDb!
+      .prepare("UPDATE dispatch_repos SET label_filter = ? WHERE id = ?")
+      .run("ready, agent", filteredId);
+
+    const POST = await getRoute();
+    const send = async (number: number, labels?: unknown) => {
+      const body = JSON.stringify({
+        action: "opened",
+        issue: { number, title: "From GitHub", labels },
+        repository: { full_name: "o/filtered" },
+      });
+      const res = await POST(
+        makeRequest({
+          body,
+          headers: {
+            "x-github-event": "issues",
+            "x-hub-signature-256": "sha256=" + hmacHex(secret, body),
+          },
+        }) as unknown as import("next/server").NextRequest
+      );
+      expect(res.status).toBe(200);
+      return res.json();
+    };
+    const count = () =>
+      (
+        _intDb!.prepare("SELECT COUNT(*) AS n FROM issue_dispatches").get() as {
+          n: number;
+        }
+      ).n;
+
+    expect(await send(1)).toEqual({ ok: true, ignored: true });
+    expect(await send(2, [null, { name: "bug" }])).toMatchObject({
+      ignored: true,
+    });
+    // Same meaning as `gh issue list --label "ready, agent"`: all are required.
+    expect(await send(3, [{ name: "ready" }])).toMatchObject({ ignored: true });
+    expect(count()).toBe(0);
+
+    await send(4, [{ name: "Ready" }, { name: "agent" }]);
+    expect(count()).toBe(1);
+  });
+
   // --- secret not configured ---
   it("returns 503 when STOA_WEBHOOK_SECRET is not set", async () => {
     delete process.env.STOA_WEBHOOK_SECRET;

@@ -121,5 +121,11 @@ export function parseGitHubWebhook(
       ? rawCreatedAt
       : undefined;
 
-  return { repo, title, body, issueNumber, issueUrl, issueCreatedAt };
+  const labels = Array.isArray(issueObj["labels"])
+    ? (issueObj["labels"] as ({ name?: unknown } | null)[])
+        .map((l) => l?.name)
+        .filter((n): n is string => typeof n === "string")
+    : undefined;
+
+  return { repo, title, body, labels, issueNumber, issueUrl, issueCreatedAt };
 }

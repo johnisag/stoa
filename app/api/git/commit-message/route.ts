@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { execFileSync } from "child_process";
 import { isGitRepo, getGitStatus, expandPath } from "@/lib/git-status";
 import { isWindows } from "@/lib/platform";
+import {
+  getAllowedPathRoots,
+  resolveRealSandboxedPath,
+} from "@/lib/api-security";
 import { buildCommitPrompt, cleanCommitMessage } from "@/lib/commit-message";
 import { runClaudeOneshot } from "@/lib/claude-oneshot";
 
@@ -40,6 +44,16 @@ export async function POST(request: NextRequest) {
     }
 
     const path = expandPath(rawPath);
+    const { allowed } = await resolveRealSandboxedPath(
+      path,
+      getAllowedPathRoots()
+    );
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "Path is outside the allowed workspace" },
+        { status: 403 }
+      );
+    }
 
     if (!isGitRepo(path)) {
       return NextResponse.json(
