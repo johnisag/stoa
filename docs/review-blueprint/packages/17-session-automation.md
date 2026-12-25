@@ -5,75 +5,15 @@
 
 - **Package key:** `session-automation`
 - **Scope:** Session automation and cost: auto-features, watchdog, rate limits, cost, monitor.
-- **Tasks:** 1 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
+- **Tasks:** 0 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −130 lines
 
 ## Task index
 
-| ID                      | Type      | Severity | Title                                                                                                                                                           | Lines removed |
-| ----------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `session-automation-B5` | bug       | medium   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session |             0 |
-| `session-automation-D1` | dead-code | medium   | Fork-baseline netting of split standard/long-context token buckets can never run                                                                                |           130 |
+| ID                      | Type      | Severity | Title                                                                            | Lines removed |
+| ----------------------- | --------- | -------- | -------------------------------------------------------------------------------- | ------------: |
+| `session-automation-D1` | dead-code | medium   | Fork-baseline netting of split standard/long-context token buckets can never run |           130 |
 
 ## Bug fixes
-
-### `session-automation-B5` · After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/session-cost.ts`, `test/session-cost.test.ts`
-- **Find:** in `lib/session-cost.ts`, the line `if (entry?.type !== "assistant") continue;`
-- **Symbol:** `parseClaudeTranscriptUsage`
-
-**Problem.** The parser reads only assistant entries: `if (entry?.type !== "assistant") continue;` (line 93). Claude Code records a compaction as a `type:"system", subtype:"compact_boundary"` entry with the new size in `compactMetadata.postTokens`. Local transcripts contain 24 of them, all with isSidechain false and integer preTokens/postTokens (e.g. 814686 -> 21416, 973586 -> 22501), and in all 24 the next assistant turn is a new message with a much smaller context.
-
-lib/auto-compact.ts:13-15 and :139 admit the problem ('e.g. the post-compact transcript reads stale') and answer it only with a 5-minute cooldown and a cap of 12 per day.
-
-I ran the patched function from a scratch copy: turn of 170000, then boundary postTokens 21000 -> 21000 (today 170000); a later real turn still wins; cumulative tokens are unchanged for all 71 local transcripts.
-
-**Failure scenario.** STOA_AUTO_COMPACT=1 and a Claude session goes idle above the threshold. The tick (server.ts:963-1049) sends /compact and it succeeds, but no assistant turn follows. contextTokens still reads above the threshold, so after each 5-minute cooldown the tick sends /compact again, up to 12 times in about an hour. The summary is summarized repeatedly and the day's cap is used up, so later compactions that are really needed are refused. With STOA_COMPACT_MEMORY=1 the 'read the memory file' pointer waits for the reading to drop and expires after 30 minutes, so it is never delivered.
-
-**Change.**
-
-In parseClaudeTranscriptUsage insert directly before the comment `// Only assistant turns carry the authoritative per-turn usage; gating on` (line 91):
-
-```ts
-// /compact shrinks the window, but the next assistant turn (and its usage)
-// may be hours away: take the post-compact size from the boundary entry.
-if (entry?.subtype === "compact_boundary" && !entry.isSidechain) {
-  contextTokens = entry.compactMetadata?.postTokens || 0;
-}
-```
-
-The assistant gate on the next line then skips the entry as before. Do not change lib/auto-compact.ts; its cooldown and cap stay as backstops.
-
-**Regression test.** test/session-cost.test.ts, describe('parseClaudeTranscriptUsage (#42 — single-pass core)'), using the existing usageLine helper:
-
-```ts
-it("takes the post-compact size from a compact_boundary until the next turn", () => {
-  const turn = usageLine("m1", {
-    cache_read_input_tokens: 170_000,
-    output_tokens: 1,
-  });
-  const boundary = JSON.stringify({
-    type: "system",
-    subtype: "compact_boundary",
-    isSidechain: false,
-    compactMetadata: { preTokens: 170_000, postTokens: 21_000 },
-  });
-  expect(
-    parseClaudeTranscriptUsage([turn, boundary].join("\n")).contextTokens
-  ).toBe(21_000);
-  const next = usageLine("m2", { input_tokens: 30_000 });
-  expect(
-    parseClaudeTranscriptUsage([turn, boundary, next].join("\n")).contextTokens
-  ).toBe(30_000);
-});
-```
-
-**Verify.** `npm run test:unit -- test/session-cost.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. If a CLI version writes no postTokens the reading becomes 0, which hides the meter and makes auto-compact do nothing until the next turn. Same function as the zero-usage finding below; apply both.
-
-**Commit.** `fix(session-automation): After /compact the context reading keeps the pre-compact value until the next assistant tu`
 
 ## Dead code
 

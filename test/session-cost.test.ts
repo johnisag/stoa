@@ -212,6 +212,27 @@ describe("parseClaudeTranscriptUsage (#42 — single-pass core)", () => {
     expect(merged.contextTokens).toBe(parseClaudeContextTokens(jsonl));
   });
 
+  it("takes the post-compact size from a compact_boundary until the next turn", () => {
+    const turn = usageLine("m1", {
+      cache_read_input_tokens: 170_000,
+      output_tokens: 1,
+    });
+    const boundary = JSON.stringify({
+      type: "system",
+      subtype: "compact_boundary",
+      isSidechain: false,
+      compactMetadata: { preTokens: 170_000, postTokens: 21_000 },
+    });
+    expect(
+      parseClaudeTranscriptUsage([turn, boundary].join("\n")).contextTokens
+    ).toBe(21_000);
+    const next = usageLine("m2", { input_tokens: 30_000 });
+    expect(
+      parseClaudeTranscriptUsage([turn, boundary, next].join("\n"))
+        .contextTokens
+    ).toBe(30_000);
+  });
+
   it("is all-zero for empty input", () => {
     expect(parseClaudeTranscriptUsage("")).toEqual({
       tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
