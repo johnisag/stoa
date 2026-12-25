@@ -48,10 +48,7 @@ import {
   type NavCommandTarget,
   type QuickCommand,
 } from "@/lib/quick-switcher-commands";
-import {
-  hasLocalDialog,
-  LocalDialogHost,
-} from "@/components/nav/local-dialogs";
+import { LocalDialogHost } from "@/components/nav/local-dialogs";
 import type { LocalDialogId } from "@/components/nav/settings-menu";
 import {
   getPins,
@@ -236,8 +233,7 @@ export function QuickSwitcher({
   // a command never appears unless it can run. `icon` is presentational only —
   // matching keys off label + keywords (see filterCommands).
   const commands = useMemo<(QuickCommand & { icon: React.ReactNode })[]>(() => {
-    const openDialog = (id: LocalDialogId) =>
-      hasLocalDialog(id) ? () => setLocalDialog(id) : undefined;
+    const openDialog = (id: LocalDialogId) => () => setLocalDialog(id);
     // Keyed by every NAV_COMMANDS target, so a new target without a handler
     // here does not compile.
     const runFor: Record<NavCommandTarget, (() => void) | undefined> = {

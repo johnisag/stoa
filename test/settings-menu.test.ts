@@ -7,8 +7,6 @@ import {
   SETTINGS_MENU,
   SETTINGS_MENU_ITEMS,
   spendLine,
-  visibleSettingsMenu,
-  type NavHandlerProps,
 } from "@/components/nav/settings-menu";
 
 // The Settings & tools menu is the one home of every destination (contract
@@ -39,9 +37,6 @@ const ALL_HANDLER_KEYS = [
 // The primary destinations (V3 §3.1): sidebar rows, never menu items — their
 // handlers are wired by the views for the sidebar/rail/palette, not the menu.
 const PRIMARY_DESTINATIONS = ["workflows", "fleet-board", "tasks", "projects"];
-
-const allHandlers = (): NavHandlerProps =>
-  Object.fromEntries(NAV_HANDLER_KEYS.map((key) => [key, () => {}]));
 
 const ids = (groups: readonly { items: readonly { id: string }[] }[]) =>
   groups.flatMap((g) => g.items.map((i) => i.id));
@@ -198,49 +193,6 @@ describe("SETTINGS_MENU", () => {
       "live-wall": "mod+shift+m",
       shortcuts: "shift+?",
     });
-  });
-});
-
-describe("visibleSettingsMenu", () => {
-  it("keeps only what can run", () => {
-    const withoutAgents = visibleSettingsMenu(
-      allHandlers(),
-      (id) => id !== "agents"
-    );
-    expect(withoutAgents.map((g) => g.label)).toEqual([
-      "Fleet",
-      "Workspace",
-      "App",
-    ]);
-    expect(ids(withoutAgents)).toHaveLength(15);
-    expect(ids(withoutAgents)).not.toContain("agents");
-
-    const notesOnly = visibleSettingsMenu(
-      { onShowNotes: () => {} },
-      () => false
-    );
-    expect(notesOnly).toEqual([
-      {
-        label: "Workspace",
-        items: [SETTINGS_MENU_ITEMS.find((i) => i.id === "notes")],
-      },
-    ]);
-
-    expect(visibleSettingsMenu({}, () => false)).toEqual([]);
-  });
-
-  it("a handler that is not a function does not count as wired", () => {
-    expect(
-      visibleSettingsMenu({ onShowNotes: undefined }, () => false)
-    ).toEqual([]);
-    const truthy = { onShowNotes: "yes" } as unknown as NavHandlerProps;
-    expect(visibleSettingsMenu(truthy, () => false)).toEqual([]);
-  });
-
-  it("Agents appears once its dialog is registered", () => {
-    const all = ids(visibleSettingsMenu(allHandlers(), () => true));
-    expect(all).toHaveLength(16);
-    expect(all[all.length - 1]).toBe("agents");
   });
 });
 

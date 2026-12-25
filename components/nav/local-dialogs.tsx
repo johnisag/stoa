@@ -17,18 +17,13 @@ type LocalDialog = ComponentType<{
 /**
  * Dialogs whose open state lives in the component that opens them (the Settings
  * & tools menu, the quick switcher), so no view or page state is needed for them
- * (contract D21). A menu item or palette command for an id shows only once the
- * id is registered here.
+ * (contract D21).
  */
-export const LOCAL_DIALOGS: Partial<Record<LocalDialogId, LocalDialog>> = {
+export const LOCAL_DIALOGS: Record<LocalDialogId, LocalDialog> = {
   theme: ThemeDialog,
   worktrees: WorktreesDialog,
   agents: AgentsDialog,
 };
-
-export function hasLocalDialog(id: LocalDialogId): boolean {
-  return Object.prototype.hasOwnProperty.call(LOCAL_DIALOGS, id);
-}
 
 /**
  * Renders every registered dialog, each with open={id === its key}, so a closing
