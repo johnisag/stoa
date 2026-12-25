@@ -296,9 +296,9 @@ files to fit limits:
   `dead`/`error` → `failed`; `idle` → `succeeded` only after seen `running`;
   `waiting` stays running (acknowledged when it has no prompt or rate limit so a
   settled turn later reads `idle`), and pre-work `idle` stays running. A failed
-  step cascades `skipped` to dependents. Poll interval is 3 s with a 4,000-cycle
-  cap to end stuck runs. Run `succeeded` reflects screen status, not test
-  verification.
+  step cascades `skipped` to dependents. Poll interval is 3 s; a cap of 4,000
+  polls without a finished step ends stuck runs. Run `succeeded` reflects screen
+  status, not test verification.
 
 ## Run persistence, cancel, and restart
 

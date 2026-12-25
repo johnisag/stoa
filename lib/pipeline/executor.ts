@@ -280,6 +280,7 @@ export async function runPipeline(
         }
       }
       if (progressed) {
+        cycles = 0; // the cap is for a stuck run, not for a long one
         emit();
         continue;
       }

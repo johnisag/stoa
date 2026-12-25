@@ -188,6 +188,22 @@ describe("runPipeline", () => {
     expect(calls).toBe(2);
   });
 
+  it("resets the poll-cycle budget when a step finishes", async () => {
+    const deps = fakeDeps({});
+    const polls = new Map<string, number>();
+    deps.checkOutcome = async (sessionId) => {
+      const count = (polls.get(sessionId) ?? 0) + 1;
+      polls.set(sessionId, count);
+      return count <= 2 ? "running" : "succeeded";
+    };
+    const run = await runPipeline(
+      spec([step({ id: "a" }), step({ id: "b", dependsOn: ["a"] })]),
+      deps,
+      { maxPollCycles: 3 }
+    );
+    expect(run.status).toBe("succeeded");
+  });
+
   it("logs a warning when checkOutcome throws but keeps the step running", async () => {
     const deps = fakeDeps({});
     let calls = 0;
