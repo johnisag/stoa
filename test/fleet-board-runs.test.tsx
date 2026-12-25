@@ -180,11 +180,7 @@ describe("Runs view (Fleet Board recomposed)", () => {
     // Verdict Inbox, Workflows, Runs): 44 px below 768 px, 32 px desktop row.
     render(
       <TooltipProvider>
-        <NavIconButton
-          entry={fleetNavEntry("dispatch")}
-          onClick={() => {}}
-          variant="header"
-        />
+        <NavIconButton entry={fleetNavEntry("dispatch")} onClick={() => {}} />
       </TooltipProvider>
     );
     const classes = screen

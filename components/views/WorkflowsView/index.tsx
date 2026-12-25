@@ -137,24 +137,18 @@ export function WorkflowsView({
             <NavIconButton
               entry={fleetNavEntry("dispatch")}
               onClick={onOpenDispatch}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenVerdictInbox && (
             <NavIconButton
               entry={fleetNavEntry("verdict-inbox")}
               onClick={onOpenVerdictInbox}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenFleetBoard && (
             <NavIconButton
               entry={fleetNavEntry("fleet-board")}
               onClick={onOpenFleetBoard}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {/* The designer's top bar owns the Build tab's help affordance (and
