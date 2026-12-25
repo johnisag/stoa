@@ -3,7 +3,6 @@ import {
   getGitStatus,
   isGitRepo,
   getFileDiff,
-  getUntrackedFileDiff,
   getWorktreeBaseChanges,
   expandPath,
 } from "@/lib/git-status";
@@ -48,10 +47,7 @@ export async function GET(request: NextRequest) {
   try {
     // If file is specified, return diff for that file
     if (filePath) {
-      const isUntracked = searchParams.get("untracked") === "true";
-      const diff = isUntracked
-        ? getUntrackedFileDiff(expandedPath, filePath)
-        : getFileDiff(expandedPath, filePath, staged);
+      const diff = getFileDiff(expandedPath, filePath, staged);
       return NextResponse.json({ diff });
     }
 
