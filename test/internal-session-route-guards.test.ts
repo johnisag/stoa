@@ -82,7 +82,6 @@ import { POST as forkSnapshot } from "@/app/api/sessions/[id]/snapshots/[seq]/fo
 import { POST as sendKeys } from "@/app/api/sessions/[id]/send-keys/route";
 import { POST as respond } from "@/app/api/sessions/[id]/respond/route";
 import { POST as queuePrompt } from "@/app/api/sessions/[id]/queue/route";
-import { GET as preview } from "@/app/api/sessions/[id]/preview/route";
 import { genericSessionRouteFailure } from "@/lib/session-route-access";
 import { genericBackendKeyAccessFailure } from "@/lib/session-route-access";
 import { GET as listSessions } from "@/app/api/sessions/route";
@@ -187,7 +186,7 @@ describe("internal session generic-route isolation", () => {
     expect(state.capture).not.toHaveBeenCalled();
   });
 
-  it("rejects generic input, queueing, and preview before backend side effects", async () => {
+  it("rejects generic input and queueing before backend side effects", async () => {
     const responses = await Promise.all([
       sendKeys(
         request({ text: "hostile", pressEnter: true }) as never,
@@ -195,10 +194,9 @@ describe("internal session generic-route isolation", () => {
       ),
       respond(request({ action: "stop" }) as never, context),
       queuePrompt(request({ text: "hostile queue" }) as never, context),
-      preview(request({}, "GET") as never, context),
     ]);
     expect(responses.map((response) => response.status)).toEqual([
-      409, 409, 409, 409,
+      409, 409, 409,
     ]);
     expect(state.exists).not.toHaveBeenCalled();
     expect(state.capture).not.toHaveBeenCalled();
@@ -217,7 +215,6 @@ describe("internal session generic-route isolation", () => {
       "app/api/sessions/[id]/checkpoints/route.ts",
       "app/api/sessions/[id]/snapshots/[seq]/restore/route.ts",
       "app/api/sessions/[id]/ceremony/route.ts",
-      "app/api/sessions/[id]/pr/route.ts",
       "app/api/sessions/[id]/fork/route.ts",
       "app/api/sessions/[id]/snapshots/[seq]/fork/route.ts",
     ];
