@@ -9,6 +9,8 @@ import {
 import { parseJsonBody } from "@/lib/api-security";
 import { parseVerifySteps } from "@/lib/dispatch/verify";
 import { isValidAgentType, type AgentType } from "@/lib/providers";
+import { db, queries, type DevServer } from "@/lib/db";
+import { removeServer } from "@/lib/dev-servers";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -130,6 +132,10 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
+    // deleteProject only deletes the dev-server rows. Stop the processes first,
+    // or they keep running with nothing left in Stoa to stop them.
+    const servers = queries.getDevServersByProject(db).all(id) as DevServer[];
+    await Promise.allSettled(servers.map((s) => removeServer(s.id)));
     const deleted = deleteProject(id);
 
     if (!deleted) {
