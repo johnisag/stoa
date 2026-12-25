@@ -112,9 +112,7 @@ async function checkDockerStatus(server: DevServer): Promise<DevServerStatus> {
 }
 
 // Get live status for a server
-export async function getServerStatus(
-  server: DevServer
-): Promise<DevServerStatus> {
+async function getServerStatus(server: DevServer): Promise<DevServerStatus> {
   if (server.status === "failed") return "failed"; // until the next Start
   if (server.type === "docker") {
     return checkDockerStatus(server);
@@ -127,25 +125,6 @@ export async function getAllServers(): Promise<DevServer[]> {
   const servers = queries.getAllDevServers(db).all() as DevServer[];
 
   // Update status for each server
-  for (const server of servers) {
-    const liveStatus = await getServerStatus(server);
-    if (liveStatus !== server.status) {
-      queries.updateDevServerStatus(db).run(liveStatus, server.id);
-      server.status = liveStatus;
-    }
-  }
-
-  return servers;
-}
-
-// Get servers for a project
-export async function getServersByProject(
-  projectId: string
-): Promise<DevServer[]> {
-  const servers = queries
-    .getDevServersByProject(db)
-    .all(projectId) as DevServer[];
-
   for (const server of servers) {
     const liveStatus = await getServerStatus(server);
     if (liveStatus !== server.status) {
@@ -578,17 +557,4 @@ export async function detectServers(
   servers.push(...dockerServices);
 
   return servers;
-}
-
-// Clean up orphaned servers on startup
-export async function cleanupOrphanedServers(): Promise<void> {
-  const servers = queries.getAllDevServers(db).all() as DevServer[];
-
-  for (const server of servers) {
-    const liveStatus = await getServerStatus(server);
-    if (server.status === "running" && liveStatus === "stopped") {
-      // Server was running but is now dead
-      queries.updateDevServerStatus(db).run("stopped", server.id);
-    }
-  }
 }

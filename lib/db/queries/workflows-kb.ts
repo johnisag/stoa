@@ -145,12 +145,6 @@ export const workflowsKbQueries = {
       `SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC, created_at DESC LIMIT ?`
     ),
 
-  listNotesForProject: (db: Database.Database) =>
-    getStmt<unknown[], NoteRow>(
-      db,
-      `SELECT * FROM notes WHERE project_id = ? OR (project_id IS NULL AND pinned = 1) ORDER BY pinned DESC, updated_at DESC, created_at DESC LIMIT ?`
-    ),
-
   updateNote: (db: Database.Database) =>
     getStmt(
       db,

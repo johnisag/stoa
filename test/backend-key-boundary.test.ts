@@ -66,7 +66,6 @@ vi.mock("@/lib/worktrees", () => ({
   getMainRepoPath: vi.fn(),
 }));
 vi.mock("@/lib/multi-repo-worktree", () => ({ removeWorkspace: vi.fn() }));
-vi.mock("@/lib/ports", () => ({ releasePort: vi.fn() }));
 vi.mock("@/lib/orchestration", () => ({ killWorker: vi.fn() }));
 vi.mock("@/lib/git", () => ({
   generateBranchName: vi.fn(() => "renamed"),

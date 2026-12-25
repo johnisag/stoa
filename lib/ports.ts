@@ -4,7 +4,7 @@
  * Assigns unique ports to worktree sessions to avoid conflicts.
  */
 
-import { isPortInUse as probePortInUse } from "./platform";
+import { isPortInUse } from "./platform";
 import { getDb } from "./db";
 
 // Port range for dev servers
@@ -13,20 +13,9 @@ const PORT_INCREMENT = 10;
 const MAX_PORT = 3900;
 
 /**
- * Check if a port is in use
- */
-export async function isPortInUse(port: number): Promise<boolean> {
-  try {
-    return await probePortInUse(port);
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Get all ports currently assigned to sessions
  */
-export function getAssignedPorts(): number[] {
+function getAssignedPorts(): number[] {
   const db = getDb();
   const sessions = db
     .prepare(
@@ -56,38 +45,4 @@ export async function findAvailablePort(): Promise<number> {
 
   // Fallback: return a random port in range
   return BASE_PORT + Math.floor(Math.random() * 80) * PORT_INCREMENT;
-}
-
-/**
- * Assign a port to a session
- */
-export async function assignPort(sessionId: string): Promise<number> {
-  const port = await findAvailablePort();
-  const db = getDb();
-  db.prepare("UPDATE sessions SET dev_server_port = ? WHERE id = ?").run(
-    port,
-    sessionId
-  );
-  return port;
-}
-
-/**
- * Release a port from a session
- */
-export function releasePort(sessionId: string): void {
-  const db = getDb();
-  db.prepare("UPDATE sessions SET dev_server_port = NULL WHERE id = ?").run(
-    sessionId
-  );
-}
-
-/**
- * Get the port assigned to a session
- */
-export function getSessionPort(sessionId: string): number | null {
-  const db = getDb();
-  const result = db
-    .prepare("SELECT dev_server_port FROM sessions WHERE id = ?")
-    .get(sessionId) as { dev_server_port: number | null } | undefined;
-  return result?.dev_server_port || null;
 }
