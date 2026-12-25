@@ -5,13 +5,12 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 3 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
+- **Tasks:** 2 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                             | Lines removed |
 | ----------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
-| `git-ui-B5` | bug       | medium   | A failed Create PR, Stage all or Unstage all shows nothing to the user                                            |             0 |
 | `git-ui-B6` | bug       | medium   | Git drawer treats a failed stage, unstage or discard as done                                                      |             0 |
 | `git-ui-B7` | bug       | medium   | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to |             0 |
 | `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                     |           480 |
@@ -21,29 +20,6 @@
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule            |            70 |
 
 ## Bug fixes
-
-### `git-ui-B5` · A failed Create PR, Stage all or Unstage all shows nothing to the user
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/GitDrawer/index.tsx`, `components/GitPanel/index.tsx`, `data/git/queries.ts`, `test/git-queries-res-ok.test.tsx`
-- **Find:** in `components/GitDrawer/index.tsx`, the line `const createPRMutation = useCreatePR(primaryRepoPath);`
-- **Symbol:** `createPRMutation / stageMutation / unstageMutation`
-
-**Problem.** Both surfaces call `createPRMutation.mutate()`, `stageMutation.mutate(undefined)` and `unstageMutation.mutate(undefined)` and read only `.isPending`; `rg` finds no use of `.error`, `.isError` or `onError` in either component. The hooks useCreatePR, useStageFiles and useUnstageFiles in data/git/queries.ts throw good messages but define only `onSuccess`. lib/query-client.ts has no MutationCache handler, and `mutate()` swallows the rejection. The Create PR button is shown exactly when gh is unavailable: usePRStatus fails, `existingPR` is null, and the button renders on `!isOnMainBranch && !existingPR`.
-
-**Failure scenario.** The GitHub CLI is not installed or not logged in, on a feature branch with no changes. The drawer shows Create PR. Click it: the spinner runs, then the button is back and nothing else happens. The route had answered 400 "GitHub CLI not installed or not authenticated. Run 'gh auth login' first." The same silence follows Stage all when another git process holds .git/index.lock. Expected: the error text is shown.
-
-**Change.**
-
-In data/git/queries.ts add `import { toast } from "sonner";` and add one option to each of the three hooks useCreatePR, useStageFiles and useUnstageFiles, next to `onSuccess`: `onError: (error) => { toast.error(error.message); },`. No component change is needed. Put it on the hook, not on `mutate()`: callbacks passed to `mutate()` are skipped if the drawer unmounts during the slow PR generation.
-
-**Regression test.** Extend test/git-queries-res-ok.test.tsx: add `vi.mock("sonner", () => ({ toast: { error: vi.fn() } }))`, render useCreatePR with fetch stubbed to 400 `{error:"gh missing"}`, expect `mutateAsync()` to reject and `toast.error` to be called with "gh missing". Do the same for useStageFiles with a 500 `{}` body ("Failed to stage files").
-
-**Verify.** `npm run test:unit -- test/git-queries-res-ok.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** Low. These three hooks are used only by GitPanel and GitDrawer (rg), so no other screen gains a toast. If the multi-repo hooks tested in that file are deleted as dead code, keep the file and move its cases to useStageFiles and useUnstageFiles.
-
-**Commit.** `fix(git-ui): A failed Create PR, Stage all or Unstage all shows nothing to the user`
 
 ### `git-ui-B6` · Git drawer treats a failed stage, unstage or discard as done
 
