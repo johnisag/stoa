@@ -118,9 +118,9 @@ placeholder or creation ceremony; a session with no project is **unfiled**
   `verifyCommand` must parse under Stoa's no-shell verify grammar (`400`
   otherwise); `agentType` is registry-validated; `expanded` only toggles sidebar
   state. `404` unknown.
-- `DELETE /api/projects/[id]` → `{ success: true }`; `404` unknown. Sessions are
-  kept and become unfiled (`project_id: null`); dev-server instances and configs
-  are deleted.
+- `DELETE /api/projects/[id]` → `{ success: true }`; `404` unknown. Running dev
+  servers are stopped first; sessions are kept and become unfiled
+  (`project_id: null`), and dev-server instances and configs are deleted.
 
 ### `POST /api/sessions` and folder rules
 
