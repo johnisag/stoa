@@ -29,7 +29,6 @@ import { DiffView } from "@/components/DiffViewer/DiffModal";
 import { cn } from "@/lib/utils";
 import { baseName } from "@/lib/path-display";
 import { prBadgeTone, PR_TONE_STYLES } from "@/lib/pr-badge";
-import { useDrawerAnimation } from "@/hooks/useDrawerAnimation";
 import {
   useGitStatus,
   usePRStatus,
@@ -49,7 +48,6 @@ import type { MultiRepoGitFile } from "@/lib/multi-repo-git";
 import type { ProjectRepository } from "@/lib/db";
 
 interface GitDrawerProps {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   workingDirectory: string;
   projectId?: string;
@@ -61,7 +59,6 @@ interface GitDrawerProps {
 }
 
 export function GitDrawer({
-  open,
   onOpenChange,
   workingDirectory,
   projectId,
@@ -76,12 +73,12 @@ export function GitDrawer({
 
   // Single-repo mode hooks - only poll when drawer is open
   const singleRepoQuery = useGitStatus(workingDirectory, {
-    enabled: open && !isMultiRepo,
+    enabled: !isMultiRepo,
   });
 
   // Multi-repo mode hooks
   const multiRepoQuery = useMultiRepoGitStatus(projectId, workingDirectory, {
-    enabled: open && isMultiRepo,
+    enabled: isMultiRepo,
     paths: repoPaths,
   });
 
@@ -164,9 +161,6 @@ export function GitDrawer({
     GitFile | MultiRepoGitFile | null
   >(null);
   const [discarding, setDiscarding] = useState(false);
-
-  // Animation
-  const { isAnimatingIn, isClosing } = useDrawerAnimation(open);
 
   const handleFileClick = async (file: GitFile | MultiRepoGitFile) => {
     if (file.status !== "deleted") {
@@ -305,18 +299,9 @@ export function GitDrawer({
     status?.branch || ""
   );
 
-  if (!open && !isClosing) return null;
-
   return (
     <>
-      <div
-        className={cn(
-          "bg-muted/30 flex h-full flex-col transition-all duration-200 ease-out",
-          isAnimatingIn && !isClosing
-            ? "translate-x-0 opacity-100"
-            : "translate-x-4 opacity-0"
-        )}
-      >
+      <div className="bg-muted/30 animate-in fade-in-0 slide-in-from-right-4 flex h-full flex-col duration-200 ease-out">
         {/* Header */}
         <div className="px-3 py-2">
           <div className="flex items-center justify-between">

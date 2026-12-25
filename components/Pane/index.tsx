@@ -1044,7 +1044,6 @@ export const Pane = memo(function Pane({
                   <ResizablePanel defaultSize={30} minSize={10}>
                     <ShellDrawer
                       key={session.working_directory}
-                      open={true}
                       onOpenChange={setShellDrawerOpen}
                       workingDirectory={session.working_directory}
                     />
@@ -1063,7 +1062,6 @@ export const Pane = memo(function Pane({
                   <GitDrawer
                     // Remount on a repo switch (see GitPanel above).
                     key={gitRoot ?? session.working_directory}
-                    open={true}
                     onOpenChange={(o) => !o && setRightDrawer(null)}
                     workingDirectory={gitRoot ?? session.working_directory}
                     projectId={currentProject?.id}
@@ -1075,7 +1073,6 @@ export const Pane = memo(function Pane({
                   />
                 ) : (
                   <FileExplorerDrawer
-                    open={true}
                     onOpenChange={(o) => !o && setRightDrawer(null)}
                     workingDirectory={filesRoot ?? session.working_directory}
                   />

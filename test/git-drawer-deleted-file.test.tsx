@@ -84,7 +84,6 @@ describe("GitDrawer deleted file", () => {
       <QueryClientProvider client={queryClient}>
         <ConfirmProvider>
           <GitDrawer
-            open={true}
             onOpenChange={() => {}}
             workingDirectory="/workspace/repo"
             onOpenFile={vi.fn()}
