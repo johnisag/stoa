@@ -44,8 +44,6 @@ export interface FleetNavEntry {
   icon: LucideIcon;
   /** Canonical, descriptive accessible name. */
   ariaLabel: string;
-  /** Optional keyboard-shortcut hint shown as muted subtext in the tooltip. */
-  tooltipHint?: string;
 }
 
 export const FLEET_NAV: readonly FleetNavEntry[] = [
@@ -152,7 +150,6 @@ export const FLEET_NAV: readonly FleetNavEntry[] = [
     label: "Quick switch",
     icon: Command,
     ariaLabel: "Quick switch (Cmd/Ctrl+K)",
-    tooltipHint: "⌘K",
   },
 ] as const;
 
@@ -163,120 +160,31 @@ export function fleetNavEntry(id: string): FleetNavEntry {
   return entry;
 }
 
-/**
- * The "needs me" count pill — an amber badge tucked into the icon button's
- * top-right corner, in the amber palette (`bg-amber-500/15` + amber text) the
- * app uses for "needs you"; >9 collapses to "9+" so it never widens the icon
- * button. Decorative — the count is also voiced in the button's `aria-label`,
- * so this is `aria-hidden`.
- */
-export function CountBadge({ count }: { count: number }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="pointer-events-none absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500/15 px-1 text-[10px] leading-none font-medium text-amber-600 dark:text-amber-400"
-    >
-      {count > 9 ? "9+" : count}
-    </span>
-  );
-}
-
-/**
- * Renders one {@link FleetNavEntry} as a tooltipped icon button. `variant`
- * picks the surface styling: "header" uses the shared ui `Button` (ghost,
- * icon-sm) as in the views' title bars; "footer" uses the footer's raw muted
- * button. The onClick is supplied by the caller so each surface keeps its own
- * wiring (e.g. the footer also closes the sidebar).
- *
- * `count` is the optional "needs me" badge: when > 0 an amber corner pill is
- * overlaid on the icon (and folded into the accessible name); omit it / pass 0
- * for the plain icon — backward-compatible with every existing call site.
- */
+/** One {@link FleetNavEntry} as a tooltipped icon button in a view's title bar. */
 export function NavIconButton({
   entry,
   onClick,
-  variant,
-  tooltipSide,
-  count,
-  showLabel = false,
 }: {
   entry: FleetNavEntry;
   onClick: () => void;
-  variant: "header" | "footer";
-  /** Tooltip placement; defaults to "top" (the footer's side). */
-  tooltipSide?: "top" | "bottom";
-  /** "Needs me" count; renders an amber corner badge when > 0 (no badge otherwise). */
-  count?: number;
-  /** Render the label text BESIDE the icon — a prominent, unmistakable button for
-   * a flagship destination (e.g. the chatbox), and skip the now-redundant tooltip.
-   * Header variant only. */
-  showLabel?: boolean;
 }) {
   const Icon = entry.icon;
-  const side = tooltipSide ?? "top";
-  const showBadge = (count ?? 0) > 0;
-  // Fold the count into the accessible name so the badge isn't sighted-only.
-  const ariaLabel = showBadge
-    ? `${entry.ariaLabel} — ${count} ${count === 1 ? "needs" : "need"} you`
-    : entry.ariaLabel;
-
-  const trigger =
-    variant === "header" ? (
-      <Button
-        variant="ghost"
-        size={showLabel ? "sm" : "icon-sm"}
-        aria-label={ariaLabel}
-        onClick={onClick}
-        // UI-007: a 44 px phone hit area, back to the 32 px desktop icon row.
-        className={
-          showLabel
-            ? "relative h-11 md:h-8"
-            : "relative h-11 w-11 md:h-8 md:w-8"
-        }
-      >
-        <Icon className="h-4 w-4" />
-        {showLabel && <span className="ml-1.5">{entry.label}</span>}
-        {showBadge && <CountBadge count={count!} />}
-      </Button>
-    ) : (
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label={ariaLabel}
-        className="text-muted-foreground hover:text-foreground hover:bg-accent relative rounded p-1 transition-colors"
-      >
-        <Icon className="h-4 w-4" />
-        {showBadge && <CountBadge count={count!} />}
-      </button>
-    );
-
-  // A visible label is its own affordance, but if there's a keyboard shortcut
-  // hint we still surface it in a compact tooltip so the chord is discoverable.
-  if (showLabel) {
-    if (!entry.tooltipHint) return trigger;
-    return (
-      <Tooltip>
-        <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-        <TooltipContent side={side}>
-          <p className="text-muted-foreground text-xs">{entry.tooltipHint}</p>
-        </TooltipContent>
-      </Tooltip>
-    );
-  }
-
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-      <TooltipContent side={side}>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={entry.ariaLabel}
+          onClick={onClick}
+          // UI-007: a 44 px phone hit area, back to the 32 px desktop icon row.
+          className="h-11 w-11 md:h-8 md:w-8"
+        >
+          <Icon className="h-4 w-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
         <p>{entry.label}</p>
-        {showBadge && (
-          <p className="font-medium text-amber-600 dark:text-amber-400">
-            {count} {count === 1 ? "needs" : "need"} you
-          </p>
-        )}
-        {entry.tooltipHint && (
-          <p className="text-muted-foreground text-xs">{entry.tooltipHint}</p>
-        )}
       </TooltipContent>
     </Tooltip>
   );

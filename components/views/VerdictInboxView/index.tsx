@@ -119,24 +119,18 @@ export function VerdictInboxView({
             <NavIconButton
               entry={fleetNavEntry("dispatch")}
               onClick={onOpenDispatch}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenWorkflows && (
             <NavIconButton
               entry={fleetNavEntry("workflows")}
               onClick={onOpenWorkflows}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenFleetBoard && (
             <NavIconButton
               entry={fleetNavEntry("fleet-board")}
               onClick={onOpenFleetBoard}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           <Button

@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **30 tasks in 17 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 10 dead-code removals and 20 simplifications, removing
-an estimated 3546 lines.
+The result is **29 tasks in 17 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 9 dead-code removals and 20 simplifications, removing
+an estimated 3431 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -125,7 +125,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |     0 |         0 |        1 |                 79 |
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |     0 |         0 |        1 |                 65 |
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |     0 |         0 |        1 |                200 |
-| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         1 |        3 |                303 |
+| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         0 |        3 |                188 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |     0 |         1 |        0 |                410 |
@@ -135,7 +135,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |    **10** |   **20** |           **3546** |
+|     | **Total**                                                                                                             | **0** |     **9** |   **20** |           **3431** |
 
 ## Bug fixes by severity
 
@@ -165,7 +165,6 @@ The 25 dead-code and simplification tasks with the largest estimated payoff.
 |        145 | [`git-ui-D4`](packages/18-git-ui.md)                           | dead-code | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                        |
 |        140 | [`app-shell-S2`](packages/21-app-shell.md)                     | simplify  | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                 |
 |        130 | [`session-automation-D1`](packages/17-session-automation.md)   | dead-code | Fork-baseline netting of split standard/long-context token buckets can never run                                          |
-|        115 | [`fleet-api-D1`](packages/09-fleet-api.md)                     | dead-code | NavIconButton label mode, footer variant, count badge and tooltip hint                                                    |
 |        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md)         | simplify  | The settings menu's 'only wired items show' filter can never filter anything                                              |
 |        105 | [`fleet-review-S1`](packages/03-fleet-review.md)               | simplify  | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other |
 |        105 | [`fleet-core-S2`](packages/04-fleet-core.md)                   | simplify  | Delete the unused remote-executor layer around worker launch                                                              |
