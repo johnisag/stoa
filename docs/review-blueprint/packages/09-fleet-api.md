@@ -4,13 +4,12 @@
 
 - **Package key:** `fleet-api`
 - **Scope:** The Fleet HTTP routes in `app/api/fleet/`, the client hooks in `data/fleet/` and `data/fleet-board/`, the Fleet SQL and schema helpers in `lib/db/`, and the Fleet board and nav components.
-- **Tasks:** 0 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −188 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −108 lines
 
 ## Task index
 
 | ID             | Type     | Severity | Title                                                                          | Lines removed |
 | -------------- | -------- | -------- | ------------------------------------------------------------------------------ | ------------: |
-| `fleet-api-S1` | simplify | medium   | Use the server's response types instead of three hand-written copies           |            80 |
 | `fleet-api-S2` | simplify | medium   | Seven mutation hooks repeat the two helpers in the same file                   |            58 |
 | `fleet-api-S3` | simplify | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions |            50 |
 
@@ -19,49 +18,6 @@
 ## Dead code
 
 ## Simplifications
-
-### `fleet-api-S1` · Use the server's response types instead of three hand-written copies
-
-- **Payoff:** medium (≈ −80 lines) · **Confidence:** high
-- **Files:** `data/fleet/queries.ts`, `test/fleet-management-view.test.tsx`
-- **Find:** in `data/fleet/queries.ts`, the line `export interface FleetMergeStatusDto {`
-- **Find:** in `test/fleet-management-view.test.tsx`, the line `import type { FleetMergeStatusDto } from "@/data/fleet/queries";`
-
-**Today.** `data/fleet/queries.ts` re-declares `FleetAnalytics`, `FleetCleanupPreview` and `FleetMergeStatus` by hand (about 100 lines). The copies have drifted: they miss token budgets, `expectedBaseSha` and `expectedTaskHeadSha`, and mark fields optional that the server always sends.
-
-**Simpler.** Import the server types with `import type` and keep only a small alias for the cleanup preview, because its GET route adds `impact`.
-
-**Why behavior is unchanged.** `import type` is erased at build time, so no server code reaches the browser. The boundary test `test/fleet-client-imports.test.ts` does not forbid these three modules, and other files in `data/` already use type-only imports from server modules.
-
-**Change.**
-
-1. In `data/fleet/queries.ts` add these imports below the import from `@/lib/fleet/approval-control-types`:
-
-```ts
-import type { FleetAnalytics } from "@/lib/fleet/analytics";
-import type { FleetCleanupPreview as FleetCleanupPreviewBase } from "@/lib/fleet/lifecycle";
-import type { FleetMergeStatus } from "@/lib/fleet/merge-runtime";
-```
-
-2. Replace the whole `interface FleetCleanupPreview { ... }` with:
-
-```ts
-type FleetCleanupPreview = FleetCleanupPreviewBase & {
-  impact: FleetDestructiveActionPreview;
-};
-```
-
-3. Delete the whole interfaces `FleetAnalyticsDto` and `FleetMergeStatusDto`. Change `as FleetAnalyticsDto` to `as FleetAnalytics` (in `useFleetAnalyticsQuery`) and `as FleetMergeStatusDto` to `as FleetMergeStatus` (in `useFleetMergeStatus` and `useFleetMergeMutation`).
-4. In `test/fleet-management-view.test.tsx` change the Find line to `import type { FleetMergeStatus } from "@/lib/fleet/merge-runtime";` and `null as FleetMergeStatusDto | null` to `null as FleetMergeStatus | null`.
-5. In the same test file complete the three `state.mergeStatus = {` fixtures:
-   - In the operation of each fixture add `expectedBaseSha: baseSha,` and `expectedTaskHeadSha: null,`. In the two operations with `state: "failed"` also add `resultHeadSha: null,`.
-   - In the `retry` objects whose `action` is `null` and `"retry_final_verification"` add `target: null, targetRef: null, requiredTargetSha: null, integrationHeadSha: null, instructions: null,`. The `retry` with action `"retry_landing"` already has these fields.
-
-**Verify.** `rg -n "FleetMergeStatusDto|FleetAnalyticsDto" data components test` prints nothing · `npx tsc --noEmit` · `npm run test:unit -- test/fleet-client-imports.test.ts test/fleet-lifecycle-queries.test.tsx test/fleet-management-view.test.tsx`
-
-**Risk.** Always write `import type`: a value import from these modules would pull the database into the browser bundle.
-
-**Commit.** `refactor(fleet): reuse server response types in client hooks`
 
 ### `fleet-api-S2` · Seven mutation hooks repeat the two helpers in the same file
 
