@@ -5,50 +5,17 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 1 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
+- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
 
 ## Task index
 
 | ID                   | Type      | Severity | Title                                                                                                                          | Lines removed |
 | -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-scheduler-B7` | bug       | medium   | One denied task ends the launch wave, so ready tasks of other providers wait although slots are free                           |             0 |
 | `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                      |            89 |
 | `fleet-scheduler-D2` | dead-code | medium   | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave |            80 |
 | `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                   |            62 |
 
 ## Bug fixes
-
-### `fleet-scheduler-B7` · One denied task ends the launch wave, so ready tasks of other providers wait although slots are free
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/scheduler.ts`, `lib/fleet/resource-runtime.ts`, `lib/fleet/task-review.ts`, `lib/fleet/admission.ts`, `test/fleet-scheduler.test.ts`
-- **Find:** in `lib/fleet/scheduler.ts`, the line `const task = candidates.find((candidate) => {`
-- **Symbol:** `leaseOne / reconcileFleetRun`
-
-**Problem.** leaseOne picks the first candidate whose provider looks free, counting only fleet_workers and planners (1041-1049). acquireFleetRuntimeResources then decides on the leases of every owner type, reviewers and fixers included, against the host provider cap (resource-runtime.ts, leaseUsage/hostDecision; claude is 4 in admission.ts:15). Each task under review starts four reviewers that hold a provider lease (task-review.ts:1614). When the acquisition is refused, leaseOne returns null (1121-1139), and `while (true) { const lease = leaseOne(...); if (!lease) break; }` (3417-3421) ends the wave without trying any other candidate. On the next tick the same task is picked and refused again.
-
-**Failure scenario.** A run has T1 (claude) under review, so four claude reviewers hold all four claude leases. T2 (claude, ready) sorts before T3 (codex, ready). Every tick picks T2, is refused and stops. T3 does not start for as long as the reviews run, although two PTY slots and all codex slots are free. A provider cooldown has the same effect: each tick only marks one task of the cooled-down provider and launches nothing else.
-
-**Change.**
-
-Remember providers refused in this wave and carry on with the rest. (1) Add a fourth parameter `deniedProviders: Set<string>` to leaseOne. (2) In the find predicate, after `const candidateProvider = ...` (line 1040), add `if (deniedProviders.has(candidateProvider)) return false;`. (3) As the first line inside `if (!runtimeResources.admitted) {` (line 1121) add `deniedProviders.add(effectiveProvider);`. (4) Replace the loop at 3416-3421 with:
-
-const leases: LeasedTask[] = [];
-const deniedProviders = new Set<string>();
-while (true) {
-const deniedBefore = deniedProviders.size;
-const lease = leaseOne(deps, runId, caseInsensitivePaths, deniedProviders);
-if (lease) leases.push(lease);
-else if (deniedProviders.size === deniedBefore) break;
-}
-
-**Regression test.** test/fleet-scheduler.test.ts: addRun({ concurrency: 6 }); task 1 with agent_type set to 'claude' (before schedulerDeps() computes the hashes); task 2 with the default codex; insert four reserved fleet_runtime_leases rows with owner_type 'task_review', resource_type 'provider', resource_key 'claude', units 1. Expect reconcileFleetRun to be 1, task 2 to be running and task 1 still ready. Today it returns 0.
-
-**Verify.** `npm run test:unit -- test/fleet-scheduler.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. The set grows by at most one entry per provider, so the loop ends. leaseOne has one caller. 'counts active planners against worker provider capacity' is unaffected because the predicate keeps its planner count.
-
-**Commit.** `fix(fleet-scheduler): One denied task ends the launch wave, so ready tasks of other providers wait although slot`
 
 ## Dead code
 

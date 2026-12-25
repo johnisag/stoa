@@ -919,7 +919,8 @@ function findFleetOwnedSession(input: {
 function leaseOne(
   deps: FleetSchedulerDeps,
   runId: string,
-  caseInsensitivePaths: boolean
+  caseInsensitivePaths: boolean,
+  deniedProviders: Set<string>
 ): LeasedTask | null {
   const { db, now } = deps;
   return transaction(db, () => {
@@ -1039,6 +1040,7 @@ function leaseOne(
       )
         return false;
       const candidateProvider = candidate.agent_type ?? run.provider;
+      if (deniedProviders.has(candidateProvider)) return false;
       const providerActive = db
         .prepare(
           `SELECT COUNT(*) AS n FROM fleet_workers WHERE provider = ? AND status IN (${activePlaceholders()})`
@@ -1101,6 +1103,7 @@ function leaseOne(
       leaseExpiresAt: leaseExpires,
     });
     if (!runtimeResources.admitted) {
+      deniedProviders.add(effectiveProvider);
       if (runtimeResources.retryAt) {
         db.prepare(
           `UPDATE fleet_tasks SET retry_not_before = ?, provider_state = 'backoff',
@@ -3434,10 +3437,17 @@ export async function reconcileFleetRun(
       }
     }
     const leases: LeasedTask[] = [];
+    const deniedProviders = new Set<string>();
     while (true) {
-      const lease = leaseOne(deps, runId, caseInsensitivePaths);
-      if (!lease) break;
-      leases.push(lease);
+      const deniedBefore = deniedProviders.size;
+      const lease = leaseOne(
+        deps,
+        runId,
+        caseInsensitivePaths,
+        deniedProviders
+      );
+      if (lease) leases.push(lease);
+      else if (deniedProviders.size === deniedBefore) break;
     }
     await Promise.all(leases.map((lease) => launchLease(deps, lease)));
     return leases.length;
