@@ -25,6 +25,9 @@ import type {
   FleetApprovalControlPreviewDto,
   FleetApprovalControlResponseDto,
 } from "@/lib/fleet/approval-control-types";
+import type { FleetAnalytics } from "@/lib/fleet/analytics";
+import type { FleetCleanupPreview as FleetCleanupPreviewBase } from "@/lib/fleet/lifecycle";
+import type { FleetMergeStatus } from "@/lib/fleet/merge-runtime";
 import { fleetKeys } from "./keys";
 
 export async function fetchFleetRuns(): Promise<FleetRunDto[]> {
@@ -252,110 +255,9 @@ interface ImportFleetRunInput {
   options?: Omit<CreateFleetRunInput, "name" | "goal">;
 }
 
-interface FleetCleanupPreview {
-  runId: string;
-  archived: boolean;
-  terminal: boolean;
-  eligible: Array<{
-    ownerType: "worker" | "plan_review" | "task_review" | "fixer";
-    ownerId: string;
-    workerId: string | null;
-    worktreePath: string;
-    projectPath: string;
-    exists: boolean;
-    ownerCount: number;
-  }>;
-  skipped: Array<{
-    ownerType: "worker" | "plan_review" | "task_review" | "fixer";
-    ownerId: string;
-    workerId: string | null;
-    worktreePath: string;
-    reason: string;
-  }>;
+type FleetCleanupPreview = FleetCleanupPreviewBase & {
   impact: FleetDestructiveActionPreview;
-}
-
-interface FleetAnalyticsDto {
-  runCount: number;
-  archivedRunCount: number;
-  runOutcomes: Record<string, number>;
-  taskOutcomes: Record<string, number>;
-  providerOutcomes: Record<
-    string,
-    { total: number; completed: number; failed: number; other: number }
-  >;
-  durations: {
-    completedRuns: number;
-    averageSeconds: number | null;
-    maximumSeconds: number | null;
-  };
-  budget: {
-    configuredUsd: number;
-    reservedUsd: number;
-    spentUsd: number;
-  };
-}
-
-export interface FleetMergeStatusDto {
-  readiness: {
-    runId: string;
-    requested: boolean;
-    target: FleetMergeTarget | null;
-    integrationState: string;
-    readyTaskIds: string[];
-    waitingTaskIds: string[];
-    mergedTaskIds: string[];
-    blockers: string[];
-    allTasksIntegrated: boolean;
-    canFinalize: boolean;
-  };
-  integration: {
-    state: string;
-    target: FleetMergeTarget | null;
-    requestedAt: string | null;
-    requestedBy: string | null;
-    requestKind: "manual" | "automatic" | null;
-    branch: string | null;
-    worktree: string | null;
-    baseSha: string | null;
-    headSha: string | null;
-    prNumber: number | null;
-    prUrl: string | null;
-    prHeadSha: string | null;
-    mergeSha: string | null;
-    error: string | null;
-  };
-  operations: Array<{
-    id: string;
-    taskId: string | null;
-    type: string;
-    state: string;
-    resultHeadSha?: string | null;
-    attemptCount: number;
-    error: string | null;
-    updatedAt: string;
-  }>;
-  retry: {
-    action: "retry_final_verification" | "retry_landing" | null;
-    state: "not_applicable" | "available" | "blocked" | "exhausted";
-    available: boolean;
-    reason: string | null;
-    operationId: string | null;
-    attemptCount: number;
-    maxAttempts: number;
-    preconditions: {
-      planHash: string;
-      executionHash: string;
-      baseSha: string;
-      integrationHeadSha: string;
-    } | null;
-    target?: FleetMergeTarget | null;
-    targetRef?: string | null;
-    requiredTargetSha?: string | null;
-    integrationHeadSha?: string | null;
-    instructions?: string | null;
-  };
-}
+};
 
 export function useImportFleetRun() {
   const qc = useQueryClient();
@@ -386,7 +288,7 @@ export function useFleetAnalyticsQuery(enabled = true) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok)
         throw new Error(data.error || "Failed to load fleet analytics");
-      return data as FleetAnalyticsDto;
+      return data as FleetAnalytics;
     },
     enabled,
     staleTime: 30_000,
@@ -487,7 +389,7 @@ export function useFleetMergeStatus(runId: string | null, enabled = true) {
                 data.error || "Failed to load Fleet merge status"
               );
             }
-            return data as FleetMergeStatusDto;
+            return data as FleetMergeStatus;
           }
         : skipToken,
     enabled: enabled && !!runId,
@@ -519,7 +421,7 @@ function useFleetMergeMutation<TInput>(
       if (!res.ok) {
         throw new Error(data.error || fallbackError);
       }
-      return data as FleetMergeStatusDto;
+      return data as FleetMergeStatus;
     },
     onSuccess: (status) => {
       if (!runId) return;
