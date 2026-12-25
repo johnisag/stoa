@@ -27,14 +27,14 @@ import { collectFleetGitState } from "./git-state";
 import { fleetProviderRetryIsDue } from "./backoff";
 import { hashFleetAutomationPolicy } from "./hash";
 import {
+  approvalModeForReview,
   FLEET_PLAN_REVIEW_LENSES,
-  fleetPlanReviewerApprovalMode,
+  fleetSessionWasActivated,
+  sessionOwnedByAnotherFleetAccount,
   type FleetPlanReviewFinding,
 } from "./plan-review";
 import { redactAndCapFleetText } from "./redaction";
-import { insertFleetArtifact } from "./durable-write";
 import { clearFleetProviderCooldown } from "./resource-runtime";
-import { fleetStrongConfinementAvailable } from "./confinement";
 import { stopFleetSession } from "./stop";
 import {
   activateFleetPaidSession,
@@ -44,6 +44,7 @@ import {
 import { assertFleetLaunchReady } from "./recovery-gate";
 import { isFleetUnattendedProvider } from "./provider-eligibility";
 import {
+  artifact,
   reconcileFleetTaskFixSettlements,
   reconcileFleetTaskFixRow,
   recordFleetTaskFixFailure,
@@ -71,7 +72,6 @@ import {
   type TaskReviewContract,
 } from "./task-review-contract";
 import type {
-  FleetAutomationPolicy,
   FleetPlanReviewLens,
   FleetRunRow,
   FleetTaskFixRow,
@@ -268,14 +268,6 @@ function provider(value: string): FleetAgentProviderId {
   return value as FleetAgentProviderId;
 }
 
-function approvalMode(policy: FleetAutomationPolicy): ApprovalMode {
-  const sandboxEnabled = process.env.STOA_SANDBOX === "1";
-  return fleetPlanReviewerApprovalMode(policy, {
-    sandboxEnabled,
-    confinementAvailable: fleetStrongConfinementAvailable(),
-  });
-}
-
 async function defaultSessionExists(
   db: Database.Database,
   sessionId: string
@@ -426,42 +418,6 @@ function event(
     });
 }
 
-function sessionOwnedByAnotherFleetAccount(
-  db: Database.Database,
-  input: {
-    runId: string;
-    ownerId: string;
-    sessionId: string;
-  }
-): boolean {
-  return Boolean(
-    db
-      .prepare(
-        `SELECT 1 FROM fleet_cost_accounts
-         WHERE session_id = ?
-           AND NOT (
-             fleet_run_id = ? AND owner_type = 'task_review' AND owner_id = ?
-           )
-         LIMIT 1`
-      )
-      .get(input.sessionId, input.runId, input.ownerId)
-  );
-}
-
-function taskReviewSessionWasActivated(
-  db: Database.Database,
-  row: FleetTaskReviewRow
-): boolean {
-  const account = db
-    .prepare(
-      `SELECT session_id FROM fleet_cost_accounts
-       WHERE fleet_run_id = ? AND owner_type = 'task_review' AND owner_id = ?`
-    )
-    .get(row.fleet_run_id, row.request_id) as
-    { session_id: string | null } | undefined;
-  return Boolean(account?.session_id);
-}
-
 function taskReviewProviderError(
   row: FleetTaskReviewRow,
   session?: Session
@@ -512,6 +468,7 @@ function rejectIneligibleTaskReviewSession(
       runId: row.fleet_run_id,
       ownerId: row.request_id,
       sessionId,
+      ownerType: "task_review",
     })
   );
   if (session && !foreignSessionOwner && !profileError) {
@@ -807,51 +764,6 @@ function failureFinding(message: string): FleetPlanReviewFinding {
     title: "Code review could not establish clean evidence",
     body: redactedText(message, FINDING_BODY_MAX_CHARS),
   };
-}
-
-function artifact(
-  db: Database.Database,
-  input: {
-    id: string;
-    runId: string;
-    taskId: string;
-    workerId?: string | null;
-    attempt: number;
-    planHash: string | null;
-    baseSha: string;
-    headSha: string;
-    artifactType: string;
-    title: string;
-    body: string;
-    metadata: unknown;
-    severity: "info" | "warning" | "blocker";
-    actor: string;
-    nowIso: string;
-  }
-): void {
-  const title = redactAndCapFleetText(input.title, 240);
-  const body = redactAndCapFleetText(input.body, 64 * 1024);
-  insertFleetArtifact(
-    db,
-    {
-      id: input.id,
-      runId: input.runId,
-      taskId: input.taskId,
-      workerId: input.workerId ?? null,
-      attempt: input.attempt,
-      planHash: input.planHash,
-      baseSha: input.baseSha,
-      headSha: input.headSha,
-      metadataJson: JSON.stringify(input.metadata),
-      artifactType: input.artifactType,
-      title: title.text,
-      body: body.text,
-      severity: input.severity,
-      actor: input.actor,
-      createdAt: input.nowIso,
-    },
-    { orIgnore: true }
-  );
 }
 
 function writeTaskBlocker(
@@ -1248,6 +1160,7 @@ async function cleanupReview(
         runId: row.fleet_run_id,
         ownerId: row.request_id,
         sessionId: row.reviewer_session_id,
+        ownerType: "task_review",
       })
     );
   if (row.reviewer_session_id && !foreignSessionOwner) {
@@ -1320,7 +1233,12 @@ async function cleanupReview(
         !foreignSessionOwner &&
         Boolean(row.reviewer_session_id) &&
         (row.error !== TASK_REVIEW_UNATTENDED_PROVIDER_ERROR ||
-          taskReviewSessionWasActivated(deps.db, row)),
+          fleetSessionWasActivated(
+            deps.db,
+            row.fleet_run_id,
+            "task_review",
+            row.request_id
+          )),
       now: deps.now(),
     });
     if (row.retry_not_before) {
@@ -1496,6 +1414,7 @@ async function recoverSpawningReview(
         runId: row.fleet_run_id,
         ownerId: row.request_id,
         sessionId: session.id,
+        ownerType: "task_review",
       });
       const message = foreignSessionOwner
         ? "recovered task reviewer session is owned by another Fleet account"
@@ -1555,7 +1474,7 @@ async function startReview(
   row: FleetTaskReviewRow
 ): Promise<void> {
   if (!fleetProviderRetryIsDue(row.retry_not_before, deps.now())) return;
-  const launchApprovalMode = approvalMode(contract.policy);
+  const launchApprovalMode = approvalModeForReview(contract.policy);
   if (launchApprovalMode === "prompt") {
     deps.db
       .prepare(
@@ -1833,6 +1752,7 @@ async function startReview(
         runId: row.fleet_run_id,
         ownerId: requestId,
         sessionId: launched.id,
+        ownerType: "task_review",
       });
       if (!foreignSessionOwner) {
         await deps.stopSession(launched.id, "failed").catch(() => false);
@@ -1868,6 +1788,7 @@ async function startReview(
         runId: row.fleet_run_id,
         ownerId: requestId,
         sessionId,
+        ownerType: "task_review",
       })
     );
     deps.db

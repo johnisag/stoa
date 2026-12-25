@@ -25,6 +25,8 @@ import {
 import { hashFleetAutomationPolicy } from "./hash";
 import {
   fleetPlanReviewerApprovalMode,
+  fleetSessionWasActivated,
+  sessionOwnedByAnotherFleetAccount,
   type FleetPlanReviewFinding,
 } from "./plan-review";
 import { redactAndCapFleetText } from "./redaction";
@@ -133,7 +135,7 @@ function event(
     });
 }
 
-function artifact(
+export function artifact(
   db: Database.Database,
   input: {
     id: string;
@@ -203,38 +205,6 @@ function repositoryResourceKey(
   return `path:${isWindows ? normalized.toLowerCase() : normalized}`;
 }
 
-function sessionOwnedByAnotherFleetAccount(
-  db: Database.Database,
-  input: { runId: string; ownerId: string; sessionId: string }
-): boolean {
-  return Boolean(
-    db
-      .prepare(
-        `SELECT 1 FROM fleet_cost_accounts
-         WHERE session_id = ?
-           AND NOT (
-             fleet_run_id = ? AND owner_type = 'fixer' AND owner_id = ?
-           )
-         LIMIT 1`
-      )
-      .get(input.sessionId, input.runId, input.ownerId)
-  );
-}
-
-function fixerSessionWasActivated(
-  db: Database.Database,
-  row: FleetTaskFixRow
-): boolean {
-  const account = db
-    .prepare(
-      `SELECT session_id FROM fleet_cost_accounts
-       WHERE fleet_run_id = ? AND owner_type = 'fixer' AND owner_id = ?`
-    )
-    .get(row.fleet_run_id, row.request_id) as
-    { session_id: string | null } | undefined;
-  return Boolean(account?.session_id);
-}
-
 function fixerProviderError(
   row: FleetTaskFixRow,
   session?: Session
@@ -285,6 +255,7 @@ async function rejectIneligibleFixerSession(
       runId: row.fleet_run_id,
       ownerId: row.request_id,
       sessionId,
+      ownerType: "fixer",
     })
   );
   if (session && !foreignSessionOwner && !profileError) {
@@ -323,7 +294,12 @@ async function rejectIneligibleFixerSession(
     sessionCreated:
       !foreignSessionOwner &&
       !profileError &&
-      fixerSessionWasActivated(deps.db, latest),
+      fleetSessionWasActivated(
+        deps.db,
+        latest.fleet_run_id,
+        "fixer",
+        latest.request_id
+      ),
   });
   return (deps.db
     .prepare(`SELECT * FROM fleet_task_fixes WHERE id = ?`)
@@ -659,6 +635,7 @@ async function cleanupFleetTaskFixLaunchRetry(
       runId: row.fleet_run_id,
       ownerId: row.request_id,
       sessionId: row.fixer_session_id,
+      ownerType: "fixer",
     })
   );
   if (foreignSessionOwner) return false;
@@ -862,6 +839,7 @@ export async function recoverSpawningFleetTaskFix(
         runId: row.fleet_run_id,
         ownerId: row.request_id,
         sessionId: session.id,
+        ownerType: "fixer",
       });
       if (!foreignSessionOwner) {
         const stopped = await deps
@@ -1225,6 +1203,7 @@ async function startFix(
         runId: row.fleet_run_id,
         ownerId: requestId,
         sessionId,
+        ownerType: "fixer",
       })
     );
     deps.db

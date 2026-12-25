@@ -460,7 +460,9 @@ export function fleetPlanReviewerApprovalMode(
   return policy.allowUnconfinedAgents ? "full-bypass" : "prompt";
 }
 
-function approvalModeForReview(policy: FleetAutomationPolicy): ApprovalMode {
+export function approvalModeForReview(
+  policy: FleetAutomationPolicy
+): ApprovalMode {
   const sandboxEnabled = process.env.STOA_SANDBOX === "1";
   return fleetPlanReviewerApprovalMode(policy, {
     sandboxEnabled,
@@ -576,12 +578,13 @@ function event(
     });
 }
 
-function sessionOwnedByAnotherFleetAccount(
+export function sessionOwnedByAnotherFleetAccount(
   db: Database.Database,
   input: {
     runId: string;
     ownerId: string;
     sessionId: string;
+    ownerType: "plan_review" | "task_review" | "fixer";
   }
 ): boolean {
   return Boolean(
@@ -590,24 +593,26 @@ function sessionOwnedByAnotherFleetAccount(
         `SELECT 1 FROM fleet_cost_accounts
          WHERE session_id = ?
            AND NOT (
-             fleet_run_id = ? AND owner_type = 'plan_review' AND owner_id = ?
+             fleet_run_id = ? AND owner_type = ? AND owner_id = ?
            )
          LIMIT 1`
       )
-      .get(input.sessionId, input.runId, input.ownerId)
+      .get(input.sessionId, input.runId, input.ownerType, input.ownerId)
   );
 }
 
-function planReviewSessionWasActivated(
+export function fleetSessionWasActivated(
   db: Database.Database,
-  row: FleetPlanReviewRow
+  runId: string,
+  ownerType: "plan_review" | "task_review" | "fixer",
+  ownerId: string
 ): boolean {
   const account = db
     .prepare(
       `SELECT session_id FROM fleet_cost_accounts
-       WHERE fleet_run_id = ? AND owner_type = 'plan_review' AND owner_id = ?`
+       WHERE fleet_run_id = ? AND owner_type = ? AND owner_id = ?`
     )
-    .get(row.fleet_run_id, row.request_id) as
+    .get(runId, ownerType, ownerId) as
     { session_id: string | null } | undefined;
   return Boolean(account?.session_id);
 }
@@ -662,6 +667,7 @@ function rejectIneligiblePlanReviewSession(
       runId: row.fleet_run_id,
       ownerId: row.request_id,
       sessionId,
+      ownerType: "plan_review",
     })
   );
   if (session && !foreignSessionOwner && !profileError) {
@@ -963,6 +969,7 @@ async function cleanupReview(
         runId: row.fleet_run_id,
         ownerId: row.request_id,
         sessionId: row.reviewer_session_id,
+        ownerType: "plan_review",
       })
     );
   if (row.reviewer_session_id && !foreignSessionOwner) {
@@ -1020,7 +1027,12 @@ async function cleanupReview(
         !foreignSessionOwner &&
         Boolean(row.reviewer_session_id) &&
         (row.error !== PLAN_REVIEW_UNATTENDED_PROVIDER_ERROR ||
-          planReviewSessionWasActivated(deps.db, row)),
+          fleetSessionWasActivated(
+            deps.db,
+            row.fleet_run_id,
+            "plan_review",
+            row.request_id
+          )),
       now: deps.now(),
     });
     if (row.retry_not_before) {
@@ -1206,6 +1218,7 @@ async function recoverSpawningReview(
         runId: row.fleet_run_id,
         ownerId: row.request_id,
         sessionId: session.id,
+        ownerType: "plan_review",
       });
       const message = foreignSessionOwner
         ? "recovered plan reviewer session is owned by another Fleet account"
@@ -1526,6 +1539,7 @@ async function startReview(
         runId: contract.run.id,
         ownerId: requestId,
         sessionId: spawned.id,
+        ownerType: "plan_review",
       });
       if (!foreignSessionOwner) {
         await deps.stopSession(spawned.id, "failed").catch(() => false);
@@ -1558,6 +1572,7 @@ async function startReview(
         runId: contract.run.id,
         ownerId: requestId,
         sessionId,
+        ownerType: "plan_review",
       })
     );
     if (spawned || error instanceof WorkerSpawnError) {
