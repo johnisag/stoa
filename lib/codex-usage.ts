@@ -17,7 +17,6 @@ export interface CodexUsage {
   longContextTokens: TokenUsage;
   contextTokens: number;
   contextWindow: number | null;
-  longContext?: boolean;
   model?: string | null;
 }
 
@@ -421,12 +420,6 @@ export function parseCodexRolloutUsage(jsonl: string): CodexUsage {
     longContextTokens,
     contextTokens: codexContextTokens(last),
     contextWindow,
-    longContext:
-      longContextTokens.input +
-        longContextTokens.output +
-        longContextTokens.cacheRead +
-        longContextTokens.cacheWrite >
-      0,
   };
 }
 

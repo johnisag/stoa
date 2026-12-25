@@ -55,7 +55,6 @@ type UsageReading = {
   longContextTokens?: TokenUsage;
   contextTokens: number;
   contextWindow?: number | null;
-  longContext?: boolean;
   model?: string | null;
 };
 type UsageReadResult = {
@@ -304,43 +303,11 @@ function addCosts(...parts: Array<number | null>): number | null {
   return priced ? total : null;
 }
 
-const TOKEN_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;
-
-function netForkUsageBuckets(
-  standardTokens: TokenUsage,
-  longContextTokens: TokenUsage,
-  baseline: TokenUsage | null
-): { standardTokens: TokenUsage; longContextTokens: TokenUsage } {
-  if (!baseline) {
-    return { standardTokens, longContextTokens };
-  }
-  const standardNet: TokenUsage = { ...ZERO_USAGE };
-  const longNet: TokenUsage = { ...ZERO_USAGE };
-  for (const key of TOKEN_KEYS) {
-    const standard = standardTokens[key];
-    const long = longContextTokens[key];
-    const total = standard + long;
-    const remaining = Math.max(0, total - baseline[key]);
-    if (total <= 0 || remaining <= 0) {
-      standardNet[key] = 0;
-      longNet[key] = 0;
-      continue;
-    }
-    standardNet[key] = Math.min(
-      standard,
-      Math.floor((standard / total) * remaining)
-    );
-    longNet[key] = remaining - standardNet[key];
-  }
-  return { standardTokens: standardNet, longContextTokens: longNet };
-}
-
 function computeUsageCostUsd(
   model: string | null,
   standardTokens: TokenUsage | null,
   longContextTokens: TokenUsage | null,
-  tokens: TokenUsage,
-  usage: UsageReading | null
+  tokens: TokenUsage
 ): number | null {
   if (standardTokens || longContextTokens) {
     return addCosts(
@@ -350,9 +317,7 @@ function computeUsageCostUsd(
       })
     );
   }
-  return computeCostUsd(tokens, model, {
-    longContext: usage?.longContext === true,
-  });
+  return computeCostUsd(tokens, model);
 }
 
 export async function computeSessionCosts(
@@ -400,32 +365,7 @@ export async function computeSessionCosts(
     // spend counts. contextTokens is the live window occupancy (last turn) and
     // legitimately includes the inherited context, so it's NOT baseline-adjusted.
     const baseline = parseForkBaseline(s.fork_cost_baseline);
-    const rawStandardTokens = usage?.standardTokens;
-    const rawLongContextTokens = usage?.longContextTokens;
-    const splitTokens =
-      rawStandardTokens || rawLongContextTokens
-        ? netForkUsageBuckets(
-            rawStandardTokens ?? ZERO_USAGE,
-            rawLongContextTokens ?? ZERO_USAGE,
-            baseline
-          )
-        : null;
-    const tokens = splitTokens
-      ? {
-          input:
-            splitTokens.standardTokens.input +
-            splitTokens.longContextTokens.input,
-          output:
-            splitTokens.standardTokens.output +
-            splitTokens.longContextTokens.output,
-          cacheRead:
-            splitTokens.standardTokens.cacheRead +
-            splitTokens.longContextTokens.cacheRead,
-          cacheWrite:
-            splitTokens.standardTokens.cacheWrite +
-            splitTokens.longContextTokens.cacheWrite,
-        }
-      : netForkUsage(usage?.tokens ?? ZERO_USAGE, baseline);
+    const tokens = netForkUsage(usage?.tokens ?? ZERO_USAGE, baseline);
     const model = usage?.model ?? s.model;
     return [
       s.id,
@@ -435,14 +375,12 @@ export async function computeSessionCosts(
         tokens,
         costUsd: computeUsageCostUsd(
           model,
-          splitTokens?.standardTokens ?? null,
-          splitTokens?.longContextTokens ?? null,
-          tokens,
-          usage
+          usage?.standardTokens ?? null,
+          usage?.longContextTokens ?? null,
+          tokens
         ),
-        standardTokens: splitTokens?.standardTokens ?? usage?.standardTokens,
-        longContextTokens:
-          splitTokens?.longContextTokens ?? usage?.longContextTokens,
+        standardTokens: usage?.standardTokens,
+        longContextTokens: usage?.longContextTokens,
         contextTokens: usage?.contextTokens ?? 0,
         contextWindow: usage?.contextWindow ?? null,
         trackable: true,

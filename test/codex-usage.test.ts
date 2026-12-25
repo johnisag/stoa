@@ -116,8 +116,8 @@ describe("parseCodexRolloutUsage", () => {
           { input_tokens: 1_000, cached_input_tokens: 0, output_tokens: 1 },
           { input_tokens: 272_000, cached_input_tokens: 0, output_tokens: 1 }
         )
-      ).longContext
-    ).toBe(false);
+      ).longContextTokens.input
+    ).toBe(0);
 
     expect(
       parseCodexRolloutUsage(
@@ -126,8 +126,8 @@ describe("parseCodexRolloutUsage", () => {
           { input_tokens: 272_001, cached_input_tokens: 0, output_tokens: 1 },
           1_050_000
         )
-      ).longContext
-    ).toBe(true);
+      ).longContextTokens.input
+    ).toBe(300_000);
   });
 
   it("splits standard and long-context pricing buckets by cumulative token deltas", () => {
