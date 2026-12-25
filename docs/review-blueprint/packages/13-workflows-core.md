@@ -5,47 +5,15 @@
 
 - **Package key:** `workflows-core`
 - **Scope:** Workflows: pipeline engine, generation, saved workflows, command layer.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −15 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 0 simplifications · ≈ −0 lines
 
 ## Task index
 
 | ID                  | Type | Severity | Title                                                                                                                       | Lines removed |
 | ------------------- | ---- | -------- | --------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `workflows-core-B6` | bug  | medium   | A server restart while steps are launching leaves unattended workers running that nothing stops                             |            15 |
 | `workflows-core-B7` | bug  | medium   | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted |             0 |
 
 ## Bug fixes
-
-### `workflows-core-B6` · A server restart while steps are launching leaves unattended workers running that nothing stops
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/pipeline/start.ts`, `lib/pipeline/run-store.ts`, `lib/db/queries/workflows-kb.ts`, `test/workflow-cancel.test.ts`, `test/workflow-run-store.test.ts`, `docs/v3/workflows.md`
-- **Find:** in `lib/pipeline/start.ts`, the line `export async function reconcileWorkflowRunsAtStartup(): Promise<void> {`
-- **Symbol:** `reconcileWorkflowRunsAtStartup`
-
-**Problem.** Startup cleanup stops only session ids found in the stored snapshot: `.filter((s) => s && typeof s.sessionId === "string")` (run-store.ts:187-191), used by start.ts:407-417. The executor writes those ids only after the whole launch pass: `const launches = await Promise.all(...)`, then applyStepStarted and emit (executor.ts:175-224). By then spawnWorker has already created the session row and the agent process, and waits up to 30 s for the agent's prompt (lib/orchestration.ts, `const maxWaitMs = 30000`). A restart in that window leaves `sessionId: null` in the snapshot. tmux sessions and the pty-host daemon survive a server restart. `rg 'workflow_worker|workflowOwner'` in lib, app and server.ts shows no other cleanup, and lib/session-status.ts hides internal sessions from the normal status list. The same leak happens if the process stops between the final snapshot and reapWorkers, because the run is then already terminal.
-
-**Failure scenario.** Start a workflow and restart Stoa a few seconds later (for example for an update). The run becomes `interrupted`, but the agents that were just launched keep running with approvals bypassed, and the UI does not show them. Expected: they are stopped, like the launched workers whose ids were already stored.
-
-**Change.**
-
-Find leftovers by ownership instead of by snapshot. No executor is alive at startup, so every unfinished workflow worker is a leftover.
-
-1. lib/db/queries/workflows-kb.ts: replace listNonTerminalWorkflowRuns (95-102; its only user is run-store.ts:177) with
-   listUnfinishedWorkflowWorkers: (db: Database.Database) =>
-   getStmt(db, `SELECT id, json_extract(launch_profile_json, '$.workflowRunId') AS run_id FROM sessions WHERE session_role = 'workflow_worker' AND worker_status IN ('pending', 'running')`),
-   and keep the reconciliation comment above reconcileInterruptedWorkflowRuns.
-2. run-store.ts: reduce reconcileInterruptedWorkflowRows(nowIso) to `return queries.reconcileInterruptedWorkflowRuns(db).run(nowIso, nowIso).changes;` with return type number.
-3. start.ts reconcileWorkflowRunsAtStartup: inside the existing try, store that count and read `queries.listUnfinishedWorkflowWorkers(db).all() as { id: string; run_id: string }[]`. Log only when the count is above 0, remove the early return, and for every row run the existing runInBackground + terminateWorkflowWorker(id, { runId: run_id, cleanupWorktree: false, finalStatus: "failed" }).
-   terminateWorkflowWorker still verifies the stored profile and hash before it touches a session. In the "Restart" bullet of docs/v3/workflows.md replace "recorded launched workers" with "all unfinished workflow workers".
-
-**Regression test.** test/workflow-cancel.test.ts, "startup reconciliation": insert a run row with status "running" whose snapshot is the plain initRun result (sessionId null), create a worker with insertRealWorkflowWorker("worker-launching", runId, "a"), call reconcileWorkflowRunsAtStartup() and assert state.killedKeys equals [worker.tmux_name]. Today it is empty. The two existing tests in that block must still pass. In test/workflow-run-store.test.ts (183-222) assert the returned count (2, then 0 on the second call) and delete the test "reconciliation collects the exact worker session ids from the snapshot".
-
-**Verify.** `npm run test:unit -- test/workflow-cancel.test.ts test/workflow-run-store.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Two Stoa servers on one database would stop each other's workers, but reconciliation already marks each other's runs interrupted under the same single-server assumption. createWorkerSession inserts worker_status 'pending', and termination always writes 'completed' or 'failed', so finished workers are not selected.
-
-**Commit.** `fix(workflows-core): A server restart while steps are launching leaves unattended workers running that nothing`
 
 ### `workflows-core-B7` · The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted
 

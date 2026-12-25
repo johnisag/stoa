@@ -316,8 +316,8 @@ files to fit limits:
   never leaving a stale `running` row.
 - **Restart:** before listening, `server.ts` awaits
   `reconcileWorkflowRunsAtStartup()`: every nonterminal row becomes `interrupted`
-  and recorded launched workers are stopped in background with exact ownership
-  and `cleanupWorktree: false` (worktrees kept, worker DB status `failed`).
+  and all unfinished workflow workers are stopped in background with exact
+  ownership and `cleanupWorktree: false` (worktrees kept, worker DB status `failed`).
   Interrupted runs never resume or replay. Run detail keeps worker session ids.
 
 ## Schedule integration

@@ -183,7 +183,7 @@ describe("workflow run store", () => {
     const reconciled = reconcileInterruptedWorkflowRows(
       new Date(9000).toISOString()
     );
-    expect(reconciled.map((r) => r.runId).sort()).toEqual(["r1", "r2"]);
+    expect(reconciled).toBe(2);
     expect(getWorkflowRunRow("r1")!.status).toBe("interrupted");
     expect(getWorkflowRunRow("r1")!.ended_at).toBe(
       new Date(9000).toISOString()
@@ -194,31 +194,12 @@ describe("workflow run store", () => {
     );
 
     // A second reconciliation pass is a no-op (no non-terminal rows left).
-    expect(
-      reconcileInterruptedWorkflowRows(new Date(9999).toISOString())
-    ).toEqual([]);
+    expect(reconcileInterruptedWorkflowRows(new Date(9999).toISOString())).toBe(
+      0
+    );
     expect(getWorkflowRunRow("r1")!.ended_at).toBe(
       new Date(9000).toISOString()
     );
-  });
-
-  it("reconciliation collects the exact worker session ids from the snapshot", () => {
-    insertPending("r1");
-    const run = initRun(spec, { id: "r1", now: 1000 });
-    const launched = JSON.parse(JSON.stringify(run));
-    launched.steps.a = {
-      ...launched.steps.a,
-      status: "running",
-      sessionId: "sess-a",
-    };
-    mirrorWorkflowRunSnapshot(launched, {
-      status: "running",
-      nowIso: new Date(2000).toISOString(),
-    });
-    const reconciled = reconcileInterruptedWorkflowRows(
-      new Date(9000).toISOString()
-    );
-    expect(reconciled).toEqual([{ runId: "r1", sessionIds: ["sess-a"] }]);
   });
 
   it("a simulated restart: the SQLite row survives and reads back interrupted", () => {
