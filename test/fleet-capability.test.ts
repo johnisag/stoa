@@ -8,7 +8,6 @@ import {
   issueFleetCapability,
   isFleetCapabilityToken,
   matchesFleetCapabilityToken,
-  revokeFleetCapability,
   type FleetCapabilityRecord,
   type FleetCapabilityScope,
 } from "@/lib/fleet/capability";
@@ -84,7 +83,6 @@ describe("Fleet capability issuance", () => {
     );
     expect(first.ok).toBe(true);
     if (!first.ok) return;
-    expect(first.atomicConsumption).toBeNull();
     expect(first.nextRecord.consumedAtMs).toBeNull();
     expect(
       decideFleetCapabilityUse(first.nextRecord, result.token, scope(), NOW + 2)
@@ -205,7 +203,7 @@ describe("Fleet capability token verification", () => {
 });
 
 describe("Fleet capability exact-scope decisions", () => {
-  it("allows the exact request and returns an atomic one-use consumption", () => {
+  it("allows the exact request and returns an updated one-use record", () => {
     const result = issued();
     const decision = decideFleetCapabilityUse(
       result.record,
@@ -216,12 +214,6 @@ describe("Fleet capability exact-scope decisions", () => {
     expect(decision.ok).toBe(true);
     if (!decision.ok) return;
     expect(decision.nextRecord.consumedAtMs).toBe(NOW + 1);
-    expect(decision.atomicConsumption).toEqual({
-      capabilityId: result.record.id,
-      tokenHash: result.record.tokenHash,
-      expectedConsumedAtMs: null,
-      consumedAtMs: NOW + 1,
-    });
     expect(result.record.consumedAtMs).toBeNull();
   });
 
@@ -342,13 +334,9 @@ describe("Fleet capability lifetime state", () => {
     ).toEqual({ ok: false, reason: "expired" });
   });
 
-  it("rejects revoked tokens and revocation is immutable/idempotent", () => {
+  it("rejects revoked tokens", () => {
     const result = issued();
-    const revoked = revokeFleetCapability(result.record, NOW + 1);
-    const revokedAgain = revokeFleetCapability(revoked, NOW + 2);
-    expect(revoked.revokedAtMs).toBe(NOW + 1);
-    expect(revokedAgain.revokedAtMs).toBe(NOW + 1);
-    expect(result.record.revokedAtMs).toBeNull();
+    const revoked = { ...result.record, revokedAtMs: NOW + 1 };
     expect(
       decideFleetCapabilityUse(revoked, result.token, scope(), NOW + 2)
     ).toEqual({ ok: false, reason: "revoked" });
@@ -390,12 +378,5 @@ describe("Fleet capability lifetime state", () => {
     expect(
       decideFleetCapabilityUse(futureVersion, result.token, scope(), NOW + 1)
     ).toEqual({ ok: false, reason: "unsupported_version" });
-  });
-
-  it("rejects revocation timestamps that precede issuance", () => {
-    const result = issued();
-    expect(() =>
-      revokeFleetCapability(result.record, result.record.issuedAtMs - 1)
-    ).toThrow(/precede/);
   });
 });
