@@ -5,48 +5,17 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 1 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
+- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
 
 ## Task index
 
-| ID                       | Type      | Severity | Title                                                                                                                                            | Lines removed |
-| ------------------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `projects-devservers-B7` | bug       | medium   | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder |             0 |
-| `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries                          |           180 |
-| `projects-devservers-D2` | dead-code | high     | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes                         |           180 |
-| `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                               |            60 |
+| ID                       | Type      | Severity | Title                                                                                                                    | Lines removed |
+| ------------------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------ | ------------: |
+| `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries  |           180 |
+| `projects-devservers-D2` | dead-code | high     | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes |           180 |
+| `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                       |            60 |
 
 ## Bug fixes
-
-### `projects-devservers-B7` · Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/projects.ts`, `components/Projects/ProjectSettingsDialog.tsx`, `app/api/projects/[id]/dev-servers/[dsId]/route.ts`, `test/project-register.test.ts`
-- **Find:** in `lib/projects.ts`, the line `export interface CreateDevServerOptions {`
-- **Symbol:** `updateProjectDevServer / updateProject`
-
-**Problem.** Port: the dialog sends `port: ds.port || undefined` (ProjectSettingsDialog.tsx:401). JSON.stringify drops undefined, and the lib falls back to the stored value: `updates.port ?? existing.port` (624). There is no way to clear a port, not even with null through the API.
-Folder: the dialog validates only the name (349-352) and sends workingDirectory as typed. PATCH /api/projects/[id] enters the update branch because `name` is set and passes "" on. updateProject does `updates.working_directory !== undefined ? canonicalFolderPath(updates.working_directory) : project.working_directory` (522-524), and canonicalFolderPath("") returns "" (`if (!expanded.trim()) return expanded;`, 243). The row is saved with an empty working_directory. POST /api/projects rejects the same input.
-
-**Failure scenario.** (a) A dev server was saved with port 3000; the user clears the Port field and saves: the old port is still there after a reload, and the server keeps being started with PORT=3000. (b) The user empties Working Directory and saves: the project is stored with folder "". Dev-server detection then does path.join("", "package.json") and reads the Stoa server's own current directory, and the project no longer matches any folder. A cleared port should be stored as null; a blank folder should not replace the stored one.
-
-**Change.**
-
-lib/projects.ts:
-
-- CreateDevServerOptions: `port?: number | null;`
-- updateProjectDevServer: replace `updates.port ?? existing.port,` with `updates.port !== undefined ? updates.port : existing.port,`
-- updateProject: replace the condition `updates.working_directory !== undefined` with `updates.working_directory?.trim()`, so a blank value keeps the stored folder.
-  app/api/projects/[id]/dev-servers/[dsId]/route.ts: change the body type to `port?: number | null;`.
-  components/Projects/ProjectSettingsDialog.tsx: in the PATCH body (401) send `port: ds.port || null`. This is already part of the replacement block in the settings-save finding.
-
-**Regression test.** Extend test/project-register.test.ts (it already has the in-memory DB and real temp folders): createProject with one dev server on port 3000. updateProjectDevServer(dsId, { port: null }) returns port null; updateProjectDevServer(dsId, { name: "x" }) on a server with a port keeps the port; updateProject(id, { name: "n", working_directory: "" }) keeps the original working_directory.
-
-**Verify.** `npm run test:unit -- test/project-register.test.ts` · `npx tsc --noEmit`
-
-**Risk.** API clients that omit port still keep the stored value; only an explicit null clears it. addProjectDevServer and createProject already use `opts.port || null`, so null is safe there. tsc will flag any other consumer of CreateDevServerOptions.port.
-
-**Commit.** `fix(projects-devservers): Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed,`
 
 ## Dead code
 

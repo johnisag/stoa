@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **36 tasks in 17 packages**: 1 bug fixes
-(0 critical, 0 high, 1 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **35 tasks in 17 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4561 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -132,10 +132,10 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |     0 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     0 |         4 |        1 |                593 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |     0 |         1 |        0 |                406 |
-| 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     1 |         2 |        1 |                360 |
+| 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **1** |    **15** |   **20** |           **4561** |
+|     | **Total**                                                                                                             | **0** |    **15** |   **20** |           **4561** |
 
 ## Bug fixes by severity
 
@@ -143,9 +143,8 @@ Severity scale: **critical** = security hole, data loss, or server crash or
 hang; **high** = wrong behavior in a common flow; **medium** = wrong behavior in
 an edge case; **low** = rare and cosmetic.
 
-| Severity | ID                                                             | Title                                                                                                                                            | Confidence |
-| -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| medium   | [`projects-devservers-B7`](packages/20-projects-devservers.md) | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder | high       |
+| Severity | ID  | Title | Confidence |
+| -------- | --- | ----- | ---------- |
 
 ## Largest removals
 

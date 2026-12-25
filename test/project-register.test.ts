@@ -75,9 +75,12 @@ vi.mock("@/lib/platform", async (importOriginal) => {
 import { tmpDir } from "@/lib/platform";
 import { queries, type Project } from "@/lib/db";
 import {
+  createProject,
   ensureProjectForDirectory,
   isRegistrableFolder,
   projectFolderKey,
+  updateProject,
+  updateProjectDevServer,
 } from "@/lib/projects";
 
 const projectCount = () =>
@@ -361,5 +364,40 @@ describe("ensureProjectForDirectory", () => {
     expect(result?.project.id).toBe("child");
     expect(result?.created).toBe(false);
     expect(projectCount()).toBe(0);
+  });
+});
+
+describe("cleared project and dev-server fields", () => {
+  it("clears a dev-server port on explicit null and keeps it when omitted", () => {
+    const dir = path.join(holder.code, "shop");
+    mkdirSync(dir);
+    const project = createProject({
+      name: "Shop",
+      workingDirectory: dir,
+      devServers: [
+        { name: "web", type: "node", command: "npm run dev", port: 3000 },
+      ],
+    });
+    const dsId = project.devServers[0].id;
+
+    const renamed = updateProjectDevServer(dsId, { name: "x" });
+    expect(renamed?.name).toBe("x");
+    expect(renamed?.port).toBe(3000);
+
+    const cleared = updateProjectDevServer(dsId, { port: null });
+    expect(cleared?.port).toBeNull();
+  });
+
+  it("keeps the stored working_directory when updated with an empty folder", () => {
+    const dir = path.join(holder.code, "app");
+    mkdirSync(dir);
+    const project = createProject({ name: "App", workingDirectory: dir });
+
+    const updated = updateProject(project.id, {
+      name: "n",
+      working_directory: "",
+    });
+    expect(updated?.name).toBe("n");
+    expect(updated?.working_directory).toBe(project.working_directory);
   });
 });

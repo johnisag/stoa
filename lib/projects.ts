@@ -60,7 +60,7 @@ export interface CreateDevServerOptions {
   name: string;
   type: DevServerType;
   command: string;
-  port?: number;
+  port?: number | null;
   portEnvVar?: string;
 }
 
@@ -519,7 +519,7 @@ export function updateProject(
     .updateProject(db)
     .run(
       updates.name ?? project.name,
-      updates.working_directory !== undefined
+      updates.working_directory?.trim()
         ? canonicalFolderPath(updates.working_directory)
         : project.working_directory,
       agentType,
@@ -621,7 +621,7 @@ export function updateProjectDevServer(
       updates.name ?? existing.name,
       updates.type ?? existing.type,
       updates.command ?? existing.command,
-      updates.port ?? existing.port,
+      updates.port !== undefined ? updates.port : existing.port,
       updates.portEnvVar ?? existing.port_env_var,
       updates.sortOrder ?? existing.sort_order,
       id
