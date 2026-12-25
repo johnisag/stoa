@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **19 tasks in 13 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 19 simplifications, removing
-an estimated 817 lines.
+The result is **18 tasks in 12 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 18 simplifications, removing
+an estimated 755 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -118,7 +118,6 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 
 | #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
-| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |     0 |         0 |        1 |                -10 |
 | 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |     0 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |     0 |         0 |        2 |                295 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |     0 |         0 |        1 |                 79 |
@@ -131,7 +130,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         0 |        1 |                  0 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **0** |   **19** |            **817** |
+|     | **Total**                                                                                                             | **0** |     **0** |   **18** |            **755** |
 
 ## Bug fixes by severity
 
@@ -177,7 +176,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/plan-review.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/planner.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/resource-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/scheduler.ts`: [`fleet-scheduler-S1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
+- `lib/fleet/scheduler.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
 - `lib/fleet/service.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/session-admission.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/spawn.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
