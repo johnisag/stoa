@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **43 tasks in 17 packages**: 8 bug fixes
-(0 critical, 0 high, 8 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
-an estimated 4625 lines.
+The result is **42 tasks in 17 packages**: 7 bug fixes
+(0 critical, 0 high, 7 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+an estimated 4621 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -130,12 +130,12 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |     0 |         1 |        0 |                410 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |     0 |         1 |        0 |                130 |
-| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     4 |         4 |        1 |                597 |
+| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     3 |         4 |        1 |                593 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |     0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **8** |    **15** |   **20** |           **4625** |
+|     | **Total**                                                                                                             | **7** |    **15** |   **20** |           **4621** |
 
 ## Bug fixes by severity
 
@@ -145,7 +145,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                            | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| medium   | [`git-ui-B4`](packages/18-git-ui.md)                           | The refresh button on the History tab does not reload the commits                                                                                | high       |
 | medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                           | high       |
 | medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                     | high       |
 | medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                | high       |

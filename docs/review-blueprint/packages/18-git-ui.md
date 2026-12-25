@@ -5,13 +5,12 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 4 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1189 lines
+- **Tasks:** 3 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                             | Lines removed |
 | ----------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
-| `git-ui-B4` | bug       | medium   | The refresh button on the History tab does not reload the commits                                                 |             4 |
 | `git-ui-B5` | bug       | medium   | A failed Create PR, Stage all or Unstage all shows nothing to the user                                            |             0 |
 | `git-ui-B6` | bug       | medium   | Git drawer treats a failed stage, unstage or discard as done                                                      |             0 |
 | `git-ui-B7` | bug       | medium   | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to |             0 |
@@ -22,29 +21,6 @@
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule            |            70 |
 
 ## Bug fixes
-
-### `git-ui-B4` · The refresh button on the History tab does not reload the commits
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/GitPanel/index.tsx`
-- **Find:** in `components/GitPanel/index.tsx`, the line `const refetchStatus = isMultiRepo`
-- **Symbol:** `handleRefresh`
-
-**Problem.** On the History tab the header gets `onRefresh={onRefresh}`, which is `const handleRefresh = async () => { await refetchStatus(); };`. `refetchStatus` is only the git status query. The list comes from `useCommitHistory` (data/git/queries.ts:340-347), which has `staleTime: 30000` and no refetchInterval, and lib/query-client.ts sets `refetchOnWindowFocus: false`. Nothing on that tab refetches it.
-
-**Failure scenario.** On a phone, open Git, then History. The agent commits. Tap refresh: the icon spins but the new commit does not appear, however often you tap. It shows only after leaving the tab and returning once the 30 s stale time has passed. Expected: refresh reloads the commit list.
-
-**Change.**
-
-In components/GitPanel/index.tsx replace handleRefresh with `const handleRefresh = () => queryClient.invalidateQueries({ queryKey: gitKeys.all });` (the call this file already makes after commit, stage and discard) and delete the now unused `refetchStatus` constant (174-176). Leave `refreshing={isRefetching}` as is.
-
-**Regression test.** In the GitPanel jsdom test, render with a real QueryClient and a fetch stub, open History, click the refresh button and assert that /api/git/history was requested a second time.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Low. Refresh now also refetches the PR status (one gh call), which the header pill benefits from.
-
-**Commit.** `fix(git-ui): The refresh button on the History tab does not reload the commits`
 
 ### `git-ui-B5` · A failed Create PR, Stage all or Unstage all shows nothing to the user
 
