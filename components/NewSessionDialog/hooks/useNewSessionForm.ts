@@ -481,7 +481,7 @@ export function useNewSessionForm({
     showDirectoryPicker,
     setShowDirectoryPicker,
     // Submission
-    isLoading: createSession.isPending,
+    isLoading: createSession.isPending || createSession.isSuccess,
     creationStep,
     error: createSession.error?.message ?? null,
     // Recent
