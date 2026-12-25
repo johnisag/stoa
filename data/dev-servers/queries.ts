@@ -52,7 +52,7 @@ export function useRestartDevServer() {
       if (!res.ok) throw new Error("Failed to restart dev server");
       return res.json();
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: devServerKeys.list() });
     },
   });
@@ -94,10 +94,13 @@ export function useCreateDevServer() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(opts),
       });
-      if (!res.ok) throw new Error("Failed to create dev server");
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || "Failed to create dev server");
+      }
       return res.json();
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: devServerKeys.list() });
     },
   });

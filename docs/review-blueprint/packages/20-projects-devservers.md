@@ -5,13 +5,12 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 3 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
+- **Tasks:** 2 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
 
 ## Task index
 
 | ID                       | Type      | Severity | Title                                                                                                                                            | Lines removed |
 | ------------------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `projects-devservers-B5` | bug       | medium   | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                 |             0 |
 | `projects-devservers-B6` | bug       | medium   | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                        |             0 |
 | `projects-devservers-B7` | bug       | medium   | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder |             0 |
 | `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries                          |           180 |
@@ -19,66 +18,6 @@
 | `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                               |            60 |
 
 ## Bug fixes
-
-### `projects-devservers-B5` · Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/dev-servers.ts`, `data/dev-servers/queries.ts`, `test/dev-server-lifecycle.test.ts (new)` (new)
-- **Find:** in `lib/dev-servers.ts`, the line `export async function getServerStatus(`
-- **Symbol:** `spawnDockerService / spawnNodeServer / restartServer / getServerStatus`
-
-**Problem.** Docker: spawnDockerService wraps everything in try/catch and returns `{ containerId: null }` on any error (333-336). startServer then writes `.run("running", null, containerId, ...)` and POST /api/dev-servers answers 200.
-Node: spawn() has no 'error' listener. With a missing folder, `child.pid` is undefined and an async ENOENT 'error' event follows (measured). The function still returns `{ pid: child.pid || 0 }`, so the row becomes 'running' with pid 0. The event surfaces as an uncaughtException, which Next's router-server only logs (node_modules/next/dist/server/lib/router-server.js:719-722), so Stoa does not crash but the reason is lost. restartServer does not re-check the folder and has no failure handling.
-Status: startServer's catch writes "failed", but GET /api/dev-servers always recomputes and overwrites it (getAllServers, 183-186), and neither checkNodeStatus nor checkDockerStatus can return "failed". So the isFailed branch of DevServerCard (Logs button) and the red dot in ProjectServersRow can never appear.
-Client: useCreateDevServer throws a fixed `new Error("Failed to create dev server")` (data/dev-servers/queries.ts:97) although the API returns the reason and StartServerDialog renders err.message.
-
-**Failure scenario.** Docker is not running, or the service name is misspelled: Start closes the dialog as if it worked, the card shows Running and turns to Stopped on the next poll, with no message anywhere. The same happens when Start is clicked for a node server whose folder was moved or deleted. Expected: the dialog shows the error and the card shows Failed.
-
-**Change.**
-
-lib/dev-servers.ts:
-
-1. spawnDockerService: remove the try/catch so a compose error rejects. Also use `const cwd = expandHome(workingDirectory);` for both execFileAsync calls, as spawnNodeServer already does (legacy project rows can still store `~/...`).
-2. spawnNodeServer: right after `const child = spawn(...)` add
-
-```ts
-// A launch failure (folder gone, not executable) arrives as an async 'error'
-// event: reject so the caller marks the row failed.
-const launchFailed = new Promise<never>((_, reject) =>
-  child.once("error", reject)
-);
-```
-
-and replace the 500 ms wait with
-
-```ts
-await Promise.race([
-  launchFailed,
-  new Promise((resolve) => setTimeout(resolve, 500)),
-]);
-```
-
-3. restartServer: wrap the "Re-start with same config" if/else in the same handler startServer uses: `try { ... } catch (error) { queries.updateDevServerStatus(db).run("failed", id); throw error; }`.
-4. getServerStatus: add as first line `if (server.status === "failed") return "failed"; // until the next Start`.
-
-data/dev-servers/queries.ts, useCreateDevServer:
-
-```ts
-if (!res.ok) {
-  const data = await res.json().catch(() => null);
-  throw new Error(data?.error || "Failed to create dev server");
-}
-```
-
-and change onSuccess to onSettled in useCreateDevServer and useRestartDevServer, so the failed card appears at once (an empty server list is not polled).
-
-**Regression test.** In test/dev-server-lifecycle.test.ts (in-memory DB as in test/startup-commands-routes.test.ts): (1) startServer({ type: "docker", command: "no-such-service", workingDirectory: <empty temp dir that is the project folder> }) rejects, and getAllServers() then reports "failed". This works with or without the docker CLI, because both cases fail. (2) A stopped node row whose working_directory does not exist, command `node -v`: restartServer(id) rejects and the row is "failed". Today (1) resolves as running, and (2) resolves and raises an unhandled 'error' event.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** A failed row stays Failed until Start or Remove, which matches the existing card design. A later 'error' event cannot become an unhandled rejection, because Promise.race already subscribed to launchFailed. The test in test/project-servers-row.test.tsx for the red dot stays valid and becomes reachable in production.
-
-**Commit.** `fix(projects-devservers): Failed dev-server launches are reported as success, and the 'failed' status never reaches`
 
 ### `projects-devservers-B6` · Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them
 
