@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import type Database from "better-sqlite3";
 import { getDb } from "@/lib/db";
 import {
+  FLEET_CAPABILITY_ACTIONS,
   FLEET_CAPABILITY_VERSION,
   decideFleetCapabilityUse,
   hashFleetCapabilityToken,
@@ -40,24 +41,6 @@ import { fleetLaunchBlockedResult } from "./recovery-gate";
 const CAPABILITY_LEASE_MS = 5 * 60 * 1000;
 const ACTOR_MAX = 80;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
-/** Only these operations are reachable through the capability action endpoint. */
-export const DIRECT_FLEET_CAPABILITY_ACTIONS = [
-  "fleet:read",
-  "fleet:create",
-  "fleet:plan",
-  "fleet:approve",
-  "fleet:start",
-  "fleet:pause",
-  "fleet:resume",
-  "fleet:cancel",
-  "fleet:submit-artifact",
-  "fleet:merge",
-  "fleet:land",
-] as const satisfies readonly FleetCapabilityAction[];
-
-type DirectFleetCapabilityAction =
-  (typeof DIRECT_FLEET_CAPABILITY_ACTIONS)[number];
 
 interface FleetCapabilityRow {
   id: string;
@@ -436,7 +419,7 @@ function withoutUntrustedActor(
 
 function deriveBoundHash(
   db: Database.Database,
-  action: DirectFleetCapabilityAction,
+  action: FleetCapabilityAction,
   runId: string,
   payload: unknown
 ): FleetCapabilityHashScope | null | FleetCapabilityRuntimeError {
@@ -487,7 +470,7 @@ function deriveBoundHash(
 
 function validateScopeRelations(
   db: Database.Database,
-  action: DirectFleetCapabilityAction,
+  action: FleetCapabilityAction,
   scope: FleetCapabilityScope
 ): FleetCapabilityRuntimeError | null {
   const run = getRun(db, scope.runId);
@@ -528,9 +511,10 @@ function validateScopeRelations(
   return null;
 }
 
-function directAction(value: unknown): DirectFleetCapabilityAction | null {
-  return (DIRECT_FLEET_CAPABILITY_ACTIONS as readonly unknown[]).includes(value)
-    ? (value as DirectFleetCapabilityAction)
+/** Only these operations are reachable through the capability action endpoint. */
+function directAction(value: unknown): FleetCapabilityAction | null {
+  return (FLEET_CAPABILITY_ACTIONS as readonly unknown[]).includes(value)
+    ? (value as FleetCapabilityAction)
     : null;
 }
 

@@ -5,10 +5,9 @@
  * It mints opaque secrets, defines the hash-only record that a persistence layer
  * may store later, and makes authorization decisions over an injected record.
  *
- * One-use authorization is a two-part contract: a successful decision returns
- * both `nextRecord` and `atomicConsumption`. A persistence adapter MUST claim the
- * capability with the supplied compare-and-set condition before performing the
- * privileged action. This keeps the pure policy testable without pretending an
+ * A persistence adapter MUST claim a one-use capability with a
+ * `consumed_at IS NULL` compare-and-set before performing the privileged
+ * action. This keeps the pure policy testable without pretending an
  * in-memory check can make two database callers atomic.
  */
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
@@ -35,9 +34,7 @@ const ID_MAX = 128;
 
 export const FLEET_CAPABILITY_ACTIONS = [
   "fleet:read",
-  "fleet:submit-report",
   "fleet:submit-artifact",
-  "fleet:request-input",
   "fleet:create",
   "fleet:plan",
   "fleet:approve",
@@ -45,10 +42,8 @@ export const FLEET_CAPABILITY_ACTIONS = [
   "fleet:pause",
   "fleet:resume",
   "fleet:cancel",
-  "fleet:retry",
   "fleet:merge",
   "fleet:land",
-  "fleet:cleanup",
 ] as const;
 
 export type FleetCapabilityAction = (typeof FLEET_CAPABILITY_ACTIONS)[number];
@@ -116,23 +111,8 @@ export type FleetCapabilityDenialReason =
   | "wrong_attempt"
   | "wrong_hash";
 
-export interface FleetCapabilityAtomicConsumption {
-  capabilityId: string;
-  tokenHash: string;
-  expectedConsumedAtMs: null;
-  consumedAtMs: number;
-}
-
 export type FleetCapabilityDecision =
-  | {
-      ok: true;
-      nextRecord: FleetCapabilityRecord;
-      /**
-       * Non-null for one-use capabilities. Persist this as an atomic
-       * `consumed_at IS NULL` compare-and-set before carrying out the action.
-       */
-      atomicConsumption: FleetCapabilityAtomicConsumption | null;
-    }
+  | { ok: true; nextRecord: FleetCapabilityRecord }
   | { ok: false; reason: FleetCapabilityDenialReason };
 
 export class FleetCapabilityValidationError extends Error {
@@ -405,38 +385,6 @@ export function decideFleetCapabilityUse(
   }
 
   const nextRecord = cloneRecord(record);
-  if (record.useMode === "reusable") {
-    return { ok: true, nextRecord, atomicConsumption: null };
-  }
-  nextRecord.consumedAtMs = nowMs;
-  return {
-    ok: true,
-    nextRecord,
-    atomicConsumption: {
-      capabilityId: record.id,
-      tokenHash: record.tokenHash,
-      expectedConsumedAtMs: null,
-      consumedAtMs: nowMs,
-    },
-  };
-}
-
-/** Return an idempotently revoked copy; persistence remains the caller's job. */
-export function revokeFleetCapability(
-  record: FleetCapabilityRecord,
-  revokedAtMs = Date.now()
-): FleetCapabilityRecord {
-  if (!isRecordShape(record)) {
-    throw new FleetCapabilityValidationError("invalid capability record");
-  }
-  if (!isTimestamp(revokedAtMs)) {
-    throw new FleetCapabilityValidationError("revokedAtMs must be a timestamp");
-  }
-  if (revokedAtMs < record.issuedAtMs) {
-    throw new FleetCapabilityValidationError(
-      "revokedAtMs cannot precede issuance"
-    );
-  }
-  if (record.revokedAtMs !== null) return cloneRecord(record);
-  return { ...cloneRecord(record), revokedAtMs };
+  if (record.useMode === "one_use") nextRecord.consumedAtMs = nowMs;
+  return { ok: true, nextRecord };
 }

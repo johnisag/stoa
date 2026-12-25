@@ -5,57 +5,17 @@
 
 - **Package key:** `fleet-supervision`
 - **Scope:** Fleet: supervisor, automation, verification, capabilities.
-- **Tasks:** 0 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −280 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −200 lines
 
 ## Task index
 
-| ID                     | Type      | Severity | Title                                                                                                              | Lines removed |
-| ---------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-supervision-D2` | dead-code | medium   | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued |            80 |
-| `fleet-supervision-S1` | simplify  | medium   | Collapse the strong-confinement layer, which always evaluates to false                                             |           200 |
+| ID                     | Type     | Severity | Title                                                                  | Lines removed |
+| ---------------------- | -------- | -------- | ---------------------------------------------------------------------- | ------------: |
+| `fleet-supervision-S1` | simplify | medium   | Collapse the strong-confinement layer, which always evaluates to false |           200 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `fleet-supervision-D2` · Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued
-
-- **Payoff:** medium (≈ −80 lines) · **Confidence:** high
-- **Files:** `lib/fleet/capability.ts`, `lib/fleet/capability-runtime.ts`, `test/fleet-capability.test.ts`
-- **Find:** in `lib/fleet/capability.ts`, the line `export const FLEET_CAPABILITY_ACTIONS = [`
-- **Symbol:** `revokeFleetCapability, FleetCapabilityAtomicConsumption, FLEET_CAPABILITY_ACTIONS`
-
-**What is dead.** Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued.
-
-**Proof.** `git grep` finds revokeFleetCapability and atomicConsumption only in capability.ts and test/fleet-capability.test.ts; production revokes with SQL in revokeStoredFleetCapability and reads only decision.ok and decision.nextRecord. The names fleet:submit-report, fleet:request-input, fleet:retry and fleet:cleanup occur nowhere except capability.ts:38, 40, 48 and 51. The only INSERT INTO fleet_capabilities (capability-runtime.ts:616) runs after directAction() has rejected them. Without those four, FLEET_CAPABILITY_ACTIONS holds exactly the same 11 names as DIRECT_FLEET_CAPABILITY_ACTIONS (capability-runtime.ts:45-57), which only that file uses.
-
-**Change.**
-
-lib/fleet/capability.ts:
-
-1. Delete the four names above from FLEET_CAPABILITY_ACTIONS.
-2. Delete the interface FleetCapabilityAtomicConsumption (119-124) and, in FleetCapabilityDecision, the comment and field on lines 130-134.
-3. Replace lines 407-421 with:
-
-```ts
-const nextRecord = cloneRecord(record);
-if (record.useMode === "one_use") nextRecord.consumedAtMs = nowMs;
-return { ok: true, nextRecord };
-```
-
-4. Delete revokeFleetCapability with its comment (424-442).
-5. Reword header lines 8-12 to say that a persistence adapter MUST claim a one-use capability with a `consumed_at IS NULL` compare-and-set before the privileged action.
-   lib/fleet/capability-runtime.ts:
-6. Delete lines 44-60 and add FLEET_CAPABILITY_ACTIONS to the import from ./capability.
-7. Replace the type DirectFleetCapabilityAction with FleetCapabilityAction on lines 439, 490, 531 and 533, and make directAction (531-535) check FLEET_CAPABILITY_ACTIONS.
-   test/fleet-capability.test.ts:
-8. Delete the revokeFleetCapability import, line 87, lines 219-224 and the test on 395-400. In the test on 345-355 use `const revoked = { ...result.record, revokedAtMs: NOW + 1 };` and keep only the assertion that expects reason "revoked".
-
-**Verify.** `npm run test:unit -- test/fleet-capability.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. A request scope naming one of the four removed actions is now denied internally as invalid_request instead of wrong_action; the caller still gets 403 'capability denied' in both cases. The SQL claim, the replay check and stored revocation do not change.
-
-**Commit.** `chore(fleet-supervision): Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions`
 
 ## Simplifications
 
