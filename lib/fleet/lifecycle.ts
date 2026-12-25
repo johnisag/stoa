@@ -466,7 +466,6 @@ interface CleanupCandidate {
   worker_id: string | null;
   worktree_path: string;
   worker_worktree_path: string | null;
-  task_worktree_path: string | null;
   project_path: string | null;
   session_worktree_path: string | null;
   worker_status: string | null;
@@ -503,7 +502,6 @@ function discoverCleanupCandidates(
        SELECT 1 AS source_rank, 'worker' AS owner_type, w.id AS owner_id,
               w.id AS evidence_id, w.id AS worker_id,
               w.worktree_path, w.worktree_path AS worker_worktree_path,
-              t.worktree_path AS task_worktree_path,
               t.working_directory AS project_path,
               s.worktree_path AS session_worktree_path, w.status AS worker_status,
               w.task_id, w.session_id, s.name AS session_name,
@@ -517,7 +515,7 @@ function discoverCleanupCandidates(
          ${workerStatusFilter}
        UNION ALL
        SELECT 2, 'plan_review', v.request_id, v.id, NULL,
-              v.worktree_path, NULL, NULL, v.project_path, s.worktree_path, NULL,
+              v.worktree_path, NULL, v.project_path, s.worktree_path, NULL,
               NULL, v.reviewer_session_id, s.name, s.status, v.branch_name
        FROM fleet_reviews v
        LEFT JOIN sessions s ON s.id = v.reviewer_session_id
@@ -525,7 +523,7 @@ function discoverCleanupCandidates(
          AND v.request_id <> '' AND v.worktree_path IS NOT NULL
        UNION ALL
        SELECT 3, 'task_review', v.request_id, v.id, v.worker_id,
-              v.reviewer_worktree_path, NULL, NULL, v.project_path,
+              v.reviewer_worktree_path, NULL, v.project_path,
               s.worktree_path, NULL, v.task_id, v.reviewer_session_id,
               s.name, s.status, v.reviewer_branch_name
        FROM fleet_task_reviews v
@@ -534,7 +532,7 @@ function discoverCleanupCandidates(
          AND v.reviewer_worktree_path IS NOT NULL
        UNION ALL
        SELECT 4, 'fixer', f.request_id, f.id, f.worker_id,
-              f.worktree_path, w.worktree_path, t.worktree_path,
+              f.worktree_path, w.worktree_path,
               COALESCE(f.project_path, t.working_directory), s.worktree_path,
               w.status, f.task_id, f.fixer_session_id, s.name, s.status,
               f.branch_name
@@ -650,12 +648,9 @@ async function evaluateCleanupCandidate(
           "cleanup_pending",
         ].includes(candidate.worker_status)) ||
       !candidate.worker_worktree_path ||
-      !candidate.task_worktree_path ||
-      normalizeWorktreePath(candidate.worker_worktree_path) !==
-        normalizedTarget ||
-      normalizeWorktreePath(candidate.task_worktree_path) !== normalizedTarget
+      normalizeWorktreePath(candidate.worker_worktree_path) !== normalizedTarget
     ) {
-      return { ok: false, reason: "task and worker worktree records differ" };
+      return { ok: false, reason: "worker worktree record differs" };
     }
     if (!hasExactWorkerLease(runtime.db, runId, candidate.worker_id, target)) {
       return { ok: false, reason: "no exact Fleet-owned worktree lease" };
