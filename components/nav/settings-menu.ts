@@ -194,27 +194,6 @@ export const NOT_IN_MENU: readonly string[] = [
   "projects",
 ];
 
-/**
- * Drops every item that cannot run: a handler item whose handler is missing, a
- * dialog item whose dialog is not registered. Drops a group left empty. Each view
- * wires a different subset, so the menu never offers an action that does nothing.
- */
-export function visibleSettingsMenu(
-  handlers: NavHandlerProps,
-  hasDialog: (id: LocalDialogId) => boolean
-): SettingsMenuGroup[] {
-  return SETTINGS_MENU.map((group) => ({
-    label: group.label,
-    items: group.items.filter((item) =>
-      item.handler
-        ? typeof handlers[item.handler] === "function"
-        : item.dialog
-          ? hasDialog(item.dialog)
-          : false
-    ),
-  })).filter((group) => group.items.length > 0);
-}
-
 /** What the spend line needs from GET /api/sessions/cost (useSessionCosts). */
 export interface SpendData {
   totalUsd: number;

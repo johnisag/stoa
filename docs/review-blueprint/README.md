@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **3 tasks in 2 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 3 simplifications, removing
-an estimated -780 lines.
+The result is **2 tasks in 2 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 2 simplifications, removing
+an estimated -890 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -119,8 +119,8 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        1 |                 80 |
-| 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **0** |    **3** |    **---------20** |
+| 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        1 |                 35 |
+|     | **Total**                                                                                                             | **0** |     **0** |    **2** |   **----------90** |
 
 ## Bug fixes by severity
 
@@ -135,9 +135,8 @@ an edge case; **low** = rare and cosmetic.
 
 The 25 dead-code and simplification tasks with the largest estimated payoff.
 
-| Est. lines | ID                                                     | Type     | Title                                                                        |
-| ---------: | ------------------------------------------------------ | -------- | ---------------------------------------------------------------------------- |
-|        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md) | simplify | The settings menu's 'only wired items show' filter can never filter anything |
+| Est. lines | ID  | Type | Title |
+| ---------: | --- | ---- | ----- |
 
 ## Overlaps
 
