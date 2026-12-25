@@ -106,6 +106,7 @@ function renderPanel(workingDirectory: string) {
           projectId="p1"
           repositories={repositories}
           repoPaths={repositories.map((r) => r.path)}
+          onOpenFile={() => {}}
         />
       </ConfirmProvider>
     </QueryClientProvider>

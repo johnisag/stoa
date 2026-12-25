@@ -59,7 +59,7 @@ describe("GitPanel History refresh", () => {
     render(
       <QueryClientProvider client={queryClient}>
         <ConfirmProvider>
-          <GitPanel workingDirectory="/workspace/repo" />
+          <GitPanel workingDirectory="/workspace/repo" onOpenFile={() => {}} />
         </ConfirmProvider>
       </QueryClientProvider>
     );
