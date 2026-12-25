@@ -265,7 +265,7 @@ export function GitPanel({
         setSelectedFile({ ...selectedFile, file: { ...file, staged: true } });
       }
     } catch (err) {
-      console.error("Failed to stage file:", err);
+      toast.error(err instanceof Error ? err.message : "Git action failed");
     }
   };
 
@@ -291,7 +291,7 @@ export function GitPanel({
         });
       }
     } catch (err) {
-      console.error("Failed to unstage file:", err);
+      toast.error(err instanceof Error ? err.message : "Git action failed");
     }
   };
 
@@ -329,7 +329,7 @@ export function GitPanel({
       // Refetch git status so the row disappears.
       queryClient.invalidateQueries({ queryKey: gitKeys.all });
     } catch (err) {
-      console.error("Failed to discard changes:", err);
+      toast.error(err instanceof Error ? err.message : "Git action failed");
     }
   };
 
