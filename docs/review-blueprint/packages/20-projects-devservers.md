@@ -5,51 +5,18 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 2 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
+- **Tasks:** 1 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
 
 ## Task index
 
 | ID                       | Type      | Severity | Title                                                                                                                                            | Lines removed |
 | ------------------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `projects-devservers-B6` | bug       | medium   | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                        |             0 |
 | `projects-devservers-B7` | bug       | medium   | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder |             0 |
 | `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries                          |           180 |
 | `projects-devservers-D2` | dead-code | high     | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes                         |           180 |
 | `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                               |            60 |
 
 ## Bug fixes
-
-### `projects-devservers-B6` · Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `app/api/projects/[id]/route.ts`, `docs/api.md`, `test/project-delete-route.test.ts (new)` (new)
-- **Find:** in `app/api/projects/[id]/route.ts`, the line `export async function DELETE(request: NextRequest, { params }: RouteParams) {`
-- **Symbol:** `DELETE`
-
-**Problem.** The handler only calls `const deleted = deleteProject(id);`. deleteProject (lib/projects.ts:562-563) removes the instance rows without stopping anything: `// Delete dev server instances` / `queries.deleteDevServersByProject(db).run(id);`. The processes are spawned detached (lib/dev-servers.ts:296), and the pid or container id exists only in the deleted row. The regular remove path does it right: removeServer (483-492) stops the process, deletes the row and deletes the log file. deleteProject has one caller, this route. The confirm dialog only says "Sessions in this project will become unfiled."
-
-**Failure scenario.** Start a dev server in a project, then delete the project. The card disappears, but the dev server (or container) keeps running and holds its port, and Stoa has no record left to stop it. The file ~/.stoa/logs/ds_*.log also stays forever. The servers should be stopped and removed with the project.
-
-**Change.**
-
-In app/api/projects/[id]/route.ts add the imports `import { db, queries, type DevServer } from "@/lib/db";` and `import { removeServer } from "@/lib/dev-servers";`. In DELETE, between `const { id } = await params;` and `const deleted = deleteProject(id);`, insert:
-
-```ts
-// deleteProject only deletes the dev-server rows. Stop the processes first,
-// or they keep running with nothing left in Stoa to stop them.
-const servers = queries.getDevServersByProject(db).all(id) as DevServer[];
-await Promise.allSettled(servers.map((s) => removeServer(s.id)));
-```
-
-Update the DELETE entry in docs/api.md (120-122): running dev servers are stopped, then instances and configs are deleted.
-
-**Regression test.** New test/project-delete-route.test.ts using the in-memory DB swap from test/startup-commands-routes.test.ts and `vi.mock("@/lib/dev-servers", () => ({ removeServer: vi.fn(async () => {}) }))`: insert a project and two dev_servers rows, call DELETE, and assert removeServer was called with both ids and the project row is gone. For an unknown id: 404 and removeServer not called.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Deleting a project with running node servers takes about a second longer on POSIX (SIGTERM grace, in parallel). allSettled keeps the deletion working if one stop fails. This route now imports lib/dev-servers, which creates ~/.stoa/logs at import time; run test/provider-availability.test.ts, which imports the same route. Keep the query getDevServersByProject when removing the unused getServersByProject function.
-
-**Commit.** `fix(projects-devservers): Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them`
 
 ### `projects-devservers-B7` · Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder
 
