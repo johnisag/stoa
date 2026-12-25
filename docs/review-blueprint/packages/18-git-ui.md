@@ -5,41 +5,17 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 0 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −215 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −70 lines
 
 ## Task index
 
-| ID          | Type      | Severity | Title                                                                                                  | Lines removed |
-| ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
-| `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option     |           145 |
-| `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule |            70 |
+| ID          | Type     | Severity | Title                                                                                                  | Lines removed |
+| ----------- | -------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
+| `git-ui-S1` | simplify | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule |            70 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `git-ui-D4` · Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option
-
-- **Payoff:** medium (≈ −145 lines) · **Confidence:** high
-- **Files:** `components/DiffViewer/DiffModal.tsx`, `components/DiffViewer/UnifiedDiff.tsx`, `lib/diff-parser.ts`
-- **Find:** in `components/DiffViewer/DiffModal.tsx`, the line `interface DiffModalProps {`
-- **Symbol:** `DiffModal`
-
-**What is dead.** Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option.
-
-**Proof.** `rg "DiffModal"` finds no use of the component. The imports of "@/components/DiffViewer/DiffModal" (GitPanel/index.tsx:25, CommitHistory.tsx:7) take only `DiffView`; the other hits are SessionDiffModal, a different component. knip lists DiffModal as referenced nowhere, tests included. `rg getDiffSummary` finds only lib/diff-parser.ts:225 and DiffModal.tsx. UnifiedDiff's `onToggle` is passed by none of its callers (DiffModal, DiffView, DiffFileList); the only other `onToggle` hits are DirectoryPicker's own prop. No test imports getDiffSummary: test/diff-parser.test.ts imports splitUnifiedDiff, parseDiff and diffStats.
-
-**Change.**
-
-1. components/DiffViewer/DiffModal.tsx: delete DiffModalProps and DiffModal (9-125) and the imports of the lucide icons, Button, cn and getDiffSummary. Keep DiffView, UnifiedDiff, parseDiff and getDiffFileName. Do not rename the file.
-2. lib/diff-parser.ts: delete getDiffSummary with its comment (222-239).
-3. components/DiffViewer/UnifiedDiff.tsx: remove `onToggle` from the props type and the destructuring, change line 48 to `const isExpanded = localExpanded && !viewed;`, and in handleToggle replace the `if (onToggle) ... else ...` with `setLocalExpanded(!localExpanded);`. Keep the `viewed && onToggleViewed` early return.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** None expected. tsc proves there are no users left.
-
-**Commit.** `chore(git-ui): Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggl`
 
 ## Simplifications
 

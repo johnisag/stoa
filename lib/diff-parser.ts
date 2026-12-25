@@ -220,25 +220,6 @@ export function diffStats(raw: string): {
 }
 
 /**
- * Get a summary string for a diff
- */
-export function getDiffSummary(diff: ParsedDiff): string {
-  if (diff.isBinary) {
-    return "Binary file";
-  }
-  if (diff.isNew) {
-    return `New file (+${diff.additions})`;
-  }
-  if (diff.isDeleted) {
-    return `Deleted (-${diff.deletions})`;
-  }
-  if (diff.isRenamed) {
-    return `Renamed (+${diff.additions}, -${diff.deletions})`;
-  }
-  return `+${diff.additions}, -${diff.deletions}`;
-}
-
-/**
  * Get file name from diff (handles renames)
  */
 export function getDiffFileName(diff: ParsedDiff): string {
