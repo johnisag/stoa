@@ -202,9 +202,9 @@ export function buildIssuesVariables(
 
 /**
  * Query Linear via the transport and normalize. Returns [] on ANY failure
- * (missing key, HTTP error, timeout, malformed body) — logged — mirroring
- * listEligibleIssues' degrade-to-empty contract so a Linear outage is "nothing
- * to dispatch this tick", never a thrown reconciler tick.
+ * (missing key, HTTP error, timeout, malformed body) — logged — mirroring the
+ * degrade-to-empty contract so a Linear outage is "nothing to dispatch this
+ * tick", never a thrown reconciler tick.
  */
 export async function fetchLinearIssues(
   transport: LinearTransport,
@@ -224,10 +224,9 @@ export async function fetchLinearIssues(
 }
 
 /**
- * The Linear `IssueSource`. Both methods derive the team key from the repo slug
- * (`linear:ENG` → `ENG`). `listEligible` applies the repo's standing
- * `label_filter` (like the reconciler's gh path); `listOpen` uses the caller's
- * explicit browse query instead so the whole backlog is triageable.
+ * The Linear `IssueSource`. Derives the team key from the repo slug
+ * (`linear:ENG` → `ENG`) and applies the caller's `listOpen` query so the
+ * reconciler (standing label filter) and browse share one path.
  *
  * The transport is injected (defaulting to the real fetch transport) so a test
  * can drive the full source with a fake — no network, no env.
@@ -237,13 +236,6 @@ export class LinearIssueSource implements IssueSource {
 
   constructor(transport?: LinearTransport) {
     this.transport = transport ?? createLinearTransport();
-  }
-
-  listEligible(repo: DispatchRepo): Promise<EligibleIssue[]> {
-    const teamKey = stripSourcePrefix(repo.repo_slug);
-    return fetchLinearIssues(this.transport, teamKey, {
-      label: repo.label_filter,
-    });
   }
 
   listOpen(

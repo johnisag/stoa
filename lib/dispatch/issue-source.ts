@@ -37,20 +37,15 @@ export interface IssueBrowseQuery {
 }
 
 /**
- * A pluggable issue backend. Both methods normalize to `EligibleIssue[]` and
- * DEGRADE TO `[]` on failure (missing CLI, unauthenticated, unreachable) —
- * logged, never thrown — because the reconciler runs on the main event loop and
- * a hung/failed intake must be "nothing to dispatch this tick", not a crash.
+ * A pluggable issue backend. Normalizes to `EligibleIssue[]` and DEGRADES TO
+ * `[]` on failure (missing CLI, unauthenticated, unreachable) — logged, never
+ * thrown — because the reconciler runs on the main event loop and a hung/failed
+ * intake must be "nothing to dispatch this tick", not a crash.
  */
 export interface IssueSource {
   /**
-   * Reconciler ingest: the repo's eligible open issues, bound to its standing
-   * `label_filter`. Returns [] on any failure.
-   */
-  listEligible(repo: DispatchRepo): Promise<EligibleIssue[]>;
-  /**
-   * On-demand triage browse: the whole open backlog (NOT bound to the standing
-   * filter — the caller narrows via `query`). Returns [] on any failure.
+   * Lists open issues for `repo`; the reconciler passes `label: label_filter`
+   * while the triage browse passes an explicit query. Returns [] on any failure.
    */
   listOpen(
     repo: DispatchRepo,

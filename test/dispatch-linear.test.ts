@@ -207,7 +207,9 @@ describe("LinearIssueSource — full source over a fake transport", () => {
   it("derives the team key from a linear: slug and applies the label filter", async () => {
     const { transport, lastBody } = fakeTransport(WELL_FORMED);
     const src = new LinearIssueSource(transport);
-    const out = await src.listEligible(repo({ label_filter: "ready" }));
+    const out = await src.listOpen(repo({ label_filter: "ready" }), {
+      label: "ready",
+    });
     expect(out.map((i) => i.number)).toEqual([42]);
     const body = lastBody();
     // team key = the slug minus the linear: prefix.

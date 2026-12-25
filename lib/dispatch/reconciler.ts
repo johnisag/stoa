@@ -249,7 +249,9 @@ export async function reconcileTick(): Promise<void> {
       //    The source picker resolves to GitHub (default) or Linear per the
       //    repo's slug prefix (#34) — the ingest loop is source-agnostic.
       const issueSource = resolveIssueSource(repo);
-      for (const issue of await issueSource.listEligible(repo)) {
+      for (const issue of await issueSource.listOpen(repo, {
+        label: repo.label_filter,
+      })) {
         if (queries.getDispatchByRepoIssue(db).get(repo.id, issue.number)) {
           continue; // already a candidate / dispatched / done — never re-add
         }

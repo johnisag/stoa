@@ -44,7 +44,7 @@ const getStatusDetail = vi.hoisted(() =>
 
 vi.mock("@/lib/dispatch/dispatcher", () => ({ dispatchOne: vi.fn() }));
 vi.mock("@/lib/dispatch/issues", () => ({
-  listEligibleIssues: vi.fn(async () => []),
+  listOpenIssues: vi.fn(async () => []),
   getPRForBranchAnyState: vi.fn(async () => null),
 }));
 vi.mock("@/lib/dispatch/reviewer", async (importOriginal) => {
@@ -79,10 +79,7 @@ import { dispatchOne } from "@/lib/dispatch/dispatcher";
 import { aggregatePanelVerdict } from "@/lib/dispatch/reviewer";
 import { readRateLimitWindow } from "@/lib/rate-limit-window-source";
 import type { RateLimitWindow } from "@/lib/rate-limit-window";
-import {
-  listEligibleIssues,
-  getPRForBranchAnyState,
-} from "@/lib/dispatch/issues";
+import { listOpenIssues, getPRForBranchAnyState } from "@/lib/dispatch/issues";
 import type { IssueDispatch } from "@/lib/dispatch/types";
 
 function db() {
@@ -149,7 +146,7 @@ beforeEach(() => {
     "DELETE FROM issue_dispatches; DELETE FROM dispatch_repos; DELETE FROM sessions;"
   );
   vi.clearAllMocks();
-  vi.mocked(listEligibleIssues).mockResolvedValue([]);
+  vi.mocked(listOpenIssues).mockResolvedValue([]);
   vi.mocked(getPRForBranchAnyState).mockResolvedValue(null);
   backendList.mockResolvedValue([]);
   getStatusDetail.mockResolvedValue(RUNNING_DETAIL);
@@ -250,11 +247,15 @@ describe("reconcileTick", () => {
   });
 
   it("ingests eligible issues as pending candidates, idempotently", async () => {
-    const repo = addRepo({ mode: "review" });
-    vi.mocked(listEligibleIssues).mockResolvedValue([issue(1), issue(2)]);
+    const repo = addRepo({ mode: "review", label_filter: "ready" });
+    vi.mocked(listOpenIssues).mockResolvedValue([issue(1), issue(2)]);
 
     await reconcileTick();
     expect(queries.listPendingForRepo(db()).all(repo)).toHaveLength(2);
+    expect(vi.mocked(listOpenIssues)).toHaveBeenCalledWith(
+      expect.objectContaining({ id: repo }),
+      { label: "ready" }
+    );
 
     await reconcileTick(); // same issues again
     expect(queries.listPendingForRepo(db()).all(repo)).toHaveLength(2); // not 4
@@ -262,11 +263,11 @@ describe("reconcileTick", () => {
 
   it("skips disabled repos entirely (no ingest, no dispatch)", async () => {
     const repo = addRepo({ enabled: 0, mode: "auto" });
-    vi.mocked(listEligibleIssues).mockResolvedValue([issue(1)]);
+    vi.mocked(listOpenIssues).mockResolvedValue([issue(1)]);
 
     await reconcileTick();
 
-    expect(vi.mocked(listEligibleIssues)).not.toHaveBeenCalled();
+    expect(vi.mocked(listOpenIssues)).not.toHaveBeenCalled();
     expect(vi.mocked(dispatchOne)).not.toHaveBeenCalled();
     expect(queries.listPendingForRepo(db()).all(repo)).toHaveLength(0);
   });
