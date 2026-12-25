@@ -114,7 +114,13 @@ beforeEach(() => {
   mocks.mutateAsync.mockResolvedValue({});
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => Response.json({}))
+    vi.fn(async () =>
+      Response.json({
+        devServer: { id: "ds_mock" },
+        startupCommand: { id: "sc_mock" },
+        repository: { id: "repo_mock" },
+      })
+    )
   );
 });
 
@@ -211,5 +217,129 @@ describe("Project Settings agent/model removal and removed-agent fallback", () =
     expect(postCallIndex).toBeGreaterThanOrEqual(0);
     const postOrder = fetchMock.mock.invocationCallOrder[postCallIndex];
     expect(invalidateOrder).toBeGreaterThan(postOrder);
+  });
+
+  it("shows a rejected dev-server error instead of closing as saved", async () => {
+    const project = makeProject("claude");
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (
+        url === `/api/projects/${project.id}/dev-servers` &&
+        init?.method === "POST"
+      ) {
+        return Response.json(
+          { error: "Shell metacharacter not allowed in command: &" },
+          { status: 400 }
+        );
+      }
+      return Response.json({});
+    });
+    const { errors, onSave } = mount(project);
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("claude project")).toBeTruthy()
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
+    fireEvent.change(screen.getByPlaceholderText("Server name"), {
+      target: { value: "Web" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("npm run dev"), {
+      target: { value: "cd web && npm run dev" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("Shell metacharacter not allowed in command: &")
+      ).toBeTruthy()
+    );
+    expect(onSave).not.toHaveBeenCalled();
+    expect(errors.map((e) => e.message)).toEqual([]);
+  });
+
+  it("updates an already-created dev server on retry instead of posting it twice", async () => {
+    const project = makeProject("claude");
+    let startupAttempts = 0;
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockImplementation(async (url, init) => {
+      if (
+        url === `/api/projects/${project.id}/dev-servers` &&
+        init?.method === "POST"
+      ) {
+        return Response.json({ devServer: { id: "pds_1" } }, { status: 201 });
+      }
+      if (
+        url === `/api/projects/${project.id}/dev-servers/pds_1` &&
+        init?.method === "PATCH"
+      ) {
+        return Response.json({ devServer: { id: "pds_1" } });
+      }
+      if (
+        url === `/api/projects/${project.id}/startup-commands` &&
+        init?.method === "POST"
+      ) {
+        startupAttempts += 1;
+        return startupAttempts === 1
+          ? Response.json(
+              { error: "Shell metacharacter not allowed in command: &" },
+              { status: 400 }
+            )
+          : Response.json({ startupCommand: { id: "sc_1" } }, { status: 201 });
+      }
+      return Response.json({});
+    });
+    const { errors, onSave } = mount(project);
+    await waitFor(() =>
+      expect(screen.getByDisplayValue("claude project")).toBeTruthy()
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
+    fireEvent.change(screen.getByPlaceholderText("Server name"), {
+      target: { value: "Web" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("npm run dev"), {
+      target: { value: "npm run dev" },
+    });
+    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[1]);
+    fireEvent.change(screen.getByPlaceholderText("Step name (e.g. Build)"), {
+      target: { value: "Build" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("npm run build"), {
+      target: { value: "npm run build && echo ok" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(
+        screen.getByText("Shell metacharacter not allowed in command: &")
+      ).toBeTruthy()
+    );
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+
+    const calls = fetchMock.mock.calls.filter(
+      ([url]) =>
+        typeof url === "string" &&
+        url.startsWith(`/api/projects/${project.id}/`)
+    );
+    const devServerPosts = calls.filter(
+      ([url, init]) =>
+        url === `/api/projects/${project.id}/dev-servers` &&
+        init?.method === "POST"
+    );
+    expect(devServerPosts).toHaveLength(1);
+    const firstDevPostIndex = calls.findIndex(
+      ([url, init]) =>
+        url === `/api/projects/${project.id}/dev-servers` &&
+        init?.method === "POST"
+    );
+    const devPatchIndex = calls.findIndex(
+      ([url, init]) =>
+        url === `/api/projects/${project.id}/dev-servers/pds_1` &&
+        init?.method === "PATCH"
+    );
+    expect(devPatchIndex).toBeGreaterThan(firstDevPostIndex);
+    expect(errors.map((e) => e.message)).toEqual([]);
   });
 });

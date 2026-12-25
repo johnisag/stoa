@@ -364,133 +364,71 @@ export function ProjectSettingsDialog({
         verifyCommand: verifyCommand.trim() || null,
       });
 
-      // Handle dev server changes
+      // Save one child row. A refusal stops here and shows the server's reason;
+      // a DELETE of a row that is already gone counts as done.
+      const base = `/api/projects/${project.id}`;
+      const save = async (method: string, path: string, body?: object) => {
+        const res = await fetch(`${base}/${path}`, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: body && JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok && !(method === "DELETE" && res.status === 404)) {
+          throw new Error(data?.error || "Failed to save project settings");
+        }
+        return data;
+      };
+
+      // A created row takes its real id at once, so a retry after a later error
+      // updates it instead of creating it again.
       for (const ds of devServers) {
-        if (ds.isDeleted && !ds.isNew) {
-          // Delete existing dev server
-          await fetch(`/api/projects/${project.id}/dev-servers/${ds.id}`, {
-            method: "DELETE",
-          });
-        } else if (
-          ds.isNew &&
-          !ds.isDeleted &&
-          ds.name.trim() &&
-          ds.command.trim()
-        ) {
-          // Create new dev server
-          await fetch(`/api/projects/${project.id}/dev-servers`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: ds.name.trim(),
-              type: ds.type,
-              command: ds.command.trim(),
-              port: ds.port || undefined,
-              portEnvVar: ds.portEnvVar || undefined,
-            }),
-          });
-        } else if (!ds.isNew && !ds.isDeleted) {
-          // Update existing dev server
-          await fetch(`/api/projects/${project.id}/dev-servers/${ds.id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: ds.name.trim(),
-              type: ds.type,
-              command: ds.command.trim(),
-              port: ds.port || undefined,
-              portEnvVar: ds.portEnvVar || undefined,
-            }),
-          });
+        const body = {
+          name: ds.name.trim(),
+          type: ds.type,
+          command: ds.command.trim(),
+          port: ds.port || null,
+          portEnvVar: ds.portEnvVar || undefined,
+        };
+        if (ds.isDeleted) {
+          await save("DELETE", `dev-servers/${ds.id}`);
+        } else if (!ds.isNew) {
+          await save("PATCH", `dev-servers/${ds.id}`, body);
+        } else if (body.name && body.command) {
+          const { devServer } = await save("POST", "dev-servers", body);
+          updateDevServer(ds.id, { id: devServer.id, isNew: false });
         }
       }
 
-      // Handle startup command changes (#14b) — surface a validation error
-      // (e.g. shell metacharacters rejected by the server) instead of silently
-      // dropping the command.
       for (const sc of startupCommands) {
-        if (sc.isDeleted && !sc.isNew) {
-          await fetch(`/api/projects/${project.id}/startup-commands/${sc.id}`, {
-            method: "DELETE",
-          });
-        } else if (
-          sc.isNew &&
-          !sc.isDeleted &&
-          sc.name.trim() &&
-          sc.command.trim()
-        ) {
-          const res = await fetch(
-            `/api/projects/${project.id}/startup-commands`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                name: sc.name.trim(),
-                command: sc.command.trim(),
-              }),
-            }
+        const body = { name: sc.name.trim(), command: sc.command.trim() };
+        if (sc.isDeleted) {
+          await save("DELETE", `startup-commands/${sc.id}`);
+        } else if (!sc.isNew) {
+          await save("PATCH", `startup-commands/${sc.id}`, body);
+        } else if (body.name && body.command) {
+          const { startupCommand } = await save(
+            "POST",
+            "startup-commands",
+            body
           );
-          if (!res.ok) {
-            const data = await res.json().catch(() => null);
-            throw new Error(
-              data?.error || `Invalid startup command: ${sc.command}`
-            );
-          }
-        } else if (!sc.isNew && !sc.isDeleted) {
-          const res = await fetch(
-            `/api/projects/${project.id}/startup-commands/${sc.id}`,
-            {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                name: sc.name.trim(),
-                command: sc.command.trim(),
-              }),
-            }
-          );
-          if (!res.ok) {
-            const data = await res.json().catch(() => null);
-            throw new Error(
-              data?.error || `Invalid startup command: ${sc.command}`
-            );
-          }
+          updateStartupCommand(sc.id, { id: startupCommand.id, isNew: false });
         }
       }
 
-      // Handle repository changes
       for (const repo of repositories) {
-        if (repo.isDeleted && !repo.isNew) {
-          // Delete existing repository
-          await fetch(`/api/projects/${project.id}/repositories/${repo.id}`, {
-            method: "DELETE",
-          });
-        } else if (
-          repo.isNew &&
-          !repo.isDeleted &&
-          repo.name.trim() &&
-          repo.path.trim()
-        ) {
-          // Create new repository
-          await fetch(`/api/projects/${project.id}/repositories`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: repo.name.trim(),
-              path: repo.path.trim(),
-              isPrimary: repo.isPrimary,
-            }),
-          });
-        } else if (!repo.isNew && !repo.isDeleted) {
-          // Update existing repository
-          await fetch(`/api/projects/${project.id}/repositories/${repo.id}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: repo.name.trim(),
-              path: repo.path.trim(),
-              isPrimary: repo.isPrimary,
-            }),
-          });
+        const body = {
+          name: repo.name.trim(),
+          path: repo.path.trim(),
+          isPrimary: repo.isPrimary,
+        };
+        if (repo.isDeleted) {
+          await save("DELETE", `repositories/${repo.id}`);
+        } else if (!repo.isNew) {
+          await save("PATCH", `repositories/${repo.id}`, body);
+        } else if (body.name && body.path) {
+          const { repository } = await save("POST", "repositories", body);
+          updateRepository(repo.id, { id: repository.id, isNew: false });
         }
       }
 
