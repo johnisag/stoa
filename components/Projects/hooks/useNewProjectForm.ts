@@ -100,7 +100,6 @@ export function useNewProjectForm(
             {
               name: projectName,
               workingDirectory: cloneData.path,
-              devServers: [],
             },
             {
               onSuccess: (data) => {

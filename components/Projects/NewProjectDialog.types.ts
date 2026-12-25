@@ -7,15 +7,6 @@ export const CLONE_STEP = {
 
 export type CloneStep = (typeof CLONE_STEP)[keyof typeof CLONE_STEP];
 
-export interface DevServerConfig {
-  id: string;
-  name: string;
-  type: "node" | "docker";
-  command: string;
-  port?: number;
-  portEnvVar?: string;
-}
-
 export interface NewProjectDialogProps {
   open: boolean;
   onClose: () => void;
