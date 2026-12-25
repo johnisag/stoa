@@ -73,6 +73,9 @@ describe("New Session folder picker on a phone", () => {
         }
         if (url.pathname === "/api/git/check") return ok({ isGitRepo: false });
         if (url.pathname === "/api/secret-scan") return ok({ findings: [] });
+        if (url.pathname === "/api/sessions") {
+          return ok({ sessions: [], groups: [], homeDir: "/home/ada" });
+        }
         return ok({});
       })
     );
