@@ -10,7 +10,7 @@
  * with no real git.
  */
 import { describe, it, expect } from "vitest";
-import { multiRepoCommitTarget } from "@/components/GitPanel/index";
+import { multiRepoCommitTarget } from "@/lib/multi-repo-stage";
 import type {
   MultiRepoGitStatus,
   MultiRepoGitFile,

@@ -40,7 +40,10 @@ import {
   gitKeys,
 } from "@/data/git/queries";
 import type { GitFile } from "@/lib/git-status";
-import { stageAllAcrossRepos } from "@/lib/multi-repo-stage";
+import {
+  multiRepoCommitTarget,
+  stageAllAcrossRepos,
+} from "@/lib/multi-repo-stage";
 import { toast } from "sonner";
 import type { MultiRepoGitFile } from "@/lib/multi-repo-git";
 import type { ProjectRepository } from "@/lib/db";
@@ -296,31 +299,11 @@ export function GitDrawer({
   ];
   const isOnMainBranch = ["main", "master"].includes(status?.branch || "");
 
-  // In multi-repo mode, determine which repo has staged changes for commit
-  const reposWithStagedChanges =
-    isMultiRepo && multiRepoQuery.data
-      ? multiRepoQuery.data.repositories.filter((repo) =>
-          multiRepoQuery.data!.staged.some((f) => f.repoId === repo.id)
-        )
-      : [];
-
-  // Use the first repo with staged changes, or fall back to primary repo
-  const commitRepoPath =
-    reposWithStagedChanges.length > 0
-      ? reposWithStagedChanges[0].path
-      : primaryRepoPath;
-
-  const commitRepoName =
-    reposWithStagedChanges.length > 0
-      ? reposWithStagedChanges[0].name
-      : undefined;
-
-  const commitRepoBranch =
-    reposWithStagedChanges.length > 0
-      ? reposWithStagedChanges[0].branch
-      : status?.branch || "";
-
-  const multipleReposHaveStagedChanges = reposWithStagedChanges.length > 1;
+  const commitTarget = multiRepoCommitTarget(
+    isMultiRepo ? multiRepoQuery.data : null,
+    primaryRepoPath,
+    status?.branch || ""
+  );
 
   if (!open && !isClosing) return null;
 
@@ -495,11 +478,11 @@ export function GitDrawer({
         {/* Commit form at bottom */}
         {status && (
           <CommitForm
-            workingDirectory={commitRepoPath}
+            workingDirectory={commitTarget.path}
             stagedCount={stagedFiles.length}
-            branch={commitRepoBranch}
-            repoName={isMultiRepo ? commitRepoName : undefined}
-            multipleReposWarning={multipleReposHaveStagedChanges}
+            branch={commitTarget.branch}
+            repoName={commitTarget.name}
+            multipleReposWarning={commitTarget.multipleReposStaged}
             onCommit={() => {
               queryClient.invalidateQueries({ queryKey: gitKeys.all });
             }}
