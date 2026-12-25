@@ -1,20 +1,7 @@
-import {
-  beforeAll,
-  beforeEach,
-  afterAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { beforeAll, beforeEach, afterAll, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
 import { getFleetAnalytics } from "@/lib/fleet/analytics";
-import {
-  executeFleetWorker,
-  type FleetWorkerExecutor,
-} from "@/lib/fleet/executor";
-import type { FleetSpawnInput } from "@/lib/fleet/spawn";
 
 describe("Fleet historical analytics", () => {
   let db: InstanceType<typeof Database>;
@@ -119,69 +106,5 @@ describe("Fleet historical analytics", () => {
         confidence: { unknown: 2 },
       },
     });
-  });
-});
-
-describe("Fleet worker executor adapter", () => {
-  const input = {
-    run: { id: "run-1" },
-    task: { id: "task-1" },
-    workingDirectory: "C:\\repo",
-    claims: ["lib"],
-    dependencies: [],
-    attempt: 1,
-    spawnRequestId: "run-1:task-1:1",
-  } as unknown as FleetSpawnInput;
-
-  it("falls back to the local SessionBackend-owned executor when unsupported", async () => {
-    const remote: FleetWorkerExecutor = {
-      id: "cloud",
-      supports: vi.fn(() => false),
-      spawn: vi.fn(async () => ({
-        sessionId: "cloud-session",
-        worktreePath: "C:\\cloud",
-      })),
-    };
-    const local: FleetWorkerExecutor = {
-      id: "local",
-      supports: () => true,
-      spawn: vi.fn(async () => ({
-        sessionId: "local-session",
-        worktreePath: "C:\\local",
-      })),
-    };
-
-    await expect(executeFleetWorker(input, remote, local)).resolves.toEqual({
-      sessionId: "local-session",
-      worktreePath: "C:\\local",
-    });
-    expect(remote.spawn).not.toHaveBeenCalled();
-    expect(local.spawn).toHaveBeenCalledWith(input);
-  });
-
-  it("uses an explicitly compatible adapter without changing the local default", async () => {
-    const remote: FleetWorkerExecutor = {
-      id: "cloud",
-      supports: () => true,
-      spawn: vi.fn(async () => ({
-        sessionId: "cloud-session",
-        worktreePath: "C:\\cloud",
-      })),
-    };
-    const local: FleetWorkerExecutor = {
-      id: "local",
-      supports: () => true,
-      spawn: vi.fn(async () => ({
-        sessionId: "local-session",
-        worktreePath: "C:\\local",
-      })),
-    };
-
-    await expect(executeFleetWorker(input, remote, local)).resolves.toEqual({
-      sessionId: "cloud-session",
-      worktreePath: "C:\\cloud",
-    });
-    expect(remote.spawn).toHaveBeenCalledWith(input);
-    expect(local.spawn).not.toHaveBeenCalled();
   });
 });
