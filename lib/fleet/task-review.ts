@@ -285,7 +285,8 @@ async function defaultSessionExists(
   try {
     return await getSessionBackend().exists(backendKeyForSession(session));
   } catch {
-    return false;
+    // A failed probe does not prove that the session died; retry next tick.
+    return true;
   }
 }
 
