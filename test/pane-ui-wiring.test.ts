@@ -19,13 +19,13 @@ describe("pane UI wiring", () => {
     );
   });
 
-  it("renders a hidden view tab only if it should stay mounted (both layouts)", () => {
+  it("renders a hidden view tab only if it should stay mounted", () => {
     const src = source("components", "Pane", "index.tsx");
     const gate = squash(
       "(isActive || keepViewMountedWhenHidden(tab.view)) && renderPaneView(tab)"
     );
-    expect(src.split(gate).length - 1).toBe(2);
-    expect(src.split(squash("renderPaneView(tab)")).length - 1).toBe(2);
+    expect(src.split(gate).length - 1).toBe(1);
+    expect(src.split(squash("renderPaneView(tab)")).length - 1).toBe(1);
   });
 
   it("maps each phone Fleet-menu handler to its own view", () => {
@@ -102,7 +102,7 @@ describe("pane UI wiring", () => {
   it("attaches a worker through the page's attach (it records the tab's session)", () => {
     const pane = source("components", "Pane", "index.tsx");
     expect(pane.split(squash("onSelectSession?.(workerId);")).length - 1).toBe(
-      2
+      1
     );
     expect(pane).not.toContain("handleAttachToWorker");
   });
