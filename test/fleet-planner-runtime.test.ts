@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "fs/promises";
 import { dirname, join } from "path";
-import { tmpDir } from "@/lib/platform";
+import { expandHome, tmpDir } from "@/lib/platform";
 import {
   afterAll,
   beforeAll,
@@ -993,6 +993,50 @@ describe("Fleet planner lifecycle", () => {
       ["branch", "-D", expect.stringMatching(/^feature\/fleet-plan-/)],
       10_000
     );
+  });
+
+  it("expands a ~ repository path before running cleanup git commands", async () => {
+    queries
+      .createDispatchRepo(db())
+      .run(
+        "planner-tilde-repo",
+        "~/planner-tilde",
+        "owner/planner-tilde",
+        "claude",
+        10,
+        4,
+        null,
+        "main",
+        "review",
+        1,
+        0,
+        0,
+        0,
+        0,
+        null,
+        "planner-project"
+      );
+    const created = createDraftFleetRun({
+      name: "Tilde repo plan",
+      goal: "Expand repository home path",
+      repoId: "planner-tilde-repo",
+    });
+    if ("error" in created) throw new Error(created.error);
+    const runId = created.run.run.id;
+    const started = await startFleetPlanner(runId);
+    if ("error" in started) throw new Error(started.error);
+
+    const canceled = await cancelFleetPlanner(runId);
+    if ("error" in canceled) throw new Error(canceled.error);
+    expect(canceled.run.run.plannerState).toBe("idle");
+    expect(state.runGit).toHaveBeenCalledWith(
+      expandHome("~/planner-tilde"),
+      ["branch", "-D", expect.stringMatching(/^feature\/fleet-plan-/)],
+      10_000
+    );
+    for (const [cwd] of state.runGit.mock.calls) {
+      expect(String(cwd).startsWith("~")).toBe(false);
+    }
   });
 
   it("never ingests a preexisting repository PLAN.md", async () => {

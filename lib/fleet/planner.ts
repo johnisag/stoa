@@ -13,7 +13,7 @@ import {
 } from "@/lib/git-status";
 import { generateBranchName, runGit } from "@/lib/git";
 import { spawnWorker, WorkerSpawnError } from "@/lib/orchestration";
-import { isWindows, stoaHomeDir } from "@/lib/platform";
+import { expandHome, isWindows, stoaHomeDir } from "@/lib/platform";
 import {
   backendKeyForSession,
   type ProviderId,
@@ -466,7 +466,7 @@ function targetForRun(run: FleetRunRow): {
       DispatchRepo | undefined;
     if (repo?.repo_path) {
       return {
-        workingDirectory: repo.repo_path,
+        workingDirectory: expandHome(repo.repo_path),
         baseBranch: repo.base_branch ?? "main",
       };
     }
