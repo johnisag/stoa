@@ -380,28 +380,7 @@ function dependencies(
 }
 
 function transaction<T>(db: Database.Database, callback: () => T): T {
-  if (db.inTransaction) {
-    const savepoint = "fleet_task_review_nested";
-    db.exec(`SAVEPOINT ${savepoint}`);
-    try {
-      const result = callback();
-      db.exec(`RELEASE SAVEPOINT ${savepoint}`);
-      return result;
-    } catch (error) {
-      db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-      db.exec(`RELEASE SAVEPOINT ${savepoint}`);
-      throw error;
-    }
-  }
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = callback();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  return db.transaction(callback).immediate();
 }
 
 function event(
