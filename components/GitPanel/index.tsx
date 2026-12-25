@@ -177,6 +177,9 @@ export function GitPanel({
       repositories[0]?.path ||
       workingDirectory
     : workingDirectory;
+  const historyPath = repositories.some((r) => r.path === workingDirectory)
+    ? workingDirectory
+    : primaryRepoPath;
 
   const { data: prData } = usePRStatus(primaryRepoPath);
   const existingPR = prData?.existingPR ?? null;
@@ -461,6 +464,8 @@ export function GitPanel({
         refreshing={isRefetching}
         showPRModal={showPRModal}
         workingDirectory={workingDirectory}
+        historyPath={historyPath}
+        isMultiRepo={isMultiRepo}
         commitDirectory={isMultiRepo ? commitTarget.path : workingDirectory}
         commitBranch={isMultiRepo ? commitTarget.branch : status.branch}
         commitRepoName={isMultiRepo ? commitTarget.name : undefined}
@@ -699,6 +704,8 @@ interface MobileGitPanelProps {
   refreshing: boolean;
   showPRModal: boolean;
   workingDirectory: string;
+  historyPath: string;
+  isMultiRepo: boolean;
   /** Commit target — equals workingDirectory in single-repo, else the staged repo. */
   commitDirectory: string;
   commitBranch: string;
@@ -738,6 +745,8 @@ function MobileGitPanel({
   refreshing,
   showPRModal,
   workingDirectory,
+  historyPath,
+  isMultiRepo,
   commitDirectory,
   commitBranch,
   commitRepoName,
@@ -772,7 +781,7 @@ function MobileGitPanel({
           existingPR={existingPR}
         />
         <GitPanelTabs activeTab={activeTab} onTabChange={onTabChange} />
-        <CommitHistory workingDirectory={workingDirectory} />
+        <CommitHistory workingDirectory={historyPath} />
       </div>
     );
   }
@@ -869,6 +878,7 @@ function MobileGitPanel({
                 onUnstage={onUnstage}
                 onUnstageAll={onUnstageAll}
                 isStaged={true}
+                groupByRepo={isMultiRepo}
               />
             )}
 
@@ -883,6 +893,7 @@ function MobileGitPanel({
                 onStageAll={onStageAll}
                 onDiscard={onDiscard}
                 isStaged={false}
+                groupByRepo={isMultiRepo}
               />
             )}
 
@@ -896,6 +907,7 @@ function MobileGitPanel({
                 onStage={onStage}
                 onDiscard={onDiscard}
                 isStaged={false}
+                groupByRepo={isMultiRepo}
               />
             )}
           </div>

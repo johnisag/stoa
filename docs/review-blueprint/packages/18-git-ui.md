@@ -5,49 +5,19 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 1 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
+- **Tasks:** 0 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
 
 ## Task index
 
-| ID          | Type      | Severity | Title                                                                                                             | Lines removed |
-| ----------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
-| `git-ui-B7` | bug       | medium   | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to |             0 |
-| `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                     |           480 |
-| `git-ui-D2` | dead-code | high     | PRCreationModal can never open: nothing sets showPRModal to true                                                  |           295 |
-| `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                           |           195 |
-| `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                |           145 |
-| `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule            |            70 |
+| ID          | Type      | Severity | Title                                                                                                  | Lines removed |
+| ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
+| `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear          |           480 |
+| `git-ui-D2` | dead-code | high     | PRCreationModal can never open: nothing sets showPRModal to true                                       |           295 |
+| `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                |           195 |
+| `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option     |           145 |
+| `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule |            70 |
 
 ## Bug fixes
-
-### `git-ui-B7` · Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/GitPanel/index.tsx`, `test/git-panel-multi-repo.test.tsx` (new)
-- **Find:** in `components/GitPanel/index.tsx`, the line `const primaryRepoPath = isMultiRepo`
-- **Symbol:** `GitPanel / MobileGitPanel`
-
-**Problem.** The History tab renders `<CommitHistory workingDirectory={workingDirectory} />` (780) in every mode, while the comment at 192 states "In multi-repo mode the workspace root isn't a git repo". For such a session Pane passes the stored working directory, which is the folder that contains the worktrees. `getCommitHistory` (lib/git-history.ts) catches the git failure and returns `[]`, so the route answers 200 with no commits and the tab prints "No commits yet".
-Separately, GitDrawer passes `groupByRepo={isMultiRepo}` to FileChanges (475, 488), but none of GitPanel's FileChanges calls do (869-904). `groupByRepo` defaults to false, so no repo name is rendered, and the discard prompt names only `baseName(file.path)`.
-
-**Failure scenario.** On a phone, open a multi-repo workspace session with two repos that each have a changed package.json. The Changes tab shows two identical package.json rows, so you cannot tell which repo you are staging or discarding. The History tab says "No commits yet" although both repos have commits. Expected: rows grouped under their repo name, and a real repo's history.
-
-**Change.**
-
-In components/GitPanel/index.tsx:
-
-1. After `primaryRepoPath` (183) add: `const historyPath = repositories.some((r) => r.path === workingDirectory) ? workingDirectory : primaryRepoPath;`. In single-repo mode `repositories` is empty and primaryRepoPath equals workingDirectory, so nothing changes. If the session has cd'd into one of the repos, that repo's history is still shown.
-2. Pass it to CommitHistory: `<CommitHistory workingDirectory={historyPath} />`.
-3. Add `groupByRepo={isMultiRepo}` to the three `<FileChanges>` elements of the mobile layout.
-   If MobileGitPanel has not been folded into GitPanel yet, pass both values down as props.
-
-**Regression test.** Add test/git-panel-multi-repo.test.tsx (jsdom, window.innerWidth = 400). Mock "@/data/git/queries" with two repos that each have package.json unstaged, and mock ./CommitHistory to print its `workingDirectory`. Assert both repo names are rendered on Changes, and that after clicking History the printed path is the primary repo's path, not the workspace root.
-
-**Verify.** `npm run test:unit -- test/git-panel-multi-repo.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** Low. History shows one repo (the primary) in a workspace, the same repo the PR pill in the header refers to.
-
-**Commit.** `fix(git-ui): Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say wh`
 
 ## Dead code
 
