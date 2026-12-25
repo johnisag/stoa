@@ -5,13 +5,12 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 0 bug fixes · 3 dead-code removals · 1 simplifications · ≈ −890 lines
+- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −410 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                  | Lines removed |
 | ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
-| `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear          |           480 |
 | `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                |           195 |
 | `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option     |           145 |
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule |            70 |
@@ -19,39 +18,6 @@
 ## Bug fixes
 
 ## Dead code
-
-### `git-ui-D1` · GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear
-
-- **Payoff:** high (≈ −480 lines) · **Confidence:** high
-- **Files:** `components/GitPanel/index.tsx`, `components/GitPanel/CommitHistory.tsx`, `components/GitPanel/CommitItem.tsx`, `components/GitPanel/FileChanges.tsx`, `test/bugfix-b020.test.ts`
-- **Find:** in `components/GitPanel/index.tsx`, the line `export function GitPanel({`
-- **Symbol:** `GitPanel / MobileGitPanel`
-
-**What is dead.** GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear.
-
-**Proof.** `rg GitPanel` outside its folder finds one renderer: components/Pane/index.tsx:899, inside `{isMobile ? (` (818) and under the comment `{/* Git - mobile only */}`. The desktop branch renders `<GitDrawer` instead (1048). Pane and GitPanel both get `isMobile` from the same `useViewport()` hook (innerWidth < 768, updated on the same resize event), so when it turns false Pane unmounts GitPanel. Everything after `if (isMobile) { return (<MobileGitPanel` (459) is therefore unreachable: the desktop returns (499-695), `listWidth`/`containerRef`/`isDragging` (212-214) and `handleMouseDown` (386-409).
-CommitHistory is rendered only by GitPanel, so its side-by-side layout (124-173) is unreachable too. On the mobile list its `selectedFile` is always null, because `if (isMobile && selectedFile) return` comes first, so CommitItem's `selectedFile` prop and FileRow's `isSelected` never apply.
-`selectedPath`/`selectedRepoPath` of FileChanges are passed only from the dead desktop JSX (566-567, 581-582, 597-598), so `isFileSelected` is reachable only from test/bugfix-b020.test.ts (B024).
-`loadingDiff` cannot show either: on mobile the diff view needs `selectedFile`, which is set in the same tick that clears `loadingDiff`. `onFileSelect` (101) is declared but never destructured or passed.
-
-**Change.**
-
-Do the PRCreationModal removal first, then:
-A. components/GitPanel/index.tsx
-
-1. Delete the desktop returns (499-695), the resize state (211-214) and `handleMouseDown` (385-409).
-2. Fold MobileGitPanel in: replace the `if (isMobile) { return <MobileGitPanel ... /> }` block (458-497) with the body of MobileGitPanel (767-937) and delete MobileGitPanelProps and MobileGitPanel (698-938). It has no hooks, so this is a pure move. Rename its props to the locals: refreshing -> isRefetching; onTabChange -> setActiveTab; onRefresh -> handleRefresh; onFileClick -> handleFileClick; onStage/onUnstage/onStageAll/onUnstageAll/onDiscard -> handleStage/handleUnstage/handleStageAll/handleUnstageAll/handleDiscard; onBack -> () => setSelectedFile(null); creatingPR -> createPRMutation.isPending; onCreatePR -> () => createPRMutation.mutate(); commitDirectory/commitBranch/commitRepoName/multipleReposStaged -> the expressions passed today at 469-474; onCommit -> the arrow at 487-491.
-3. Delete `loadingDiff` (state, both setters, the spinner branch 814-818), `onFileSelect`, `SelectedFile.repoPath`, `isMobile` and the imports that become unused (useCallback, useRef, useViewport, Plus, Minus, FileCode).
-   B. CommitHistory.tsx: delete 124-173 and useViewport, change `if (isMobile && selectedFile)` to `if (selectedFile)`, return the plain list unconditionally, and stop passing `selectedFile` to CommitItem.
-   C. CommitItem.tsx: delete the `selectedFile` prop and FileRow's `isSelected`.
-   D. FileChanges.tsx: delete `isFileSelected`, `selectedPath`, `selectedRepoPath` and FileItem's `isSelected` (keep the `bg-background hover:bg-accent/50` classes).
-   E. test/bugfix-b020.test.ts: delete the B024 describe, its import and its header comment. Keep B020.
-
-**Verify.** `npm run test:unit -- test/bugfix-b020.test.ts` · `npx tsc --noEmit`
-
-**Risk.** The fold (A2) is the only step that moves code. Let tsc catch missed renames, then check on a phone-width window: Changes list, deleted-file diff with Back and Stage, History tab, commit form. Keep the `loading`, `isError` and `!status` early returns above the folded body.
-
-**Commit.** `chore(git-ui): GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never app`
 
 ### `git-ui-D3` · The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff
 
