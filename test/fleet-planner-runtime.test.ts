@@ -116,6 +116,7 @@ import {
   fleetPlannerResultPath,
   pollFleetPlanner,
   readBoundedFleetPlannerFile,
+  reconcileFleetPlanners,
   startFleetPlanner,
 } from "@/lib/fleet/planner";
 import { reserveFleetPaidSession } from "@/lib/fleet/session-admission";
@@ -757,6 +758,55 @@ describe("Fleet planner lifecycle", () => {
         )
         .all(runId)
     ).toEqual([{ event_type: "planner_requested" }]);
+  });
+
+  it("keeps polling later planners when an earlier planner throws", async () => {
+    const createdA = createDraftFleetRun({
+      name: "Quota exhausted planner",
+      goal: "Exhaust event bytes quota",
+      repoId: "planner-repo",
+    });
+    if ("error" in createdA) throw new Error(createdA.error);
+    const runAId = createdA.run.run.id;
+    state.spawn.mockImplementationOnce(async (options) => {
+      db()
+        .prepare(`UPDATE fleet_runs SET resource_limits_json = ? WHERE id = ?`)
+        .run(JSON.stringify({ eventBytesTotal: 1 }), runAId);
+      return {
+        id: "planner-quota",
+        worktree_path: "C:\\worktrees\\planner-quota",
+        branch_name: options.branchName,
+        base_branch: BASE_A,
+      };
+    });
+    await expect(startFleetPlanner(runAId)).rejects.toThrow(
+      /event_bytes_total/
+    );
+
+    const createdB = createDraftFleetRun({
+      name: "Healthy planner",
+      goal: "Finish planning",
+      repoId: "planner-repo",
+      provider: "codex",
+    });
+    if ("error" in createdB) throw new Error(createdB.error);
+    const runBId = createdB.run.run.id;
+    state.spawn.mockImplementationOnce(async (options) => ({
+      id: "planner-session-b",
+      worktree_path: "C:\\worktrees\\planner-b",
+      branch_name: options.branchName,
+      base_branch: BASE_A,
+    }));
+    const startedB = await startFleetPlanner(runBId);
+    if ("error" in startedB) throw new Error(startedB.error);
+    await writePlannerResult(runBId, [plannerTask()]);
+
+    db()
+      .prepare(`UPDATE fleet_runs SET updated_at = ? WHERE id = ?`)
+      .run("2000-01-01 00:00:00", runAId);
+
+    await expect(reconcileFleetPlanners()).resolves.toBeUndefined();
+    expect(persistedPlanner(runBId).state).toBe("ready");
   });
 
   it.each([
