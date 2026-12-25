@@ -10,7 +10,6 @@ import {
   Server,
   Trash2,
   Pencil,
-  FolderOpen,
   Terminal,
 } from "lucide-react";
 import {
@@ -33,13 +32,11 @@ interface ProjectCardProps {
   project: Project;
   sessionCount: number;
   runningDevServers?: DevServer[];
-  onClick?: () => void;
   onToggleExpanded?: (expanded: boolean) => void;
   onEdit?: () => void;
   onNewSession?: () => void;
   onOpenTerminal?: () => void;
   onStartDevServer?: () => void;
-  onOpenInEditor?: () => void;
   onDelete?: () => void;
   onRename?: (newName: string) => void;
 }
@@ -48,13 +45,11 @@ export function ProjectCard({
   project,
   sessionCount,
   runningDevServers = [],
-  onClick,
   onToggleExpanded,
   onEdit,
   onNewSession,
   onOpenTerminal,
   onStartDevServer,
-  onOpenInEditor,
   onDelete,
   onRename,
 }: ProjectCardProps) {
@@ -111,9 +106,8 @@ export function ProjectCard({
     if (isEditing) e.preventDefault();
   };
 
-  const handleClick = (e: React.MouseEvent) => {
+  const handleClick = () => {
     if (isEditing) return;
-    onClick?.();
     onToggleExpanded?.(!project.expanded);
   };
 
@@ -147,12 +141,6 @@ export function ProjectCard({
           <MenuItem onClick={() => setIsEditing(true)}>
             <Pencil className="mr-2 h-3 w-3" />
             Rename
-          </MenuItem>
-        )}
-        {onOpenInEditor && (
-          <MenuItem onClick={() => onOpenInEditor()}>
-            <FolderOpen className="mr-2 h-3 w-3" />
-            Open in editor
           </MenuItem>
         )}
         {onStartDevServer && (

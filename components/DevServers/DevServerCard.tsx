@@ -20,7 +20,6 @@ import type { DevServer, DevServerStatus } from "@/lib/db";
 
 interface DevServerCardProps {
   server: DevServer;
-  projectName?: string;
   onStart: (id: string) => Promise<void>;
   onStop: (id: string) => Promise<void>;
   onRestart: (id: string) => Promise<void>;
@@ -69,7 +68,6 @@ const statusConfig: Record<
 
 export function DevServerCard({
   server,
-  projectName,
   onStart,
   onStop,
   onRestart,
@@ -129,13 +127,6 @@ export function DevServerCard({
           {server.type === "docker" ? "Docker" : "Node"}
         </span>
       </div>
-
-      {/* Project name (if provided) */}
-      {projectName && (
-        <div className="text-muted-foreground mt-1 truncate text-xs">
-          {projectName}
-        </div>
-      )}
 
       {/* Port badge */}
       {primaryPort && (

@@ -107,16 +107,12 @@ export function useUpdateProject() {
       projectId,
       name,
       workingDirectory,
-      agentType,
-      defaultModel,
       initialPrompt,
       verifyCommand,
     }: {
       projectId: string;
       name?: string;
       workingDirectory?: string;
-      agentType?: string;
-      defaultModel?: string;
       initialPrompt?: string | null;
       verifyCommand?: string | null;
     }) => {
@@ -126,8 +122,6 @@ export function useUpdateProject() {
         body: JSON.stringify({
           name,
           workingDirectory,
-          agentType,
-          defaultModel,
           initialPrompt,
           verifyCommand,
         }),
@@ -150,19 +144,7 @@ export function useCreateProject() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (data: {
-      name: string;
-      workingDirectory: string;
-      agentType?: string;
-      defaultModel?: string;
-      devServers?: Array<{
-        name: string;
-        type: string;
-        command: string;
-        port?: number;
-        portEnvVar?: string;
-      }>;
-    }) => {
+    mutationFn: async (data: { name: string; workingDirectory: string }) => {
       const res = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
