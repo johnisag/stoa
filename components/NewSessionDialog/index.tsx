@@ -179,8 +179,6 @@ export function NewSessionDialog({
                 open={form.advancedOpen}
                 onOpenChange={form.setAdvancedOpen}
                 agentType={form.agentType}
-                useTmux={form.useTmux}
-                onUseTmuxChange={form.handleUseTmuxChange}
                 skipPermissions={form.skipPermissions}
                 onSkipPermissionsChange={form.handleSkipPermissionsChange}
               />

@@ -579,4 +579,21 @@ describe("POST /api/sessions working directory", () => {
     );
     expect(response.status).toBe(201);
   });
+
+  it("stores a session key even when useTmux is false in the body", async () => {
+    const response = await POST(
+      request({
+        name: "Always keyed",
+        projectId: null,
+        workingDirectory: projectRoot,
+        useTmux: false,
+      })
+    );
+    expect(response.status).toBe(201);
+    const body = (await response.json()) as { session: Session };
+    const row = holder.db
+      .prepare("SELECT tmux_name FROM sessions WHERE id = ?")
+      .get(body.session.id) as { tmux_name: string | null };
+    expect(row.tmux_name).toBe(`claude-${body.session.id}`);
+  });
 });

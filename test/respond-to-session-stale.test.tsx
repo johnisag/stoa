@@ -106,7 +106,6 @@ describe("session mutations refresh auto-registered projects", () => {
       featureName: null,
       baseBranch: null,
       autoApprove: false,
-      useTmux: false,
     });
 
     expect(invalidated(sessionKeys.list())).toBe(true);
