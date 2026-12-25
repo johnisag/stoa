@@ -1,22 +1,5 @@
 import type Database from "better-sqlite3";
-
-function hasTable(db: Database.Database, table: string): boolean {
-  return Boolean(
-    db
-      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
-      .get(table)
-  );
-}
-
-function hasColumn(
-  db: Database.Database,
-  table: string,
-  column: string
-): boolean {
-  return (
-    db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
-  ).some((row) => row.name === column);
-}
+import { hasColumn, hasTable } from "./session-launch-profile-schema";
 
 function installFleetSessionOwnershipSchema(db: Database.Database): void {
   if (
@@ -125,9 +108,5 @@ function installFleetSessionOwnershipSchema(db: Database.Database): void {
 /** Install the exact Fleet worker/session ownership columns, indexes, and
  * enforcing triggers atomically. Replaying repairs dropped indexes/triggers. */
 export function ensureFleetSessionOwnershipSchema(db: Database.Database): void {
-  if (db.inTransaction) {
-    installFleetSessionOwnershipSchema(db);
-    return;
-  }
   db.transaction(() => installFleetSessionOwnershipSchema(db)).immediate();
 }
