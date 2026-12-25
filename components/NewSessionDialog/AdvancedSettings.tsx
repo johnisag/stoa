@@ -6,8 +6,6 @@ interface AdvancedSettingsProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   agentType: AgentType;
-  useTmux: boolean;
-  onUseTmuxChange: (checked: boolean) => void;
   skipPermissions: boolean;
   onSkipPermissionsChange: (checked: boolean) => void;
 }
@@ -16,8 +14,6 @@ export function AdvancedSettings({
   open,
   onOpenChange,
   agentType,
-  useTmux,
-  onUseTmuxChange,
   skipPermissions,
   onSkipPermissionsChange,
 }: AdvancedSettingsProps) {
@@ -39,21 +35,6 @@ export function AdvancedSettings({
       </button>
       {open && (
         <div className="space-y-3 border-t px-3 py-3">
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              id="useTmux"
-              checked={useTmux}
-              onChange={(e) => onUseTmuxChange(e.target.checked)}
-              className="border-border bg-background accent-primary h-4 w-4 rounded"
-            />
-            <label htmlFor="useTmux" className="cursor-pointer text-sm">
-              Use tmux session
-              <span className="text-muted-foreground ml-1">
-                (enables detach/attach)
-              </span>
-            </label>
-          </div>
           <div>
             <div className="flex items-center gap-2">
               <input

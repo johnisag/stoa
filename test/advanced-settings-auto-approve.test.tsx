@@ -16,8 +16,6 @@ function renderFor(agentType: AgentType, skipPermissions = false) {
       open
       onOpenChange={() => {}}
       agentType={agentType}
-      useTmux={false}
-      onUseTmuxChange={() => {}}
       skipPermissions={skipPermissions}
       onSkipPermissionsChange={() => {}}
     />
@@ -41,5 +39,10 @@ describe("AdvancedSettings auto-approve box", () => {
     expect(box.checked).toBe(true);
     expect(box.disabled).toBe(false);
     expect(screen.getByText(/without asking you first/)).toBeTruthy();
+  });
+
+  it("does not offer a use tmux checkbox", () => {
+    renderFor("claude");
+    expect(screen.queryByLabelText(/tmux/i)).toBeNull();
   });
 });

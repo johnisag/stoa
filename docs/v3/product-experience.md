@@ -141,9 +141,9 @@ Fields appear in this order:
    A project fills its folder, default agent (retired ids → Claude Code), and
    default model. **Automatic** keeps your folder; editing the folder re-derives
    the match while keeping a manually picked model.
-8. **Advanced Settings** (closed by default): only **Use tmux session (enables
-   detach/attach)** and **Auto-approve tool calls** (disabled where unsupported;
-   warns that edits and shell commands run without asking).
+8. **Advanced Settings** (closed by default): only **Auto-approve tool calls**
+   (disabled where unsupported; warns that edits and shell commands run without
+   asking).
 
 No per-session budget (`SES-005`) or Playbooks (`SES-010`, `SES-011`,
 `SES-012`), Initial Prompt box, or Enable orchestration toggle appears here;

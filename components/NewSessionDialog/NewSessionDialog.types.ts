@@ -5,7 +5,6 @@ import type { ProjectWithDevServers } from "@/lib/projects";
 export const SKIP_PERMISSIONS_KEY = "stoa:skipPermissions";
 export const AGENT_TYPE_KEY = "stoa:defaultAgentType";
 export const RECENT_DIRS_KEY = "stoa:recentDirectories";
-export const USE_TMUX_KEY = "stoa:useTmux";
 export const MAX_RECENT_DIRS = 5;
 
 // Random feature name generator
@@ -164,7 +163,6 @@ export interface NewSessionFormState {
   projectId: string | null;
   agentType: AgentType;
   skipPermissions: boolean;
-  useTmux: boolean;
   // Worktree
   useWorktree: boolean;
   featureName: string;

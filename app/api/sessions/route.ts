@@ -339,7 +339,6 @@ export async function POST(request: NextRequest) {
     existingWorktreePath?: string;
     existingWorktreeBranch?: string;
     workspaceRepos?: Array<{ path: string; name: string }>;
-    useTmux?: boolean;
     initialPrompt?: string;
     enableOrchestration?: boolean;
     settingsFile?: unknown;
@@ -394,8 +393,6 @@ export async function POST(request: NextRequest) {
       // Multi-repo workspace: when the chosen root holds several git repos, the
       // picked ones ({ path, name }[]) each get a worktree under one workspace dir.
       workspaceRepos = null,
-      // Tmux option
-      useTmux = true,
       // Initial prompt to send when session starts
       initialPrompt = null,
       // Conductor: install the provider-native orchestration MCP wiring so this
@@ -739,9 +736,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const tmuxName = useTmux
-      ? sessionKey({ kind: "agent", provider: agentType, id })
-      : null;
+    const tmuxName = sessionKey({ kind: "agent", provider: agentType, id });
     const insertSession = () => {
       queries.createSession(db).run(
         id,

@@ -272,7 +272,6 @@ export interface CreateSessionInput {
   // root. When set, the route builds one worktree per repo under one workspace dir.
   workspaceRepos?: { path: string; name: string }[] | null;
   autoApprove: boolean;
-  useTmux: boolean;
   /** Claude Code only: a settings file NAME in ~/.claude, passed as
    *  `--settings` (null or "settings.json" = the default, no flag). */
   settingsFile?: string | null;
