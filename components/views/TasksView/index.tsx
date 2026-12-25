@@ -12,17 +12,13 @@ import {
   subscribePendingTasksTarget,
   takePendingTasksTarget,
 } from "@/lib/tasks-intake";
-import type {
-  ScheduleDefinition,
-  ScheduleOccurrence,
-} from "@/lib/schedule-contract";
+import type { ScheduleDefinition } from "@/lib/schedule-contract";
 import {
   SERVER_REQUIRED_NOTE,
   type TargetNameLookups,
 } from "@/lib/schedule-form";
 import {
   flattenSchedulePages,
-  isOccurrenceActive,
   useSchedulesQuery,
 } from "@/data/schedules/queries";
 import { TaskList } from "./TaskList";
@@ -58,17 +54,7 @@ export function TasksView({
     schedule: ScheduleDefinition | null;
   } | null>(null);
   const [announcement, setAnnouncement] = useState("");
-  // What this client has SEEN: newest occurrence per task (last outcome) and
-  // its still-active occurrence (overlap state + the faster poll tick).
-  const [latestRunByTask, setLatestRunByTask] = useState<
-    Record<string, ScheduleOccurrence>
-  >({});
-  const [activeByTask, setActiveByTask] = useState<
-    Record<string, ScheduleOccurrence>
-  >({});
-
-  const anyActive = Object.keys(activeByTask).length > 0;
-  const listQuery = useSchedulesQuery(true, anyActive);
+  const listQuery = useSchedulesQuery();
   const schedules = useMemo(
     () => flattenSchedulePages(listQuery.data),
     [listQuery.data]
@@ -105,40 +91,9 @@ export function TasksView({
     return subscribePendingTasksTarget(consume);
   }, []);
 
-  const handleRunsSeen = useCallback(
-    (taskId: string, runs: ScheduleOccurrence[]) => {
-      // Referential guards keep the seen-feed effect from looping on polls.
-      const latest = runs[0];
-      setLatestRunByTask((prev) =>
-        prev[taskId] === latest ? prev : { ...prev, [taskId]: latest }
-      );
-      const active = runs.find(isOccurrenceActive) ?? null;
-      setActiveByTask((prev) => {
-        if ((prev[taskId] ?? null) === active) return prev;
-        const next = { ...prev };
-        if (active) next[taskId] = active;
-        else delete next[taskId];
-        return next;
-      });
-    },
-    []
-  );
-
-  const handleRemoved = useCallback((taskId: string) => {
+  const handleRemoved = useCallback(() => {
     setSelectedId(null);
     setHighlightOccurrenceId(null);
-    setLatestRunByTask((prev) => {
-      if (!(taskId in prev)) return prev;
-      const next = { ...prev };
-      delete next[taskId];
-      return next;
-    });
-    setActiveByTask((prev) => {
-      if (!(taskId in prev)) return prev;
-      const next = { ...prev };
-      delete next[taskId];
-      return next;
-    });
   }, []);
 
   const offline =
@@ -203,7 +158,6 @@ export function TasksView({
             }}
             onEdit={(schedule) => setForm({ mode: "edit", schedule })}
             onAnnounce={setAnnouncement}
-            onRunsSeen={handleRunsSeen}
             onRemoved={handleRemoved}
           />
         </div>
@@ -221,8 +175,6 @@ export function TasksView({
             ) : (
               <TaskList
                 schedules={schedules}
-                latestRunByTask={latestRunByTask}
-                activeByTask={activeByTask}
                 selectedId={selectedId}
                 onSelect={(id) => {
                   setSelectedId(id);
@@ -264,7 +216,6 @@ export function TasksView({
                 }}
                 onEdit={(schedule) => setForm({ mode: "edit", schedule })}
                 onAnnounce={setAnnouncement}
-                onRunsSeen={handleRunsSeen}
                 onRemoved={handleRemoved}
               />
             </div>
