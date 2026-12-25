@@ -32,8 +32,9 @@ outputs. Single prompts belong in an ordinary session from **New session**.
   by a launch profile hash. New Session UI has no orchestration toggle.
 - **Interactive MCP orchestration is separate and still exists:** API-only
   `POST /api/sessions` `enableOrchestration: true` (default `false`) wires MCP
-  `spawn_worker` tools for capable providers; those sessions show a **Workers**
-  tab (`ConductorPanel`). The orchestration MCP server
+  `spawn_worker` tools for capable providers; once such a session has spawned
+  workers, it shows **Workers (N)** in the pane `⋯` **View** menu, which renders
+  `ConductorPanel`. The orchestration MCP server
   (`mcp/orchestration-server.ts`) exposes `run_pipeline` (starts a Shape B raw
   run, returns a run id) and `get_pipeline` (polls it). Optional `conductorId` (or the MCP
   server's configured session id) is sent as `conductorSessionId` only when
@@ -93,20 +94,22 @@ so stored or imported JSON cannot inject extra fields. `validateSpec`
   step, so a step reads only outputs that must already have succeeded.
 - **Step fields:** `agent` in `SPAWNABLE_AGENTS` (all non-shell providers);
   non-empty `task` (≤6000 chars); optional `name` (≤80), `model` passing
-  `isSafeModel` (letters, digits, `. _ - / :`), `exitCriteria` (≤2000);
+  `isSafeModel` (letters, digits, `. _ - / : [ ]`, with no trailing colon), `exitCriteria` (≤2000);
   `worktreePolicy` omitted (default `"new"`) or `"shared"`.
-- **Paths:** `workingDirectory` and `outputFile` reject shell metacharacters
+- **Paths:** pipeline and step `workingDirectory` reject shell metacharacters
   (`; & | $ ( ) { } < >`, backticks, quotes, newlines); Windows backslashes, `~`,
-  and spaces are fine. `outputFile` (≤4096 chars) must be worktree-relative with
-  no absolute/drive prefix and no `..` segment. The inspector does not edit
+  and spaces are fine. `outputFile` (≤4096 chars) is not shell-interpolated and
+  has no shell-metachar check, but must be worktree-relative with no
+  absolute/drive prefix and no `..` segment. The inspector does not edit
   `outputFile` directly; it comes from generation or imported JSON.
 
 ## Build and Runs UX
 
 **Workflows** has two segmented tabs: **Build** (default) and **Runs** (active
 badge for loaded `pending`/`running` runs). Only `{ tab, openRunId }` persists in
-`localStorage`; designer open state, the unsaved canvas, and help visibility are
-transient — reload with no open run returns to Build home.
+`localStorage` (per pane tab); designer open state, the unsaved canvas, and help
+visibility are transient — reload restores the persisted `tab` (default `build`)
+with any `openRunId` detail open and the designer closed.
 
 - **Build home:** **Blank canvas**, **From specifications**, help, and saved
   workflows (newest first: name, `rev N`, step count, updated time; distinct
@@ -171,10 +174,12 @@ counted and never runs during a run.
   `agent` and `model` verbatim from validated `workerProfile`; the model's `role`
   is only checked against `WORKFLOW_ROLES` and never picks harness or model.
 - **Unattended caveat:** workers launch with `auto_approve = 1` and
-  `approval_mode = "full-bypass"` (or `"sandboxed-auto"` under `STOA_SANDBOX=1`)
-  and auto-accept on-screen trust prompts. A CLI bypass flag is emitted only where
-  the provider has `autoApproveFlag`; harnesses without one (Kilo Code, Prime
-  Agent, FreeHand) launch without it and can pause on a TUI prompt. `waiting`
+  `approval_mode = "full-bypass"` (or `"sandboxed-auto"` when `STOA_SANDBOX=1`
+  and an OS sandbox primitive is detected) and auto-accept on-screen trust
+  prompts. A CLI bypass flag is emitted only where the provider has
+  `autoApproveFlag` (and, under `sandboxed-auto`, only while the sandbox wrap is
+  active and not downgraded); harnesses without one (Kilo Code, Prime Agent,
+  FreeHand) launch without it and can pause on a TUI prompt. `waiting`
   screen status counts as still running, never failure; a `waiting` with no
   detected prompt or rate limit (a finished turn) is acknowledged so a later
   poll reads `idle` and succeeds.
@@ -334,13 +339,15 @@ integer or `"follow_latest"`). Cadence and missed policies are in
   `workflow.executionDefaults.agentCount`.
 - **Preflight and pins:** `"follow_latest"` uses the current revision at dispatch;
   a pinned integer is accepted only while equal to current `revision` (only the
-  current doc is executable). Missing/malformed workflows or stale pins disable
-  the task (`enabled = 0` + bounded `last_error`) at preflight with no occurrence.
-  Stale revision between preflight and execute, or invalid doc/spec, fails the
-  occurrence `EXECUTOR_FAILED` and pauses the task.
+  current doc is executable). A missing workflow or stale pin at preflight
+  disables the task (`enabled = 0` + bounded `last_error`) with no occurrence.
+  Stale revision between preflight and execute, or an invalid/malformed doc or
+  spec caught in execute, fails the occurrence `EXECUTOR_FAILED` and pauses the task.
 - **Occurrence lifecycle:** execute returns `running` with `runId`, reconciled
   from the run on ticks: run `succeeded` → `succeeded`; `failed`, `partial`,
   `canceled`, or `interrupted` → `failed` (`EXECUTOR_FAILED`). Canceling the
-  occurrence calls `cancelWorkflowRun` and settles `canceled`. On restart a
-  nonterminal `start_workflow` occurrence settles `interrupted` (`INTERRUPTED`)
-  alongside run reconciliation rather than resuming workers.
+  occurrence calls `cancelWorkflowRun` and settles `canceled`. On restart,
+  workflow run reconciliation runs first, then schedule recovery settles a
+  nonterminal `start_workflow` occurrence `interrupted` (`INTERRUPTED`) only when
+  it has no run row or its run is still nonterminal; a run row already marked
+  `interrupted` reconciles to `failed` (`EXECUTOR_FAILED`). Workers are never resumed.

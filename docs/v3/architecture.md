@@ -162,14 +162,17 @@ Refused folders still allow sessions under home or a known project root; else 40
   startup commands and `.stoa/worktrees.json` `setup[]` run during worktree setup.
   **Open project** posts a chosen folder; **Clone from GitHub** clones, then
   creates the project row.
-- **Deleting a project** sets its sessions' `project_id = NULL` first (the FK on
-  `sessions.project_id` has no `ON DELETE` action) and never deletes sessions.
+- **Deleting a project** stops and removes its dev-server instances (best-effort
+  `removeServer` first) and sets its sessions' `project_id = NULL` (the FK on
+  `sessions.project_id` has no `ON DELETE` action), never deleting sessions.
 - **Launch prompt.** `composeLaunchPrompt` combines boundary instructions
   (worktree/multi-repo), `projects.initial_prompt`, any API `initialPrompt`,
   fleet lessons, and path/branch suffixes. It is composed at create, not stored in
-  a session prompt column: interactive create returns `initialPrompt` (client
-  delivers via `setPendingPrompt`); scheduled `create_session` enqueues it in the
-  prompt queue.
+  a session prompt column: interactive create composes all parts and returns
+  `initialPrompt` (client delivers via `setPendingPrompt`); scheduled
+  `create_session` composes and enqueues only the task's seed prompt (skipped for
+  providers with `supportsInitialPrompt: false` such as FreeHand), not the project
+  initial prompt or boundary instructions.
 
 ## 4. Sessions, backends, and orchestration models
 
@@ -327,8 +330,11 @@ back with defaults (agentCount 4, revision 1).
   live executor settles `canceled` from its stored snapshot. Teardown
   (`terminateWorkflowWorker`) rebuilds and compares each worker's launch-profile
   hash (refusing invalid or `shell` providers) before killing processes — never
-  matching by prompt or cwd. Succeeded step worktrees and the shared-worktree
-  owner worktree are kept (`cleanupWorktree: false`).
+  matching by prompt or cwd. On terminal run teardown (including cancel), worker
+  processes are killed and non-succeeded steps' worktrees are removed
+  (`cleanupWorktree: !succeeded`); succeeded step worktrees and the
+  shared-worktree owner worktree are kept (the owner is forced to
+  `cleanupWorktree: false`).
 - **Restart.** `server.ts` awaits `reconcileWorkflowRunsAtStartup()` before
   `server.listen`: all non-terminal runs become `interrupted` and every
   unfinished workflow worker is reaped in the background with profile-hash
@@ -389,8 +395,9 @@ occurrence ledger.
   idempotency key, `create_session` -> `failed` `RECOVERY_BLOCKED` (never blindly
   retries an ambiguous half-created session) — and applies `missedPolicy`.
   There is no `/recover` HTTP route.
-- **Authority and retention.** `PATCH` requires matching `version` (409
-  `REVISION_CONFLICT`) and recomputes `action_hash`; body `actor` is honored only
+- **Authority and retention.** A v2 `PATCH` checks `version` when supplied (409
+  `REVISION_CONFLICT` on mismatch) and recomputes `action_hash`; an `{ enabled }`-only
+  toggle skips version checks and returns the raw row. Body `actor` is honored only
   as `"mcp"`, else `"operator"`. Archive sets `archived_at` and disables, keeping
   occurrences (hidden from default list); `DELETE` cascades `schedule_runs`.
   Deleting a session deletes its schedules (`deleteSchedulesForSession`) with
