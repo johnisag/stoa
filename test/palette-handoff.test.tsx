@@ -25,7 +25,7 @@ function renderPalette(overrides: Record<string, unknown> = {}) {
       onOpenChange={onOpenChange}
       onSelectSession={vi.fn()}
       // One deterministic command, so "disp" has a match to trail.
-      onOpenDispatch={vi.fn()}
+      onShowDispatch={vi.fn()}
       {...overrides}
     />
   );

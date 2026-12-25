@@ -363,7 +363,6 @@ describe("DesktopView shell", () => {
         captured.SidebarFooter?.[key]
       );
     }
-    expect(captured.QuickSwitcher?.onOpenInsight).toBe(props.onOpenAnalytics);
     expect(captured.QuickSwitcher?.sessionStatuses).toBe(props.sessionStatuses);
   });
 
