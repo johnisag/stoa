@@ -171,10 +171,6 @@ export function GitPanel({
       : null
     : singleRepoQuery.data || null;
 
-  const refetchStatus = isMultiRepo
-    ? multiRepoQuery.refetch
-    : singleRepoQuery.refetch;
-
   // For PR status, use the primary repo or first repo in multi-repo mode
   const primaryRepoPath = isMultiRepo
     ? repositories.find((r) => r.is_primary)?.path ||
@@ -213,9 +209,8 @@ export function GitPanel({
   const containerRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
 
-  const handleRefresh = async () => {
-    await refetchStatus();
-  };
+  const handleRefresh = () =>
+    queryClient.invalidateQueries({ queryKey: gitKeys.all });
 
   const handleFileClick = async (file: GitFile | MultiRepoGitFile) => {
     if (onOpenFile && file.status !== "deleted") {
