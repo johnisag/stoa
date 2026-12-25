@@ -1059,7 +1059,6 @@ describe("Fleet sessionless epic-to-merge orchestration", () => {
       reconcilePlanReviews,
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => true,
-      confinementAvailable: () => true,
       reconcileRun: async (id: string) => reconcileFleetRun(id, schedulerDeps),
     };
 
@@ -1699,7 +1698,6 @@ describe("Fleet sessionless epic-to-merge orchestration", () => {
       reconcilePlanReviews,
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => true,
-      confinementAvailable: () => true,
       reconcileRun: async (id: string) => reconcileFleetRun(id, schedulerDeps),
     };
 
