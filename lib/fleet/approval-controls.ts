@@ -16,7 +16,13 @@ import {
   estimateFleetPlanReservation,
   type FleetPlanReservationSession,
 } from "./budgets";
-import type { FleetApprovalCostEstimateDto } from "./approval-control-types";
+import type {
+  FleetApprovalControlBinding,
+  FleetApprovalControlPreviewDto,
+  FleetApprovalCostEstimateDto,
+  FleetTaskApprovalControlBinding,
+} from "./approval-control-types";
+import { FLEET_PLAN_REVIEW_LENSES } from "./plan-review-evidence";
 import type {
   FleetApprovalState,
   FleetRunRow,
@@ -63,89 +69,6 @@ export type FleetApprovalControlResult =
       executionHash: string;
     }
   | { error: string; status: number };
-
-export interface FleetApprovalControlPreview {
-  runId: string;
-  estimate: FleetApprovalCostEstimateDto;
-  bindings: {
-    approvedPlanHash: string | null;
-    currentPlanHash: string;
-    approvedExecutionHash: string | null;
-    currentExecutionHash: string;
-    storedPolicyHash: string | null;
-    currentPolicyHash: string | null;
-    baseSha: string | null;
-    runUpdatedAt: string;
-  };
-  approvedVsCurrent: {
-    planChanged: boolean;
-    executionChanged: boolean;
-    policyChanged: boolean;
-  };
-  run: {
-    status: string;
-    maxConcurrency: number;
-    budgetUsd: number | null;
-    budgetTokens: number | null;
-    reservedBudgetUsd: number;
-    spentBudgetUsd: number;
-    reservedBudgetTokens: number;
-    spentBudgetTokens: number;
-    budgetStopMode: string;
-    budgetHardLimitAt: string | null;
-    budgetInterruptDeadlineAt: string | null;
-    pauseReason: string | null;
-  };
-  tasks: Array<{
-    id: string;
-    status: FleetTaskStatus;
-    approvalState: FleetApprovalState;
-    attempt: number;
-    baseSha: string | null;
-    headSha: string | null;
-    updatedAt: string;
-    notYetStarted: boolean;
-    hasActiveWorker: boolean;
-    manualLaunchApprovalRequired: boolean;
-    approvedTaskHash: string | null;
-    plannedClaims: string[];
-    actualClaims: string[];
-    actualClaimsHash: string;
-    addedActualClaims: string[];
-    sensitivePaths: ReturnType<typeof findSensitiveFleetPaths>;
-    quarantinedForClaimApproval: boolean;
-    skipClosure: {
-      taskIds: string[];
-      hash: string;
-      eligible: boolean;
-      blockers: string[];
-    };
-  }>;
-  recentApprovals: Array<{
-    eventType: string;
-    actor: string;
-    createdAt: string;
-    detail: unknown;
-  }>;
-}
-
-interface RunBindingInput {
-  requestId: string;
-  expectedPlanHash: string;
-  expectedExecutionHash: string;
-  expectedPolicyHash: string;
-  expectedBaseSha: string | null;
-  expectedRunUpdatedAt: string;
-}
-
-interface TaskBindingInput extends RunBindingInput {
-  expectedTaskStatus: FleetTaskStatus;
-  expectedTaskApprovalState: FleetApprovalState;
-  expectedAttempt: number;
-  expectedTaskBaseSha: string | null;
-  expectedHeadSha: string | null;
-  expectedTaskUpdatedAt: string;
-}
 
 interface ExactRunContext {
   run: FleetRunRow;
@@ -249,7 +172,7 @@ function parseNullableGitSha(value: unknown, label: string) {
 
 function parseRunBinding(
   input: unknown
-): RunBindingInput | { error: string; status: number } {
+): FleetApprovalControlBinding | { error: string; status: number } {
   const body = objectValue(input);
   const requestId = boundedIdentifier(body.requestId, REQUEST_ID_MAX);
   if (!requestId) return { error: "requestId is required", status: 400 };
@@ -330,7 +253,7 @@ function approvalState(value: unknown): FleetApprovalState | null {
 
 function parseTaskBinding(
   input: unknown
-): TaskBindingInput | { error: string; status: number } {
+): FleetTaskApprovalControlBinding | { error: string; status: number } {
   const run = parseRunBinding(input);
   if ("error" in run) return run;
   const body = objectValue(input);
@@ -386,7 +309,7 @@ function parseTaskBinding(
 function exactRunContext(
   db: Database.Database,
   runId: string,
-  input: RunBindingInput
+  input: FleetApprovalControlBinding
 ): ExactRunContext | { error: string; status: number } {
   const run = queries.getFleetRun(db).get(runId) as FleetRunRow | undefined;
   if (!run) return { error: "Fleet run not found", status: 404 };
@@ -458,7 +381,7 @@ function exactTask(
   db: Database.Database,
   runId: string,
   taskId: string,
-  input: TaskBindingInput
+  input: FleetTaskApprovalControlBinding
 ): FleetTaskRow | { error: string; status: number } {
   const task = queries.getFleetTaskForRun(db).get(runId, taskId) as
     FleetTaskRow | undefined;
@@ -1683,12 +1606,6 @@ export function approveFleetTaskClaimExpansion(
   });
 }
 
-const FOUR_REVIEW_LANES = [
-  "correctness_security",
-  "conventions_cross_platform",
-  "simplicity_ux",
-  "adversarial_red_team",
-] as const;
 const REVIEW_EXEMPT_TASK_TYPES = new Set([
   "explore",
   "review",
@@ -1773,7 +1690,7 @@ function fleetApprovalCostEstimate(input: {
         row.head_sha === (task.head_sha ?? "") &&
         row.policy_hash === (run.automation_policy_hash ?? "")
     );
-    const remainingLanes = FOUR_REVIEW_LANES.filter((lens) => {
+    const remainingLanes = FLEET_PLAN_REVIEW_LENSES.filter((lens) => {
       const row = currentRows.find((candidate) => candidate.lens === lens);
       return !row || row.state === "pending";
     }).length;
@@ -1834,7 +1751,7 @@ function fleetApprovalCostEstimate(input: {
               run.automation_base_sha
             ) as Array<{ lens: string; state: string }>)
         : [];
-    planReviews = FOUR_REVIEW_LANES.filter((lens) => {
+    planReviews = FLEET_PLAN_REVIEW_LENSES.filter((lens) => {
       const row = reviewRows.find((candidate) => candidate.lens === lens);
       return !row || row.state === "pending";
     }).length;
@@ -1901,7 +1818,7 @@ function fleetApprovalCostEstimate(input: {
 export function getFleetApprovalControlPreview(
   runId: string,
   db: Database.Database = getDb()
-): FleetApprovalControlPreview | null {
+): FleetApprovalControlPreviewDto | null {
   const run = queries.getFleetRun(db).get(runId) as FleetRunRow | undefined;
   if (!run) return null;
   const tasks = queries.listFleetTasksForRun(db).all(runId) as FleetTaskRow[];
