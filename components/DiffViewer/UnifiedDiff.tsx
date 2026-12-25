@@ -24,7 +24,6 @@ interface UnifiedDiffProps {
   diff: ParsedDiff;
   fileName: string;
   expanded?: boolean;
-  onToggle?: () => void;
   onCommentLine?: OnCommentLine;
   /** Opt-in (multi-file review): whether this file is marked "viewed". */
   viewed?: boolean;
@@ -36,7 +35,6 @@ export function UnifiedDiff({
   diff,
   fileName,
   expanded = true,
-  onToggle,
   onCommentLine,
   viewed = false,
   onToggleViewed,
@@ -45,7 +43,7 @@ export function UnifiedDiff({
   // A viewed file collapses regardless of the local toggle so the list reads as
   // "ticked off". Clicking its header un-views it (see handleToggle), which
   // re-expands — so the header chevron is never a dead control.
-  const isExpanded = (onToggle ? expanded : localExpanded) && !viewed;
+  const isExpanded = localExpanded && !viewed;
 
   const handleToggle = () => {
     // Header click on a viewed file = un-view it (re-expands), not a hidden no-op.
@@ -53,11 +51,7 @@ export function UnifiedDiff({
       onToggleViewed();
       return;
     }
-    if (onToggle) {
-      onToggle();
-    } else {
-      setLocalExpanded(!localExpanded);
-    }
+    setLocalExpanded(!localExpanded);
   };
 
   return (
