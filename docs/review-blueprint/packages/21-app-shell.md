@@ -5,43 +5,17 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 0 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −220 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −80 lines
 
 ## Task index
 
-| ID             | Type     | Severity | Title                                                                                     | Lines removed |
-| -------------- | -------- | -------- | ----------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user |           140 |
-| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once     |            80 |
+| ID             | Type     | Severity | Title                                                                                 | Lines removed |
+| -------------- | -------- | -------- | ------------------------------------------------------------------------------------- | ------------: |
+| `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once |            80 |
 
 ## Bug fixes
 
 ## Simplifications
-
-### `app-shell-S2` · Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user
-
-- **Payoff:** high (≈ −140 lines) · **Confidence:** high
-- **Files:** `components/Pane/index.tsx`, `lib/client/session-registry.ts`
-- **Find:** in `components/Pane/index.tsx`, the line `const savedState = sessionRegistry.getTerminalState(paneId, tab.id);`
-- **Symbol:** `sessionRegistry (getTerminalState / saveTerminalState)`
-
-**Today.** rg `sessionRegistry|session-registry` (whole repo): only components/Pane/index.tsx uses it (import at 21, `getTerminalState` at 838 and 953, `saveTerminalState` at 852 and 970). `register`, `get`, `remove`, `clearPane`, `clear`, `size` and the fields `sessionId` / `attachedTmux` have no caller; no test references the file. The saved object is padded with values nobody reads: `scrollHeight: 0, lastActivity: Date.now()`, and on the way back `baseY: 0`. The only consumer of the restored state reads one field: useTerminalConnection.ts:449-457 `viewport.scrollTop = initialScrollStateRef.current!.scrollTop`. `onBeforeUnmount` already hands over a complete `TerminalScrollState`, the type of `initialScrollState`, and Pane line 14 imports that type without using it.
-
-**Simpler.** See the change below; it removes code and adds no new concept.
-
-**Why behavior is unchanged.** Covered by the evidence above; the existing tests must pass unchanged unless the change names them.
-
-**Change.**
-
-1. In components/Pane/index.tsx remove the import at line 21 and add at module level, below the dynamic imports: `// Terminal scroll positions, kept while a pane remounts. Key: paneId:tabId.` and `const savedScroll = new Map<string, TerminalScrollState>();`.
-2. In both tab maps delete the `const savedState = sessionRegistry.getTerminalState(...)` statement (838; 953-956) and replace the two props with `onBeforeUnmount={(state) => { savedScroll.set(`${paneId}:${tab.id}`, state); }}` and `initialScrollState={savedScroll.get(`${paneId}:${tab.id}`)}`.
-3. Delete lib/client/session-registry.ts.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Very low: same key, same module lifetime (survives Pane remounts, cleared on reload), same value restored. The two tab maps are merged by another finding ("Pane renders its content twice"); do this one first, then merge.
-
-**Commit.** `refactor(app-shell): Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user`
 
 ### `app-shell-S3` · Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once
 
