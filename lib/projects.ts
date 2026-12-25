@@ -153,7 +153,6 @@ export function createProject(
     );
 
   // Create dev server configs if provided
-  const devServers: ProjectDevServer[] = [];
   if (opts.devServers) {
     for (let i = 0; i < opts.devServers.length; i++) {
       const ds = opts.devServers[i];
@@ -170,27 +169,10 @@ export function createProject(
           ds.portEnvVar || null,
           i
         );
-      devServers.push({
-        id: dsId,
-        project_id: id,
-        name: ds.name,
-        type: ds.type,
-        command: ds.command,
-        port: ds.port || null,
-        port_env_var: ds.portEnvVar || null,
-        sort_order: i,
-      });
     }
   }
 
-  const project = queries.getProject(db).get(id) as Project;
-  return {
-    ...project,
-    expanded: Boolean(project.expanded),
-    devServers,
-    startupCommands: [],
-    repositories: [],
-  };
+  return withChildren(getProject(id) as Project);
 }
 
 /**
@@ -198,11 +180,7 @@ export function createProject(
  */
 export function getProject(id: string): Project | undefined {
   const project = queries.getProject(db).get(id) as Project | undefined;
-  if (!project) return undefined;
-  return {
-    ...project,
-    expanded: Boolean(project.expanded),
-  };
+  return project && withBooleans(project);
 }
 
 /**
@@ -282,6 +260,20 @@ function withBooleans(project: Project): Project {
   return {
     ...project,
     expanded: Boolean(project.expanded),
+  };
+}
+
+/** A project with its dev servers, startup commands and repositories. */
+function withChildren(project: Project): ProjectWithRepositories {
+  return {
+    ...project,
+    devServers: queries
+      .getProjectDevServers(db)
+      .all(project.id) as ProjectDevServer[],
+    startupCommands: queries
+      .getProjectStartupCommands(db)
+      .all(project.id) as ProjectStartupCommand[],
+    repositories: getProjectRepositories(project.id),
   };
 }
 
@@ -420,70 +412,21 @@ export function getProjectWithDevServers(
   id: string
 ): ProjectWithRepositories | undefined {
   const project = getProject(id);
-  if (!project) return undefined;
-
-  const devServers = queries
-    .getProjectDevServers(db)
-    .all(id) as ProjectDevServer[];
-  const startupCommands = queries
-    .getProjectStartupCommands(db)
-    .all(id) as ProjectStartupCommand[];
-  const rawRepos = queries.getProjectRepositories(db).all(id) as (Omit<
-    ProjectRepository,
-    "is_primary"
-  > & { is_primary: number })[];
-  const repositories = rawRepos.map((r) => ({
-    ...r,
-    is_primary: Boolean(r.is_primary),
-  }));
-  return {
-    ...project,
-    devServers,
-    startupCommands,
-    repositories,
-  };
+  return project && withChildren(project);
 }
 
 /**
  * Get all projects (sorted by sort_order)
  */
 export function getAllProjects(): Project[] {
-  const projects = queries.getAllProjects(db).all() as Project[];
-  return projects.map((p) => ({
-    ...p,
-    expanded: Boolean(p.expanded),
-  }));
+  return (queries.getAllProjects(db).all() as Project[]).map(withBooleans);
 }
 
 /**
  * Get all projects with their dev server configurations
  */
 export function getAllProjectsWithDevServers(): ProjectWithRepositories[] {
-  const projects = getAllProjects();
-  return projects.map((p) => {
-    const devServers = queries
-      .getProjectDevServers(db)
-      .all(p.id) as ProjectDevServer[];
-    const startupCommands = queries
-      .getProjectStartupCommands(db)
-      .all(p.id) as ProjectStartupCommand[];
-    const rawRepos = queries.getProjectRepositories(db).all(p.id) as (Omit<
-      ProjectRepository,
-      "is_primary"
-    > & {
-      is_primary: number;
-    })[];
-    const repositories = rawRepos.map((r) => ({
-      ...r,
-      is_primary: Boolean(r.is_primary),
-    }));
-    return {
-      ...p,
-      devServers,
-      startupCommands,
-      repositories,
-    };
-  });
+  return getAllProjects().map(withChildren);
 }
 
 /**
