@@ -330,9 +330,10 @@ back with defaults (agentCount 4, revision 1).
   matching by prompt or cwd. Succeeded step worktrees and the shared-worktree
   owner worktree are kept (`cleanupWorktree: false`).
 - **Restart.** `server.ts` awaits `reconcileWorkflowRunsAtStartup()` before
-  `server.listen`: all non-terminal runs become `interrupted` and their known
-  workers are reaped in the background with profile-hash verification and
-  `cleanupWorktree: false` (worktrees kept). Runs never resume or replay.
+  `server.listen`: all non-terminal runs become `interrupted` and every
+  unfinished workflow worker is reaped in the background with profile-hash
+  verification and `cleanupWorktree: false` (worktrees kept), including workers
+  missing from run snapshots. Runs never resume or replay.
 
 ## 6. Scheduled Tasks
 

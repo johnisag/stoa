@@ -92,15 +92,14 @@ export const workflowsKbQueries = {
   getWorkflowRunByIdempotencyKey: (db: Database.Database) =>
     getStmt(db, `SELECT * FROM workflow_runs WHERE idempotency_key = ?`),
 
-  // Startup reconciliation (WF-055): every non-terminal persisted row becomes
-  // `interrupted` before Start is enabled. Terminal rows are never touched.
-  listNonTerminalWorkflowRuns: (db: Database.Database) =>
+  listUnfinishedWorkflowWorkers: (db: Database.Database) =>
     getStmt(
       db,
-      `SELECT id, state_json FROM workflow_runs
-       WHERE status NOT IN ${WORKFLOW_RUN_TERMINAL_SQL}`
+      `SELECT id, json_extract(launch_profile_json, '$.workflowRunId') AS run_id FROM sessions WHERE session_role = 'workflow_worker' AND worker_status IN ('pending', 'running')`
     ),
 
+  // Startup reconciliation (WF-055): every non-terminal persisted row becomes
+  // `interrupted` before Start is enabled. Terminal rows are never touched.
   reconcileInterruptedWorkflowRuns: (db: Database.Database) =>
     getStmt(
       db,

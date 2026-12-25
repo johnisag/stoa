@@ -168,32 +168,11 @@ export function listWorkflowRunRows(
 /**
  * Startup reconciliation (WF-055): turn every non-terminal persisted row into
  * `interrupted` (one statement, ended_at stamped on first terminal) and return
- * the reconciled run ids + their snapshot session ids, so the caller can stop
- * the already-launched workers in the background.
+ * the number of rows updated.
  */
-export function reconcileInterruptedWorkflowRows(
-  nowIso: string
-): { runId: string; sessionIds: string[] }[] {
-  const stale = queries.listNonTerminalWorkflowRuns(db).all() as Pick<
-    WorkflowRunRow,
-    "id" | "state_json"
-  >[];
-  if (stale.length === 0) return [];
-  queries.reconcileInterruptedWorkflowRuns(db).run(nowIso, nowIso);
-  return stale.map((row) => {
-    let sessionIds: string[] = [];
-    try {
-      const snapshot = JSON.parse(row.state_json) as PipelineRun;
-      if (snapshot && typeof snapshot === "object" && snapshot.steps) {
-        sessionIds = Object.values(snapshot.steps)
-          .filter((s) => s && typeof s.sessionId === "string")
-          .map((s) => s.sessionId as string);
-      }
-    } catch {
-      // A corrupt snapshot still reconciles; there are just no workers to stop.
-    }
-    return { runId: row.id, sessionIds };
-  });
+export function reconcileInterruptedWorkflowRows(nowIso: string): number {
+  return queries.reconcileInterruptedWorkflowRuns(db).run(nowIso, nowIso)
+    .changes;
 }
 
 /** Step counts for a list summary, derived from the row's snapshot. */
