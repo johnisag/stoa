@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **27 tasks in 15 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 7 dead-code removals and 20 simplifications, removing
-an estimated 2786 lines.
+The result is **26 tasks in 15 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 6 dead-code removals and 20 simplifications, removing
+an estimated 2491 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -128,12 +128,12 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         0 |        3 |                188 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
-| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     0 |         4 |        1 |                593 |
+| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     0 |         3 |        1 |                298 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |     0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **7** |   **20** |           **2786** |
+|     | **Total**                                                                                                             | **0** |     **6** |   **20** |           **2491** |
 
 ## Bug fixes by severity
 
@@ -152,7 +152,6 @@ The 25 dead-code and simplification tasks with the largest estimated payoff.
 | ---------: | -------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
 |        480 | [`git-ui-D1`](packages/18-git-ui.md)                           | dead-code | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                             |
 |        406 | [`files-notes-D1`](packages/19-files-notes.md)                 | dead-code | components/DirectoryPicker.tsx is an unused second folder picker (422 lines)                                              |
-|        295 | [`git-ui-D2`](packages/18-git-ui.md)                           | dead-code | PRCreationModal can never open: nothing sets showPRModal to true                                                          |
 |        200 | [`fleet-supervision-S1`](packages/07-fleet-supervision.md)     | simplify  | Collapse the strong-confinement layer, which always evaluates to false                                                    |
 |        198 | [`fleet-core-S1`](packages/04-fleet-core.md)                   | simplify  | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |
 |        195 | [`git-ui-D3`](packages/18-git-ui.md)                           | dead-code | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                                   |
