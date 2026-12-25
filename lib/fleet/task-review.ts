@@ -791,7 +791,11 @@ function listReviewCandidates(
          AND r.status IN ('running','reviewing','merging')
          AND r.desired_state = 'running'
          AND r.recovery_required = 0
-       ORDER BY t.updated_at ASC, t.sort_order ASC, t.id ASC
+       ORDER BY COALESCE(
+           (SELECT MAX(tr.updated_at) FROM fleet_task_reviews tr
+            WHERE tr.task_id = t.id),
+           t.updated_at
+         ) ASC, t.sort_order ASC, t.id ASC
        LIMIT ?`
     )
     .all(limit) as TaskReviewCandidate[];
