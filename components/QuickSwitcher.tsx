@@ -49,7 +49,10 @@ import {
   type QuickCommand,
 } from "@/lib/quick-switcher-commands";
 import { LocalDialogHost } from "@/components/nav/local-dialogs";
-import type { LocalDialogId } from "@/components/nav/settings-menu";
+import type {
+  LocalDialogId,
+  NavHandlerProps,
+} from "@/components/nav/settings-menu";
 import {
   getPins,
   getRecents,
@@ -139,7 +142,7 @@ export function parseDbTimestamp(dateStr: string): Date {
   return new Date(hasZone ? dateStr : `${dateStr.replace(" ", "T")}Z`);
 }
 
-interface QuickSwitcherProps {
+interface QuickSwitcherProps extends NavHandlerProps {
   sessions: Session[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -153,34 +156,8 @@ interface QuickSwitcherProps {
   // Command-lane callbacks. Each is OPTIONAL: a command is only offered when its
   // callback is wired, so the palette never surfaces an action the page can't
   // perform. These let Cmd+K reach views/actions that were otherwise mouse-only.
-  /** Open the Dispatch control plane. */
-  onOpenDispatch?: () => void;
-  /** Open the Workflows view. */
-  onOpenWorkflows?: () => void;
-  /** Open the Verdict Inbox (fleet review queue). */
-  onOpenVerdictInbox?: () => void;
-  /** Open the Fleet Board (fleet by lifecycle stage). */
-  onOpenFleetBoard?: () => void;
-  /** Open Fleet Management. */
-  onOpenFleetManagement?: () => void;
-  /** Open the Insight / analytics view. */
-  onOpenInsight?: () => void;
   /** Start a new session. */
   onNewSession?: () => void;
-  /** Open the Notes / shared knowledge base dialog. */
-  onOpenNotes?: () => void;
-  onOpenCommands?: () => void;
-  onOpenLiveWall?: () => void;
-  onOpenAgentMonitor?: () => void;
-  onOpenActivity?: () => void;
-  /** Open the Sharing & devices dialog. */
-  onShowSharing?: () => void;
-  /** Open the notification settings panel. */
-  onShowNotifications?: () => void;
-  /** Open the keyboard-shortcut cheatsheet. */
-  onShowShortcuts?: () => void;
-  /** Open the feature guide ("What Stoa can do"). */
-  onShowGuide?: () => void;
 }
 
 /**
@@ -196,22 +173,8 @@ export function QuickSwitcher({
   currentSessionId,
   activeSessionWorkingDir,
   sessionStatuses,
-  onOpenDispatch,
-  onOpenWorkflows,
-  onOpenVerdictInbox,
-  onOpenFleetBoard,
-  onOpenFleetManagement,
-  onOpenInsight,
   onNewSession,
-  onOpenNotes,
-  onOpenCommands,
-  onOpenLiveWall,
-  onOpenAgentMonitor,
-  onOpenActivity,
-  onShowSharing,
-  onShowNotifications,
-  onShowShortcuts,
-  onShowGuide,
+  ...nav
 }: QuickSwitcherProps) {
   const { isMobile } = useViewport();
   const [mode, setMode] = useState<SwitcherMode>("sessions");
@@ -232,72 +195,48 @@ export function QuickSwitcher({
   // The command lane: built only from the callbacks the page actually wired, so
   // a command never appears unless it can run. `icon` is presentational only —
   // matching keys off label + keywords (see filterCommands).
-  const commands = useMemo<(QuickCommand & { icon: React.ReactNode })[]>(() => {
-    const openDialog = (id: LocalDialogId) => () => setLocalDialog(id);
-    // Keyed by every NAV_COMMANDS target, so a new target without a handler
-    // here does not compile.
-    const runFor: Record<NavCommandTarget, (() => void) | undefined> = {
-      "new-session": onNewSession,
-      dispatch: onOpenDispatch,
-      "verdict-inbox": onOpenVerdictInbox,
-      "fleet-board": onOpenFleetBoard,
-      "fleet-management": onOpenFleetManagement,
-      insight: onOpenInsight,
-      workflows: onOpenWorkflows,
-      notes: onOpenNotes,
-      commands: onOpenCommands,
-      "live-wall": onOpenLiveWall,
-      "agent-monitor": onOpenAgentMonitor,
-      activity: onOpenActivity,
-      sharing: onShowSharing,
-      notifications: onShowNotifications,
-      shortcuts: onShowShortcuts,
-      guide: onShowGuide,
-      theme: openDialog("theme"),
-      worktrees: openDialog("worktrees"),
-      agents: openDialog("agents"),
-    };
-    const list: (QuickCommand & { icon: React.ReactNode })[] = [];
-    for (const spec of NAV_COMMANDS) {
-      const run = runFor[spec.target];
-      if (!run) continue;
-      const Icon = NAV_COMMAND_ICONS[spec.target];
-      list.push({
-        id: spec.id,
-        label: spec.label,
-        keywords: [...spec.keywords],
-        run,
-        icon: <Icon className="h-4 w-4" />,
-      });
-    }
-    return list;
-  }, [
-    onNewSession,
-    onOpenDispatch,
-    onOpenVerdictInbox,
-    onOpenFleetBoard,
-    onOpenFleetManagement,
-    onOpenInsight,
-    onOpenWorkflows,
-    onOpenNotes,
-    onOpenCommands,
-    onOpenLiveWall,
-    onOpenAgentMonitor,
-    onOpenActivity,
-    onShowSharing,
-    onShowNotifications,
-    onShowShortcuts,
-    onShowGuide,
-  ]);
+  const openDialog = (id: LocalDialogId) => () => setLocalDialog(id);
+  // Keyed by every NAV_COMMANDS target, so a new target without a handler
+  // here does not compile.
+  const runFor: Record<NavCommandTarget, (() => void) | undefined> = {
+    "new-session": onNewSession,
+    dispatch: nav.onShowDispatch,
+    "verdict-inbox": nav.onShowVerdictInbox,
+    "fleet-board": nav.onShowFleetBoard,
+    "fleet-management": nav.onShowFleetManagement,
+    insight: nav.onShowAnalytics,
+    workflows: nav.onShowWorkflows,
+    notes: nav.onShowNotes,
+    commands: nav.onShowCommands,
+    "live-wall": nav.onShowLiveWall,
+    "agent-monitor": nav.onShowAgentMonitor,
+    activity: nav.onShowActivity,
+    sharing: nav.onShowSharing,
+    notifications: nav.onShowNotifications,
+    shortcuts: nav.onShowShortcuts,
+    guide: nav.onShowGuide,
+    theme: openDialog("theme"),
+    worktrees: openDialog("worktrees"),
+    agents: openDialog("agents"),
+  };
+  const commands: (QuickCommand & { icon: React.ReactNode })[] = [];
+  for (const spec of NAV_COMMANDS) {
+    const run = runFor[spec.target];
+    if (!run) continue;
+    const Icon = NAV_COMMAND_ICONS[spec.target];
+    commands.push({
+      id: spec.id,
+      label: spec.label,
+      keywords: [...spec.keywords],
+      run,
+      icon: <Icon className="h-4 w-4" />,
+    });
+  }
 
   // Fuzzy-match + rank commands by the same query the session lane uses.
-  const filteredCommands = useMemo(
-    () =>
-      filterCommands(commands, query) as (QuickCommand & {
-        icon: React.ReactNode;
-      })[],
-    [commands, query]
-  );
+  const filteredCommands = filterCommands(commands, query) as (QuickCommand & {
+    icon: React.ReactNode;
+  })[];
 
   // Fuzzy-match + rank sessions by the query (name, path, agent, branch, group).
   // Recents/pins only reorder the DEFAULT (empty-query) list — pinned first,

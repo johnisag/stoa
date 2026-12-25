@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **2 tasks in 2 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 2 simplifications, removing
-an estimated -890 lines.
+The result is **1 tasks in 1 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 1 simplifications, removing
+an estimated -970 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -116,11 +116,10 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 
 ## Packages
 
-| #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
-| --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
-| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        1 |                 80 |
-| 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        1 |                 35 |
-|     | **Total**                                                                                                             | **0** |     **0** |    **2** |   **----------90** |
+| #   | Package                                                                                                             |  Bugs | Dead code | Simplify | Est. lines removed |
+| --- | ------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
+| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md) |     0 |         0 |        1 |                 80 |
+|     | **Total**                                                                                                           | **0** |     **0** |    **1** |   **----------10** |
 
 ## Bug fixes by severity
 
