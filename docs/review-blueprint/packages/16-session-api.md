@@ -5,71 +5,16 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 2 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −575 lines
+- **Tasks:** 1 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −575 lines
 
 ## Task index
 
-| ID               | Type      | Severity | Title                                                                                        | Lines removed |
-| ---------------- | --------- | -------- | -------------------------------------------------------------------------------------------- | ------------: |
-| `session-api-B8` | bug       | medium   | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks |             0 |
-| `session-api-B9` | bug       | medium   | The "Stop the agent before rewinding" check can never fire                                   |             0 |
-| `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events                                |           515 |
+| ID               | Type      | Severity | Title                                                         | Lines removed |
+| ---------------- | --------- | -------- | ------------------------------------------------------------- | ------------: |
+| `session-api-B9` | bug       | medium   | The "Stop the agent before rewinding" check can never fire    |             0 |
+| `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events |           515 |
 
 ## Bug fixes
-
-### `session-api-B8` · Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `app/api/tmux/kill-all/route.ts`, `app/api/sessions/[id]/route.ts`, `lib/db/schema.ts`, `test/internal-session-global-routes.test.ts`
-- **Find:** in `app/api/tmux/kill-all/route.ts`, the line `const managedPattern = getManagedSessionPattern();`
-- **Symbol:** `POST`
-
-**Problem.** Processes are chosen by key shape only: `(s) => s && managedPattern.test(s) && !protectedBackendKeys.has(s)` (37), where managedPattern is `{provider}-{uuid}`. A renamed session's key is a slug ([id]/route.ts:252-254), so it is not killed. Its row is still deleted by the loop over `genericSessions` (54-60).
-
-That loop runs in `ORDER BY updated_at DESC` order and swallows errors (`// Continue on error`). `parent_session_id` and `conductor_session_id` reference sessions(id) with no ON DELETE action (lib/db/schema.ts:750, 784), and better-sqlite3 enables foreign keys by default. A parent deleted before its fork therefore fails and stays listed.
-
-**Failure scenario.** The user renames a running agent "my feature", then uses Kill all as an emergency stop. The agent keeps running under `my-feature`, but its row is gone, so nothing in Stoa can show or stop it. Second case: a parent session was used more recently than its fork. The parent's delete hits the foreign key and is swallowed, so it stays in the list as a dead session.
-
-**Change.**
-
-1. Accept keys owned by the interactive rows:
-
-```ts
-const genericKeys = new Set(genericSessions.map(backendKeyForSession));
-const tmuxSessions = sessions.filter(
-  (s) =>
-    s &&
-    (managedPattern.test(s) || genericKeys.has(s)) &&
-    !protectedBackendKeys.has(s)
-);
-```
-
-2. Replace the delete loop (53-60) with passes that repeat while they make progress:
-
-```ts
-let deletedFromDb = 0;
-let remaining = genericSessions;
-while (remaining.length > 0) {
-  const failed: Session[] = [];
-  for (const session of remaining) {
-    try {
-      deletedFromDb += queries.deleteSession(db).run(session.id).changes;
-    } catch {
-      failed.push(session); // e.g. a fork or worker still points at it
-    }
-  }
-  if (failed.length === remaining.length) break;
-  remaining = failed;
-}
-```
-
-**Regression test.** test/internal-session-global-routes.test.ts: (a) add an interactive row with tmux_name "renamed-agent" and return that key from list(). Expect kill to be called with "renamed-agent" and never with the internal key. (b) Make deleteSession throw for the parent id until the fork id has been deleted. Expect both ids deleted and `deletedFromDb: 2`.
-
-**Verify.** `npm run test:unit -- test/internal-session-global-routes.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. The existing expectations (one kill, one row deleted, internal session untouched) still hold. The loop stops as soon as a pass deletes nothing.
-
-**Commit.** `fix(session-api): Kill all leaves renamed agents running but deletes their rows, and can skip parents of for`
 
 ### `session-api-B9` · The "Stop the agent before rewinding" check can never fire
 

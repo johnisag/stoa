@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   sessions: [] as Array<Record<string, unknown>>,
   deleted: [] as string[],
   backendNames: [] as string[],
+  beforeDelete: undefined as undefined | ((id: string) => void),
   list: vi.fn<() => Promise<string[]>>(),
   kill: vi.fn(),
   transcript: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("@/lib/db", () => ({
     getAllSessions: () => ({ all: () => state.sessions }),
     deleteSession: () => ({
       run: (id: string) => {
+        state.beforeDelete?.(id);
         state.deleted.push(id);
         return { changes: 1 };
       },
@@ -56,6 +58,7 @@ function searchRequest(query: string): NextRequest {
 describe("internal sessions on global generic surfaces", () => {
   beforeEach(() => {
     state.deleted = [];
+    state.beforeDelete = undefined;
     state.sessions = [
       {
         id: VISIBLE_ID,
@@ -105,6 +108,73 @@ describe("internal sessions on global generic surfaces", () => {
       sessions: [VISIBLE_KEY],
       deletedFromDb: 1,
     });
+  });
+
+  it("kill-all kills a renamed interactive session but never the internal key", async () => {
+    state.sessions.push({
+      id: "33333333-3333-4333-8333-333333333333",
+      name: "Renamed agent",
+      tmux_name: "renamed-agent",
+      agent_type: "claude",
+      working_directory: "C:/repos/renamed",
+      session_role: "interactive",
+    });
+    state.list.mockResolvedValue([VISIBLE_KEY, "renamed-agent", INTERNAL_KEY]);
+
+    const response = await killAll(
+      new Request("http://localhost/api/tmux/kill-all", {
+        method: "POST",
+        headers: { host: "localhost" },
+      }) as unknown as NextRequest
+    );
+
+    expect(response.status).toBe(200);
+    expect(state.kill).toHaveBeenCalledWith("renamed-agent");
+    expect(state.kill).not.toHaveBeenCalledWith(INTERNAL_KEY);
+    expect(state.deleted).toContain("33333333-3333-4333-8333-333333333333");
+    expect(state.deleted).not.toContain(INTERNAL_ID);
+  });
+
+  it("kill-all retries deleting a parent after its fork is deleted", async () => {
+    const parentId = "44444444-4444-4444-8444-444444444444";
+    const forkId = "55555555-5555-4555-8555-555555555555";
+    state.sessions = [
+      {
+        id: parentId,
+        name: "Parent",
+        tmux_name: "parent-key",
+        agent_type: "claude",
+        working_directory: "C:/repos/parent",
+        session_role: "interactive",
+      },
+      {
+        id: forkId,
+        name: "Fork",
+        tmux_name: "fork-key",
+        agent_type: "claude",
+        working_directory: "C:/repos/fork",
+        session_role: "interactive",
+        parent_session_id: parentId,
+      },
+    ];
+    // The FK constraint applies only when the fork still references the parent.
+    state.beforeDelete = (id: string) => {
+      if (id === parentId && !state.deleted.includes(forkId)) {
+        throw new Error("FOREIGN KEY constraint failed");
+      }
+    };
+
+    const response = await killAll(
+      new Request("http://localhost/api/tmux/kill-all", {
+        method: "POST",
+        headers: { host: "localhost" },
+      }) as unknown as NextRequest
+    );
+
+    expect(response.status).toBe(200);
+    expect(state.deleted).toHaveLength(2);
+    expect(state.deleted).toEqual(expect.arrayContaining([parentId, forkId]));
+    expect(await response.json()).toMatchObject({ deletedFromDb: 2 });
   });
 
   it("output search never opens an internal transcript", async () => {
