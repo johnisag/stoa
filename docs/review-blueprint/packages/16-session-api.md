@@ -5,57 +5,17 @@
 
 - **Package key:** `session-api`
 - **Scope:** Sessions: API routes (app/api/sessions, tmux, backend).
-- **Tasks:** 3 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −620 lines
+- **Tasks:** 2 bug fixes · 1 dead-code removals · 0 simplifications · ≈ −575 lines
 
 ## Task index
 
 | ID               | Type      | Severity | Title                                                                                        | Lines removed |
 | ---------------- | --------- | -------- | -------------------------------------------------------------------------------------------- | ------------: |
-| `session-api-B7` | bug       | medium   | Session summaries never read the Claude transcript, only the last 500 screen lines           |            45 |
 | `session-api-B8` | bug       | medium   | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks |             0 |
 | `session-api-B9` | bug       | medium   | The "Stop the agent before rewinding" check can never fire                                   |             0 |
 | `session-api-D1` | dead-code | high     | Three session routes nothing calls: /pr, /preview and /events                                |           515 |
 
 ## Bug fixes
-
-### `session-api-B7` · Session summaries never read the Claude transcript, only the last 500 screen lines
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `app/api/sessions/[id]/summarize/route.ts`, `lib/claude-transcript.ts`, `lib/summarize.ts`
-- **Find:** in `app/api/sessions/[id]/summarize/route.ts`, the line `async function getClaudeSessionId(tmuxSession: string): Promise<string | null> {`
-- **Symbol:** `readConversation`
-
-**Problem.** readConversation reads the JSONL only when `getClaudeSessionId(tmuxSessionName)` returns an id, and that is `backend.getEnv(tmuxSession, "CLAUDE_SESSION_ID")` (117). Nothing sets that variable: git grep finds only three readers plus tests, `git log -S` finds no setter in the whole history, and PtyBackend.getEnv returns null. So every call falls through to `backend.capture(sessionName, { lines: 500 })` (154).
-
-The comments promise otherwise (203: "Claude's JSONL when available, else the terminal scrollback"). The id is on the row as `session.claude_session_id`, and lib/claude-transcript.ts:14 calls readClaudeTranscriptRaw "the single place that resolves" that path. readClaudeSessionHistory here duplicates it without its path guard.
-
-**Failure scenario.** After a long autonomous Claude run the user opens "Summarize (read-only)" or "Fresh start". The digest covers only what is in the last 500 terminal lines, so earlier decisions and changes are missing from the summary and from the context handed to the fresh session. No error or hint is shown.
-
-**Change.**
-
-Replace the Claude branch of readConversation (210-221) with:
-
-```ts
-let conversation: string | null = null;
-if (session.agent_type === "claude" && session.claude_session_id) {
-  const raw = await readClaudeTranscriptRaw(
-    cwdExpanded,
-    session.claude_session_id
-  );
-  // Keep the most recent part: a long run's transcript does not fit one prompt.
-  if (raw) conversation = parseClaudeTranscript(raw).slice(-200_000);
-}
-```
-
-Keep the scrollback fallback below it. Delete getClaudeSessionId, encodeProjectPath and readClaudeSessionHistory (115-150) and the imports they leave unused: readFileSync/existsSync, join, homedir, claudeProjectDirName and findClaudeProjectDir. The `.slice` cap is required, because parseClaudeTranscript has no size limit.
-
-**Regression test.** GET summarize with a Claude row whose claude_session_id is set, `readClaudeTranscriptRaw` mocked to return a small JSONL, and `backend.capture` returning different text. Expect runClaudeOneshot to receive the transcript text and capture not to be called. Second case: readClaudeTranscriptRaw returns null, and the capture text is used.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Apply after the conversation-id fix ("Status poll stores another session's Claude conversation id"). Otherwise a wrong stored id would summarize another session. Each digest can now send up to 200,000 characters to `claude -p`; lower the cap if that costs too much.
-
-**Commit.** `fix(session-api): Session summaries never read the Claude transcript, only the last 500 screen lines`
 
 ### `session-api-B8` · Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks
 

@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **54 tasks in 19 packages**: 19 bug fixes
-(0 critical, 0 high, 19 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
-an estimated 4830 lines.
+The result is **53 tasks in 19 packages**: 18 bug fixes
+(0 critical, 0 high, 18 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+an estimated 4785 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -130,14 +130,14 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      2 |         0 |        0 |                  0 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      0 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      2 |         0 |        0 |                  0 |
-| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      3 |         1 |        0 |                455 |
+| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      2 |         1 |        0 |                410 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      1 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      4 |         4 |        1 |                597 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **19** |    **15** |   **20** |           **4830** |
+|     | **Total**                                                                                                             | **18** |    **15** |   **20** |           **4785** |
 
 ## Bug fixes by severity
 
@@ -158,7 +158,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`projects-devservers-B5`](packages/20-projects-devservers.md) | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                                | high       |
 | medium   | [`projects-devservers-B6`](packages/20-projects-devservers.md) | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                                       | high       |
 | medium   | [`projects-devservers-B7`](packages/20-projects-devservers.md) | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder                | high       |
-| medium   | [`session-api-B7`](packages/16-session-api.md)                 | Session summaries never read the Claude transcript, only the last 500 screen lines                                                                              | high       |
 | medium   | [`session-api-B8`](packages/16-session-api.md)                 | Kill all leaves renamed agents running but deletes their rows, and can skip parents of forks                                                                    | high       |
 | medium   | [`session-api-B9`](packages/16-session-api.md)                 | The "Stop the agent before rewinding" check can never fire                                                                                                      | high       |
 | medium   | [`session-automation-B5`](packages/17-session-automation.md)   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session | high       |
