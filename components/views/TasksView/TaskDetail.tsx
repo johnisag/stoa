@@ -56,8 +56,6 @@ export interface TaskDetailProps {
   onBack: () => void;
   onEdit: (schedule: ScheduleDefinition) => void;
   onAnnounce: (message: string) => void;
-  /** Feed the seen runs up so the list can show outcomes and overlap. */
-  onRunsSeen: (taskId: string, runs: ScheduleOccurrence[]) => void;
   /** Called after archive/delete removed the task from the list. */
   onRemoved: (taskId: string) => void;
 }
@@ -83,7 +81,6 @@ export function TaskDetail({
   onBack,
   onEdit,
   onAnnounce,
-  onRunsSeen,
   onRemoved,
 }: TaskDetailProps) {
   const confirm = useConfirm();
@@ -95,11 +92,6 @@ export function TaskDetail({
   } = useScheduleQuery(scheduleId);
   const runsQuery = useScheduleRunsQuery(scheduleId);
   const runs = runsQuery.data?.pages.flatMap((page) => page.runs) ?? [];
-
-  useEffect(() => {
-    if (runs.length > 0) onRunsSeen(scheduleId, runs);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [runs]);
 
   const enabled = useSetScheduleEnabled();
   const runNow = useRunScheduleNow();

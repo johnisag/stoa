@@ -19,6 +19,7 @@ import {
   stubTaskFetch,
 } from "./tasks-view-helpers";
 import { setPendingTasksTarget } from "@/lib/tasks-intake";
+import { scheduleKeys } from "@/data/schedules/keys";
 import type {
   ScheduleDefinition,
   ScheduleOccurrence,
@@ -1003,5 +1004,47 @@ describe("phone layout and live announcements", () => {
     );
     expect(viewSource).not.toContain("addEventListener");
     expect(viewSource).not.toContain("newWebSocket");
+  });
+
+  it("drops the active state once a previously opened task's run finishes", async () => {
+    let status: ScheduleOccurrence["status"] = "running";
+    installRouter({
+      onCall: (method, path) => {
+        if (method === "GET" && path === "/api/schedules")
+          return jsonResponse({
+            schedules: [
+              makeSchedule({
+                lastOccurrenceId: "run-1",
+                lastOccurrenceStatus: status,
+              }),
+            ],
+            nextOffset: null,
+          });
+        if (method === "GET" && path === "/api/schedules/sched-1/runs")
+          return jsonResponse({
+            runs: [makeRun({ status })],
+            nextOffset: null,
+          });
+        return undefined;
+      },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    renderTasksView({}, client);
+    fireEvent(window, new Event("resize"));
+    await openDetail();
+    await waitFor(() =>
+      expect(document.getElementById("occ-run-1")).not.toBeNull()
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to tasks" }));
+    status = "succeeded";
+    await act(() =>
+      client.invalidateQueries({ queryKey: scheduleKeys.list() })
+    );
+
+    expect(await screen.findByText("Last: Succeeded")).toBeTruthy();
+    expect(screen.queryByText(/Run active/)).toBeNull();
   });
 });

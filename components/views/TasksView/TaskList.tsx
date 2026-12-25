@@ -10,7 +10,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ShimmeringLoader } from "@/components/ui/skeleton";
-import type { ScheduleDefinition } from "@/lib/schedule-contract";
+import {
+  SCHEDULE_ACTIVE_RUN_STATUSES,
+  type ScheduleDefinition,
+} from "@/lib/schedule-contract";
 import {
   describeCadence,
   occurrenceStatusLabel,
@@ -18,15 +21,9 @@ import {
   describeTarget,
   type TargetNameLookups,
 } from "@/lib/schedule-form";
-import type { ScheduleOccurrence } from "@/lib/schedule-contract";
 
 export interface TaskListProps {
   schedules: ScheduleDefinition[];
-  /** Newest cached occurrence per task, when the client has seen one (the
-   * detail's history or a Run now) — improves the last-outcome column. */
-  latestRunByTask: Record<string, ScheduleOccurrence>;
-  /** Still-active occurrence per task — the overlap state on the row. */
-  activeByTask: Record<string, ScheduleOccurrence>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   lookups: TargetNameLookups;
@@ -41,14 +38,8 @@ export interface TaskListProps {
   onNewTask: () => void;
 }
 
-function LastOutcome({
-  schedule,
-  latestRun,
-}: {
-  schedule: ScheduleDefinition;
-  latestRun: ScheduleOccurrence | undefined;
-}) {
-  const status = latestRun?.status ?? schedule.lastOccurrenceStatus;
+function LastOutcome({ schedule }: { schedule: ScheduleDefinition }) {
+  const status = schedule.lastOccurrenceStatus;
   if (status) {
     return (
       <span>
@@ -72,8 +63,6 @@ function LastOutcome({
  */
 export function TaskList({
   schedules,
-  latestRunByTask,
-  activeByTask,
   selectedId,
   onSelect,
   lookups,
@@ -148,7 +137,6 @@ export function TaskList({
       {/* UI-002: 32px rows on desktop; the phone target stays 44px tall. */}
       <ul className="flex flex-col" aria-label="Scheduled tasks">
         {schedules.map((s) => {
-          const active = activeByTask[s.id];
           const proposed =
             s.actor === "assistant_proposal" || s.actor === "mcp";
           return (
@@ -198,10 +186,13 @@ export function TaskList({
                 <span className="min-w-0 truncate">
                   {describeCadence(s, s.timezone)}
                 </span>
-                <LastOutcome schedule={s} latestRun={latestRunByTask[s.id]} />
-                {active ? (
+                <LastOutcome schedule={s} />
+                {s.lastOccurrenceStatus &&
+                SCHEDULE_ACTIVE_RUN_STATUSES.includes(
+                  s.lastOccurrenceStatus
+                ) ? (
                   <span className="text-foreground flex-shrink-0">
-                    Run active — {occurrenceStatusLabel(active.status)}
+                    Run active — {occurrenceStatusLabel(s.lastOccurrenceStatus)}
                   </span>
                 ) : null}
               </div>

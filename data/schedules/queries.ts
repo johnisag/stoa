@@ -18,6 +18,7 @@ import type {
   ScheduleRunListResponse,
   ScheduleWriteBody,
 } from "@/lib/schedule-contract";
+import { SCHEDULE_ACTIVE_RUN_STATUSES } from "@/lib/schedule-contract";
 import { scheduleKeys } from "./keys";
 
 const PAGE_LIMIT = 50;
@@ -63,18 +64,24 @@ async function fetchSchedules(offset: number): Promise<ScheduleListResponse> {
 }
 
 /** The bounded task list, one page at a time ("Load more" via nextOffset).
- * Polls slowly; `faster` (a seen active occurrence) tightens the tick. */
-export function useSchedulesQuery(enabled = true, faster = false) {
+ * Polls every 5 s while any task's last occurrence is active, else 30 s. */
+export function useSchedulesQuery() {
   return useInfiniteQuery({
     queryKey: scheduleKeys.list(),
     queryFn: ({ pageParam }) => fetchSchedules(pageParam),
     initialPageParam: 0,
     getNextPageParam: (lastPage) => lastPage.nextOffset,
-    enabled,
     staleTime: 5000,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
-    refetchInterval: faster ? 5000 : 30_000,
+    refetchInterval: (query) =>
+      flattenSchedulePages(query.state.data).some(
+        (s) =>
+          s.lastOccurrenceStatus != null &&
+          SCHEDULE_ACTIVE_RUN_STATUSES.includes(s.lastOccurrenceStatus)
+      )
+        ? 5000
+        : 30_000,
   });
 }
 
@@ -284,6 +291,7 @@ export function useCancelScheduleOccurrence() {
     },
     onSuccess: (_data, input) => {
       void qc.invalidateQueries({ queryKey: scheduleKeys.runs(input.id) });
+      void qc.invalidateQueries({ queryKey: scheduleKeys.list() });
     },
   });
 }
