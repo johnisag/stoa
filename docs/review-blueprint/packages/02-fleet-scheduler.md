@@ -5,40 +5,18 @@
 
 - **Package key:** `fleet-scheduler`
 - **Scope:** Fleet: scheduler, admission and resource accounting.
-- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −231 lines
+- **Tasks:** 0 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −142 lines
 
 ## Task index
 
 | ID                   | Type      | Severity | Title                                                                                                                          | Lines removed |
 | -------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-scheduler-D1` | dead-code | medium   | Paid-session admission still supports a 'supervisor' owner that nothing launches any more                                      |            89 |
 | `fleet-scheduler-D2` | dead-code | medium   | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave |            80 |
 | `fleet-scheduler-S1` | simplify  | medium   | launchLease contains the same 60-line acceptance block twice                                                                   |            62 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `fleet-scheduler-D1` · Paid-session admission still supports a 'supervisor' owner that nothing launches any more
-
-- **Payoff:** medium (≈ −89 lines) · **Confidence:** high
-- **Files:** `lib/fleet/session-admission.ts`, `test/fleet-session-admission.test.ts`
-- **Find:** in `lib/fleet/session-admission.ts`, the line `const PAID_SESSION_ADVISORY_LEASE_TYPES = new Set([`
-- **Symbol:** `PAID_SESSION_ADVISORY_LEASE_TYPES, PaidSessionOwner`
-
-**What is dead.** Paid-session admission still supports a 'supervisor' owner that nothing launches any more.
-
-**Proof.** `rg` for reserveFleetPaidSession, activateFleetPaidSession and finishFleetPaidSession over lib, app and test: production callers are only planner.ts, plan-review.ts, task-review.ts and task-fix-runtime.ts, and each passes a literal ownerType of planner, plan_review, task_review or fixer. FLEET_SESSION_ROLES (session-profile.ts) has no supervisor role, so such a session could not be validated either; the managed supervisor launcher was removed in d613611. The only user of the branch is the test 'accounts for an advisory supervisor without reserving Git, worktree, or disk capacity' (test/fleet-session-admission.test.ts:284-361).
-
-**Change.**
-
-1. Line 18: `type PaidSessionOwner = Exclude<FleetCostOwnerType, "worker" | "supervisor">;`. 2) Delete PAID_SESSION_ADVISORY_LEASE_TYPES (27-31). 3) Reduce the filter at 112-119 to `.filter((resource) => input.ownerType !== "fixer" || PAID_SESSION_CORE_LEASE_TYPES.has(resource.kind))`. 4) Reduce expectedLeaseTypes (212-217) to `input.ownerType === "fixer" ? PAID_SESSION_CORE_LEASE_TYPES : PAID_SESSION_NEW_WORKTREE_LEASE_TYPES`. 5) Delete the test at 284-361. Leave 'supervisor' in FleetCostOwnerType and in the scheduler and service owner sets: they still settle cost accounts from older databases.
-
-**Verify.** `npm run test:unit -- test/fleet-session-admission.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. The type change makes tsc report any caller that was missed.
-
-**Commit.** `chore(fleet-scheduler): Paid-session admission still supports a 'supervisor' owner that nothing launches any more`
 
 ### `fleet-scheduler-D2` · Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave
 
