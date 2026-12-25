@@ -32,7 +32,7 @@ import {
   reserveFleetPaidSession,
 } from "./session-admission";
 import { redactAndCapFleetText } from "./redaction";
-import { fleetStrongConfinementAvailable } from "./confinement";
+import { fleetAgentApprovalMode } from "./confinement";
 import { clearFleetProviderCooldown } from "./resource-runtime";
 import { assertFleetLaunchReady } from "./recovery-gate";
 import { isFleetUnattendedProvider } from "./provider-eligibility";
@@ -429,24 +429,10 @@ export function buildFleetPlanReviewPrompt(input: {
   return prompt;
 }
 
-export function fleetPlanReviewerApprovalMode(
-  policy: FleetAutomationPolicy,
-  environment: { sandboxEnabled: boolean; confinementAvailable: boolean }
-): ApprovalMode {
-  if (environment.sandboxEnabled && environment.confinementAvailable) {
-    return "sandboxed-auto";
-  }
-  return policy.allowUnconfinedAgents ? "full-bypass" : "prompt";
-}
-
 export function approvalModeForReview(
   policy: FleetAutomationPolicy
 ): ApprovalMode {
-  const sandboxEnabled = process.env.STOA_SANDBOX === "1";
-  return fleetPlanReviewerApprovalMode(policy, {
-    sandboxEnabled,
-    confinementAvailable: fleetStrongConfinementAvailable(),
-  });
+  return fleetAgentApprovalMode(policy);
 }
 
 async function defaultSessionExists(
@@ -497,7 +483,6 @@ function dependencies(
           requireWorktree: true,
           requireTaskDelivery: true,
           skipSetup: true,
-          requireStrongIsolation: true,
           fleetOwner: {
             runId: contract.run.id,
             ownerType: "plan_review",

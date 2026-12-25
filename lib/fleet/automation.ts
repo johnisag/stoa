@@ -6,7 +6,6 @@ import { runGit } from "@/lib/git";
 import { getDefaultBranch } from "@/lib/git-status";
 import { expandHome } from "@/lib/platform";
 import { parseFleetAutomationPolicy } from "./automation-policy";
-import { fleetStrongConfinementAvailable } from "./confinement";
 import {
   hashFleetAutomationPolicy,
   hashFleetExecutionContract,
@@ -62,7 +61,6 @@ export function evaluateAutomaticPlanning(
     planHash: string | null;
     plannerState: FleetPlannerState;
     baseSha: string | null;
-    confinementAvailable: boolean;
     retryNotBefore?: string | null;
     now?: Date;
   }
@@ -75,7 +73,7 @@ export function evaluateAutomaticPlanning(
     return { action: "wait", reason: "planning is not authorized" };
   if (!input.baseSha)
     return { action: "wait", reason: "base commit is not bound" };
-  if (!input.policy.allowUnconfinedAgents && !input.confinementAvailable) {
+  if (!input.policy.allowUnconfinedAgents) {
     return {
       action: "wait",
       reason: "automatic planning requires confinement or explicit consent",
@@ -185,7 +183,6 @@ export function evaluateAutomaticStart(
     currentBaseSha: string | null;
     recoveryRequired: boolean;
     schedulerReady: boolean;
-    confinementAvailable: boolean;
   }
 ): FleetAutomationDecision {
   if (!input.policy.automaticStart)
@@ -214,7 +211,7 @@ export function evaluateAutomaticStart(
     return { action: "wait", reason: "scheduler recovery is required" };
   if (!input.schedulerReady)
     return { action: "wait", reason: "scheduler recovery is not ready" };
-  if (!input.policy.allowUnconfinedAgents && !input.confinementAvailable) {
+  if (!input.policy.allowUnconfinedAgents) {
     return {
       action: "wait",
       reason: "automatic start requires confinement or explicit consent",
@@ -267,7 +264,6 @@ interface FleetAutomationDeps {
   approvePlan: typeof approveFleetRunPlan;
   reconcileRun: typeof reconcileFleetRun;
   schedulerReady: () => boolean;
-  confinementAvailable: () => boolean;
   resolveBaseSha: (db: Database.Database, run: FleetRunRow) => Promise<string>;
 }
 
@@ -285,8 +281,6 @@ function automationDeps(
     approvePlan: overrides.approvePlan ?? approveFleetRunPlan,
     reconcileRun: overrides.reconcileRun ?? reconcileFleetRun,
     schedulerReady: overrides.schedulerReady ?? isFleetSchedulerReady,
-    confinementAvailable:
-      overrides.confinementAvailable ?? fleetStrongConfinementAvailable,
     resolveBaseSha: overrides.resolveBaseSha ?? resolveFleetBaseSha,
   };
 }
@@ -639,7 +633,6 @@ function compareAndSetAutomaticStart(
       currentBaseSha,
       recoveryRequired: run.recovery_required === 1,
       schedulerReady: deps.schedulerReady(),
-      confinementAvailable: deps.confinementAvailable(),
     });
     if (decision.action !== "start") {
       db.exec("COMMIT");
@@ -778,7 +771,6 @@ async function reconcileOneFleetAutomation(
       planHash: run.plan_hash,
       plannerState: currentPlannerState,
       baseSha: base.stored,
-      confinementAvailable: deps.confinementAvailable(),
       retryNotBefore: plannerRetryNotBefore(run),
       now: deps.now(),
     });
@@ -858,8 +850,7 @@ async function reconcileOneFleetAutomation(
                 base.stored
               ) as { n: number })
           : { n: 0 };
-      const auxiliaryLaunchAllowed =
-        parsed.policy.allowUnconfinedAgents || deps.confinementAvailable();
+      const auxiliaryLaunchAllowed = parsed.policy.allowUnconfinedAgents;
       const reviewContractReady =
         preview != null &&
         run.plan_hash != null &&
@@ -1022,7 +1013,6 @@ async function reconcileOneFleetAutomation(
         currentBaseSha: currentStartBaseSha,
         recoveryRequired: run.recovery_required === 1,
         schedulerReady: deps.schedulerReady(),
-        confinementAvailable: deps.confinementAvailable(),
       });
       if (
         start.action === "wait" &&

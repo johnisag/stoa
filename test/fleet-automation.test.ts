@@ -273,7 +273,6 @@ describe("Fleet automation decisions", () => {
       currentBaseSha: BASE_SHA,
       recoveryRequired: false,
       schedulerReady: true,
-      confinementAvailable: false,
     };
     expect(evaluateAutomaticStart(base)).toMatchObject({
       reason: "automatic start requires confinement or explicit consent",
@@ -451,7 +450,6 @@ describe("reconcileFleetAutomation", () => {
       startPlanner,
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => true,
-      confinementAvailable: () => true,
     };
 
     await reconcileFleetAutomation(40, overrides);
@@ -499,7 +497,6 @@ describe("reconcileFleetAutomation", () => {
       db: db(),
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => false,
-      confinementAvailable: () => false,
       reconcilePlanReviews,
     });
 
@@ -528,14 +525,12 @@ describe("reconcileFleetAutomation", () => {
       startPlanner,
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => true,
-      confinementAvailable: () => false,
     });
     await reconcileFleetAutomation(40, {
       db: db(),
       startPlanner,
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => true,
-      confinementAvailable: () => false,
     });
 
     expect(startPlanner).not.toHaveBeenCalled();
@@ -585,7 +580,6 @@ describe("reconcileFleetAutomation", () => {
       startPlanner,
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => false,
-      confinementAvailable: () => false,
     };
 
     await reconcileFleetAutomation(40, {
@@ -609,7 +603,6 @@ describe("reconcileFleetAutomation", () => {
       startPlanner,
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => false,
-      confinementAvailable: () => false,
     };
 
     await reconcileFleetAutomation(40, overrides);
@@ -642,7 +635,6 @@ describe("reconcileFleetAutomation", () => {
       })),
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => false,
-      confinementAvailable: () => false,
     });
 
     const run = db()
@@ -688,7 +680,6 @@ describe("reconcileFleetAutomation", () => {
         startPlanner,
         resolveBaseSha: async () => BASE_SHA,
         schedulerReady: () => false,
-        confinementAvailable: () => false,
       })
     ).rejects.toThrow(/event_bytes_total quota exceeded/);
 
@@ -729,7 +720,6 @@ describe("reconcileFleetAutomation", () => {
         startPlanner: vi.fn(async () => ({ error: "planner refused" })),
         resolveBaseSha: async () => BASE_SHA,
         schedulerReady: () => false,
-        confinementAvailable: () => false,
       })
     ).rejects.toThrow(/event_bytes_total quota exceeded/);
 
@@ -762,7 +752,6 @@ describe("reconcileFleetAutomation", () => {
       db: db(),
       resolveBaseSha: async () => BASE_SHA,
       schedulerReady: () => false,
-      confinementAvailable: () => false,
       reconcileRun: vi.fn(async () => 0),
       reconcilePlanReviews: vi.fn(async () => undefined),
     };
@@ -811,7 +800,6 @@ describe("reconcileFleetAutomation", () => {
       db: db(),
       resolveBaseSha,
       schedulerReady: () => true,
-      confinementAvailable: () => true,
       reconcileRun: vi.fn(async () => 0),
       reconcilePlanReviews: vi.fn(async () => undefined),
     };

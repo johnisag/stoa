@@ -12,7 +12,6 @@ import {
 } from "@/lib/fleet/hash";
 import {
   FLEET_PLAN_REVIEW_LENSES,
-  fleetPlanReviewerApprovalMode,
   parseFleetPlanReviewResult,
   reconcileFleetPlanReviews,
   type FleetPlanReviewContract,
@@ -72,28 +71,6 @@ function result(
 }
 
 describe("Fleet plan review result parser", () => {
-  it("never selects an unconfined bypass without persisted consent", () => {
-    const safePolicy = { ...DEFAULT_FLEET_AUTOMATION_POLICY };
-    expect(
-      fleetPlanReviewerApprovalMode(safePolicy, {
-        sandboxEnabled: false,
-        confinementAvailable: false,
-      })
-    ).toBe("prompt");
-    expect(
-      fleetPlanReviewerApprovalMode(safePolicy, {
-        sandboxEnabled: true,
-        confinementAvailable: true,
-      })
-    ).toBe("sandboxed-auto");
-    expect(
-      fleetPlanReviewerApprovalMode(
-        { ...safePolicy, allowUnconfinedAgents: true },
-        { sandboxEnabled: false, confinementAvailable: false }
-      )
-    ).toBe("full-bypass");
-  });
-
   it("accepts a clean result bound to the exact nonce and execution contract", () => {
     expect(parseFleetPlanReviewResult(result(), expected())).toEqual({
       ok: true,
