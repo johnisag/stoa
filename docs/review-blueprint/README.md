@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **55 tasks in 19 packages**: 20 bug fixes
-(0 critical, 0 high, 20 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **54 tasks in 19 packages**: 19 bug fixes
+(0 critical, 0 high, 19 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4830 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -120,7 +120,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | --- | --------------------------------------------------------------------------------------------------------------------- | -----: | --------: | -------: | -----------------: |
 | 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |      0 |         0 |        1 |                 80 |
 | 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      0 |         2 |        1 |                159 |
-| 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |      1 |         0 |        1 |                105 |
+| 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |      0 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |      0 |         0 |        2 |                295 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |      0 |         0 |        1 |                 79 |
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |      0 |         1 |        1 |                141 |
@@ -137,7 +137,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **20** |    **15** |   **20** |           **4830** |
+|     | **Total**                                                                                                             | **19** |    **15** |   **20** |           **4830** |
 
 ## Bug fixes by severity
 
@@ -147,7 +147,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                                           | Confidence |
 | -------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| medium   | [`fleet-review-B4`](packages/03-fleet-review.md)               | Two review tasks that wait for budget block reviews of every other run                                                                                          | high       |
 | medium   | [`git-ui-B4`](packages/18-git-ui.md)                           | The refresh button on the History tab does not reload the commits                                                                                               | high       |
 | medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                                          | high       |
 | medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                                    | high       |
@@ -226,7 +225,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/session-admission.ts`: [`fleet-scheduler-D1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/spawn.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/task-fix-runtime.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/task-review.ts`: [`fleet-review-B4`](packages/03-fleet-review.md), [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
+- `lib/fleet/task-review.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/orchestration.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/schedule-manual.ts`: [`schedules-S1`](packages/14-schedules.md)
 - `lib/session-cost.ts`: [`views-secondary-B4`](packages/15-views-secondary.md), [`session-automation-B5`](packages/17-session-automation.md), [`session-automation-D1`](packages/17-session-automation.md)
