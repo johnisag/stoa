@@ -6,15 +6,11 @@
  * commit to the first repo with staged changes (mirroring GitDrawer), falling
  * back to the primary repo path/branch when nothing is staged.
  *
- * B024 — `isFileSelected` must compare a repo-qualified identity in multi-repo
- * mode, so same-named files across different repos don't all highlight together.
- *
  * Both are pure functions → they run on the full ubuntu/macos/windows matrix
  * with no real git.
  */
 import { describe, it, expect } from "vitest";
 import { multiRepoCommitTarget } from "@/components/GitPanel/index";
-import { isFileSelected } from "@/components/GitPanel/FileChanges";
 import type {
   MultiRepoGitStatus,
   MultiRepoGitFile,
@@ -99,31 +95,5 @@ describe("B020 — multiRepoCommitTarget resolves the commit to a real repo", ()
     expect(multiRepoCommitTarget(undefined, "/ws/primary", "dev").branch).toBe(
       "dev"
     );
-  });
-});
-
-describe("B024 — isFileSelected disambiguates same-named files across repos", () => {
-  const fileA: MultiRepoGitFile = stagedFile("a", "/ws/a", "src/index.ts");
-  const fileB: MultiRepoGitFile = stagedFile("b", "/ws/b", "src/index.ts");
-
-  it("highlights only the file in the selected repo, not its same-named sibling", () => {
-    // Selecting a.src/index.ts must NOT light up b.src/index.ts.
-    expect(isFileSelected(fileA, "src/index.ts", "/ws/a")).toBe(true);
-    expect(isFileSelected(fileB, "src/index.ts", "/ws/a")).toBe(false);
-  });
-
-  it("single-repo files (no repoPath) still match on path alone", () => {
-    const plain = { path: "a.ts", status: "modified", staged: false } as const;
-    expect(isFileSelected(plain, "a.ts", undefined)).toBe(true);
-    expect(isFileSelected(plain, "b.ts", undefined)).toBe(false);
-  });
-
-  it("nothing selected → never highlighted", () => {
-    expect(isFileSelected(fileA, undefined, undefined)).toBe(false);
-  });
-
-  it("legacy caller without selectedRepoPath still highlights the path match", () => {
-    // Back-compat: if the repo isn't threaded, fall back to path-only behavior.
-    expect(isFileSelected(fileA, "src/index.ts", undefined)).toBe(true);
   });
 });

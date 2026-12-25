@@ -19,14 +19,12 @@ interface CommitItemProps {
   commit: CommitSummary;
   workingDir: string;
   onFileClick: (hash: string, file: CommitFile) => void;
-  selectedFile?: { hash: string; path: string } | null;
 }
 
 export function CommitItem({
   commit,
   workingDir,
   onFileClick,
-  selectedFile,
 }: CommitItemProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -107,10 +105,6 @@ export function CommitItem({
                 <FileRow
                   key={file.path}
                   file={file}
-                  isSelected={
-                    selectedFile?.hash === commit.hash &&
-                    selectedFile?.path === file.path
-                  }
                   onClick={() => onFileClick(commit.hash, file)}
                 />
               ))}
@@ -128,20 +122,16 @@ export function CommitItem({
 
 interface FileRowProps {
   file: CommitFile;
-  isSelected: boolean;
   onClick: () => void;
 }
 
-function FileRow({ file, isSelected, onClick }: FileRowProps) {
+function FileRow({ file, onClick }: FileRowProps) {
   const StatusIcon = getStatusIcon(file.status);
 
   return (
     <button
       onClick={onClick}
-      className={cn(
-        "hover:bg-muted/70 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left transition-colors",
-        isSelected && "bg-primary/10 hover:bg-primary/20"
-      )}
+      className="hover:bg-muted/70 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left transition-colors"
     >
       <StatusIcon
         className={cn("h-4 w-4 flex-shrink-0", getStatusColor(file.status))}

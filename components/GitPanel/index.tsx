@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   GitBranch,
@@ -10,10 +10,7 @@ import {
   AlertCircle,
   ArrowUp,
   ArrowDown,
-  Plus,
-  Minus,
   ArrowLeft,
-  FileCode,
   ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,7 +19,6 @@ import { CommitForm } from "./CommitForm";
 import { GitPanelTabs, type GitTab } from "./GitPanelTabs";
 import { CommitHistory } from "./CommitHistory";
 import { DiffView } from "@/components/DiffViewer/DiffModal";
-import { useViewport } from "@/hooks/useViewport";
 import { useConfirm } from "@/components/ConfirmProvider";
 import { baseName } from "@/lib/path-display";
 import {
@@ -97,14 +93,12 @@ interface GitPanelProps {
   /** Explicit repo paths to aggregate (a multi-repo workspace session's worktrees)
    * — drives the multi-status query so it shows THOSE, not the project's repos. */
   repoPaths?: string[];
-  onFileSelect?: (file: GitFile, diff: string) => void;
   onOpenFile?: (file: GitFile | MultiRepoGitFile) => void;
 }
 
 interface SelectedFile {
   file: GitFile | MultiRepoGitFile;
   diff: string;
-  repoPath?: string;
 }
 
 export function GitPanel({
@@ -114,7 +108,6 @@ export function GitPanel({
   repoPaths,
   onOpenFile,
 }: GitPanelProps) {
-  const { isMobile } = useViewport();
   const confirm = useConfirm();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<GitTab>("changes");
@@ -203,12 +196,6 @@ export function GitPanel({
 
   // Selected file for diff view
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
-  const [loadingDiff, setLoadingDiff] = useState(false);
-
-  // Resizable panel state (desktop)
-  const [listWidth, setListWidth] = useState(300);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const isDragging = useRef(false);
 
   const handleRefresh = () =>
     queryClient.invalidateQueries({ queryKey: gitKeys.all });
@@ -219,7 +206,6 @@ export function GitPanel({
       return;
     }
 
-    setLoadingDiff(true);
     try {
       const isUntracked = file.status === "untracked";
       // In multi-repo mode, use the file's repoPath
@@ -237,12 +223,10 @@ export function GitPanel({
       const data = await res.json();
 
       if (data.diff !== undefined) {
-        setSelectedFile({ file, diff: data.diff, repoPath });
+        setSelectedFile({ file, diff: data.diff });
       }
     } catch {
       // Ignore errors
-    } finally {
-      setLoadingDiff(false);
     }
   };
 
@@ -378,32 +362,6 @@ export function GitPanel({
     unstageMutation.mutate(undefined);
   };
 
-  // Resize handle for desktop
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    isDragging.current = true;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isDragging.current || !containerRef.current) return;
-      const containerRect = containerRef.current.getBoundingClientRect();
-      const newWidth = e.clientX - containerRect.left;
-      setListWidth(Math.max(200, Math.min(500, newWidth)));
-    };
-
-    const handleMouseUp = () => {
-      isDragging.current = false;
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-  }, []);
-
   if (loading) {
     return (
       <div className="bg-background flex h-full w-full flex-col">
@@ -451,47 +409,7 @@ export function GitPanel({
     status.unstaged.length > 0 ||
     status.untracked.length > 0;
 
-  // Mobile layout: full-screen list OR full-screen diff
-  if (isMobile) {
-    return (
-      <MobileGitPanel
-        status={status}
-        hasChanges={hasChanges}
-        selectedFile={selectedFile}
-        loadingDiff={loadingDiff}
-        refreshing={isRefetching}
-        workingDirectory={workingDirectory}
-        historyPath={historyPath}
-        isMultiRepo={isMultiRepo}
-        commitDirectory={isMultiRepo ? commitTarget.path : workingDirectory}
-        commitBranch={isMultiRepo ? commitTarget.branch : status.branch}
-        commitRepoName={isMultiRepo ? commitTarget.name : undefined}
-        multipleReposStaged={
-          isMultiRepo ? commitTarget.multipleReposStaged : false
-        }
-        activeTab={activeTab}
-        existingPR={existingPR}
-        creatingPR={createPRMutation.isPending}
-        onTabChange={setActiveTab}
-        onRefresh={handleRefresh}
-        onFileClick={handleFileClick}
-        onStage={handleStage}
-        onUnstage={handleUnstage}
-        onStageAll={handleStageAll}
-        onUnstageAll={handleUnstageAll}
-        onDiscard={handleDiscard}
-        onBack={() => setSelectedFile(null)}
-        onCommit={() => {
-          // multi-repo reads gitKeys.multiStatus(...); invalidate gitKeys.all so
-          // the changes list AND the PR badge refresh after a commit.
-          queryClient.invalidateQueries({ queryKey: gitKeys.all });
-        }}
-        onCreatePR={() => createPRMutation.mutate()}
-      />
-    );
-  }
-
-  // Desktop layout: side-by-side for Changes, or CommitHistory for History
+  // History tab
   if (activeTab === "history") {
     return (
       <div className="bg-background flex h-full w-full flex-col">
@@ -504,264 +422,6 @@ export function GitPanel({
           existingPR={existingPR}
         />
         <GitPanelTabs activeTab={activeTab} onTabChange={setActiveTab} />
-        <CommitHistory workingDirectory={workingDirectory} />
-      </div>
-    );
-  }
-
-  // Desktop layout: side-by-side (Changes tab)
-  return (
-    <div
-      ref={containerRef}
-      className="bg-background flex h-full w-full flex-col"
-    >
-      <div className="flex min-h-0 flex-1">
-        {/* Left panel - file list */}
-        <div className="flex h-full flex-col" style={{ width: listWidth }}>
-          <Header
-            branch={status.branch}
-            ahead={status.ahead}
-            behind={status.behind}
-            onRefresh={handleRefresh}
-            refreshing={isRefetching}
-          />
-          <GitPanelTabs activeTab={activeTab} onTabChange={setActiveTab} />
-
-          <div className="flex-1 overflow-y-auto">
-            {!hasChanges ? (
-              <div className="flex h-32 flex-col items-center justify-center gap-3">
-                <p className="text-muted-foreground text-sm">No changes</p>
-                {status.branch !== "main" &&
-                  status.branch !== "master" &&
-                  !existingPR && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => createPRMutation.mutate()}
-                      disabled={createPRMutation.isPending}
-                      className="gap-1.5"
-                    >
-                      {createPRMutation.isPending ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <GitPullRequest className="h-3.5 w-3.5" />
-                      )}
-                      Create PR
-                    </Button>
-                  )}
-              </div>
-            ) : (
-              <div className="py-2">
-                {/* Staged section */}
-                {status.staged.length > 0 && (
-                  <FileChanges
-                    files={status.staged}
-                    title="Staged Changes"
-                    emptyMessage="No staged changes"
-                    selectedPath={selectedFile?.file.path}
-                    selectedRepoPath={selectedFile?.repoPath}
-                    onFileClick={handleFileClick}
-                    onUnstage={handleUnstage}
-                    onUnstageAll={handleUnstageAll}
-                    isStaged={true}
-                  />
-                )}
-
-                {/* Unstaged section */}
-                {status.unstaged.length > 0 && (
-                  <FileChanges
-                    files={status.unstaged}
-                    title="Changes"
-                    emptyMessage="No changes"
-                    selectedPath={selectedFile?.file.path}
-                    selectedRepoPath={selectedFile?.repoPath}
-                    onFileClick={handleFileClick}
-                    onStage={handleStage}
-                    onStageAll={handleStageAll}
-                    onDiscard={handleDiscard}
-                    isStaged={false}
-                  />
-                )}
-
-                {/* Untracked section */}
-                {status.untracked.length > 0 && (
-                  <FileChanges
-                    files={status.untracked}
-                    title="Untracked Files"
-                    emptyMessage="No untracked files"
-                    selectedPath={selectedFile?.file.path}
-                    selectedRepoPath={selectedFile?.repoPath}
-                    onFileClick={handleFileClick}
-                    onStage={handleStage}
-                    onDiscard={handleDiscard}
-                    isStaged={false}
-                  />
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Commit form */}
-          <CommitForm
-            workingDirectory={
-              isMultiRepo ? commitTarget.path : workingDirectory
-            }
-            stagedCount={status.staged.length}
-            branch={isMultiRepo ? commitTarget.branch : status.branch}
-            repoName={isMultiRepo ? commitTarget.name : undefined}
-            multipleReposWarning={
-              isMultiRepo ? commitTarget.multipleReposStaged : undefined
-            }
-            onCommit={() => {
-              // multi-repo reads gitKeys.multiStatus(...); invalidate gitKeys.all
-              // so the changes list AND the PR badge refresh after a commit.
-              queryClient.invalidateQueries({ queryKey: gitKeys.all });
-            }}
-          />
-        </div>
-
-        {/* Resize handle */}
-        <div
-          className="bg-muted/50 hover:bg-primary/50 active:bg-primary w-1 flex-shrink-0 cursor-col-resize transition-colors"
-          onMouseDown={handleMouseDown}
-        />
-
-        {/* Right panel - diff viewer */}
-        <div className="bg-muted/20 flex h-full min-w-0 flex-1 flex-col">
-          {loadingDiff ? (
-            <div className="flex flex-1 items-center justify-center">
-              <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
-            </div>
-          ) : selectedFile ? (
-            <>
-              {/* Diff header with stage/unstage */}
-              <div className="bg-background/50 flex items-center gap-2 p-3">
-                <FileCode className="text-muted-foreground h-4 w-4" />
-                <span className="flex-1 truncate text-sm font-medium">
-                  {selectedFile.file.path}
-                </span>
-                <Button
-                  variant={selectedFile.file.staged ? "outline" : "default"}
-                  size="sm"
-                  onClick={() =>
-                    selectedFile.file.staged
-                      ? handleUnstage(selectedFile.file)
-                      : handleStage(selectedFile.file)
-                  }
-                >
-                  {selectedFile.file.staged ? (
-                    <>
-                      <Minus className="mr-1 h-4 w-4" />
-                      Unstage
-                    </>
-                  ) : (
-                    <>
-                      <Plus className="mr-1 h-4 w-4" />
-                      Stage
-                    </>
-                  )}
-                </Button>
-              </div>
-              {/* Diff content */}
-              <div className="flex-1 overflow-auto p-3">
-                <DiffView
-                  diff={selectedFile.diff}
-                  fileName={selectedFile.file.path}
-                />
-              </div>
-            </>
-          ) : (
-            <div className="text-muted-foreground flex flex-1 flex-col items-center justify-center">
-              <FileCode className="mb-4 h-12 w-12 opacity-50" />
-              <p className="text-sm">Select a file to view diff</p>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// Mobile layout component
-interface MobileGitPanelProps {
-  status: GitStatus;
-  hasChanges: boolean;
-  selectedFile: SelectedFile | null;
-  loadingDiff: boolean;
-  refreshing: boolean;
-  workingDirectory: string;
-  historyPath: string;
-  isMultiRepo: boolean;
-  /** Commit target — equals workingDirectory in single-repo, else the staged repo. */
-  commitDirectory: string;
-  commitBranch: string;
-  commitRepoName?: string;
-  multipleReposStaged: boolean;
-  activeTab: GitTab;
-  existingPR: {
-    number: number;
-    url: string;
-    state: string;
-    title: string;
-    reviewDecision?: ReviewDecision;
-    isDraft?: boolean;
-    checks?: CheckSummary;
-  } | null;
-  creatingPR: boolean;
-  onTabChange: (tab: GitTab) => void;
-  onRefresh: () => void;
-  onFileClick: (file: GitFile) => void;
-  onStage: (file: GitFile) => void;
-  onUnstage: (file: GitFile) => void;
-  onStageAll: () => void;
-  onUnstageAll: () => void;
-  onDiscard: (file: GitFile) => void;
-  onBack: () => void;
-  onCommit: () => void;
-  onCreatePR: () => void;
-}
-
-function MobileGitPanel({
-  status,
-  hasChanges,
-  selectedFile,
-  loadingDiff,
-  refreshing,
-  workingDirectory,
-  historyPath,
-  isMultiRepo,
-  commitDirectory,
-  commitBranch,
-  commitRepoName,
-  multipleReposStaged,
-  activeTab,
-  existingPR,
-  creatingPR,
-  onTabChange,
-  onRefresh,
-  onFileClick,
-  onStage,
-  onUnstage,
-  onStageAll,
-  onUnstageAll,
-  onDiscard,
-  onBack,
-  onCommit,
-  onCreatePR,
-}: MobileGitPanelProps) {
-  // History tab
-  if (activeTab === "history") {
-    return (
-      <div className="bg-background flex h-full w-full flex-col">
-        <Header
-          branch={status.branch}
-          ahead={status.ahead}
-          behind={status.behind}
-          onRefresh={onRefresh}
-          refreshing={refreshing}
-          existingPR={existingPR}
-        />
-        <GitPanelTabs activeTab={activeTab} onTabChange={onTabChange} />
         <CommitHistory workingDirectory={historyPath} />
       </div>
     );
@@ -773,7 +433,11 @@ function MobileGitPanel({
       <div className="bg-background flex h-full w-full flex-col">
         {/* Header */}
         <div className="bg-muted/30 flex items-center gap-2 p-2">
-          <Button variant="ghost" size="icon-sm" onClick={onBack}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => setSelectedFile(null)}
+          >
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div className="min-w-0 flex-1">
@@ -786,8 +450,8 @@ function MobileGitPanel({
             size="sm"
             onClick={() =>
               selectedFile.file.staged
-                ? onUnstage(selectedFile.file)
-                : onStage(selectedFile.file)
+                ? handleUnstage(selectedFile.file)
+                : handleStage(selectedFile.file)
             }
           >
             {selectedFile.file.staged ? "Unstage" : "Stage"}
@@ -796,16 +460,10 @@ function MobileGitPanel({
 
         {/* Diff content */}
         <div className="flex-1 overflow-auto p-3">
-          {loadingDiff ? (
-            <div className="flex h-32 items-center justify-center">
-              <Loader2 className="text-muted-foreground h-6 w-6 animate-spin" />
-            </div>
-          ) : (
-            <DiffView
-              diff={selectedFile.diff}
-              fileName={selectedFile.file.path}
-            />
-          )}
+          <DiffView
+            diff={selectedFile.diff}
+            fileName={selectedFile.file.path}
+          />
         </div>
       </div>
     );
@@ -818,11 +476,11 @@ function MobileGitPanel({
         branch={status.branch}
         ahead={status.ahead}
         behind={status.behind}
-        onRefresh={onRefresh}
-        refreshing={refreshing}
+        onRefresh={handleRefresh}
+        refreshing={isRefetching}
         existingPR={existingPR}
       />
-      <GitPanelTabs activeTab={activeTab} onTabChange={onTabChange} />
+      <GitPanelTabs activeTab={activeTab} onTabChange={setActiveTab} />
 
       <div className="flex-1 overflow-y-auto">
         {!hasChanges ? (
@@ -834,11 +492,11 @@ function MobileGitPanel({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={onCreatePR}
-                  disabled={creatingPR}
+                  onClick={() => createPRMutation.mutate()}
+                  disabled={createPRMutation.isPending}
                   className="gap-1.5"
                 >
-                  {creatingPR ? (
+                  {createPRMutation.isPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <GitPullRequest className="h-3.5 w-3.5" />
@@ -855,9 +513,9 @@ function MobileGitPanel({
                 files={status.staged}
                 title="Staged Changes"
                 emptyMessage="No staged changes"
-                onFileClick={onFileClick}
-                onUnstage={onUnstage}
-                onUnstageAll={onUnstageAll}
+                onFileClick={handleFileClick}
+                onUnstage={handleUnstage}
+                onUnstageAll={handleUnstageAll}
                 isStaged={true}
                 groupByRepo={isMultiRepo}
               />
@@ -869,10 +527,10 @@ function MobileGitPanel({
                 files={status.unstaged}
                 title="Changes"
                 emptyMessage="No changes"
-                onFileClick={onFileClick}
-                onStage={onStage}
-                onStageAll={onStageAll}
-                onDiscard={onDiscard}
+                onFileClick={handleFileClick}
+                onStage={handleStage}
+                onStageAll={handleStageAll}
+                onDiscard={handleDiscard}
                 isStaged={false}
                 groupByRepo={isMultiRepo}
               />
@@ -884,9 +542,9 @@ function MobileGitPanel({
                 files={status.untracked}
                 title="Untracked Files"
                 emptyMessage="No untracked files"
-                onFileClick={onFileClick}
-                onStage={onStage}
-                onDiscard={onDiscard}
+                onFileClick={handleFileClick}
+                onStage={handleStage}
+                onDiscard={handleDiscard}
                 isStaged={false}
                 groupByRepo={isMultiRepo}
               />
@@ -897,12 +555,18 @@ function MobileGitPanel({
 
       {/* Commit form */}
       <CommitForm
-        workingDirectory={commitDirectory}
+        workingDirectory={isMultiRepo ? commitTarget.path : workingDirectory}
         stagedCount={status.staged.length}
-        branch={commitBranch}
-        repoName={commitRepoName}
-        multipleReposWarning={multipleReposStaged}
-        onCommit={onCommit}
+        branch={isMultiRepo ? commitTarget.branch : status.branch}
+        repoName={isMultiRepo ? commitTarget.name : undefined}
+        multipleReposWarning={
+          isMultiRepo ? commitTarget.multipleReposStaged : false
+        }
+        onCommit={() => {
+          // multi-repo reads gitKeys.multiStatus(...); invalidate gitKeys.all so
+          // the changes list AND the PR badge refresh after a commit.
+          queryClient.invalidateQueries({ queryKey: gitKeys.all });
+        }}
       />
 
       {/* Mobile hint */}
