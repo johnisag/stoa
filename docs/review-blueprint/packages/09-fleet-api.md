@@ -4,13 +4,12 @@
 
 - **Package key:** `fleet-api`
 - **Scope:** The Fleet HTTP routes in `app/api/fleet/`, the client hooks in `data/fleet/` and `data/fleet-board/`, the Fleet SQL and schema helpers in `lib/db/`, and the Fleet board and nav components.
-- **Tasks:** 0 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −108 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −50 lines
 
 ## Task index
 
 | ID             | Type     | Severity | Title                                                                          | Lines removed |
 | -------------- | -------- | -------- | ------------------------------------------------------------------------------ | ------------: |
-| `fleet-api-S2` | simplify | medium   | Seven mutation hooks repeat the two helpers in the same file                   |            58 |
 | `fleet-api-S3` | simplify | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions |            50 |
 
 ## Bug fixes
@@ -18,83 +17,6 @@
 ## Dead code
 
 ## Simplifications
-
-### `fleet-api-S2` · Seven mutation hooks repeat the two helpers in the same file
-
-- **Payoff:** medium (≈ −58 lines) · **Confidence:** high
-- **Files:** `data/fleet/queries.ts`
-- **Find:** in `data/fleet/queries.ts`, the line `function useFleetAction<TInput>(runId: string | null, action: string) {`
-
-**Today.** `useFleetRunMutation` already provides `retry: 0` and the cache update after success. `useCreateFleetRun`, `useImportFleetRun`, `useStartFleetPlan` and `useCompleteFleetWorker` write the same options by hand. `useIngestFleetPlan`, `useApproveFleetPlan` and `useAttachFleetArtifact` are copies of `useFleetAction` with another path segment and error text.
-
-**Simpler.** Three hooks become one call to `useFleetAction`, which gets an optional fallback error text. Four hooks become one call to `useFleetRunMutation`.
-
-**Why behavior is unchanged.** URLs, methods, bodies, headers, error texts and exported names stay the same. The extra `invalidateQueries` on `fleetKeys.run(runId)` in `useCompleteFleetWorker` is redundant: `fleetKeys.runs()` is a prefix of that key and invalidation matches by prefix.
-
-**Change.**
-
-1. Give `useFleetAction` a third parameter with the signature below, and change the `throw` for a failed response in it to `throw new Error(data.error || fallbackError)`. Change nothing else in it.
-
-```ts
-function useFleetAction<TInput>(
-  runId: string | null,
-  action: string,
-  fallbackError = `Failed to ${action} fleet run`
-) {
-```
-
-2. Replace the bodies of three hooks:
-
-```ts
-export function useIngestFleetPlan(runId: string | null) {
-  return useFleetAction<IngestFleetPlanInput>(
-    runId,
-    "plan",
-    "Failed to ingest fleet plan"
-  );
-}
-
-export function useApproveFleetPlan(runId: string | null) {
-  return useFleetAction<ApproveFleetPlanInput>(
-    runId,
-    "approve",
-    "Failed to approve fleet plan"
-  );
-}
-
-export function useAttachFleetArtifact(runId: string | null) {
-  return useFleetAction<AttachFleetArtifactInput>(
-    runId,
-    "artifacts",
-    "Failed to attach finding"
-  );
-}
-```
-
-3. Rewrite `useCreateFleetRun` like this:
-
-```ts
-export function useCreateFleetRun() {
-  return useFleetRunMutation(async (input: CreateFleetRunInput) => {
-    const res = await fetch("/api/fleet/runs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Failed to create fleet run");
-    return data as FleetRunDetailDto;
-  });
-}
-```
-
-4. Do the same to `useImportFleetRun` (parameter `input: ImportFleetRunInput`), `useStartFleetPlan` (parameter `input: { runId: string; taskCap?: number }`) and `useCompleteFleetWorker` (parameter `workerId: string`): call `useFleetRunMutation` with the function that is now the hook's `mutationFn`, statement for statement, and delete the hook's `useQueryClient`, `retry` and `onSuccess`. Keep the "No fleet run selected" check and the current `body:` line of `useCompleteFleetWorker` exactly as they are in the file.
-
-**Verify.** `npm run test:unit -- test/fleet-create-query.test.tsx test/fleet-lifecycle-queries.test.tsx test/fleet-management-view.test.tsx` (unchanged) · `npx tsc --noEmit`
-
-**Risk.** Do not touch `useArchiveFleetRun`, `useRequestFleetCleanup`, `useFleetApprovalControl`, `useFleetMergeMutation` or `useFleetOperatorAction`: their success handling is different.
-
-**Commit.** `refactor(fleet): reuse the run mutation helpers`
 
 ### `fleet-api-S3` · Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions
 

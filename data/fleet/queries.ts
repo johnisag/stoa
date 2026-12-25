@@ -230,23 +230,15 @@ export function useFleetApprovalControl(runId: string | null) {
 }
 
 export function useCreateFleetRun() {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (input: CreateFleetRunInput) => {
-      const res = await fetch("/api/fleet/runs", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Failed to create fleet run");
-      return data as FleetRunDetailDto;
-    },
-    onSuccess: (detail) => {
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-      qc.setQueryData(fleetKeys.run(detail.run.id), detail);
-    },
+  return useFleetRunMutation(async (input: CreateFleetRunInput) => {
+    const res = await fetch("/api/fleet/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Failed to create fleet run");
+    return data as FleetRunDetailDto;
   });
 }
 
@@ -260,23 +252,15 @@ type FleetCleanupPreview = FleetCleanupPreviewBase & {
 };
 
 export function useImportFleetRun() {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (input: ImportFleetRunInput) => {
-      const res = await fetch("/api/fleet/runs/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Failed to import fleet run");
-      return data as FleetRunDetailDto;
-    },
-    onSuccess: (detail) => {
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-      qc.setQueryData(fleetKeys.run(detail.run.id), detail);
-    },
+  return useFleetRunMutation(async (input: ImportFleetRunInput) => {
+    const res = await fetch("/api/fleet/runs/import", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Failed to import fleet run");
+    return data as FleetRunDetailDto;
   });
 }
 
@@ -576,27 +560,16 @@ function useFleetRunMutation<TInput>(
 }
 
 export function useIngestFleetPlan(runId: string | null) {
-  return useFleetRunMutation(async (input: IngestFleetPlanInput) => {
-    if (!runId) throw new Error("No fleet run selected");
-    const res = await fetch(
-      `/api/fleet/runs/${encodeURIComponent(runId)}/plan`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      }
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Failed to ingest fleet plan");
-    return data as FleetRunDetailDto;
-  });
+  return useFleetAction<IngestFleetPlanInput>(
+    runId,
+    "plan",
+    "Failed to ingest fleet plan"
+  );
 }
 
 export function useStartFleetPlan() {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (input: { runId: string; taskCap?: number }) => {
+  return useFleetRunMutation(
+    async (input: { runId: string; taskCap?: number }) => {
       const res = await fetch(
         `/api/fleet/runs/${encodeURIComponent(input.runId)}/generate`,
         {
@@ -609,12 +582,8 @@ export function useStartFleetPlan() {
       if (!res.ok)
         throw new Error(data.error || "Failed to start fleet planner");
       return data as FleetRunDetailDto;
-    },
-    onSuccess: (detail) => {
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-      qc.setQueryData(fleetKeys.run(detail.run.id), detail);
-    },
-  });
+    }
+  );
 }
 
 export function useFleetPlanPoll(runId: string | null, enabled: boolean) {
@@ -666,40 +635,26 @@ export function useCancelFleetPlan(runId: string | null) {
 }
 
 export function useApproveFleetPlan(runId: string | null) {
-  return useFleetRunMutation(async (input: ApproveFleetPlanInput) => {
-    if (!runId) throw new Error("No fleet run selected");
-    const res = await fetch(
-      `/api/fleet/runs/${encodeURIComponent(runId)}/approve`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      }
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Failed to approve fleet plan");
-    return data as FleetRunDetailDto;
-  });
+  return useFleetAction<ApproveFleetPlanInput>(
+    runId,
+    "approve",
+    "Failed to approve fleet plan"
+  );
 }
 
 export function useAttachFleetArtifact(runId: string | null) {
-  return useFleetRunMutation(async (input: AttachFleetArtifactInput) => {
-    if (!runId) throw new Error("No fleet run selected");
-    const res = await fetch(
-      `/api/fleet/runs/${encodeURIComponent(runId)}/artifacts`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      }
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Failed to attach finding");
-    return data as FleetRunDetailDto;
-  });
+  return useFleetAction<AttachFleetArtifactInput>(
+    runId,
+    "artifacts",
+    "Failed to attach finding"
+  );
 }
 
-function useFleetAction<TInput>(runId: string | null, action: string) {
+function useFleetAction<TInput>(
+  runId: string | null,
+  action: string,
+  fallbackError = `Failed to ${action} fleet run`
+) {
   return useFleetRunMutation(async (input: TInput) => {
     if (!runId) throw new Error("No fleet run selected");
     const res = await fetch(
@@ -711,7 +666,7 @@ function useFleetAction<TInput>(runId: string | null, action: string) {
       }
     );
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Failed to ${action} fleet run`);
+    if (!res.ok) throw new Error(data.error || fallbackError);
     return data as FleetRunDetailDto;
   });
 }
@@ -729,30 +684,21 @@ export function useCancelFleetRun(runId: string | null) {
 }
 
 export function useCompleteFleetWorker(runId: string | null) {
-  const qc = useQueryClient();
-  return useMutation({
-    retry: 0,
-    mutationFn: async (workerId: string) => {
-      if (!runId) throw new Error("No fleet run selected");
-      const res = await fetch(
-        `/api/fleet/runs/${encodeURIComponent(runId)}/workers/${encodeURIComponent(workerId)}/complete`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ actor: "operator" }),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to mark worker complete");
+  return useFleetRunMutation(async (workerId: string) => {
+    if (!runId) throw new Error("No fleet run selected");
+    const res = await fetch(
+      `/api/fleet/runs/${encodeURIComponent(runId)}/workers/${encodeURIComponent(workerId)}/complete`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actor: "operator" }),
       }
-      return data as FleetRunDetailDto;
-    },
-    onSuccess: (detail) => {
-      if (runId) qc.invalidateQueries({ queryKey: fleetKeys.run(runId) });
-      qc.invalidateQueries({ queryKey: fleetKeys.runs() });
-      qc.setQueryData(fleetKeys.run(detail.run.id), detail);
-    },
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || "Failed to mark worker complete");
+    }
+    return data as FleetRunDetailDto;
   });
 }
 
