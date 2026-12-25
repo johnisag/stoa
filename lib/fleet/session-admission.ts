@@ -67,16 +67,7 @@ function rejectActivation(): never {
 }
 
 function transaction<T>(db: Database.Database, fn: () => T): T {
-  if (db.inTransaction) return fn();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = fn();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  return db.inTransaction ? fn() : db.transaction(fn).immediate();
 }
 
 export type FleetPaidSessionAdmission =

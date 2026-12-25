@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **17 tasks in 11 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 17 simplifications, removing
-an estimated 650 lines.
+The result is **16 tasks in 11 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 16 simplifications, removing
+an estimated 452 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -118,7 +118,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 
 | #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
-| 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |     0 |         0 |        2 |                295 |
+| 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |     0 |         0 |        1 |                 97 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |     0 |         0 |        1 |                 79 |
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |     0 |         0 |        1 |                 65 |
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |     0 |         0 |        1 |                200 |
@@ -129,7 +129,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         0 |        1 |                  0 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **0** |   **17** |            **650** |
+|     | **Total**                                                                                                             | **0** |     **0** |   **16** |            **452** |
 
 ## Bug fixes by severity
 
@@ -144,17 +144,16 @@ an edge case; **low** = rare and cosmetic.
 
 The 25 dead-code and simplification tasks with the largest estimated payoff.
 
-| Est. lines | ID                                                         | Type     | Title                                                                                                                     |
-| ---------: | ---------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------- |
-|        200 | [`fleet-supervision-S1`](packages/07-fleet-supervision.md) | simplify | Collapse the strong-confinement layer, which always evaluates to false                                                    |
-|        198 | [`fleet-core-S1`](packages/04-fleet-core.md)               | simplify | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |
-|        155 | [`app-shell-S1`](packages/21-app-shell.md)                 | simplify | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                            |
-|        140 | [`app-shell-S2`](packages/21-app-shell.md)                 | simplify | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                 |
-|        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md)     | simplify | The settings menu's 'only wired items show' filter can never filter anything                                              |
-|        105 | [`fleet-core-S2`](packages/04-fleet-core.md)               | simplify | Delete the unused remote-executor layer around worker launch                                                              |
-|         90 | [`schedules-S1`](packages/14-schedules.md)                 | simplify | One schedule error mapper is copied into six route files                                                                  |
-|         84 | [`fleet-approvals-S1`](packages/05-fleet-approvals.md)     | simplify | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice                   |
-|         80 | [`fleet-api-S1`](packages/09-fleet-api.md)                 | simplify | Use the server's response types instead of three hand-written copies                                                      |
+| Est. lines | ID                                                         | Type     | Title                                                                                                   |
+| ---------: | ---------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+|        200 | [`fleet-supervision-S1`](packages/07-fleet-supervision.md) | simplify | Collapse the strong-confinement layer, which always evaluates to false                                  |
+|        155 | [`app-shell-S1`](packages/21-app-shell.md)                 | simplify | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                          |
+|        140 | [`app-shell-S2`](packages/21-app-shell.md)                 | simplify | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user               |
+|        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md)     | simplify | The settings menu's 'only wired items show' filter can never filter anything                            |
+|        105 | [`fleet-core-S2`](packages/04-fleet-core.md)               | simplify | Delete the unused remote-executor layer around worker launch                                            |
+|         90 | [`schedules-S1`](packages/14-schedules.md)                 | simplify | One schedule error mapper is copied into six route files                                                |
+|         84 | [`fleet-approvals-S1`](packages/05-fleet-approvals.md)     | simplify | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice |
+|         80 | [`fleet-api-S1`](packages/09-fleet-api.md)                 | simplify | Use the server's response types instead of three hand-written copies                                    |
 
 ## Overlaps
 
@@ -164,22 +163,14 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 
 - `components/GitDrawer/index.tsx`: [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
 - `components/Pane/index.tsx`: [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
-- `lib/fleet/approval-controls.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-approvals-S1`](packages/05-fleet-approvals.md)
+- `lib/fleet/approval-controls.ts`: [`fleet-approvals-S1`](packages/05-fleet-approvals.md)
 - `lib/fleet/automation.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/capability-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/durable-write.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/lifecycle.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/merge-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/operator-actions.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/plan-review.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/planner.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/resource-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/scheduler.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
-- `lib/fleet/service.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/session-admission.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
+- `lib/fleet/plan-review.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
+- `lib/fleet/planner.ts`: [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
+- `lib/fleet/scheduler.ts`: [`fleet-core-S2`](packages/04-fleet-core.md)
 - `lib/fleet/spawn.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/task-fix-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
-- `lib/fleet/task-review.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
+- `lib/fleet/task-fix-runtime.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
+- `lib/fleet/task-review.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/orchestration.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/schedule-manual.ts`: [`schedules-S1`](packages/14-schedules.md)
 

@@ -174,16 +174,7 @@ function deps(
 }
 
 function transaction<T>(db: Database.Database, callback: () => T): T {
-  if (db.inTransaction) return callback();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = callback();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  return db.inTransaction ? callback() : db.transaction(callback).immediate();
 }
 
 function objectValue(value: unknown): Record<string, unknown> {
