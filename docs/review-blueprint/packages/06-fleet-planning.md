@@ -5,41 +5,17 @@
 
 - **Package key:** `fleet-planning`
 - **Scope:** Fleet: planner, sources, prompts, session profiles.
-- **Tasks:** 2 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
+- **Tasks:** 1 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
 
 ## Task index
 
-| ID                  | Type      | Severity | Title                                                                                                                              | Lines removed |
-| ------------------- | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-planning-B4` | bug       | medium   | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree |             0 |
-| `fleet-planning-B5` | bug       | medium   | A repository registered as ~/path leaves the planner in cleanup_pending forever                                                    |             0 |
-| `fleet-planning-D1` | dead-code | medium   | Delete the six exported Fleet*SourceInput types that nothing imports                                                               |            76 |
-| `fleet-planning-S1` | simplify  | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times                          |            65 |
+| ID                  | Type      | Severity | Title                                                                                                     | Lines removed |
+| ------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-planning-B5` | bug       | medium   | A repository registered as ~/path leaves the planner in cleanup_pending forever                           |             0 |
+| `fleet-planning-D1` | dead-code | medium   | Delete the six exported Fleet*SourceInput types that nothing imports                                      |            76 |
+| `fleet-planning-S1` | simplify  | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times |            65 |
 
 ## Bug fixes
-
-### `fleet-planning-B4` · Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/planner.ts`, `lib/orchestration.ts`, `lib/worktrees.ts`, `lib/git.ts`, `test/fleet-planner-runtime.test.ts`
-- **Find:** in `lib/fleet/planner.ts`, the line `const branchName = generateBranchName(`
-- **Symbol:** `startFleetPlanner`
-
-**Problem.** planner.ts:706 `const branchName = generateBranchName(`fleet-plan-...`)` gives `feature/fleet-plan-...`; it is persisted (741) and passed to spawnWorker as `branchName` (897). orchestration.ts:430 passes it on as `featureName: branchName`, and worktrees.ts:95 calls `generateBranchName(featureName)` again. git.ts:231 slugifies and prefixes, so the real branch is `feature/feature-fleet-plan-...`. The other Fleet launchers pass the bare feature name: plan-review.ts:1283 and task-review.ts:1577 `const branchName = generateBranchName(branchFeature);`, spawn.ts:123 `branchName: fleetWorkerFeatureName(input)`. On launch failure planner.ts:1041 uses the wrong name; cleanupPlanner's `git branch -D` fails, `show-ref` exits 1 (absent), and cleanup reports success. recoverPlannerIdentity (1324) compares `branch refs/heads/${planner.branchName}`, which never matches.
-
-**Failure scenario.** (1) The agent fails to start after its worktree was created: spawnWorker throws WorkerSpawnError without deleting anything, planner cleanup removes the worktree but leaves branch `feature/feature-fleet-plan-...` in the repository, once per failed attempt. (2) The server crashes between worktree creation and the session row insert: recovery searches for the wrong branch, so after the 15-minute timeout both worktree and branch stay on disk forever.
-
-**Change.**
-
-Replace lines 706-708 with ``const branchFeature = `fleet-plan-${run.id.slice(0, 8)}-${requestId.slice(0, 8)}`; const branchName = generateBranchName(branchFeature);`` and change line 897 in the spawnWorker call from `branchName,` to `branchName: branchFeature,`. Leave every other use of branchName unchanged.
-
-**Regression test.** In test/fleet-planner-runtime.test.ts read settings_json.planner.branchName inside the spawn mock (state is still `starting`) and expect `generateBranchName(state.spawn.mock.calls[0][0].branchName)` to equal it. Before the fix it is `feature/feature-fleet-plan-...` versus `feature/fleet-plan-...`. Also change the mocks that return `branch_name: options.branchName` (lines 240, 445, 710) to `generateBranchName(options.branchName)`, as the real spawnWorker does; otherwise the existing assertion at line 878 (`/^feature\/fleet-plan-/`) fails.
-
-**Verify.** `npm run test:unit -- test/fleet-planner-runtime.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Branches and worktree directories of new planners lose the duplicated prefix; planners already running keep the name stored from session.branch_name.
-
-**Commit.** `fix(fleet-planning): Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and`
 
 ### `fleet-planning-B5` · A repository registered as ~/path leaves the planner in cleanup_pending forever
 
