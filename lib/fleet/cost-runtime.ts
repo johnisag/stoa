@@ -52,16 +52,7 @@ interface FleetCostAccountRow {
 }
 
 function transaction<T>(db: Database.Database, fn: () => T): T {
-  if (db.inTransaction) return fn();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const value = fn();
-    db.exec("COMMIT");
-    return value;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  return db.inTransaction ? fn() : db.transaction(fn).immediate();
 }
 
 function watermark(row: FleetCostAccountRow): FleetCostWatermark {

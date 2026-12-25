@@ -184,15 +184,7 @@ function schedulerDeps(
 }
 
 function transaction<T>(db: Database.Database, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const value = fn();
-    db.exec("COMMIT");
-    return value;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  return db.transaction(fn).immediate();
 }
 
 function activePlaceholders(): string {

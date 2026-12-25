@@ -158,15 +158,7 @@ function lifecycleDeps(
 }
 
 function transaction<T>(db: Database.Database, callback: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = callback();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  return db.transaction(callback).immediate();
 }
 
 function cappedPositiveInteger(
