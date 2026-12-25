@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries, type Session } from "@/lib/db";
 import { restoreSnapshot } from "@/lib/snapshots";
+import { statusDetector } from "@/lib/status-detector";
+import { backendKeyForSession } from "@/lib/providers/registry";
 import {
   assertGenericSessionRouteAccess,
   genericSessionRouteFailure,
@@ -29,7 +31,10 @@ export async function POST(
     assertGenericSessionRouteAccess(session);
     // Don't rewind the working tree out from under a live agent — it may have
     // files open and would clobber/confuse its in-flight work.
-    if (session.status === "running") {
+    const { status } = await statusDetector.getStatusDetail(
+      backendKeyForSession(session)
+    );
+    if (status === "running") {
       return NextResponse.json(
         { error: "Stop the agent before rewinding" },
         { status: 409 }
