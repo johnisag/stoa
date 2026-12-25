@@ -19,7 +19,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { FileChanges } from "./FileChanges";
 import { CommitForm } from "./CommitForm";
-import { PRCreationModal } from "@/components/PRCreationModal";
 import { GitPanelTabs, type GitTab } from "./GitPanelTabs";
 import { CommitHistory } from "./CommitHistory";
 import { DiffView } from "@/components/DiffViewer/DiffModal";
@@ -119,7 +118,6 @@ export function GitPanel({
   const confirm = useConfirm();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<GitTab>("changes");
-  const [showPRModal, setShowPRModal] = useState(false);
 
   // Determine if we're in multi-repo mode
   const isMultiRepo = repositories.length > 0;
@@ -462,7 +460,6 @@ export function GitPanel({
         selectedFile={selectedFile}
         loadingDiff={loadingDiff}
         refreshing={isRefetching}
-        showPRModal={showPRModal}
         workingDirectory={workingDirectory}
         historyPath={historyPath}
         isMultiRepo={isMultiRepo}
@@ -489,8 +486,6 @@ export function GitPanel({
           // the changes list AND the PR badge refresh after a commit.
           queryClient.invalidateQueries({ queryKey: gitKeys.all });
         }}
-        onShowPRModal={() => setShowPRModal(true)}
-        onClosePRModal={() => setShowPRModal(false)}
         onCreatePR={() => createPRMutation.mutate()}
       />
     );
@@ -683,14 +678,6 @@ export function GitPanel({
           )}
         </div>
       </div>
-
-      {/* PR Creation Modal */}
-      {showPRModal && (
-        <PRCreationModal
-          workingDirectory={workingDirectory}
-          onClose={() => setShowPRModal(false)}
-        />
-      )}
     </div>
   );
 }
@@ -702,7 +689,6 @@ interface MobileGitPanelProps {
   selectedFile: SelectedFile | null;
   loadingDiff: boolean;
   refreshing: boolean;
-  showPRModal: boolean;
   workingDirectory: string;
   historyPath: string;
   isMultiRepo: boolean;
@@ -732,8 +718,6 @@ interface MobileGitPanelProps {
   onDiscard: (file: GitFile) => void;
   onBack: () => void;
   onCommit: () => void;
-  onShowPRModal: () => void;
-  onClosePRModal: () => void;
   onCreatePR: () => void;
 }
 
@@ -743,7 +727,6 @@ function MobileGitPanel({
   selectedFile,
   loadingDiff,
   refreshing,
-  showPRModal,
   workingDirectory,
   historyPath,
   isMultiRepo,
@@ -764,8 +747,6 @@ function MobileGitPanel({
   onDiscard,
   onBack,
   onCommit,
-  onShowPRModal,
-  onClosePRModal,
   onCreatePR,
 }: MobileGitPanelProps) {
   // History tab
@@ -931,14 +912,6 @@ function MobileGitPanel({
             Swipe right to stage, left to unstage
           </p>
         </div>
-      )}
-
-      {/* PR Creation Modal */}
-      {showPRModal && (
-        <PRCreationModal
-          workingDirectory={workingDirectory}
-          onClose={onClosePRModal}
-        />
       )}
     </div>
   );
