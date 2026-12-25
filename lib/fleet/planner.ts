@@ -1131,8 +1131,7 @@ export async function startFleetPlanner(
     return { error: message, status: 500 };
   }
 
-  const detail = getFleetRunDetail(runId);
-  return detail ? { run: detail } : { error: "failed to read fleet run" };
+  return readPlannerRun(runId);
 }
 
 async function cleanupPlanner(
@@ -1313,24 +1312,35 @@ async function recoverPlannerIdentity(
   return planner;
 }
 
+async function failPlanner(
+  runId: string,
+  planner: PlannerSettings,
+  error: string
+): Promise<void> {
+  if (queuePlannerTerminal(runId, planner, "failed", error)) {
+    await finalizePlannerCleanup(runId, {
+      ...planner,
+      state: "cleanup_pending",
+      finalState: "failed",
+      error,
+    });
+  }
+}
+
+function readPlannerRun(
+  runId: string
+): { run: FleetRunDetailDto } | { error: string } {
+  const detail = getFleetRunDetail(runId);
+  return detail ? { run: detail } : { error: "failed to read fleet run" };
+}
+
 async function rejectIneligiblePlannerSession(
   run: FleetRunRow,
   planner: PlannerSettings
 ): Promise<boolean> {
   const binding = plannerProviderBinding(getDb(), run, planner);
   if (!binding.error) return false;
-  const rejected = {
-    ...planner,
-    error: binding.error,
-    launchSettled: true,
-  } satisfies PlannerSettings;
-  if (queuePlannerTerminal(run.id, rejected, "failed", binding.error)) {
-    await finalizePlannerCleanup(run.id, {
-      ...rejected,
-      state: "cleanup_pending",
-      finalState: "failed",
-    });
-  }
+  await failPlanner(run.id, { ...planner, launchSettled: true }, binding.error);
   return true;
 }
 
@@ -1345,18 +1355,7 @@ async function rejectInvalidPlannerContract(
     error = "planner runtime identity is incomplete";
   }
   if (!error) return false;
-  const rejected = {
-    ...planner,
-    error,
-    launchSettled: true,
-  } satisfies PlannerSettings;
-  if (queuePlannerTerminal(run.id, rejected, "failed", error)) {
-    await finalizePlannerCleanup(run.id, {
-      ...rejected,
-      state: "cleanup_pending",
-      finalState: "failed",
-    });
-  }
+  await failPlanner(run.id, { ...planner, launchSettled: true }, error);
   return true;
 }
 
@@ -1369,8 +1368,7 @@ export async function cancelFleetPlanner(
   if (!run) return { error: "Fleet run not found", status: 404 };
   let planner = plannerSettings(run);
   if (!planner.requestId || !isActivePlannerState(planner.state)) {
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    return readPlannerRun(runId);
   }
   if (planner.state === "starting") {
     const recovered = await recoverPlannerIdentity(runId, planner);
@@ -1380,8 +1378,7 @@ export async function cancelFleetPlanner(
       // record with no runtime identity still needs to remain cancelable; it
       // cannot produce an ingestible result, and cleanup has nothing to adopt.
       if (await rejectInvalidPlannerContract(run, recovered)) {
-        const detail = getFleetRunDetail(runId);
-        return detail ? { run: detail } : { error: "failed to read fleet run" };
+        return readPlannerRun(runId);
       }
       const running = {
         ...recovered,
@@ -1399,8 +1396,7 @@ export async function cancelFleetPlanner(
           ["starting"]
         )
       ) {
-        const detail = getFleetRunDetail(runId);
-        return detail ? { run: detail } : { error: "failed to read fleet run" };
+        return readPlannerRun(runId);
       }
       planner = running;
       if (running.provider) clearFleetProviderCooldown(db, running.provider);
@@ -1425,8 +1421,7 @@ export async function cancelFleetPlanner(
     state: "cleanup_pending",
     finalState: "idle",
   });
-  const detail = getFleetRunDetail(runId);
-  return detail ? { run: detail } : { error: "failed to read fleet run" };
+  return readPlannerRun(runId);
 }
 
 export async function pollFleetPlanner(
@@ -1448,23 +1443,19 @@ export async function pollFleetPlanner(
       planner = recovered;
     }
     await finalizePlannerCleanup(runId, planner);
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    return readPlannerRun(runId);
   }
   if (!planner.requestId || !isActivePlannerState(planner.state)) {
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    return readPlannerRun(runId);
   }
   if (planner.state === "starting") {
     const recovered = await recoverPlannerIdentity(runId, planner);
     planner = recovered;
     if (await rejectInvalidPlannerContract(run, planner)) {
-      const detail = getFleetRunDetail(runId);
-      return detail ? { run: detail } : { error: "failed to read fleet run" };
+      return readPlannerRun(runId);
     }
     if (await rejectIneligiblePlannerSession(run, planner)) {
-      const detail = getFleetRunDetail(runId);
-      return detail ? { run: detail } : { error: "failed to read fleet run" };
+      return readPlannerRun(runId);
     }
     if (recovered.sessionId && recovered.worktreePath) {
       const running = {
@@ -1483,20 +1474,17 @@ export async function pollFleetPlanner(
           ["starting"]
         )
       ) {
-        const detail = getFleetRunDetail(runId);
-        return detail ? { run: detail } : { error: "failed to read fleet run" };
+        return readPlannerRun(runId);
       }
       planner = running;
       if (running.provider) clearFleetProviderCooldown(db, running.provider);
     }
   }
   if (await rejectInvalidPlannerContract(run, planner)) {
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    return readPlannerRun(runId);
   }
   if (await rejectIneligiblePlannerSession(run, planner)) {
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    return readPlannerRun(runId);
   }
   const plannerRequestId = planner.requestId as string;
   const startedAt = Date.parse(planner.startedAt ?? "");
@@ -1506,27 +1494,11 @@ export async function pollFleetPlanner(
   ) {
     if (planner.state === "starting")
       planner = await recoverPlannerIdentity(runId, planner);
-    if (
-      queuePlannerTerminal(
-        runId,
-        planner,
-        "failed",
-        "planner exceeded the 15-minute timeout"
-      )
-    ) {
-      await finalizePlannerCleanup(runId, {
-        ...planner,
-        state: "cleanup_pending",
-        finalState: "failed",
-        error: "planner exceeded the 15-minute timeout",
-      });
-    }
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    await failPlanner(runId, planner, "planner exceeded the 15-minute timeout");
+    return readPlannerRun(runId);
   }
   if (planner.state === "starting" || !planner.worktreePath) {
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    return readPlannerRun(runId);
   }
   const file = await readBoundedFleetPlannerFile(planner.resultPath as string);
   if (!("text" in file) && file.missing) {
@@ -1541,18 +1513,13 @@ export async function pollFleetPlanner(
         : false;
     }
     if (!alive) {
-      const error = "planner exited before producing its authenticated result";
-      if (queuePlannerTerminal(runId, planner, "failed", error)) {
-        await finalizePlannerCleanup(runId, {
-          ...planner,
-          state: "cleanup_pending",
-          finalState: "failed",
-          error,
-        });
-      }
+      await failPlanner(
+        runId,
+        planner,
+        "planner exited before producing its authenticated result"
+      );
     }
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    return readPlannerRun(runId);
   }
   const parsed =
     "text" in file
@@ -1569,16 +1536,8 @@ export async function pollFleetPlanner(
         )
       : ({ ok: false, error: file.error } as const);
   if (!parsed.ok) {
-    if (queuePlannerTerminal(runId, planner, "failed", parsed.error)) {
-      await finalizePlannerCleanup(runId, {
-        ...planner,
-        state: "cleanup_pending",
-        finalState: "failed",
-        error: parsed.error,
-      });
-    }
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    await failPlanner(runId, planner, parsed.error);
+    return readPlannerRun(runId);
   }
 
   const installed = availableProviders();
@@ -1586,21 +1545,11 @@ export async function pollFleetPlanner(
     ? (run.provider as ProviderId)
     : installed[0];
   if (!defaultProvider) {
-    if (
-      queuePlannerTerminal(
-        runId,
-        planner,
-        "failed",
-        "no installed agent provider is available"
-      )
-    ) {
-      await finalizePlannerCleanup(runId, {
-        ...planner,
-        state: "cleanup_pending",
-        finalState: "failed",
-        error: "no installed agent provider is available",
-      });
-    }
+    await failPlanner(
+      runId,
+      planner,
+      "no installed agent provider is available"
+    );
     return { error: "no installed agent provider is available", status: 409 };
   }
   let allocations: ReturnType<typeof allocateFleetAgents>;
@@ -1616,16 +1565,8 @@ export async function pollFleetPlanner(
       plannerError(
         error instanceof Error ? error.message : "planner allocation is invalid"
       ) ?? "planner allocation is invalid";
-    if (queuePlannerTerminal(runId, planner, "failed", message)) {
-      await finalizePlannerCleanup(runId, {
-        ...planner,
-        state: "cleanup_pending",
-        finalState: "failed",
-        error: message,
-      });
-    }
-    const detail = getFleetRunDetail(runId);
-    return detail ? { run: detail } : { error: "failed to read fleet run" };
+    await failPlanner(runId, planner, message);
+    return readPlannerRun(runId);
   }
   const indexByKey = new Map(
     parsed.tasks.map((task, index) => [task.key, index])
@@ -1643,8 +1584,7 @@ export async function pollFleetPlanner(
         ["running"]
       )
     ) {
-      const detail = getFleetRunDetail(runId);
-      return detail ? { run: detail } : { error: "failed to read fleet run" };
+      return readPlannerRun(runId);
     }
     planner = { ...planner, state: "finalizing" };
   }
@@ -1676,14 +1616,7 @@ export async function pollFleetPlanner(
     actor: "planner",
   });
   if ("error" in result) {
-    if (queuePlannerTerminal(runId, planner, "failed", result.error)) {
-      await finalizePlannerCleanup(runId, {
-        ...planner,
-        state: "cleanup_pending",
-        finalState: "failed",
-        error: result.error,
-      });
-    }
+    await failPlanner(runId, planner, result.error);
     return result;
   }
   const current = queries.getFleetRun(db).get(runId) as FleetRunRow | undefined;
