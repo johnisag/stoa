@@ -4832,23 +4832,31 @@ export async function authorizeFleetManualLanding(
     : { error: "Fleet run not found", status: 404 };
 }
 
-/**
- * Reopen a failed, already-authorized landing without minting or replaying
- * landing authority. The external target is read authoritatively first. Only
- * the bound base (safe to retry) or exact integration head (safe to recover)
- * can pass; an unreadable or third SHA remains locked for operator inspection.
- */
-export async function retryFailedFleetLanding(
+function failedLandingRecoveryMatches(
+  recovery: FleetFinalVerificationRetryStatus,
+  target: FleetMergeTarget,
+  expected: FleetLandingRecoveryPreconditions
+): boolean {
+  const preconditions = recovery.preconditions;
+  return (
+    recovery.available &&
+    recovery.action === "retry_landing" &&
+    recovery.operationId === expected.operationId &&
+    recovery.target === target &&
+    preconditions !== null &&
+    preconditions.planHash === expected.planHash &&
+    preconditions.executionHash === expected.executionHash &&
+    preconditions.baseSha === expected.baseSha &&
+    preconditions.integrationHeadSha === expected.integrationHeadSha
+  );
+}
+
+async function proveFailedLandingTarget(
+  deps: FleetMergeRuntimeDeps,
   runId: string,
   target: FleetMergeTarget,
-  actor: string,
-  expected: FleetLandingRecoveryPreconditions,
-  overrides: Partial<FleetMergeRuntimeDeps> = {}
-): Promise<
-  | { reopened: true; observedTargetSha: string }
-  | { error: string; status?: number }
-> {
-  const deps = runtimeDeps(overrides);
+  expected: FleetLandingRecoveryPreconditions
+): Promise<{ observedTargetSha: string } | { error: string; status?: number }> {
   const recoveryBlocked = fleetLaunchBlockedResult(deps.db, runId);
   if (recoveryBlocked) return recoveryBlocked;
   if (
@@ -4867,18 +4875,7 @@ export async function retryFailedFleetLanding(
     };
   }
   const recovery = inspectFailedLandingRecovery(deps.db, runId);
-  const recoveryPreconditions = recovery.preconditions;
-  if (
-    !recovery.available ||
-    recovery.action !== "retry_landing" ||
-    recovery.operationId !== expected.operationId ||
-    recovery.target !== target ||
-    !recoveryPreconditions ||
-    recoveryPreconditions.planHash !== expected.planHash ||
-    recoveryPreconditions.executionHash !== expected.executionHash ||
-    recoveryPreconditions.baseSha !== expected.baseSha ||
-    recoveryPreconditions.integrationHeadSha !== expected.integrationHeadSha
-  ) {
+  if (!failedLandingRecoveryMatches(recovery, target, expected)) {
     return {
       error: recovery.reason ?? "Failed landing recovery preconditions changed",
       status: 409,
@@ -4929,6 +4926,31 @@ export async function retryFailedFleetLanding(
       status: 503,
     };
   }
+
+  return { observedTargetSha };
+}
+
+/**
+ * Reopen a failed, already-authorized landing without minting or replaying
+ * landing authority. The external target is read authoritatively first. Only
+ * the bound base (safe to retry) or exact integration head (safe to recover)
+ * can pass; an unreadable or third SHA remains locked for operator inspection.
+ */
+export async function retryFailedFleetLanding(
+  runId: string,
+  target: FleetMergeTarget,
+  actor: string,
+  expected: FleetLandingRecoveryPreconditions,
+  overrides: Partial<FleetMergeRuntimeDeps> = {}
+): Promise<
+  | { reopened: true; observedTargetSha: string }
+  | { error: string; status?: number }
+> {
+  const deps = runtimeDeps(overrides);
+  const proof = await proveFailedLandingTarget(deps, runId, target, expected);
+  if ("error" in proof) return proof;
+  const { observedTargetSha } = proof;
+
   if (
     observedTargetSha !== expected.baseSha &&
     observedTargetSha !== expected.integrationHeadSha
@@ -4942,18 +4964,7 @@ export async function retryFailedFleetLanding(
   try {
     transaction(deps.db, () => {
       const current = inspectFailedLandingRecovery(deps.db, runId);
-      const currentPreconditions = current.preconditions;
-      if (
-        !current.available ||
-        current.action !== "retry_landing" ||
-        current.operationId !== expected.operationId ||
-        current.target !== target ||
-        !currentPreconditions ||
-        currentPreconditions.planHash !== expected.planHash ||
-        currentPreconditions.executionHash !== expected.executionHash ||
-        currentPreconditions.baseSha !== expected.baseSha ||
-        currentPreconditions.integrationHeadSha !== expected.integrationHeadSha
-      ) {
+      if (!failedLandingRecoveryMatches(current, target, expected)) {
         throw new Error("Failed landing recovery preconditions changed");
       }
       const now = deps.now().toISOString();
@@ -5038,108 +5049,10 @@ export async function abandonDivergedFleetLanding(
   | { error: string; status?: number }
 > {
   const deps = runtimeDeps(overrides);
-  const recoveryBlocked = fleetLaunchBlockedResult(deps.db, runId);
-  if (recoveryBlocked) return recoveryBlocked;
-  if (
-    (target !== "local" && target !== "github_pr") ||
-    !expected.operationId ||
-    expected.operationId.length > 128 ||
-    /[\u0000-\u001f\u007f]/.test(expected.operationId) ||
-    !validSha(expected.baseSha) ||
-    !validSha(expected.integrationHeadSha) ||
-    !/^[0-9a-f]{64}$/i.test(expected.planHash) ||
-    !/^[0-9a-f]{64}$/i.test(expected.executionHash)
-  ) {
-    return {
-      error: "Exact failed-landing recovery preconditions are required",
-      status: 400,
-    };
-  }
+  const proof = await proveFailedLandingTarget(deps, runId, target, expected);
+  if ("error" in proof) return proof;
+  const { observedTargetSha } = proof;
 
-  const recovery = inspectFailedLandingRecovery(deps.db, runId);
-  const recoveryPreconditions = recovery.preconditions;
-  if (
-    !recovery.available ||
-    recovery.action !== "retry_landing" ||
-    recovery.operationId !== expected.operationId ||
-    recovery.target !== target ||
-    !recoveryPreconditions ||
-    recoveryPreconditions.planHash !== expected.planHash ||
-    recoveryPreconditions.executionHash !== expected.executionHash ||
-    recoveryPreconditions.baseSha !== expected.baseSha ||
-    recoveryPreconditions.integrationHeadSha !== expected.integrationHeadSha
-  ) {
-    return {
-      error: recovery.reason ?? "Failed landing recovery preconditions changed",
-      status: 409,
-    };
-  }
-
-  const liveMergeAuthorization = deps.db
-    .prepare(
-      `SELECT 1 FROM fleet_action_authorizations
-       WHERE fleet_run_id = ? AND action = 'merge' AND status = 'authorized'
-       LIMIT 1`
-    )
-    .get(runId);
-  const liveMergeOperation = deps.db
-    .prepare(
-      `SELECT 1 FROM fleet_merge_operations
-       WHERE fleet_run_id = ? AND id <> ?
-         AND state IN ('pending','running','waiting') LIMIT 1`
-    )
-    .get(runId, expected.operationId);
-  if (liveMergeAuthorization || liveMergeOperation) {
-    return {
-      error: "A live Fleet landing action still exists",
-      status: 409,
-    };
-  }
-
-  const run = queries.getFleetRun(deps.db).get(runId) as FleetMergeRunRow;
-  const tasks = queries
-    .listFleetTasksForRun(deps.db)
-    .all(runId) as FleetTaskRow[];
-  const resolvedTarget = resolveFleetMergeTarget(deps.db, run, tasks);
-  if (!resolvedTarget || (target === "github_pr" && !resolvedTarget.repoSlug)) {
-    return { error: "Fleet landing target is unavailable", status: 409 };
-  }
-
-  let observedTargetSha: string;
-  try {
-    if (target === "local") {
-      observedTargetSha = await localLandingTargetHead(
-        deps,
-        resolvedTarget.repoPath,
-        `refs/heads/${resolvedTarget.baseBranch}`
-      );
-    } else {
-      const githubRemote = await verifiedGitHubLandingRemoteUrl(
-        deps,
-        resolvedTarget.repoPath,
-        resolvedTarget.repoSlug!
-      );
-      const observed = await landingRemoteBranchHead(
-        deps,
-        resolvedTarget.repoPath,
-        resolvedTarget.baseBranch,
-        githubRemote
-      );
-      if (!observed) {
-        return {
-          error:
-            "GitHub target ref is missing; terminal landing recovery remains locked",
-          status: 409,
-        };
-      }
-      observedTargetSha = observed;
-    }
-  } catch (error) {
-    return {
-      error: `Authoritative target-ref proof failed: ${boundedError(error)}`,
-      status: 503,
-    };
-  }
   if (
     !validSha(observedTargetSha) ||
     observedTargetSha === expected.baseSha ||
@@ -5154,20 +5067,10 @@ export async function abandonDivergedFleetLanding(
   try {
     transaction(deps.db, () => {
       const current = inspectFailedLandingRecovery(deps.db, runId);
-      const currentPreconditions = current.preconditions;
-      if (
-        !current.available ||
-        current.action !== "retry_landing" ||
-        current.operationId !== expected.operationId ||
-        current.target !== target ||
-        !currentPreconditions ||
-        currentPreconditions.planHash !== expected.planHash ||
-        currentPreconditions.executionHash !== expected.executionHash ||
-        currentPreconditions.baseSha !== expected.baseSha ||
-        currentPreconditions.integrationHeadSha !== expected.integrationHeadSha
-      ) {
+      if (!failedLandingRecoveryMatches(current, target, expected)) {
         throw new Error("Failed landing recovery preconditions changed");
       }
+
       const conflictingActivity = deps.db
         .prepare(
           `SELECT 1
