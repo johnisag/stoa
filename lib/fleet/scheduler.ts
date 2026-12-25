@@ -35,7 +35,6 @@ import {
   spawnFleetWorker,
   type FleetSpawnResult,
 } from "./spawn";
-import { executeFleetWorker } from "./executor";
 import { fleetProviderRetryNotBefore } from "./backoff";
 import {
   hashFleetAutomationPolicy,
@@ -147,7 +146,7 @@ function schedulerDeps(
   return {
     db,
     now: overrides.now ?? (() => new Date()),
-    spawn: overrides.spawn ?? executeFleetWorker,
+    spawn: overrides.spawn ?? spawnFleetWorker,
     sessionExists:
       overrides.sessionExists ??
       ((session) => fleetSessionBackendExists(session)),
