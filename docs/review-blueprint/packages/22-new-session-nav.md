@@ -5,40 +5,16 @@
 
 - **Package key:** `new-session-nav`
 - **Scope:** New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings.
-- **Tasks:** 1 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −190 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −190 lines
 
 ## Task index
 
 | ID                   | Type     | Severity | Title                                                                                                | Lines removed |
 | -------------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------- | ------------: |
-| `new-session-nav-B4` | bug      | medium   | New Session: a late git check for a previous folder overwrites the current folder's git state        |             0 |
 | `new-session-nav-S1` | simplify | medium   | The settings menu's 'only wired items show' filter can never filter anything                         |           110 |
 | `new-session-nav-S2` | simplify | medium   | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it |            80 |
 
 ## Bug fixes
-
-### `new-session-nav-B4` · New Session: a late git check for a previous folder overwrites the current folder's git state
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/NewSessionDialog/hooks/useNewSessionForm.ts`, `components/NewSessionDialog/WorkingDirectoryInput.tsx`, `test/new-session-project.test.tsx`
-- **Find:** in `components/NewSessionDialog/hooks/useNewSessionForm.ts`, the line `const checkGitRepo = useCallback(async (path: string) => {`
-- **Symbol:** `checkGitRepo`
-
-**Problem.** The debounce effect only clears its timer (`return () => clearTimeout(timer)`, 193). A `fetch("/api/git/check")` already in flight is never cancelled, and its answer is applied unconditionally: `setGitInfo(data)`, `setBaseBranch`, `setUseWorktree(...)`, `setFeatureName(...)` (161-177). Answer times differ a lot by folder: for a non-git folder the route scans two levels with `findGitReposUnder(resolved, 2)` (app/api/git/check/route.ts:81). The sibling secret scan on the same field already does this correctly with an AbortController (WorkingDirectoryInput.tsx:31-48).
-
-**Failure scenario.** The user types a big parent folder, pauses for more than 500 ms, then finishes typing the path of a git repo inside it. The repo's answer arrives first, the parent's slower answer second. The dialog now shows the parent's repo list and `useWorktree` is false, so Create runs the agent in the main checkout instead of a new worktree. In the other order a non-repo folder shows worktree options and Create fails with "Failed to create worktree". Expected: only the answer for the folder in the field counts.
-
-**Change.**
-
-1. Signature: `const checkGitRepo = useCallback(async (path: string, signal: AbortSignal) => {`. 2) Add `signal,` to the fetch options. 3) Directly after `const data = await res.json();` add `if (signal.aborted) return;`. 4) As the first line inside `catch {` add `if (signal.aborted) return;`. 5) Leave `finally { setCheckingGit(false); }` as it is. 6) Effect body: `const controller = new AbortController(); const timer = setTimeout(() => { checkGitRepo(trimmedDirectory, controller.signal); }, 500); return () => { clearTimeout(timer); controller.abort(); };`.
-
-**Regression test.** test/new-session-project.test.tsx with vi.useFakeTimers() and a fetch stub that returns one deferred response per body.path. Set the directory to /work/parent, advance 500 ms, set it to /work/parent/repo, advance 500 ms. Resolve the repo first ({ isGitRepo: true, branches: ["main"], defaultBranch: "main" }), then the parent ({ isGitRepo: false, subRepos: [{ path: "/work/parent/repo", name: "repo" }] }). Expect gitInfo.isGitRepo and useWorktree to stay true (both false today).
-
-**Verify.** `npm run test:unit -- test/new-session-project.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** The `finally` must stay unconditional. If it is skipped for aborted requests, the spinner sticks when the next folder is "~", because that path returns before touching checkingGit.
-
-**Commit.** `fix(new-session-nav): New Session: a late git check for a previous folder overwrites the current folder's git st`
 
 ## Simplifications
 
