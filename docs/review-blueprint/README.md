@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **34 tasks in 17 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 14 dead-code removals and 20 simplifications, removing
-an estimated 4472 lines.
+The result is **33 tasks in 17 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 13 dead-code removals and 20 simplifications, removing
+an estimated 4392 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -119,7 +119,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
 | 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |     0 |         0 |        1 |                 80 |
-| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |     0 |         1 |        1 |                 70 |
+| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |     0 |         0 |        1 |                -10 |
 | 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |     0 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |     0 |         0 |        2 |                295 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |     0 |         0 |        1 |                 79 |
@@ -135,7 +135,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |    **14** |   **20** |           **4472** |
+|     | **Total**                                                                                                             | **0** |    **13** |   **20** |           **4392** |
 
 ## Bug fixes by severity
 
@@ -150,32 +150,31 @@ an edge case; **low** = rare and cosmetic.
 
 The 25 dead-code and simplification tasks with the largest estimated payoff.
 
-| Est. lines | ID                                                             | Type      | Title                                                                                                                          |
-| ---------: | -------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
-|        690 | [`fleet-supervision-D1`](packages/07-fleet-supervision.md)     | dead-code | Remove the supervisor recommendation write path, which nothing calls                                                           |
-|        515 | [`session-api-D1`](packages/16-session-api.md)                 | dead-code | Three session routes nothing calls: /pr, /preview and /events                                                                  |
-|        480 | [`git-ui-D1`](packages/18-git-ui.md)                           | dead-code | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                                  |
-|        406 | [`files-notes-D1`](packages/19-files-notes.md)                 | dead-code | components/DirectoryPicker.tsx is an unused second folder picker (422 lines)                                                   |
-|        295 | [`git-ui-D2`](packages/18-git-ui.md)                           | dead-code | PRCreationModal can never open: nothing sets showPRModal to true                                                               |
-|        200 | [`fleet-supervision-S1`](packages/07-fleet-supervision.md)     | simplify  | Collapse the strong-confinement layer, which always evaluates to false                                                         |
-|        198 | [`fleet-core-S1`](packages/04-fleet-core.md)                   | simplify  | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction      |
-|        195 | [`git-ui-D3`](packages/18-git-ui.md)                           | dead-code | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                                        |
-|        180 | [`projects-devservers-D1`](packages/20-projects-devservers.md) | dead-code | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries        |
-|        180 | [`projects-devservers-D2`](packages/20-projects-devservers.md) | dead-code | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes       |
-|        155 | [`app-shell-S1`](packages/21-app-shell.md)                     | simplify  | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                                 |
-|        145 | [`git-ui-D4`](packages/18-git-ui.md)                           | dead-code | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                             |
-|        140 | [`app-shell-S2`](packages/21-app-shell.md)                     | simplify  | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                      |
-|        130 | [`session-automation-D1`](packages/17-session-automation.md)   | dead-code | Fork-baseline netting of split standard/long-context token buckets can never run                                               |
-|        115 | [`fleet-api-D1`](packages/09-fleet-api.md)                     | dead-code | NavIconButton label mode, footer variant, count badge and tooltip hint                                                         |
-|        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md)         | simplify  | The settings menu's 'only wired items show' filter can never filter anything                                                   |
-|        105 | [`fleet-review-S1`](packages/03-fleet-review.md)               | simplify  | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other      |
-|        105 | [`fleet-core-S2`](packages/04-fleet-core.md)                   | simplify  | Delete the unused remote-executor layer around worker launch                                                                   |
-|         90 | [`schedules-S1`](packages/14-schedules.md)                     | simplify  | One schedule error mapper is copied into six route files                                                                       |
-|         88 | [`fleet-merge-S1`](packages/01-fleet-merge.md)                 | simplify  | Landing retry and landing abandon are copies of each other up to the last step                                                 |
-|         84 | [`fleet-approvals-S1`](packages/05-fleet-approvals.md)         | simplify  | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice                        |
-|         80 | [`fleet-scheduler-D2`](packages/02-fleet-scheduler.md)         | dead-code | Dead helpers: resolveBaseBranch, the resource-type mapping in releaseWorkerResources, and the test-only admitFleetResourceWave |
-|         80 | [`fleet-supervision-D2`](packages/07-fleet-supervision.md)     | dead-code | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued             |
-|         80 | [`fleet-api-S1`](packages/09-fleet-api.md)                     | simplify  | Use the server's response types instead of three hand-written copies                                                           |
+| Est. lines | ID                                                             | Type      | Title                                                                                                                     |
+| ---------: | -------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
+|        690 | [`fleet-supervision-D1`](packages/07-fleet-supervision.md)     | dead-code | Remove the supervisor recommendation write path, which nothing calls                                                      |
+|        515 | [`session-api-D1`](packages/16-session-api.md)                 | dead-code | Three session routes nothing calls: /pr, /preview and /events                                                             |
+|        480 | [`git-ui-D1`](packages/18-git-ui.md)                           | dead-code | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                             |
+|        406 | [`files-notes-D1`](packages/19-files-notes.md)                 | dead-code | components/DirectoryPicker.tsx is an unused second folder picker (422 lines)                                              |
+|        295 | [`git-ui-D2`](packages/18-git-ui.md)                           | dead-code | PRCreationModal can never open: nothing sets showPRModal to true                                                          |
+|        200 | [`fleet-supervision-S1`](packages/07-fleet-supervision.md)     | simplify  | Collapse the strong-confinement layer, which always evaluates to false                                                    |
+|        198 | [`fleet-core-S1`](packages/04-fleet-core.md)                   | simplify  | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |
+|        195 | [`git-ui-D3`](packages/18-git-ui.md)                           | dead-code | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                                   |
+|        180 | [`projects-devservers-D1`](packages/20-projects-devservers.md) | dead-code | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries   |
+|        180 | [`projects-devservers-D2`](packages/20-projects-devservers.md) | dead-code | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes  |
+|        155 | [`app-shell-S1`](packages/21-app-shell.md)                     | simplify  | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                            |
+|        145 | [`git-ui-D4`](packages/18-git-ui.md)                           | dead-code | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                        |
+|        140 | [`app-shell-S2`](packages/21-app-shell.md)                     | simplify  | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                 |
+|        130 | [`session-automation-D1`](packages/17-session-automation.md)   | dead-code | Fork-baseline netting of split standard/long-context token buckets can never run                                          |
+|        115 | [`fleet-api-D1`](packages/09-fleet-api.md)                     | dead-code | NavIconButton label mode, footer variant, count badge and tooltip hint                                                    |
+|        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md)         | simplify  | The settings menu's 'only wired items show' filter can never filter anything                                              |
+|        105 | [`fleet-review-S1`](packages/03-fleet-review.md)               | simplify  | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other |
+|        105 | [`fleet-core-S2`](packages/04-fleet-core.md)                   | simplify  | Delete the unused remote-executor layer around worker launch                                                              |
+|         90 | [`schedules-S1`](packages/14-schedules.md)                     | simplify  | One schedule error mapper is copied into six route files                                                                  |
+|         88 | [`fleet-merge-S1`](packages/01-fleet-merge.md)                 | simplify  | Landing retry and landing abandon are copies of each other up to the last step                                            |
+|         84 | [`fleet-approvals-S1`](packages/05-fleet-approvals.md)         | simplify  | approval-controls.ts re-declares three types and one constant that already exist elsewhere in the slice                   |
+|         80 | [`fleet-supervision-D2`](packages/07-fleet-supervision.md)     | dead-code | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued        |
+|         80 | [`fleet-api-S1`](packages/09-fleet-api.md)                     | simplify  | Use the server's response types instead of three hand-written copies                                                      |
 
 ## Overlaps
 
@@ -197,7 +196,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/plan-review.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/planner.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-planning-S1`](packages/06-fleet-planning.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/resource-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
-- `lib/fleet/scheduler.ts`: [`fleet-scheduler-D2`](packages/02-fleet-scheduler.md), [`fleet-scheduler-S1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
+- `lib/fleet/scheduler.ts`: [`fleet-scheduler-S1`](packages/02-fleet-scheduler.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-core-S2`](packages/04-fleet-core.md)
 - `lib/fleet/service.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/session-admission.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
 - `lib/fleet/spawn.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)

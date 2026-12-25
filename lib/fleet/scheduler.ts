@@ -54,7 +54,6 @@ import {
   recordFleetProviderCooldown,
   releaseFleetRuntimeResources,
 } from "./resource-runtime";
-import type { FleetResourceKind } from "./resource-admission";
 import { reconcileFleetRenderedStatuses } from "./status-runtime";
 import {
   FLEET_INTERRUPT_DEFAULT_GRACE_MS,
@@ -285,35 +284,18 @@ function releaseWorkerResources(
   db: Database.Database,
   workerId: string,
   nowIso: string,
-  resourceType?: string
+  resourceType?: "git_operation"
 ): void {
   db.prepare(
     `UPDATE fleet_resource_leases SET status = 'released', released_at = ?
     WHERE worker_id = ? AND status = 'reserved'
       AND (? IS NULL OR resource_type = ?)`
   ).run(nowIso, workerId, resourceType ?? null, resourceType ?? null);
-  const runtimeType: FleetResourceKind | undefined =
-    resourceType === "worktree"
-      ? "repo_worktree"
-      : resourceType === "pty" ||
-          resourceType === "transport_host" ||
-          resourceType === "provider" ||
-          resourceType === "verifier" ||
-          resourceType === "git_operation" ||
-          resourceType === "merge_operation" ||
-          resourceType === "repo_worktree" ||
-          resourceType === "disk_bytes" ||
-          resourceType === "output_bytes_per_minute" ||
-          resourceType === "artifact_bytes_per_minute" ||
-          resourceType === "event_bytes_per_minute" ||
-          resourceType === "event_fanout_per_minute"
-        ? resourceType
-        : undefined;
   releaseFleetRuntimeResources(db, {
     ownerType: "worker",
     ownerId: workerId,
     now: new Date(nowIso),
-    resourceTypes: runtimeType ? [runtimeType] : undefined,
+    resourceTypes: resourceType ? [resourceType] : undefined,
   });
 }
 
@@ -642,20 +624,6 @@ function resolveClaimsWorkingDirectory(
   return firstTask
     ? resolveWorkingDirectory(db, run, firstTask)
     : resolveRunWorkingDirectory(db, run);
-}
-
-function resolveBaseBranch(
-  db: Database.Database,
-  run: FleetRunRow,
-  task: FleetTaskRow
-): string {
-  if (task.base_branch) return task.base_branch;
-  if (run.repo_id) {
-    const repo = queries.getDispatchRepo(db).get(run.repo_id) as
-      DispatchRepo | undefined;
-    if (repo?.base_branch) return repo.base_branch;
-  }
-  return "main";
 }
 
 async function resolveFleetRunCurrentBaseSha(
@@ -1205,7 +1173,6 @@ function leaseOne(
       run: { ...run, scheduler_epoch: epoch },
       task: {
         ...task,
-        base_branch: resolveBaseBranch(db, run, task),
         current_attempt: attempt,
         spawn_request_id: spawnRequestId,
       },

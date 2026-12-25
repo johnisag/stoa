@@ -329,28 +329,3 @@ export function evaluateFleetResourceAdmission(input: {
   );
   return { admitted: blocked.length === 0, blocked };
 }
-
-/** Deterministically admit a bounded wave while updating in-memory lease use. */
-export function admitFleetResourceWave<T>(input: {
-  limits: FleetResourceLimits;
-  usage: readonly FleetResourceUnits[];
-  candidates: readonly T[];
-  resources: (candidate: T) => readonly FleetResourceUnits[];
-}): T[] {
-  const usage = [...input.usage];
-  const admitted: T[] = [];
-  for (const candidate of input.candidates.slice(0, FLEET_MAX_TOTAL_WORKERS)) {
-    const requested = input.resources(candidate);
-    if (
-      !evaluateFleetResourceAdmission({
-        limits: input.limits,
-        usage,
-        requested,
-      }).admitted
-    )
-      continue;
-    admitted.push(candidate);
-    usage.push(...requested);
-  }
-  return admitted;
-}
