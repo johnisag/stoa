@@ -18,7 +18,7 @@ import type {
 } from "@/lib/fleet/types";
 import type { FleetSupervisorSnapshot } from "@/lib/fleet/supervisor-types";
 import type { FleetApprovalControlPreviewDto } from "@/lib/fleet/approval-control-types";
-import type { FleetMergeStatusDto } from "@/data/fleet/queries";
+import type { FleetMergeStatus } from "@/lib/fleet/merge-runtime";
 
 const state = vi.hoisted(() => ({
   detail: null as FleetRunDetailDto | null,
@@ -41,7 +41,7 @@ const state = vi.hoisted(() => ({
   projectsError: null as Error | null,
   reposRefetch: vi.fn(async () => undefined),
   projectsRefetch: vi.fn(async () => undefined),
-  mergeStatus: null as FleetMergeStatusDto | null,
+  mergeStatus: null as FleetMergeStatus | null,
   cancellationPreview: null as FleetDestructiveActionPreview | null,
   cancellationRefetch: vi.fn(),
   cancelError: null as Error | null,
@@ -1491,6 +1491,8 @@ describe("FleetManagementView status drilldowns", () => {
             taskId: null,
             type: "final_verify",
             state: "completed",
+            expectedBaseSha: baseSha,
+            expectedTaskHeadSha: null,
             resultHeadSha: integrationHeadSha,
             attemptCount: 1,
             error: null,
@@ -1506,6 +1508,11 @@ describe("FleetManagementView status drilldowns", () => {
           attemptCount: 0,
           maxAttempts: 3,
           preconditions: null,
+          target: null,
+          targetRef: null,
+          requiredTargetSha: null,
+          integrationHeadSha: null,
+          instructions: null,
         },
       };
 
@@ -1614,6 +1621,9 @@ describe("FleetManagementView status drilldowns", () => {
           taskId: null,
           type: "final_verify",
           state: "failed",
+          expectedBaseSha: baseSha,
+          expectedTaskHeadSha: null,
+          resultHeadSha: null,
           attemptCount: 1,
           error: "Fleet artifact_bytes_total quota exceeded",
           updatedAt: "2026-08-01T10:01:00.000Z",
@@ -1633,6 +1643,11 @@ describe("FleetManagementView status drilldowns", () => {
           baseSha,
           integrationHeadSha,
         },
+        target: null,
+        targetRef: null,
+        requiredTargetSha: null,
+        integrationHeadSha: null,
+        instructions: null,
       },
     };
 
@@ -1721,6 +1736,9 @@ describe("FleetManagementView status drilldowns", () => {
           taskId: null,
           type: "local_finalize",
           state: "failed",
+          expectedBaseSha: baseSha,
+          expectedTaskHeadSha: null,
+          resultHeadSha: null,
           attemptCount: 1,
           error: "The local target could not be updated",
           updatedAt: "2026-08-01T10:02:00.000Z",
