@@ -5,14 +5,13 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 0 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
+- **Tasks:** 0 bug fixes · 3 dead-code removals · 1 simplifications · ≈ −890 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                  | Lines removed |
 | ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
 | `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear          |           480 |
-| `git-ui-D2` | dead-code | high     | PRCreationModal can never open: nothing sets showPRModal to true                                       |           295 |
 | `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                |           195 |
 | `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option     |           145 |
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule |            70 |
@@ -53,29 +52,6 @@ A. components/GitPanel/index.tsx
 **Risk.** The fold (A2) is the only step that moves code. Let tsc catch missed renames, then check on a phone-width window: Changes list, deleted-file diff with Back and Stage, History tab, commit form. Keep the `loading`, `isError` and `!status` early returns above the folded body.
 
 **Commit.** `chore(git-ui): GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never app`
-
-### `git-ui-D2` · PRCreationModal can never open: nothing sets showPRModal to true
-
-- **Payoff:** high (≈ −295 lines) · **Confidence:** high
-- **Files:** `components/PRCreationModal.tsx`, `components/GitPanel/index.tsx`
-- **Find:** in `components/PRCreationModal.tsx`, the line `interface PRCreationModalProps {`
-- **Symbol:** `PRCreationModal`
-
-**What is dead.** PRCreationModal can never open: nothing sets showPRModal to true.
-
-**Proof.** `rg PRCreationModal` finds only its own file and components/GitPanel/index.tsx. `rg setShowPRModal`: line 122 (`useState(false)`), 493 and 691 (set to false), and 492 `onShowPRModal={() => setShowPRModal(true)}`. MobileGitPanel destructures `onShowPRModal` (763) but never calls it (tsc TS6133: 'onShowPRModal' is declared but its value is never read). Commit 2f3589e replaced the trigger `onCreatePR={() => setShowPRModal(true)}` with `createPRMutation.mutate()`. The modal would also crash today: it calls GET /api/git/pr without `generate=true`, which returns no suggestedTitle, and then renders `title.trim()`. No test references it.
-
-**Change.**
-
-1. Delete components/PRCreationModal.tsx.
-2. In components/GitPanel/index.tsx delete the import (22), the `showPRModal` state (122), the desktop modal JSX (687-693), the props `showPRModal`, `onShowPRModal` and `onClosePRModal` where they are passed (467, 492, 493), typed (705, 733, 734) and destructured (744, 763, 764), and the mobile modal JSX (929-935).
-   Keep useCreatePR and the Create PR buttons: they are the live flow.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** None expected. After the edit `rg "PRCreationModal|PRModal"` must return nothing and tsc must pass.
-
-**Commit.** `chore(git-ui): PRCreationModal can never open: nothing sets showPRModal to true`
 
 ### `git-ui-D3` · The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff
 
