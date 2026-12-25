@@ -20,14 +20,7 @@ export const FLEET_SUPERVISOR_SNAPSHOT_VERSION = 1 as const;
 export const FLEET_SUPERVISOR_RULES_VERSION = 1 as const;
 
 export type FleetSupervisorRecommendationKind =
-  | "approval"
-  | "retry"
-  | "inspect"
-  | "pause"
-  | "merge_readiness"
-  | "replan"
-  | "grouping"
-  | "merge_order";
+  "approval" | "retry" | "inspect" | "pause" | "merge_readiness";
 
 export type FleetSupervisorAttentionSeverity = "critical" | "warning" | "info";
 
@@ -179,25 +172,4 @@ export interface FleetSupervisorSnapshotState {
 export interface FleetSupervisorSnapshot extends FleetSupervisorSnapshotState {
   recommendations: FleetSupervisorRecommendation[];
   snapshotHash: string;
-}
-
-export type FleetExternalSupervisorSource = "external_ai" | "conductor";
-
-export interface FleetExternalSupervisorAction {
-  kind: FleetSupervisorRecommendationKind;
-  taskId: string | null;
-  /** Ordered, bounded task scope for grouping/re-plan/merge-order advice. */
-  taskIds?: string[];
-  rationale: string;
-}
-
-export interface AppendFleetSupervisorRecommendationInput {
-  expectedSnapshotHash: string;
-  expectedPlanHash: string | null;
-  expectedPolicyHash: string | null;
-  expectedExecutionHash: string;
-  expectedBaseSha: string | null;
-  source: FleetExternalSupervisorSource;
-  summary: string;
-  actions: FleetExternalSupervisorAction[];
 }

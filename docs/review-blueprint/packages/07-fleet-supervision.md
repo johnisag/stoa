@@ -5,43 +5,18 @@
 
 - **Package key:** `fleet-supervision`
 - **Scope:** Fleet: supervisor, automation, verification, capabilities.
-- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −970 lines
+- **Tasks:** 0 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −280 lines
 
 ## Task index
 
 | ID                     | Type      | Severity | Title                                                                                                              | Lines removed |
 | ---------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `fleet-supervision-D1` | dead-code | high     | Remove the supervisor recommendation write path, which nothing calls                                               |           690 |
 | `fleet-supervision-D2` | dead-code | medium   | Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued |            80 |
 | `fleet-supervision-S1` | simplify  | medium   | Collapse the strong-confinement layer, which always evaluates to false                                             |           200 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `fleet-supervision-D1` · Remove the supervisor recommendation write path, which nothing calls
-
-- **Payoff:** high (≈ −690 lines) · **Confidence:** high
-- **Files:** `lib/fleet/supervisor.ts`, `app/api/fleet/runs/[id]/supervisor/route.ts`, `lib/fleet/supervisor-types.ts`, `test/fleet-supervisor.test.ts`
-- **Find:** in `lib/fleet/supervisor.ts`, the line `export function appendFleetSupervisorRecommendation(`
-- **Symbol:** `appendFleetSupervisorRecommendation`
-
-**What is dead.** Remove the supervisor recommendation write path, which nothing calls.
-
-**Proof.** `git grep` over the whole repo for appendFleetSupervisorRecommendation, parseFleetSupervisorRecommendationInput, AppendFleetSupervisorRecommendation*, FleetExternalSupervisorAction, FleetSupervisorWriteDeps, FLEET_SUPERVISOR_JSON_BODY_MAX, 'fleet_supervisor_recommendation' and 'supervisor_recommendation_appended' matches only supervisor.ts, supervisor-types.ts, the route and test/fleet-supervisor.test.ts. The only client of the URL is data/fleet/queries.ts:407, a GET. MCP only reads the snapshot (mcp/orchestration-tools.ts:282). docs/ and README.md do not mention it, and nothing ever reads the stored artifact. The kinds "replan", "grouping" and "merge_order" appear only in this parser, its type and its test.
-
-**Change.**
-
-1. lib/fleet/supervisor.ts: delete lines 870-1246 (isObject to the end of the file). Delete the constants FLEET_SUPERVISOR_JSON_BODY_MAX (42) and EXTERNAL_RECOMMENDATION_CAP (47). Change line 1 to `import { createHash } from "node:crypto";`. Delete the ./durable-write import (5-9) and the type imports AppendFleetSupervisorRecommendationInput and FleetExternalSupervisorAction (21-22). Keep digest, gitSha, stableHash and snapshotHash; they are still used.
-2. app/api/fleet/runs/[id]/supervisor/route.ts: delete the POST function and keep GET unchanged. Import only `NextResponse` from "next/server" and `getFleetSupervisorSnapshot` from "@/lib/fleet/supervisor"; delete the requireAdmin and readCappedJsonBody imports.
-3. lib/fleet/supervisor-types.ts: delete lines 184-203 (FleetExternalSupervisorSource, FleetExternalSupervisorAction, AppendFleetSupervisorRecommendationInput) and the kinds on lines 28-30, ending the union with `| "merge_readiness";`.
-4. test/fleet-supervisor.test.ts: delete the helpers recommendationInput (127-149) and snapshotFleetTables (151-170), the six tests on lines 319-508, and the imports they alone use: createHash, NextRequest, appendFleetSupervisorRecommendation, parseFleetSupervisorRecommendationInput, AppendFleetSupervisorRecommendationInput and postSupervisorRecommendation. Keep every other test.
-
-**Verify.** `npm run test:unit -- test/fleet-supervisor.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. It removes an admin-only, undocumented HTTP endpoint, so an outside script that posts to it would get 405. Existing artifact rows are untouched. insertFleetArtifact, insertFleetEvent and prepareFleetArtifactBody still have other callers.
-
-**Commit.** `chore(fleet-supervision): Remove the supervisor recommendation write path, which nothing calls`
 
 ### `fleet-supervision-D2` · Remove capability parts only tests use: in-memory revoke, atomicConsumption, four actions that can never be issued
 
