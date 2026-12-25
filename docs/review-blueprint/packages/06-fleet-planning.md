@@ -5,39 +5,17 @@
 
 - **Package key:** `fleet-planning`
 - **Scope:** Fleet: planner, sources, prompts, session profiles.
-- **Tasks:** 0 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −65 lines
 
 ## Task index
 
-| ID                  | Type      | Severity | Title                                                                                                     | Lines removed |
-| ------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-planning-D1` | dead-code | medium   | Delete the six exported Fleet*SourceInput types that nothing imports                                      |            76 |
-| `fleet-planning-S1` | simplify  | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times |            65 |
+| ID                  | Type     | Severity | Title                                                                                                     | Lines removed |
+| ------------------- | -------- | -------- | --------------------------------------------------------------------------------------------------------- | ------------: |
+| `fleet-planning-S1` | simplify | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times |            65 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `fleet-planning-D1` · Delete the six exported Fleet*SourceInput types that nothing imports
-
-- **Payoff:** medium (≈ −76 lines) · **Confidence:** high
-- **Files:** `lib/fleet/sources.ts`
-- **Find:** in `lib/fleet/sources.ts`, the line `export type FleetSourceInput =`
-- **Symbol:** `FleetSourceInput`
-
-**What is dead.** Delete the six exported Fleet*SourceInput types that nothing imports.
-
-**Proof.** `rg "FleetTextSourceInput|FleetPipelineSourceInput|FleetBuilderSourceInput|FleetDispatchPlannerSourceInput|FleetDispatchIssueSourceInput|FleetSourceInput"` over the whole repo returns only their own declarations in sources.ts lines 115-189. All adapters take `input: unknown`. SavedWorkflow, DispatchRepo, IssueDispatch and PlanTask are referenced in this file only by these interfaces.
-
-**Change.**
-
-Delete lines 115-189 (FleetTextSourceInput, FleetPipelineSourceInput, FleetBuilderSourceInput, FleetDispatchPlannerSourceInput, FleetDispatchIssueSourceInput and the FleetSourceInput union). Delete line 9 (`import type { DispatchRepo, IssueDispatch, PlanTask } ...`) and change line 6 to `import type { BuilderDoc } from "../pipeline/builder-model";`.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** None at runtime (types only). Independent of the adapter removal above; if both are done, do this one first.
-
-**Commit.** `chore(fleet-planning): Delete the six exported Fleet*SourceInput types that nothing imports`
 
 ## Simplifications
 
