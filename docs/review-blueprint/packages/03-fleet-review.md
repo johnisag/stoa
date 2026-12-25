@@ -5,53 +5,16 @@
 
 - **Package key:** `fleet-review`
 - **Scope:** Fleet: task review, task-fix runtime and worker output.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 1 simplifications · ≈ −105 lines
 
 ## Task index
 
 | ID                | Type     | Severity | Title                                                                                                                     | Lines removed |
 | ----------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-review-B3` | bug      | medium   | A failed backend probe is treated as a dead reviewer or fixer                                                             |             0 |
 | `fleet-review-B4` | bug      | medium   | Two review tasks that wait for budget block reviews of every other run                                                    |             0 |
 | `fleet-review-S1` | simplify | medium   | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other |           105 |
 
 ## Bug fixes
-
-### `fleet-review-B3` · A failed backend probe is treated as a dead reviewer or fixer
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/task-review.ts`, `test/fleet-task-review.test.ts`
-- **Find:** in `lib/fleet/task-review.ts`, the line `async function defaultSessionExists(`
-- **Symbol:** `defaultSessionExists`
-
-**Problem.** `try { return await getSessionBackend().exists(...) } catch { return false; }`. On the Windows default backend this call rejects when the daemon is busy or unreachable: "host request timeout" or "not connected" (lib/session-backend/pty/host-client.ts, requestNoRetry). HostTransport, PtyBackend and the audit wrapper all pass the rejection through. tmux `exists` never throws.
-
-Both siblings do the opposite. lib/fleet/scheduler.ts:2237-2243 says "A transient backend probe failure is not evidence that the exact session died. Keep the worker active and retry on the next tick.", and lib/fleet/planner.ts:1557-1561 uses `.catch(() => true)`.
-
-In pollRunningFix (task-fix-runtime.ts:1615-1631) `alive = false` skips the 'still working' return. The stop then fails too, and the guard `if (!stopped && (await deps.sessionExists(...))) return;` asks the same broken probe, so the fix is recorded as failed. The same guard protects rejectIneligibleFixerSession, recoverSpawningFleetTaskFix, startFix and reconcileFleetTaskFixRow.
-
-**Failure scenario.** Windows, a fixer is working in the task worktree and the pty-host daemon does not answer for 10 seconds. The probe rejects and is read as 'dead', the stop fails as well, and the fix is stored as failed with 'automatic fixer exited before producing a valid result'. The task goes to needs_inspection while the fixer is still running and committing. For reviews, one failed probe makes Stoa stop a healthy reviewer. Expected: keep the row running and probe again on the next tick; the 20 and 30 minute deadlines still apply.
-
-**Change.**
-
-In defaultSessionExists change the catch to:
-
-```ts
-  } catch {
-    // A failed probe does not prove that the session died; retry next tick.
-    return true;
-  }
-```
-
-No caller changes.
-
-**Regression test.** test/fleet-task-review.test.ts (import getSessionBackend from '@/lib/session-backend'): launch four lanes with one reconcile. Then use `vi.spyOn(getSessionBackend(), "exists").mockRejectedValue(new Error("host request timeout"))` and reconcile again with `{ ...harness.deps, sessionExists: undefined, stopSession, readResult: async () => ({ ok: false as const, error: "missing", missing: true }) }`, where stopSession is a vi.fn returning true. Assert that stopSession was not called and that all four rows are still 'running'. Restore the spy in a finally block.
-
-**Verify.** `npm run test:unit -- test/fleet-task-review.test.ts` · `npx tsc --noEmit`
-
-**Risk.** While the backend stays unreachable, rows wait instead of failing. That is the intended behaviour and matches the scheduler. A session row that does not exist still returns false before the probe, so deleted sessions are still detected.
-
-**Commit.** `fix(fleet-review): A failed backend probe is treated as a dead reviewer or fixer`
 
 ### `fleet-review-B4` · Two review tasks that wait for budget block reviews of every other run
 

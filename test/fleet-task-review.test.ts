@@ -35,6 +35,7 @@ import type {
 } from "@/lib/fleet/types";
 import { insertFleetOwnedSession } from "./fleet-session-fixture";
 import { stoaHomeDir } from "@/lib/platform";
+import { getSessionBackend } from "@/lib/session-backend";
 
 const BASE_SHA = "a".repeat(40);
 const HEAD_SHA = "b".repeat(40);
@@ -772,6 +773,41 @@ describe("Fleet exact-SHA task review and automatic fix runtime", () => {
       retry_not_before: null,
     });
     expect(restarted.spawnReview).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps running review lanes when the backend session probe fails", async () => {
+    const { db } = setupDb();
+    const harness = runtime(db);
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    expect(harness.spawnReview).toHaveBeenCalledTimes(4);
+
+    const stopSession = vi.fn(async () => true);
+    const spy = vi
+      .spyOn(getSessionBackend(), "exists")
+      .mockRejectedValue(new Error("host request timeout"));
+    try {
+      await reconcileFleetTaskReviews(
+        {
+          ...harness.deps,
+          sessionExists: undefined,
+          stopSession,
+          readResult: async () => ({
+            ok: false as const,
+            error: "missing",
+            missing: true,
+          }),
+        },
+        { maxTasks: 1 }
+      );
+      expect(stopSession).not.toHaveBeenCalled();
+      const rows = db
+        .prepare(`SELECT state FROM fleet_task_reviews`)
+        .all() as Array<{ state: string }>;
+      expect(rows).toHaveLength(4);
+      expect(rows.every((row) => row.state === "running")).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("sends a review lane that ends without a session to needs_inspection", async () => {
