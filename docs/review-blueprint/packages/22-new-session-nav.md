@@ -5,41 +5,17 @@
 
 - **Package key:** `new-session-nav`
 - **Scope:** New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings.
-- **Tasks:** 2 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −190 lines
+- **Tasks:** 1 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −190 lines
 
 ## Task index
 
-| ID                   | Type     | Severity | Title                                                                                                  | Lines removed |
-| -------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
-| `new-session-nav-B3` | bug      | medium   | New Session: Create is live again for 300 ms after success, so a double-click creates a second session |             0 |
-| `new-session-nav-B4` | bug      | medium   | New Session: a late git check for a previous folder overwrites the current folder's git state          |             0 |
-| `new-session-nav-S1` | simplify | medium   | The settings menu's 'only wired items show' filter can never filter anything                           |           110 |
-| `new-session-nav-S2` | simplify | medium   | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it   |            80 |
+| ID                   | Type     | Severity | Title                                                                                                | Lines removed |
+| -------------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------- | ------------: |
+| `new-session-nav-B4` | bug      | medium   | New Session: a late git check for a previous folder overwrites the current folder's git state        |             0 |
+| `new-session-nav-S1` | simplify | medium   | The settings menu's 'only wired items show' filter can never filter anything                         |           110 |
+| `new-session-nav-S2` | simplify | medium   | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it |            80 |
 
 ## Bug fixes
-
-### `new-session-nav-B3` · New Session: Create is live again for 300 ms after success, so a double-click creates a second session
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/NewSessionDialog/hooks/useNewSessionForm.ts`, `components/NewSessionDialog/index.tsx`, `test/new-session-project.test.tsx`
-- **Find:** in `components/NewSessionDialog/hooks/useNewSessionForm.ts`, the line `onSuccess: (data) => {`
-- **Symbol:** `useNewSessionForm`
-
-**Problem.** The hook returns `isLoading: createSession.isPending` (497). The mutate-level onSuccess does `setCreationStep("done")` and then `// Small delay to show "done" state before closing` `setTimeout(() => { resetForm(); onCreated(data.session.id); }, 300)`. In the installed @tanstack/query-core, `onMutationUpdate` calls `#updateResult()` before `#notify(action)` runs that onSuccess (mutationObserver.ts:102-107), so isPending is already false during the 300 ms. index.tsx shows the overlay only while `form.isLoading` (66), disables Create with `form.isLoading || !form.worktreeSelectionValid` (203) and guards Shift+Enter with `!form.isLoading` (59). `handleSubmit` has no other guard. The "done" step the delay exists for is therefore never visible.
-
-**Failure scenario.** In a plain folder POST /api/sessions answers in tens of milliseconds. The second click of a double-click on Create (or a second Enter) lands in the 300 ms window, the button is enabled and the overlay is gone, so a second POST runs. The user gets two sessions. Expected: the form stays locked until the dialog closes.
-
-**Change.**
-
-Line 497 only: `isLoading: createSession.isPending || createSession.isSuccess,`. `resetForm()` already calls `createSession.reset()` (445), which clears isSuccess when the 300 ms end and on every close, so the next open starts unlocked.
-
-**Regression test.** test/new-session-project.test.tsx: add `isSuccess: false` to the hoisted `mocks` and return `isSuccess: mocks.isSuccess` from the mocked useCreateSession. New test: set mocks.isSuccess = true, renderHook, expect `result.current.isLoading` to be true (false today). Set it back to false in beforeEach.
-
-**Verify.** `npm run test:unit -- test/new-session-project.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** If a later change stops calling `createSession.reset()` on close, the dialog would open locked. Keep that call in resetForm.
-
-**Commit.** `fix(new-session-nav): New Session: Create is live again for 300 ms after success, so a double-click creates a se`
 
 ### `new-session-nav-B4` · New Session: a late git check for a previous folder overwrites the current folder's git state
 
