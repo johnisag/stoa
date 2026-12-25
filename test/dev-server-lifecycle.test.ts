@@ -35,6 +35,7 @@ import { queries } from "@/lib/db";
 import {
   startServer,
   stopServer,
+  restartServer,
   removeServer,
   getAllServers,
 } from "@/lib/dev-servers";
@@ -277,5 +278,74 @@ describe("dev-server lifecycle tracks only Stoa's own process", () => {
     stopListener(child);
     await removeServer(id);
     serverIds.delete(id);
+  });
+});
+
+describe("failed dev-server launches are reported as failed", () => {
+  it("startServer rejects a failed docker launch and getAllServers reports failed", async () => {
+    const emptyDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "stoa-dev-server-empty-")
+    );
+    const failProjectId = "proj_ds_docker_fail";
+    queries
+      .createProject(holder.db)
+      .run(failProjectId, "DS fail", emptyDir, "claude", "sonnet", null, 2);
+
+    try {
+      await expect(
+        startServer({
+          projectId: failProjectId,
+          type: "docker",
+          name: "no-such-service",
+          command: "no-such-service",
+          workingDirectory: emptyDir,
+        })
+      ).rejects.toThrow();
+
+      const all = await getAllServers();
+      const failed = all.find((s) => s.project_id === failProjectId);
+      if (failed) serverIds.add(failed.id);
+      expect(failed?.status).toBe("failed");
+      expect(
+        (queries.getDevServer(holder.db).get(failed!.id) as { status: string })
+          .status
+      ).toBe("failed");
+    } finally {
+      holder.db.prepare("DELETE FROM projects WHERE id = ?").run(failProjectId);
+      fs.rmSync(emptyDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 50,
+      });
+    }
+  });
+
+  it("restartServer rejects a node row whose working directory is gone and marks it failed", async () => {
+    const id = "ds_missing_folder";
+    const missingDir = path.join(dir, "does-not-exist");
+    queries
+      .createDevServer(holder.db)
+      .run(
+        id,
+        projectId,
+        "node",
+        "missing-folder",
+        "node -v",
+        "stopped",
+        null,
+        null,
+        "[]",
+        missingDir
+      );
+    serverIds.add(id);
+
+    await expect(restartServer(id)).rejects.toThrow();
+
+    expect(
+      (queries.getDevServer(holder.db).get(id) as { status: string }).status
+    ).toBe("failed");
+    const all = await getAllServers();
+    expect(all.find((s) => s.id === id)?.status).toBe("failed");
   });
 });

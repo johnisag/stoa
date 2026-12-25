@@ -115,6 +115,7 @@ async function checkDockerStatus(server: DevServer): Promise<DevServerStatus> {
 export async function getServerStatus(
   server: DevServer
 ): Promise<DevServerStatus> {
+  if (server.status === "failed") return "failed"; // until the next Start
   if (server.type === "docker") {
     return checkDockerStatus(server);
   }
@@ -252,13 +253,22 @@ async function spawnNodeServer(
     windowsHide: isWindows,
   });
 
+  // A launch failure (folder gone, not executable) arrives as an async 'error'
+  // event: reject so the caller marks the row failed.
+  const launchFailed = new Promise<never>((_, reject) =>
+    child.once("error", reject)
+  );
+
   if (child.pid) child.unref();
 
   // Close our reference to the fd - the child process has its own
   fs.closeSync(logFd);
 
   // Give it a moment to start
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await Promise.race([
+    launchFailed,
+    new Promise((resolve) => setTimeout(resolve, 500)),
+  ]);
 
   return { pid: child.pid || 0 };
 }
@@ -268,26 +278,22 @@ async function spawnDockerService(
   command: string,
   workingDirectory: string
 ): Promise<{ containerId: string | null }> {
-  try {
-    // command is expected to be the service name
-    await execFileAsync("docker", ["compose", "up", "-d", command], {
-      cwd: workingDirectory,
-      windowsHide: isWindows,
-    });
+  const cwd = expandHome(workingDirectory);
+  // command is expected to be the service name
+  await execFileAsync("docker", ["compose", "up", "-d", command], {
+    cwd,
+    windowsHide: isWindows,
+  });
 
-    // Get container ID
-    const { stdout } = await execFileAsync(
-      "docker",
-      ["compose", "ps", "-q", command],
-      { cwd: workingDirectory, windowsHide: isWindows }
-    );
-    const containerId = stdout.trim() || null;
+  // Get container ID
+  const { stdout } = await execFileAsync(
+    "docker",
+    ["compose", "ps", "-q", command],
+    { cwd, windowsHide: isWindows }
+  );
+  const containerId = stdout.trim() || null;
 
-    return { containerId };
-  } catch (error) {
-    console.error("Failed to start Docker service:", error);
-    return { containerId: null };
-  }
+  return { containerId };
 }
 
 // Start a server
@@ -407,23 +413,28 @@ export async function restartServer(id: string): Promise<DevServer> {
   await stopServer(id);
 
   // Re-start with same config
-  if (server.type === "docker") {
-    const { containerId } = await spawnDockerService(
-      server.command,
-      server.working_directory
-    );
-    queries
-      .updateDevServer(db)
-      .run("running", null, containerId, server.ports, id);
-  } else {
-    const ports: number[] = JSON.parse(server.ports || "[]");
-    const { pid } = await spawnNodeServer(
-      id,
-      server.command,
-      server.working_directory,
-      ports
-    );
-    queries.updateDevServer(db).run("running", pid, null, server.ports, id);
+  try {
+    if (server.type === "docker") {
+      const { containerId } = await spawnDockerService(
+        server.command,
+        server.working_directory
+      );
+      queries
+        .updateDevServer(db)
+        .run("running", null, containerId, server.ports, id);
+    } else {
+      const ports: number[] = JSON.parse(server.ports || "[]");
+      const { pid } = await spawnNodeServer(
+        id,
+        server.command,
+        server.working_directory,
+        ports
+      );
+      queries.updateDevServer(db).run("running", pid, null, server.ports, id);
+    }
+  } catch (error) {
+    queries.updateDevServerStatus(db).run("failed", id);
+    throw error;
   }
 
   return queries.getDevServer(db).get(id) as DevServer;
