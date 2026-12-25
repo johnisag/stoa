@@ -5,13 +5,12 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 4 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −530 lines
+- **Tasks:** 3 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
 
 ## Task index
 
 | ID                       | Type      | Severity | Title                                                                                                                                            | Lines removed |
 | ------------------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `projects-devservers-B4` | bug       | medium   | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                             |            60 |
 | `projects-devservers-B5` | bug       | medium   | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                 |             0 |
 | `projects-devservers-B6` | bug       | medium   | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                        |             0 |
 | `projects-devservers-B7` | bug       | medium   | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder |             0 |
@@ -20,98 +19,6 @@
 | `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                                               |            60 |
 
 ## Bug fixes
-
-### `projects-devservers-B4` · Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/Projects/ProjectSettingsDialog.tsx`, `test/project-settings-removed-agent.test.tsx`
-- **Find:** in `components/Projects/ProjectSettingsDialog.tsx`, the line `for (const ds of devServers) {`
-- **Symbol:** `handleSubmit`
-
-**Problem.** The dev-server and repository loops ignore the response: `await fetch(`/api/projects/${project.id}/dev-servers`, { method: "POST", ... });` with no res.ok check (371-404 and 464-493). The API does reject input: POST and PATCH dev-servers return 400 when tokenizeCommand throws, e.g. `Shell metacharacter not allowed in command: &`. Only the startup-command loop checks res.ok, with the comment "instead of silently dropping the command".
-Retry: the loops run in order and a created row keeps `isNew: true` in state. When a later item throws, the dialog stays open with the error; the next Save POSTs every already-created row again.
-
-**Failure scenario.** (a) Add a dev server with the command `cd web && npm run dev` and Save: the server answers 400, the dialog closes as if saved, and the entry is gone. The reason should be shown. (b) Add a valid dev server and a startup command containing `&&`, Save: the dev server is created, the startup command is rejected and the error is shown. Fix the command and Save again: the dev server is created a second time.
-
-**Change.**
-
-Replace lines 367-495 (the three loops) with the block below. It is about 60 lines shorter. Rows with isNew and isDeleted at the same time cannot exist, because the remove handlers drop new rows entirely.
-
-```ts
-// Save one child row. A refusal stops here and shows the server's reason;
-// a DELETE of a row that is already gone counts as done.
-const base = `/api/projects/${project.id}`;
-const save = async (method: string, path: string, body?: object) => {
-  const res = await fetch(`${base}/${path}`, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: body && JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok && !(method === "DELETE" && res.status === 404)) {
-    throw new Error(data?.error || "Failed to save project settings");
-  }
-  return data;
-};
-
-// A created row takes its real id at once, so a retry after a later error
-// updates it instead of creating it again.
-for (const ds of devServers) {
-  const body = {
-    name: ds.name.trim(),
-    type: ds.type,
-    command: ds.command.trim(),
-    port: ds.port || null,
-    portEnvVar: ds.portEnvVar || undefined,
-  };
-  if (ds.isDeleted) {
-    await save("DELETE", `dev-servers/${ds.id}`);
-  } else if (!ds.isNew) {
-    await save("PATCH", `dev-servers/${ds.id}`, body);
-  } else if (body.name && body.command) {
-    const { devServer } = await save("POST", "dev-servers", body);
-    updateDevServer(ds.id, { id: devServer.id, isNew: false });
-  }
-}
-
-for (const sc of startupCommands) {
-  const body = { name: sc.name.trim(), command: sc.command.trim() };
-  if (sc.isDeleted) {
-    await save("DELETE", `startup-commands/${sc.id}`);
-  } else if (!sc.isNew) {
-    await save("PATCH", `startup-commands/${sc.id}`, body);
-  } else if (body.name && body.command) {
-    const { startupCommand } = await save("POST", "startup-commands", body);
-    updateStartupCommand(sc.id, { id: startupCommand.id, isNew: false });
-  }
-}
-
-for (const repo of repositories) {
-  const body = {
-    name: repo.name.trim(),
-    path: repo.path.trim(),
-    isPrimary: repo.isPrimary,
-  };
-  if (repo.isDeleted) {
-    await save("DELETE", `repositories/${repo.id}`);
-  } else if (!repo.isNew) {
-    await save("PATCH", `repositories/${repo.id}`, body);
-  } else if (body.name && body.path) {
-    const { repository } = await save("POST", "repositories", body);
-    updateRepository(repo.id, { id: repository.id, isNew: false });
-  }
-}
-```
-
-The existing catch block already shows err.message in the dialog.
-
-**Regression test.** Extend test/project-settings-removed-agent.test.tsx with a fetch mock. (1) POST /dev-servers returns 400 { error: "Shell metacharacter not allowed in command: &" }: the message is rendered and onSave is not called. (2) POST /dev-servers returns { devServer: { id: "pds_1" } } and POST /startup-commands returns 400 the first time and 201 the second: after clicking Save twice there is exactly one POST to /dev-servers, followed by a PATCH to /dev-servers/pds_1.
-
-**Verify.** `npm run test:unit -- test/project-settings-removed-agent.test.tsx` · `npx tsc --noEmit`
-
-**Risk.** Errors that used to be swallowed now keep the dialog open; that is the point. If the portEnvVar finding lands first, drop the portEnvVar line. `port: null` is ignored by today's API (`updates.port ?? existing.port`) and starts clearing the port once the cleared-fields finding is applied.
-
-**Commit.** `fix(projects-devservers): Project Settings silently drops rejected dev servers and repositories, and a retry after a`
 
 ### `projects-devservers-B5` · Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI
 
