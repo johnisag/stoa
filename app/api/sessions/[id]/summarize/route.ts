@@ -2,9 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries, type Session } from "@/lib/db";
 import { sessionKey, backendKeyForSession } from "@/lib/providers/registry";
 import { randomUUID } from "crypto";
-import { readFileSync, existsSync } from "fs";
-import { join } from "path";
-import { homedir } from "os";
 import { getSessionBackend } from "@/lib/session-backend";
 import {
   buildAgentArgs,
@@ -19,13 +16,9 @@ import {
   buildSummaryPrompt,
   sanitizeDigest,
 } from "@/lib/summarize";
-import {
-  claudeProjectDirName,
-  findClaudeProjectDir,
-  expandHome,
-  homeDir,
-} from "@/lib/platform";
+import { expandHome, homeDir } from "@/lib/platform";
 import { runClaudeOneshot } from "@/lib/claude-oneshot";
+import { readClaudeTranscriptRaw } from "@/lib/claude-transcript";
 import {
   isGenericSessionLaunchAllowed,
   settingsFileDecidesModel,
@@ -113,43 +106,6 @@ export function buildForkSpawn(opts: {
   return { command, spawn };
 }
 
-// Get Claude session ID from tmux environment
-async function getClaudeSessionId(tmuxSession: string): Promise<string | null> {
-  const sessionId = await backend.getEnv(tmuxSession, "CLAUDE_SESSION_ID");
-  return sessionId && sessionId !== "null" ? sessionId : null;
-}
-
-// Encode path for Claude's project directory format (cross-platform).
-function encodeProjectPath(cwd: string): string {
-  return claudeProjectDirName(cwd);
-}
-
-// Read and parse Claude session JSONL file
-function readClaudeSessionHistory(
-  cwd: string,
-  claudeSessionId: string
-): string | null {
-  const projectDir =
-    findClaudeProjectDir(cwd) ||
-    join(homedir(), ".claude", "projects", encodeProjectPath(cwd));
-  const jsonlPath = join(projectDir, `${claudeSessionId}.jsonl`);
-
-  if (!existsSync(jsonlPath)) {
-    console.log(`[summarize] JSONL not found: ${jsonlPath}`);
-    return null;
-  }
-
-  try {
-    // Parsing (JSONL -> "User:/Assistant:" transcript) is a pure helper so it is
-    // unit-tested and shared with the read-only GET digest.
-    const content = readFileSync(jsonlPath, "utf-8");
-    return parseClaudeTranscript(content);
-  } catch (error) {
-    console.error(`[summarize] Error reading JSONL:`, error);
-    return null;
-  }
-}
-
 // Fallback: Capture recent tmux scrollback (last 500 lines)
 async function captureScrollback(sessionName: string): Promise<string> {
   return backend.capture(sessionName, { lines: 500 });
@@ -181,15 +137,13 @@ async function readConversation(
 ): Promise<string | null> {
   // Try to get full conversation from Claude's JSONL (only for Claude sessions)
   let conversation: string | null = null;
-  if (session.agent_type === "claude") {
-    const claudeSessionId = await getClaudeSessionId(tmuxSessionName);
-    if (claudeSessionId && cwdExpanded) {
-      console.log(`[summarize] Found Claude session ID: ${claudeSessionId}`);
-      conversation = readClaudeSessionHistory(cwdExpanded, claudeSessionId);
-      if (conversation) {
-        console.log(`[summarize] Read ${conversation.length} chars from JSONL`);
-      }
-    }
+  if (session.agent_type === "claude" && session.claude_session_id) {
+    const raw = await readClaudeTranscriptRaw(
+      cwdExpanded,
+      session.claude_session_id
+    );
+    // Keep the most recent part: a long run's transcript does not fit one prompt.
+    if (raw) conversation = parseClaudeTranscript(raw).slice(-200_000);
   }
 
   // Fallback to terminal scrollback for non-Claude or if JSONL not available
