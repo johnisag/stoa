@@ -4,7 +4,8 @@
  * active executor, waits (bounded) for it to settle `canceled` exactly once,
  * is idempotent and safe to repeat; canceling a terminal run is a no-op; an
  * unknown id is null; an orphan non-terminal row settles directly; startup
- * reconciliation stops the exact worker session ids from the snapshots.
+ * reconciliation stops every unfinished workflow worker, including workers
+ * missing from run snapshots.
  */
 import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
 import Database from "better-sqlite3";
@@ -324,5 +325,29 @@ describe("startup reconciliation stops exact workers", () => {
     expect(state.killedKeys).toEqual([]);
     const human = queries.getSession(db()).get("human-1") as Session;
     expect(human.worker_status ?? null).toBeNull();
+  });
+
+  it("stops a launching worker whose session id is not yet in the snapshot", async () => {
+    const initial = initRun(spec, { id: "launching-1", now: 1000 });
+    insertWorkflowRun({
+      id: "launching-1",
+      definition_id: null,
+      definition_revision: null,
+      name: spec.name,
+      spec_json: JSON.stringify(spec),
+      state_json: JSON.stringify(initial),
+      status: "running",
+      idempotency_key: null,
+      createdAtIso: new Date(1000).toISOString(),
+      updatedAtIso: new Date(1000).toISOString(),
+    });
+    const worker = insertRealWorkflowWorker(
+      "worker-launching",
+      "launching-1",
+      "a"
+    );
+    await reconcileWorkflowRunsAtStartup();
+    expect(getWorkflowRunRow("launching-1")!.status).toBe("interrupted");
+    expect(state.killedKeys).toEqual([worker.tmux_name]);
   });
 });

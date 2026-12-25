@@ -392,32 +392,36 @@ export function listWorkflowRunSummaries(
 /**
  * Startup reconciliation (WF-055, invariant 3): every non-terminal persisted
  * run becomes `interrupted` BEFORE the HTTP server listens (Start is disabled
- * until this returns). Its already-launched workers are then stopped in the
- * background via exact run-id ownership (worktrees kept — the work product
+ * until this returns). All unfinished workflow workers are then stopped in
+ * the background via exact run-id ownership (worktrees kept — the work product
  * stays inspectable). Never resumes, never replays, no second executor.
  */
 export async function reconcileWorkflowRunsAtStartup(): Promise<void> {
   const nowIso = toIso(Date.now());
-  let interrupted: { runId: string; sessionIds: string[] }[] = [];
+  let count = 0;
+  let workers: { id: string; run_id: string }[] = [];
   try {
-    interrupted = reconcileInterruptedWorkflowRows(nowIso);
+    count = reconcileInterruptedWorkflowRows(nowIso);
+    workers = queries.listUnfinishedWorkflowWorkers(db).all() as {
+      id: string;
+      run_id: string;
+    }[];
   } catch (err) {
     console.error("workflow: startup reconciliation failed:", err);
     return;
   }
-  if (interrupted.length === 0) return;
-  console.log(
-    `workflow: marked ${interrupted.length} non-terminal run(s) interrupted at startup`
-  );
-  for (const { runId, sessionIds } of interrupted) {
-    for (const sessionId of sessionIds) {
-      runInBackground(async () => {
-        await terminateWorkflowWorker(sessionId, {
-          runId,
-          cleanupWorktree: false,
-          finalStatus: "failed",
-        });
-      }, `workflow-reap-${runId}-${sessionId}`);
-    }
+  if (count > 0) {
+    console.log(
+      `workflow: marked ${count} non-terminal run(s) interrupted at startup`
+    );
+  }
+  for (const { id, run_id } of workers) {
+    runInBackground(async () => {
+      await terminateWorkflowWorker(id, {
+        runId: run_id,
+        cleanupWorktree: false,
+        finalStatus: "failed",
+      });
+    }, `workflow-reap-${run_id}-${id}`);
   }
 }
