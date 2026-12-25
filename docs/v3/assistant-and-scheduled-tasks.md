@@ -48,10 +48,11 @@ default, or `"catchup_once"`), `nextRunAt` (`null` while paused `enabled !== 1` 
   `working_directory` from the project's current folder and auto-approve hard-wired **off**, then queues the seed prompt, ending `delivered` with the
   new `sessionId` (not task completion). Missing project disables at due preflight (`404 TARGET_UNAVAILABLE` on create / Run now); an unrecoverable
   mid-creation crash is handled by recovery (§7.4).
-- **`start_workflow` — `{ kind: "start_workflow", workflowId, revision }`:** `revision` is a positive integer or `"follow_latest"`. Preflight requires
-  an existing, well-formed saved workflow and, for a pinned integer, equality with its **current** revision (only the current saved doc is executable;
-  `follow_latest` runs whatever is current). A missing/malformed workflow or outdated pinned revision disables the task with an explicit `lastError`
-  instead of failing every tick. Execution parses the current `BuilderDoc` and calls `startPipeline` with `idempotencyKey = occurrence.id`,
+- **`start_workflow` — `{ kind: "start_workflow", workflowId, revision }`:** `revision` is a positive integer or `"follow_latest"`. Preflight checks
+  that the saved workflow row exists and, for a pinned integer, that it equals the **current** revision (`follow_latest` runs whatever is current);
+  a missing workflow or outdated pin disables the task with an explicit `lastError` at preflight and records no occurrence. Execution parses the
+  current `BuilderDoc`; a malformed doc or non-executable spec fails that occurrence `EXECUTOR_FAILED` and pauses the task. Execution calls
+  `startPipeline` with `idempotencyKey = occurrence.id`,
   `definition: { id, revision }`, and `maxParallelism = workflow.executionDefaults.agentCount`. The occurrence stays `running` and is reconciled on
   ticks against the workflow run view: `succeeded` → `succeeded`; `failed`, `partial`, `canceled`, or `interrupted` → `failed` (`EXECUTOR_FAILED`).
 
@@ -100,7 +101,7 @@ Every dispatch, skip, or miss writes an immutable `schedule_runs` row with the d
 
 The API returns camelCase `ScheduleOccurrence` (`wireScheduleRun`), omitting snapshot, lease, and hash columns. `scheduledFor` is the intended UTC
 instant (creation time for Run now); `endedAt` is set only on terminal transition; occurrence `actor` is `"scheduler"` (tick), `"operator"` (Run
-now/cancel), or `"recovery"` (missed/catch-up).
+now), or `"recovery"` (missed/catch-up) — canceling does not change `actor`.
 
 Active statuses (`SCHEDULE_ACTIVE_RUN_STATUSES`, used by overlap and recovery):
 
@@ -246,8 +247,9 @@ Full bodies and status codes are in [`docs/api.md`](../api.md#scheduled-tasks):
 - `DELETE /api/schedules/[id]` (`{ removed: boolean }`), `POST /api/schedules/[id]/archive` (`{ schedule }`), `POST /api/schedules/[id]/run` (Run now,
   §7.3), `GET /api/schedules/[id]/runs` (`ScheduleOccurrence` newest first, default 50 max 100), and `POST /api/schedules/[id]/runs/[runId]/cancel`.
 
-**Archive and delete.** Archive is idempotent and sets `archived_at` and `enabled = 0`: hidden from the list, never dispatches again, keeps all
-occurrences, and does not cancel work already in flight, but refuses edits and Run now (`409 ARCHIVED`); there is no unarchive route. Delete
+**Archive and delete.** Archive is idempotent and sets `archived_at` and `enabled = 0`: hidden from the list, keeps all occurrences, and does not
+cancel work already in flight, but refuses v2 edits and Run now (`409 ARCHIVED`); there is no unarchive route. Exception: the legacy
+`{ enabled: true }` PATCH path has no archive check, so sending it for an archived id sets `enabled = 1` and lets the row dispatch again. Delete
 physically removes the row and cascades all `schedule_runs` (`ON DELETE CASCADE`) — irreversible, with a Tasks confirmation warning that run history
 is removed; MCP `schedule_delete` also physically deletes. Hard-deleting a target session likewise deletes its schedules.
 

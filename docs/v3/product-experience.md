@@ -1,7 +1,7 @@
 # Product and experience guide
 
-**Status:** Implemented — describes current behavior. Last verified: 2026-12-24
-against `a859da6` and the working tree. Tags such as `UI-007` are stable test and
+**Status:** Implemented — describes current behavior. Last verified: 2026-12-25
+against the final code. Tags such as `UI-007` are stable test and
 code-comment traceability labels, not configuration options.
 
 Stoa is a self-hosted, cross-platform cockpit for AI coding agents in real
@@ -30,7 +30,7 @@ macOS/Linux, node-pty on Windows by default) after the browser closes.
   sessions**. There is no **New project** button or wizard (§2).
 - **Session list:** grouped by project with **Unfiled sessions** at the bottom.
   Idle rows cap at **5** per group behind **Show N more** (pinned/active/focused
-  rows stay visible). With no projects, rows group by session group path.
+  rows stay visible).
   Row actions: **Move to project…**, **Unfile and move to home** (filed rows),
   rename, fork, summarize, and delete.
 - **Footer:** one **Settings & tools** menu with a total spend line when spend
@@ -109,8 +109,8 @@ shell or existing-worktree attach), Stoa files the session by working folder:
 - **Move to project…** requires cwd and worktree inside the target project.
   Changing cwd to a registrable folder also re-files the session there.
   **Unfile and move to home** sets cwd to `~` (unfiled sessions must stay within
-  home). Deleting a project **unfiles** its sessions (never deletes them) and
-  removes its dev-server settings.
+  home). Deleting a project stops its running dev servers, removes its dev-server
+  settings, and **unfiles** its sessions (never deletes them).
 - **Open project** (sidebar `⋯` or Projects view) registers a picked folder
   without launching a session. **Clone from GitHub** clones a URL with progress
   feedback and registers the cloned path.
@@ -248,8 +248,9 @@ Interactive MCP conductor orchestration still exists separately (§6): see
   legacy recurrence rules stay intact.
 - **Enable and execution:** fires only while the **Stoa server process is
   running** (30-second tick + startup recovery; no cloud wake). MCP `action`
-  tasks start paused behind **Enable (confirm proposal)**. Paused/archived
-  tasks never fire. A due tick during an active occurrence records **skipped
+  tasks start paused behind **Enable (confirm proposal)**. Paused tasks never fire
+  on their schedule (Run now still fires them); archived tasks never fire.
+  A due tick during an active occurrence records **skipped
   (overlap)**. Preflight pauses a task with bounded `last_error` and no
   occurrence when its target is unavailable.
 - **Run now and Cancel (`SCH-UI-004`):** **Enable/Pause**, **Run now**, and
@@ -269,14 +270,18 @@ failed, interrupted, and missed occurrences, deep-linking into the task.
 
 ## 6. Terminal, workspace, and mobile essentials
 
-- **Contextual bar above a terminal:** tabs + New tab; context meter (Claude),
-  auto-approve badge when on, **Files** and **Git** drawers, **Compose prompt**,
-  **Split right**, and `⋯` (**Pane actions**). Drawers start closed; **Back to
-  terminal** exits full-pane views. `⋯` has Shell drawer, **Workers (N)** (MCP
+- **Desktop contextual bar above a terminal:** tabs + New tab; context meter
+  (Claude), auto-approve badge when on, **Files** and **Git** right drawers,
+  **Compose prompt**, **Split right**, and `⋯` (**Pane actions**). Drawers default
+  to closed for a fresh pane and restore their saved state from localStorage;
+  **Back to terminal** exits full-pane views. On a phone, **Git** is a mobile-only
+  full-pane view (not a drawer). `⋯` has Shell drawer, **Workers (N)** (MCP
   workers), Snippets, copy/paste, Add selection to agent, Attach file, Copy
   session ID, Detach from tmux, Split down, and Close pane.
-- **Prompts, status, forks:** **Compose prompt** and typed-ahead prompts enter
-  the prompt queue for idle-boundary delivery (viewable in a queue dialog).
+- **Prompts, status, forks:** **Compose prompt** pastes straight into the active
+  terminal and submits with Enter immediately (bypassing the queue); typed-ahead
+  **Queue tasks** prompts enter the prompt queue for idle-boundary delivery
+  (viewable in a queue dialog).
   Status reads the **rendered screen** — a finished turn is idle/ready; only a
   prompt, question, or error needs you. Resume/fork use provider-native flags
   where supported; sessions keep and forks inherit their settings file. Git
@@ -287,8 +292,10 @@ failed, interrupted, and missed occurrences, deep-linking into the task.
   MCP `spawn_worker` tools; sessions with spawned workers show **Workers**.
   Over MCP, `run_pipeline` starts raw-spec runs (optional `conductorId`) and
   `schedule_create` with `action` creates paused tasks.
-- **Phone navigation:** the sidebar becomes a swipeable drawer; **More** also
-  holds Previous/Next, session actions, Workers, and review counts. For
+- **Phone navigation:** the sidebar becomes a swipeable drawer; the 48px bar's
+  **More** menu holds **View** (**Terminal**, **Files**, the mobile **Git** view,
+  and **Workers (N)** for conductors), **Previous session**/**Next session** with
+  the context meter, and **Go to** destinations (with review counts). For
   LAN/Tailscale/tunnel access with auth, see [Mobile Access](../../README.md#mobile-access).
 
 Design and responsive contract:
