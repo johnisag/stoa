@@ -41,7 +41,6 @@ import {
   dispatchSupported,
 } from "@/lib/dispatch/issue-source";
 import { resolveIssueSource } from "@/lib/dispatch/sources";
-import { GitHubIssueSource } from "@/lib/dispatch/github-source";
 import { LinearIssueSource } from "@/lib/dispatch/linear";
 import type { DispatchRepo, EligibleIssue } from "@/lib/dispatch/types";
 
@@ -122,10 +121,6 @@ describe("dispatchSupported — dispatch is GitHub-only until the PR loop is sou
 });
 
 describe("resolveIssueSource — the factory", () => {
-  it("returns a GitHub source for an unprefixed slug (default, byte-identical path)", () => {
-    expect(resolveIssueSource(repo())).toBeInstanceOf(GitHubIssueSource);
-  });
-
   it("returns a Linear source for a linear: slug", () => {
     expect(
       resolveIssueSource(repo({ repo_slug: "linear:ENG" }))
@@ -135,23 +130,11 @@ describe("resolveIssueSource — the factory", () => {
   it("a (deferred) jira: slug ingests NOTHING — never falls back to gh", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const src = resolveIssueSource(repo({ repo_slug: "jira:PROJ" }));
-    // Not the GitHub source (which would run `gh issue list --repo jira:PROJ`).
-    expect(src).not.toBeInstanceOf(GitHubIssueSource);
     await expect(
-      src.listEligible(repo({ repo_slug: "jira:PROJ" }))
+      src.listOpen(repo({ repo_slug: "jira:PROJ" }))
     ).resolves.toEqual([]);
+    expect(state.calls).toHaveLength(0);
     warn.mockRestore();
-  });
-
-  it("uses an injected Linear override for tests", () => {
-    const fake = new LinearIssueSource({
-      async post() {
-        return JSON.stringify({ data: { issues: { nodes: [] } } });
-      },
-    });
-    expect(
-      resolveIssueSource(repo({ repo_slug: "linear:ENG" }), { linear: fake })
-    ).toBe(fake);
   });
 });
 
@@ -167,7 +150,7 @@ describe("interface conformance — github and linear map to the SAME shape", ()
         labels: [{ name: "bug" }, { name: "ready" }],
       },
     ]);
-    const gh = await new GitHubIssueSource().listEligible(repo());
+    const gh = await resolveIssueSource(repo()).listOpen(repo());
 
     // Linear: GraphQL JSON (labels are {nodes:[{name}]}) for the SAME issue.
     const linearResponse = JSON.stringify({
@@ -189,7 +172,7 @@ describe("interface conformance — github and linear map to the SAME shape", ()
       async post() {
         return linearResponse;
       },
-    }).listEligible(repo({ repo_slug: "linear:ENG" }));
+    }).listOpen(repo({ repo_slug: "linear:ENG" }));
 
     const expected: EligibleIssue[] = [
       {
@@ -206,7 +189,9 @@ describe("interface conformance — github and linear map to the SAME shape", ()
   });
 
   it("GitHub source still drives the real gh argv (byte-identical path)", async () => {
-    await new GitHubIssueSource().listEligible(repo({ label_filter: "ready" }));
+    const src = resolveIssueSource(repo());
+    const r = repo({ label_filter: "ready" });
+    await src.listOpen(r, { label: r.label_filter });
     // The gh path resolved through issues.ts buildOpenIssueArgs unchanged.
     const call = state.calls.at(-1)!;
     expect(call.slice(0, 6)).toEqual([
@@ -219,5 +204,9 @@ describe("interface conformance — github and linear map to the SAME shape", ()
     ]);
     expect(call).toContain("--label");
     expect(call).toContain("ready");
+
+    // Browse (no query label) ignores the standing label_filter.
+    await src.listOpen(r);
+    expect(state.calls.at(-1)!).not.toContain("--label");
   });
 });

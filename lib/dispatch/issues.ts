@@ -68,39 +68,6 @@ export function parseIssues(rawJson: string): EligibleIssue[] {
 }
 
 /**
- * Pull open issues for a tracked repo. Applies the repo's label filter
- * server-side (gh `--label`) when set. Returns [] on any failure (gh missing,
- * unauthenticated, repo unreachable) — the caller treats empty as "nothing to
- * dispatch this tick" — and logs the cause so a misconfigured slug / expired
- * token isn't silently invisible.
- */
-export async function listEligibleIssues(
-  repo: DispatchRepo
-): Promise<EligibleIssue[]> {
-  try {
-    // Same gh issue-list command as the on-demand browse, bound to the repo's
-    // standing label filter (single source of truth: buildOpenIssueArgs).
-    const { stdout } = await execFileAsync(
-      gh,
-      buildOpenIssueArgs(repo.repo_slug, { label: repo.label_filter }),
-      {
-        cwd: expandHome(repo.repo_path),
-        encoding: "utf-8",
-        timeout: 15000,
-        windowsHide: true,
-      }
-    );
-    return parseIssues(stdout);
-  } catch (err) {
-    console.warn(
-      `dispatch: gh issue list failed for ${repo.repo_slug}:`,
-      err instanceof Error ? err.message : err
-    );
-    return [];
-  }
-}
-
-/**
  * On-demand backlog browse query. Unlike the reconciler path it is NOT bound to
  * the repo's standing `label_filter` — a human triaging the backlog passes an
  * explicit (optional) label/search, so the WHOLE open backlog is reachable.
@@ -148,9 +115,9 @@ export function buildOpenIssueArgs(
 }
 
 /**
- * Browse a tracked repo's OPEN issues on demand for triage. Returns [] on any
- * failure (gh missing/unauthenticated/repo unreachable), logged. Mirrors
- * listEligibleIssues' spawn recipe (execFile, no shell; cwd = checkout).
+ * List a tracked repo's OPEN issues (execFile, no shell; cwd = checkout).
+ * Returns [] on any failure (gh missing/unauthenticated/repo unreachable),
+ * logged.
  */
 export async function listOpenIssues(
   repo: DispatchRepo,
