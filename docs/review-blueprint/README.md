@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **32 tasks in 17 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 12 dead-code removals and 20 simplifications, removing
-an estimated 4316 lines.
+The result is **31 tasks in 17 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 11 dead-code removals and 20 simplifications, removing
+an estimated 3626 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -124,7 +124,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |     0 |         0 |        2 |                295 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |     0 |         0 |        1 |                 79 |
 | 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |     0 |         0 |        1 |                 65 |
-| 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |     0 |         2 |        1 |                970 |
+| 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |     0 |         1 |        1 |                280 |
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         1 |        3 |                303 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
@@ -135,7 +135,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |    **12** |   **20** |           **4316** |
+|     | **Total**                                                                                                             | **0** |    **11** |   **20** |           **3626** |
 
 ## Bug fixes by severity
 
@@ -152,7 +152,6 @@ The 25 dead-code and simplification tasks with the largest estimated payoff.
 
 | Est. lines | ID                                                             | Type      | Title                                                                                                                     |
 | ---------: | -------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
-|        690 | [`fleet-supervision-D1`](packages/07-fleet-supervision.md)     | dead-code | Remove the supervisor recommendation write path, which nothing calls                                                      |
 |        515 | [`session-api-D1`](packages/16-session-api.md)                 | dead-code | Three session routes nothing calls: /pr, /preview and /events                                                             |
 |        480 | [`git-ui-D1`](packages/18-git-ui.md)                           | dead-code | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                             |
 |        406 | [`files-notes-D1`](packages/19-files-notes.md)                 | dead-code | components/DirectoryPicker.tsx is an unused second folder picker (422 lines)                                              |
