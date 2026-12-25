@@ -69,10 +69,12 @@ import {
   cancelScheduleOccurrence,
   listScheduleOccurrences,
   runScheduledTaskNow,
-  ScheduleOverlapError,
 } from "@/lib/schedule-manual";
 import { reconcileLongRunningOccurrences } from "@/lib/schedule-progression";
-import { ScheduleValidationError } from "@/lib/schedule-errors";
+import {
+  ScheduleValidationError,
+  ScheduleOverlapError,
+} from "@/lib/schedule-errors";
 import type { ScheduleDispatchDeps } from "@/lib/schedule-tick";
 import type { ScheduleAction } from "@/lib/schedule-contract";
 import type { ScheduleRow, ScheduleRunRow } from "@/lib/db/types";
