@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **33 tasks in 17 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 13 dead-code removals and 20 simplifications, removing
-an estimated 4392 lines.
+The result is **32 tasks in 17 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 12 dead-code removals and 20 simplifications, removing
+an estimated 4316 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -123,7 +123,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |     0 |         0 |        1 |                105 |
 | 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |     0 |         0 |        2 |                295 |
 | 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |     0 |         0 |        1 |                 79 |
-| 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |     0 |         1 |        1 |                141 |
+| 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |     0 |         0 |        1 |                 65 |
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |     0 |         2 |        1 |                970 |
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         1 |        3 |                303 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
@@ -135,7 +135,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |    **13** |   **20** |           **4392** |
+|     | **Total**                                                                                                             | **0** |    **12** |   **20** |           **4316** |
 
 ## Bug fixes by severity
 

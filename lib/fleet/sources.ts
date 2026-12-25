@@ -3,10 +3,9 @@
  * Fleet draft-plan shape. This module deliberately performs no persistence and
  * does not alter the source Pipeline/Builder/Dispatch objects.
  */
-import type { BuilderDoc, SavedWorkflow } from "../pipeline/builder-model";
+import type { BuilderDoc } from "../pipeline/builder-model";
 import { docToSpec } from "../pipeline/builder-model";
 import { normalizeClaim } from "../dispatch/claims";
-import type { DispatchRepo, IssueDispatch, PlanTask } from "../dispatch/types";
 import {
   isFreeTextModelAgent,
   isSafeModel,
@@ -111,82 +110,6 @@ export interface FleetSourceValidationIssue {
 export type FleetSourceAdapterResult =
   | { ok: true; draft: FleetSourceDraftPlanInput }
   | { ok: false; errors: FleetSourceValidationIssue[] };
-
-export interface FleetTextSourceInput {
-  kind: "text";
-  text: string;
-  name?: string;
-  sourceId?: string;
-  provider?: string | null;
-  model?: string | null;
-  claimMode?: FleetSourceClaimAccess;
-  /** Default direct-argv verification command for imported write tasks. */
-  verifyCommand?: string | null;
-  repoId?: string | null;
-  projectId?: string | null;
-  workingDirectory?: string | null;
-  baseBranch?: string | null;
-}
-
-export interface FleetPipelineSourceInput {
-  kind: "pipeline";
-  spec: PipelineSpec | string;
-  /** Default direct-argv verification command for imported write tasks. */
-  verifyCommand: string;
-  sourceId?: string;
-  goal?: string;
-  repoId?: string | null;
-  projectId?: string | null;
-  baseBranch?: string | null;
-}
-
-export interface FleetBuilderSourceInput {
-  kind: "builder";
-  workflow: BuilderDoc | SavedWorkflow;
-  /** Default direct-argv verification command for imported write tasks. */
-  verifyCommand: string;
-  sourceId?: string;
-  goal?: string;
-  repoId?: string | null;
-  baseBranch?: string | null;
-}
-
-export interface FleetDispatchPlannerSourceInput {
-  kind: "dispatch_planner";
-  tasks: PlanTask[];
-  /** Dependency indexes parallel to tasks; omitted entries have no dependencies. */
-  dependencies?: number[][];
-  name?: string;
-  goal?: string;
-  sourceId?: string;
-  repo?: Partial<DispatchRepo> | null;
-  provider?: string | null;
-  model?: string | null;
-  /** Defaults to the Dispatch repository command when omitted. */
-  verifyCommand?: string | null;
-}
-
-export interface FleetDispatchIssueSourceInput {
-  kind: "dispatch_issue";
-  issues: IssueDispatch[];
-  /** Dispatch row id -> row ids it depends on. */
-  dependencies?: Record<string, string[]>;
-  name?: string;
-  goal?: string;
-  sourceId?: string;
-  repo?: Partial<DispatchRepo> | null;
-  provider?: string | null;
-  model?: string | null;
-  /** Defaults to the Dispatch repository command when omitted. */
-  verifyCommand?: string | null;
-}
-
-export type FleetSourceInput =
-  | FleetTextSourceInput
-  | FleetPipelineSourceInput
-  | FleetBuilderSourceInput
-  | FleetDispatchPlannerSourceInput
-  | FleetDispatchIssueSourceInput;
 
 class SourceInputError extends Error {
   constructor(readonly issue: FleetSourceValidationIssue) {
