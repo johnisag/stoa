@@ -134,61 +134,71 @@ export function useNewSessionForm({
   }, []);
 
   // Check if working directory is a git repo
-  const checkGitRepo = useCallback(async (path: string) => {
-    setWorktreeMode("new");
-    setExistingWorktreePath("");
-    setExistingWorktreeBranch("");
-    if (!path || path === "~") {
-      setGitInfo(null);
-      setUseWorktree(false);
-      setFeatureName("");
-      return;
-    }
-
-    setCheckingGit(true);
-    try {
-      const res = await fetch("/api/git/check", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.error) {
-        throw new Error(data.error || "Failed to check git repository");
-      }
-      setGitInfo(data);
-      if (data.defaultBranch) {
-        setBaseBranch(data.defaultBranch);
-      }
-      setSelectedSubRepos([]); // reset selection whenever the directory changes
-      if (data.isGitRepo) {
-        setUseWorktree(true);
-        setFeatureName(generateFeatureName());
-      } else if (Array.isArray(data.subRepos) && data.subRepos.length > 0) {
-        // A non-git root holding sibling repos → a multi-repo workspace. Seed a
-        // feature name (used for every repo's branch); the user picks the repos.
-        setUseWorktree(false);
-        setFeatureName(generateFeatureName());
-      } else {
+  const checkGitRepo = useCallback(
+    async (path: string, signal: AbortSignal) => {
+      setWorktreeMode("new");
+      setExistingWorktreePath("");
+      setExistingWorktreeBranch("");
+      if (!path || path === "~") {
+        setGitInfo(null);
         setUseWorktree(false);
         setFeatureName("");
+        return;
       }
-    } catch {
-      setGitInfo(null);
-      setUseWorktree(false);
-      setFeatureName("");
-      setSelectedSubRepos([]);
-    } finally {
-      setCheckingGit(false);
-    }
-  }, []);
+
+      setCheckingGit(true);
+      try {
+        const res = await fetch("/api/git/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path }),
+          signal,
+        });
+        const data = await res.json();
+        if (signal.aborted) return;
+        if (!res.ok || data.error) {
+          throw new Error(data.error || "Failed to check git repository");
+        }
+        setGitInfo(data);
+        if (data.defaultBranch) {
+          setBaseBranch(data.defaultBranch);
+        }
+        setSelectedSubRepos([]); // reset selection whenever the directory changes
+        if (data.isGitRepo) {
+          setUseWorktree(true);
+          setFeatureName(generateFeatureName());
+        } else if (Array.isArray(data.subRepos) && data.subRepos.length > 0) {
+          // A non-git root holding sibling repos → a multi-repo workspace. Seed a
+          // feature name (used for every repo's branch); the user picks the repos.
+          setUseWorktree(false);
+          setFeatureName(generateFeatureName());
+        } else {
+          setUseWorktree(false);
+          setFeatureName("");
+        }
+      } catch {
+        if (signal.aborted) return;
+        setGitInfo(null);
+        setUseWorktree(false);
+        setFeatureName("");
+        setSelectedSubRepos([]);
+      } finally {
+        setCheckingGit(false);
+      }
+    },
+    []
+  );
 
   // Debounce git check
   useEffect(() => {
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      checkGitRepo(trimmedDirectory);
+      checkGitRepo(trimmedDirectory, controller.signal);
     }, 500);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [workingDirectory, trimmedDirectory, checkGitRepo]);
 
   // Load preferences from localStorage
