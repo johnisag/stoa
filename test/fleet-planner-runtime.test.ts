@@ -111,6 +111,7 @@ vi.mock("@/lib/worktrees", async (importOriginal) => {
 });
 
 import { queries } from "@/lib/db";
+import { generateBranchName } from "@/lib/git";
 import {
   cancelFleetPlanner,
   fleetPlannerResultPath,
@@ -239,7 +240,7 @@ beforeEach(() => {
   state.spawn.mockImplementation(async (options) => ({
     id: "planner-session",
     worktree_path: "C:\\worktrees\\planner",
-    branch_name: options.branchName,
+    branch_name: generateBranchName(options.branchName),
     base_branch: options.baseBranch,
   }));
 });
@@ -461,6 +462,37 @@ describe("Fleet planner lifecycle", () => {
     expect(state.spawn.mock.calls[0]?.[0].task).toContain("at most 12");
   });
 
+  it("spawns the planner with a bare feature name matching the persisted branch", async () => {
+    const created = createDraftFleetRun({
+      name: "Planner branch prefix",
+      goal: "Match the spawned worktree branch to planner.branchName",
+      repoId: "planner-repo",
+    });
+    if ("error" in created) throw new Error(created.error);
+    const runId = created.run.run.id;
+    let persistedBranchName: string | undefined;
+    state.spawn.mockImplementationOnce(async (options) => {
+      const row = db()
+        .prepare(`SELECT settings_json FROM fleet_runs WHERE id = ?`)
+        .get(runId) as { settings_json: string };
+      persistedBranchName = JSON.parse(row.settings_json).planner.branchName;
+      return {
+        id: "planner-session",
+        worktree_path: "C:\\worktrees\\planner",
+        branch_name: generateBranchName(options.branchName),
+        base_branch: options.baseBranch,
+      };
+    });
+
+    const started = await startFleetPlanner(runId);
+    if ("error" in started) throw new Error(started.error);
+
+    expect(persistedBranchName).toMatch(/^feature\/fleet-plan-/);
+    expect(generateBranchName(state.spawn.mock.calls[0][0].branchName)).toBe(
+      persistedBranchName
+    );
+  });
+
   it("pins planner launch to A when the repository branch moves to B", async () => {
     const created = createDraftFleetRun({
       name: "Moving planner base",
@@ -474,7 +506,7 @@ describe("Fleet planner lifecycle", () => {
       return {
         id: "planner-moving-base",
         worktree_path: "C:\\worktrees\\planner-moving-base",
-        branch_name: options.branchName,
+        branch_name: generateBranchName(options.branchName),
         base_branch: options.baseBranch,
       };
     });
@@ -739,7 +771,9 @@ describe("Fleet planner lifecycle", () => {
       return {
         id: "planner-session",
         worktree_path: "C:\\worktrees\\planner",
-        branch_name: state.spawn.mock.calls.at(-1)?.[0].branchName,
+        branch_name: generateBranchName(
+          state.spawn.mock.calls.at(-1)?.[0].branchName
+        ),
         base_branch: BASE_A,
       };
     });

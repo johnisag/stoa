@@ -705,9 +705,8 @@ export async function startFleetPlanner(
   const requestId = randomUUID();
   const attempt = Math.max(0, Math.trunc(currentPlanner.attempt ?? 0)) + 1;
   const startedAt = now.toISOString();
-  const branchName = generateBranchName(
-    `fleet-plan-${run.id.slice(0, 8)}-${requestId.slice(0, 8)}`
-  );
+  const branchFeature = `fleet-plan-${run.id.slice(0, 8)}-${requestId.slice(0, 8)}`;
+  const branchName = generateBranchName(branchFeature);
   let resultContract: PlannerResultContract;
   try {
     resultContract = await preparePlannerResultContract({
@@ -896,7 +895,7 @@ export async function startFleetPlanner(
       task: prompt,
       deliveryTask: deliveryPrompt,
       workingDirectory: target.workingDirectory,
-      branchName,
+      branchName: branchFeature,
       baseBranch: resolvedBaseSha,
       useWorktree: true,
       requireWorktree: true,
