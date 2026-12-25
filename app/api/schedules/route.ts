@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/api-security";
-import { createSchedule, ScheduleValidationError } from "@/lib/scheduler";
+import { createSchedule } from "@/lib/scheduler";
 import { createScheduledTask, listScheduleTasks } from "@/lib/schedule-service";
-import { ScheduleConflictError } from "@/lib/schedule-errors";
+import { scheduleErrorResponse } from "@/lib/schedule-errors";
 
 // General-purpose scheduler — the SAME endpoint the orchestration MCP server's
 // schedule_* tools call (and the shared surface a human UI uses). A schedule
@@ -22,30 +22,6 @@ function isV2Body(body: unknown): boolean {
     !Array.isArray(body) &&
     (Object.hasOwn(body, "action") || Object.hasOwn(body, "schedule"))
   );
-}
-
-/** Map a schedule error to its HTTP response (400 legacy / 404+422 v2). */
-function errorResponse(error: unknown): NextResponse | null {
-  if (error instanceof ScheduleValidationError) {
-    return NextResponse.json(
-      {
-        error: error.message,
-        ...(error.code ? { code: error.code } : {}),
-      },
-      { status: error.status }
-    );
-  }
-  if (error instanceof ScheduleConflictError) {
-    return NextResponse.json(
-      {
-        error: error.message,
-        code: "REVISION_CONFLICT",
-        current: { version: error.currentVersion, updatedAt: error.updatedAt },
-      },
-      { status: 409 }
-    );
-  }
-  return null;
 }
 
 // GET  /api/schedules → bounded list (enabled first, then soonest next-run;
@@ -122,7 +98,7 @@ export async function POST(request: NextRequest) {
     });
     return NextResponse.json({ schedule }, { status: 201 });
   } catch (error) {
-    const mapped = errorResponse(error);
+    const mapped = scheduleErrorResponse(error);
     if (mapped) return mapped;
     console.error("schedules POST failed:", error);
     return NextResponse.json(

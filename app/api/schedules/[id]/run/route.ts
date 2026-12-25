@@ -1,14 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/api-security";
-import {
-  realScheduleDeps,
-  runScheduledTaskNow,
-  ScheduleOverlapError,
-} from "@/lib/schedule-manual";
-import {
-  ScheduleValidationError,
-  ScheduleConflictError,
-} from "@/lib/schedule-errors";
+import { realScheduleDeps, runScheduledTaskNow } from "@/lib/schedule-manual";
+import { scheduleErrorResponse } from "@/lib/schedule-errors";
 
 // POST /api/schedules/[id]/run — Run now (SCH-021): a MANUAL occurrence at the
 // current definition version with the same approval and overlap rules. While a
@@ -21,36 +14,6 @@ import {
 // replay); 409 { error, code: "OVERLAP_CONFLICT" | "ARCHIVED" |
 // "REVISION_CONFLICT", ... }; 404 { error, code: "TARGET_UNAVAILABLE" };
 // 422 { error, code: "INVALID_SCHEDULE" }.
-
-function errorResponse(error: unknown): NextResponse | null {
-  if (error instanceof ScheduleOverlapError) {
-    return NextResponse.json(
-      {
-        error: error.message,
-        code: "OVERLAP_CONFLICT",
-        activeOccurrenceId: error.activeOccurrenceId,
-      },
-      { status: 409 }
-    );
-  }
-  if (error instanceof ScheduleValidationError) {
-    return NextResponse.json(
-      { error: error.message, ...(error.code ? { code: error.code } : {}) },
-      { status: error.status }
-    );
-  }
-  if (error instanceof ScheduleConflictError) {
-    return NextResponse.json(
-      {
-        error: error.message,
-        code: "REVISION_CONFLICT",
-        current: { version: error.currentVersion, updatedAt: error.updatedAt },
-      },
-      { status: 409 }
-    );
-  }
-  return null;
-}
 
 export async function POST(
   request: NextRequest,
@@ -82,7 +45,7 @@ export async function POST(
       { status: created ? 201 : 200 }
     );
   } catch (error) {
-    const mapped = errorResponse(error);
+    const mapped = scheduleErrorResponse(error);
     if (mapped) return mapped;
     console.error("schedule run-now failed:", error);
     return NextResponse.json(

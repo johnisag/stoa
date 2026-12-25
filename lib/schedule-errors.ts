@@ -4,6 +4,7 @@
  * scheduler service (which pulls in the DB singleton); lib/scheduler.ts
  * re-exports them for its legacy callers.
  */
+import { NextResponse } from "next/server";
 
 /** A validation failure. Legacy callers construct it with the message only and
  * the API route maps it to a 400; v2 field validation passes an explicit HTTP
@@ -31,4 +32,42 @@ export class ScheduleConflictError extends Error {
     super(message);
     this.name = "ScheduleConflictError";
   }
+}
+
+/** 409 with a link to the occurrence that blocks a manual dispatch. */
+export class ScheduleOverlapError extends ScheduleValidationError {
+  constructor(
+    message: string,
+    readonly activeOccurrenceId: string
+  ) {
+    super(message, 409, "OVERLAP_CONFLICT");
+    this.name = "ScheduleOverlapError";
+  }
+}
+
+/** Map a schedule error to its HTTP response; null = not ours (500). */
+export function scheduleErrorResponse(error: unknown): NextResponse | null {
+  if (error instanceof ScheduleValidationError) {
+    return NextResponse.json(
+      {
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...(error instanceof ScheduleOverlapError
+          ? { activeOccurrenceId: error.activeOccurrenceId }
+          : {}),
+      },
+      { status: error.status }
+    );
+  }
+  if (error instanceof ScheduleConflictError) {
+    return NextResponse.json(
+      {
+        error: error.message,
+        code: "REVISION_CONFLICT",
+        current: { version: error.currentVersion, updatedAt: error.updatedAt },
+      },
+      { status: 409 }
+    );
+  }
+  return null;
 }

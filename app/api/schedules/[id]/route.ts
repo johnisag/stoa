@@ -1,12 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/api-security";
-import {
-  setScheduleEnabled,
-  deleteSchedule,
-  ScheduleValidationError,
-} from "@/lib/scheduler";
+import { setScheduleEnabled, deleteSchedule } from "@/lib/scheduler";
 import { getScheduleTask, updateScheduledTask } from "@/lib/schedule-service";
-import { ScheduleConflictError } from "@/lib/schedule-errors";
+import { scheduleErrorResponse } from "@/lib/schedule-errors";
 
 // GET    /api/schedules/[id]            → one schedule (404 if missing)
 // PATCH  /api/schedules/[id]            → pause/resume ({enabled}) or a v2 edit
@@ -33,26 +29,6 @@ function isV2Body(body: unknown): boolean {
     "name",
     "version",
   ].some((key) => Object.hasOwn(body, key));
-}
-
-function errorResponse(error: unknown): NextResponse | null {
-  if (error instanceof ScheduleValidationError) {
-    return NextResponse.json(
-      { error: error.message, ...(error.code ? { code: error.code } : {}) },
-      { status: error.status }
-    );
-  }
-  if (error instanceof ScheduleConflictError) {
-    return NextResponse.json(
-      {
-        error: error.message,
-        code: "REVISION_CONFLICT",
-        current: { version: error.currentVersion, updatedAt: error.updatedAt },
-      },
-      { status: 409 }
-    );
-  }
-  return null;
 }
 
 export async function GET(
@@ -109,7 +85,7 @@ export async function PATCH(
     }
     return NextResponse.json({ schedule });
   } catch (error) {
-    const mapped = errorResponse(error);
+    const mapped = scheduleErrorResponse(error);
     if (mapped) return mapped;
     console.error("schedules PATCH failed:", error);
     return NextResponse.json(

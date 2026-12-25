@@ -4,10 +4,7 @@ import {
   cancelScheduleOccurrence,
   realScheduleDeps,
 } from "@/lib/schedule-manual";
-import {
-  ScheduleValidationError,
-  ScheduleConflictError,
-} from "@/lib/schedule-errors";
+import { scheduleErrorResponse } from "@/lib/schedule-errors";
 
 // POST /api/schedules/[id]/runs/[runId]/cancel — cancel ONE occurrence
 // according to its target (SCH-014): a still-queued prompt is removed from the
@@ -18,26 +15,6 @@ import {
 //
 // Responses: 200 { occurrence }; 409 { error, code: "CANCEL_CONFLICT" };
 // 404 unknown task/occurrence.
-
-function errorResponse(error: unknown): NextResponse | null {
-  if (error instanceof ScheduleValidationError) {
-    return NextResponse.json(
-      { error: error.message, ...(error.code ? { code: error.code } : {}) },
-      { status: error.status }
-    );
-  }
-  if (error instanceof ScheduleConflictError) {
-    return NextResponse.json(
-      {
-        error: error.message,
-        code: "REVISION_CONFLICT",
-        current: { version: error.currentVersion, updatedAt: error.updatedAt },
-      },
-      { status: 409 }
-    );
-  }
-  return null;
-}
 
 export async function POST(
   request: NextRequest,
@@ -53,7 +30,7 @@ export async function POST(
     });
     return NextResponse.json({ occurrence });
   } catch (error) {
-    const mapped = errorResponse(error);
+    const mapped = scheduleErrorResponse(error);
     if (mapped) return mapped;
     console.error("schedule occurrence cancel failed:", error);
     return NextResponse.json(
