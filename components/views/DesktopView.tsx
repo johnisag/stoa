@@ -495,17 +495,6 @@ export function DesktopView({
         sessionStatuses={sessionStatuses}
         currentSessionId={focusedActiveTab?.sessionId ?? undefined}
         activeSessionWorkingDir={activeSession?.working_directory ?? undefined}
-        onOpenDispatch={onOpenDispatch}
-        onOpenWorkflows={onOpenWorkflows}
-        onOpenVerdictInbox={onOpenVerdictInbox}
-        onOpenFleetBoard={onOpenFleetBoard}
-        onOpenFleetManagement={onOpenFleetManagement}
-        onOpenInsight={onOpenAnalytics}
-        onOpenNotes={onShowNotes}
-        onOpenCommands={onShowCommands}
-        onOpenLiveWall={onOpenLiveWall}
-        onOpenAgentMonitor={onOpenAgentMonitor}
-        onOpenActivity={onOpenActivity}
         onNewSession={() => setShowNewSessionDialog(true)}
         onSelectSession={(sessionId) => {
           const session = sessions.find((s) => s.id === sessionId);
