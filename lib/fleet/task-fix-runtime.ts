@@ -6,7 +6,7 @@ import { WorkerSpawnError } from "@/lib/orchestration";
 import { PROVIDER_IDS, type ProviderId } from "@/lib/providers/registry";
 import { expandHome, isWindows } from "@/lib/platform";
 import { parseFleetAutomationPolicy } from "./automation-policy";
-import { fleetStrongConfinementAvailable } from "./confinement";
+import { fleetAgentApprovalMode } from "./confinement";
 import type { FleetArtifactReadResult } from "./artifacts";
 import { decideFleetAuxiliaryLaunchRetry } from "./auxiliary-retry";
 import {
@@ -24,7 +24,6 @@ import {
 } from "./git-state";
 import { hashFleetAutomationPolicy } from "./hash";
 import {
-  fleetPlanReviewerApprovalMode,
   fleetSessionWasActivated,
   sessionOwnedByAnotherFleetAccount,
   type FleetPlanReviewFinding,
@@ -295,14 +294,6 @@ async function rejectIneligibleFixerSession(
   return (deps.db
     .prepare(`SELECT * FROM fleet_task_fixes WHERE id = ?`)
     .get(row.id) ?? latest) as FleetTaskFixRow;
-}
-
-function approvalMode(policy: TaskFixContract["policy"]): ApprovalMode {
-  const sandboxEnabled = process.env.STOA_SANDBOX === "1";
-  return fleetPlanReviewerApprovalMode(policy, {
-    sandboxEnabled,
-    confinementAvailable: fleetStrongConfinementAvailable(),
-  });
 }
 
 function parseStoredFindings(value: string): FleetPlanReviewFinding[] {
@@ -915,7 +906,7 @@ async function startFix(
     recordFleetTaskFixFailure(deps, row, preflightError);
     return;
   }
-  const mode = approvalMode(contract.policy);
+  const mode = fleetAgentApprovalMode(contract.policy);
   if (mode === "prompt") {
     recordFleetTaskFixFailure(
       deps,

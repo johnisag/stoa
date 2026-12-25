@@ -882,7 +882,6 @@ export async function startFleetPlanner(
       skipSetup: true,
       fleetWritableRoots: [resultContract.attemptDirectory],
       fleetArtifactPaths: [resultContract.resultPath],
-      requireStrongIsolation: true,
       fleetOwner: {
         runId: run.id,
         ownerType: "planner",

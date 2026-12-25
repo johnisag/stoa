@@ -652,32 +652,6 @@ describe("spawnWorker — conductor FK guard", () => {
     }
   });
 
-  it("withholds prompt bypass when Fleet asks for unavailable strong isolation", async () => {
-    process.env.STOA_SANDBOX = "1";
-    state.sandboxPath = "/usr/bin/bwrap";
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const conductor = addSession();
-
-    await spawnWorker({
-      conductorSessionId: conductor,
-      task: "strongly isolated Fleet task",
-      workingDirectory: "/repo",
-      useWorktree: false,
-      approvalMode: "sandboxed-auto",
-      requireStrongIsolation: true,
-      agentType: "claude",
-    });
-
-    const createArg = (backendCreate.mock.calls as unknown[][])[0]?.[0] as
-      { binary: string; args: string[] } | undefined;
-    expect(createArg!.binary).toBe("claude");
-    expect(createArg!.args).not.toContain("--dangerously-skip-permissions");
-    expect(warn).toHaveBeenCalledWith(
-      "[sandbox] Fleet strong isolation is unavailable; running without prompt bypass"
-    );
-    warn.mockRestore();
-  });
-
   it("warns when STOA_SANDBOX is requested but no primitive is available", async () => {
     process.env.STOA_SANDBOX = "1";
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

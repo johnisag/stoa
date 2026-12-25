@@ -328,7 +328,6 @@ function dependencies(
           readOnlyWorktree: true,
           fleetWritableRoots: [dirname(resultPath)],
           fleetArtifactPaths: [resultPath],
-          requireStrongIsolation: true,
           fleetOwner: {
             runId: contract.candidate.fleet_run_id,
             ownerType: "task_review",
@@ -364,7 +363,6 @@ function dependencies(
           requireTaskDelivery: true,
           fleetWritableRoots: [dirname(row.result_path!)],
           fleetArtifactPaths: [row.result_path!],
-          requireStrongIsolation: true,
           fleetOwner: {
             runId: contract.candidate.fleet_run_id,
             ownerType: "fixer",

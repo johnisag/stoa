@@ -128,7 +128,6 @@ export async function spawnFleetWorker(
       fleetArtifactPaths: input.reportContract
         ? [input.reportContract.reportPath]
         : [],
-      requireStrongIsolation: true,
       fleetOwnershipKey: input.sessionOwnershipKey,
       fleetOwner: {
         runId: input.run.id,

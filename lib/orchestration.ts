@@ -89,8 +89,6 @@ export interface SpawnWorkerOptions {
    * durable state and host-side collectors continue using the original paths.
    */
   fleetArtifactPaths?: string[];
-  /** Fleet requires stronger isolation than the legacy generic worker sandbox. */
-  requireStrongIsolation?: boolean;
   /** Opaque, scheduler-issued identity for exact Fleet restart recovery. */
   fleetOwnershipKey?: string;
   /** Durable owner identity for a server-owned Fleet agent session. */
@@ -550,17 +548,7 @@ export async function spawnWorker(
     });
     const approvalMode = options.approvalMode ?? sandboxDecision.approvalMode;
     const tentativeActive =
-      approvalMode === "sandboxed-auto" &&
-      sandboxDecision.sandboxActive &&
-      options.requireStrongIsolation !== true;
-    if (
-      approvalMode === "sandboxed-auto" &&
-      options.requireStrongIsolation === true
-    ) {
-      console.warn(
-        "[sandbox] Fleet strong isolation is unavailable; running without prompt bypass"
-      );
-    }
+      approvalMode === "sandboxed-auto" && sandboxDecision.sandboxActive;
 
     // Resolve the ACTUAL wrap BEFORE building argv, so the bypass flag is pushed
     // ONLY when the sandbox truly confines: a downgrade withdraws the flag (the
