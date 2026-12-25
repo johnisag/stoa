@@ -93,7 +93,7 @@ interface GitPanelProps {
   /** Explicit repo paths to aggregate (a multi-repo workspace session's worktrees)
    * — drives the multi-status query so it shows THOSE, not the project's repos. */
   repoPaths?: string[];
-  onOpenFile?: (file: GitFile | MultiRepoGitFile) => void;
+  onOpenFile: (file: GitFile | MultiRepoGitFile) => void;
 }
 
 interface SelectedFile {
@@ -201,13 +201,12 @@ export function GitPanel({
     queryClient.invalidateQueries({ queryKey: gitKeys.all });
 
   const handleFileClick = async (file: GitFile | MultiRepoGitFile) => {
-    if (onOpenFile && file.status !== "deleted") {
+    if (file.status !== "deleted") {
       onOpenFile(file);
       return;
     }
 
     try {
-      const isUntracked = file.status === "untracked";
       // In multi-repo mode, use the file's repoPath
       const repoPath =
         "repoPath" in file && file.repoPath ? file.repoPath : workingDirectory;
@@ -215,7 +214,6 @@ export function GitPanel({
         path: repoPath,
         file: file.path,
         staged: file.staged.toString(),
-        ...(isUntracked && { untracked: "true" }),
       });
 
       const res = await fetch(`/api/git/status?${params}`);

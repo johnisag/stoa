@@ -5,43 +5,18 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −410 lines
+- **Tasks:** 0 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −215 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                  | Lines removed |
 | ----------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
-| `git-ui-D3` | dead-code | medium   | The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff                |           195 |
 | `git-ui-D4` | dead-code | medium   | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option     |           145 |
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule |            70 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `git-ui-D3` · The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff
-
-- **Payoff:** medium (≈ −195 lines) · **Confidence:** high
-- **Files:** `components/GitPanel/index.tsx`, `app/api/git/status/route.ts`, `lib/git-status.ts`, `test/git-status-untracked-path.test.ts`, `test/content-bearing-route-security.test.ts`
-- **Find:** in `components/GitPanel/index.tsx`, the line `const handleFileClick = async (file: GitFile | MultiRepoGitFile) => {`
-- **Symbol:** `handleFileClick (isUntracked)`
-
-**What is dead.** The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff.
-
-**Proof.** handleFileClick returns early for every file that is not deleted: `if (onOpenFile && file.status !== "deleted") { onOpenFile(file); return; }`. The only GitPanel render (components/Pane/index.tsx:899-910) always passes `onOpenFile`, so `const isUntracked = file.status === "untracked"` (228) is always false below it and `untracked: "true"` (236) is never sent. `rg` for `untracked: "true"`, `untracked=true` and `get("untracked")` finds only that line and app/api/git/status/route.ts:51. `getUntrackedFileDiff` is imported only by that route and by tests. `resolveRepositoryRelativePath` is used only by getUntrackedFileDiff and test/git-status-untracked-path.test.ts. `readStdout` in lib/git-status.ts is used only by getUntrackedFileDiff. The session diff does its own untracked handling in lib/session-diff.ts.
-
-**Change.**
-
-1. GitPanel: make `onOpenFile` required, change the check to `if (file.status !== "deleted")`, and delete `isUntracked` and the `...(isUntracked && ...)` spread.
-2. app/api/git/status/route.ts: delete the `isUntracked` line and the ternary, leaving `const diff = getFileDiff(expandedPath, filePath, staged);`, and drop the getUntrackedFileDiff import.
-3. lib/git-status.ts: delete readStdout (36-46), resolveRepositoryRelativePath (303-338) and getUntrackedFileDiff (340-372), then the imports that become unused: realpathSync, statSync, isAbsolute, posix, relative, win32, devNull. Keep join, resolve, sep and unlinkSync: discardChanges uses them.
-4. Delete test/git-status-untracked-path.test.ts (all three cases test only these functions) and the two getUntrackedFileDiff mock lines in test/content-bearing-route-security.test.ts (8, 54).
-
-**Verify.** `npm run test:unit -- test/git-status-untracked-path.test.ts test/content-bearing-route-security.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. About 85 of these lines are production code, the rest is the test file. The query parameter is internal: no docs, scripts or MCP code mention it. Tracked and deleted-file diffs still go through getFileDiff.
-
-**Commit.** `chore(git-ui): The untracked-file diff path is unreachable, from GitPanel down to getUntrackedFileDiff`
 
 ### `git-ui-D4` · Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option
 

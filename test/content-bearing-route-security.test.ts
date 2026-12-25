@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   execFileSync: vi.fn(() => "head content"),
   getGitStatus: vi.fn(() => ({ files: [] })),
   getFileDiff: vi.fn(() => "working diff"),
-  getUntrackedFileDiff: vi.fn(() => "untracked diff"),
   getWorktreeBaseChanges: vi.fn(() => []),
   getCommitFileDiff: vi.fn(() => "commit diff"),
   getCommitDetail: vi.fn(() => ({ hash: "abc", files: [] })),
@@ -51,7 +50,6 @@ vi.mock("@/lib/git-status", () => ({
   getGitStatus: mocks.getGitStatus,
   isGitRepo: () => true,
   getFileDiff: mocks.getFileDiff,
-  getUntrackedFileDiff: mocks.getUntrackedFileDiff,
   getWorktreeBaseChanges: mocks.getWorktreeBaseChanges,
 }));
 

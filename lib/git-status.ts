@@ -2,9 +2,8 @@ import {
   execFileSync,
   type ExecFileSyncOptionsWithStringEncoding,
 } from "child_process";
-import { realpathSync, statSync, unlinkSync } from "fs";
-import { isAbsolute, join, posix, relative, resolve, sep, win32 } from "path";
-import { devNull } from "os";
+import { unlinkSync } from "fs";
+import { join, resolve, sep } from "path";
 import { expandHome, isWindows } from "./platform";
 
 /**
@@ -33,18 +32,6 @@ function git(
   if (opts.stdio) options.stdio = opts.stdio;
   if (opts.maxBuffer) options.maxBuffer = opts.maxBuffer;
   return execFileSync("git", args, options);
-}
-
-/**
- * Extract captured stdout from an execFileSync error. `git diff [--no-index]`
- * exits non-zero when the inputs differ while still printing the diff to
- * stdout; this recovers it as a string.
- */
-function readStdout(error: unknown): string {
-  const stdout = (error as { stdout?: Buffer | string } | null)?.stdout;
-  if (typeof stdout === "string") return stdout;
-  if (stdout) return stdout.toString("utf-8");
-  return "";
 }
 
 export type FileStatus =
@@ -298,72 +285,6 @@ export function getFileDiff(
     // Regular `git diff` exits 0 even with changes; a non-zero exit means a
     // real error (with empty stdout), so "" matches the old `|| true` result.
     return "";
-  }
-}
-
-/**
- * Resolve an existing regular file to a repository-relative path without
- * permitting absolute input, parent traversal, or a symlink/junction escape.
- * Both slash styles are interpreted as separators so the boundary behaves the
- * same way on Windows, macOS, and Linux.
- */
-export function resolveRepositoryRelativePath(
-  workingDir: string,
-  filePath: string
-): string {
-  if (
-    !filePath ||
-    filePath.includes("\0") ||
-    isAbsolute(filePath) ||
-    posix.isAbsolute(filePath) ||
-    win32.parse(filePath).root !== ""
-  ) {
-    throw new Error("A repository-relative path is required");
-  }
-
-  const repositoryRoot = realpathSync(resolve(workingDir));
-  const portablePath = filePath.replace(/[\\/]+/g, sep);
-  const target = realpathSync(resolve(repositoryRoot, portablePath));
-  const relativeTarget = relative(repositoryRoot, target);
-  if (
-    !relativeTarget ||
-    relativeTarget === ".." ||
-    relativeTarget.startsWith(`..${sep}`) ||
-    isAbsolute(relativeTarget)
-  ) {
-    throw new Error("Path is outside the repository");
-  }
-  if (!statSync(target).isFile()) {
-    throw new Error("Path must resolve to a regular file");
-  }
-  return relativeTarget;
-}
-
-/**
- * Get diff for untracked file (show full content)
- */
-export function getUntrackedFileDiff(
-  workingDir: string,
-  filePath: string
-): string {
-  try {
-    const repositoryRelativePath = resolveRepositoryRelativePath(
-      workingDir,
-      filePath
-    );
-    const output = git(
-      ["diff", "--no-index", "--", devNull, repositoryRelativePath],
-      workingDir,
-      {
-        stdio: "pipe",
-        maxBuffer: 10 * 1024 * 1024,
-      }
-    );
-    return output;
-  } catch (error) {
-    // `git diff --no-index` exits 1 when the files differ; return its captured
-    // stdout (matching the old `2>/dev/null || true` shell behavior).
-    return readStdout(error);
   }
 }
 
