@@ -31,12 +31,12 @@ import {
   gitKeys,
 } from "@/data/git/queries";
 import type { GitStatus, GitFile } from "@/lib/git-status";
-import { stageAllAcrossRepos } from "@/lib/multi-repo-stage";
+import {
+  multiRepoCommitTarget,
+  stageAllAcrossRepos,
+} from "@/lib/multi-repo-stage";
 import { toast } from "sonner";
-import type {
-  MultiRepoGitFile,
-  MultiRepoGitStatus,
-} from "@/lib/multi-repo-git";
+import type { MultiRepoGitFile } from "@/lib/multi-repo-git";
 import type { ProjectRepository } from "@/lib/db";
 import { cn } from "@/lib/utils";
 import {
@@ -45,46 +45,6 @@ import {
   type ReviewDecision,
   type CheckSummary,
 } from "@/lib/pr-badge";
-
-/**
- * Where a commit should land in multi-repo mode. The workspace root is a
- * non-git directory, so committing against it 400s — we target the first repo
- * that actually has staged changes (mirroring GitDrawer), falling back to the
- * primary repo path/branch when nothing is staged yet. Pure so it's unit-tested.
- */
-export function multiRepoCommitTarget(
-  data: MultiRepoGitStatus | null | undefined,
-  fallbackRepoPath: string,
-  fallbackBranch: string
-): {
-  path: string;
-  name?: string;
-  branch: string;
-  multipleReposStaged: boolean;
-} {
-  const reposWithStagedChanges = data
-    ? data.repositories.filter((repo) =>
-        data.staged.some((f) => f.repoId === repo.id)
-      )
-    : [];
-
-  if (reposWithStagedChanges.length > 0) {
-    const target = reposWithStagedChanges[0];
-    return {
-      path: target.path,
-      name: target.name,
-      branch: target.branch,
-      multipleReposStaged: reposWithStagedChanges.length > 1,
-    };
-  }
-
-  return {
-    path: fallbackRepoPath,
-    name: undefined,
-    branch: fallbackBranch,
-    multipleReposStaged: false,
-  };
-}
 
 interface GitPanelProps {
   workingDirectory: string;
@@ -181,18 +141,11 @@ export function GitPanel({
 
   // In multi-repo mode the workspace root isn't a git repo, so the commit must
   // target the repo that holds the staged changes (the worktree root 400s).
-  const commitTarget = isMultiRepo
-    ? multiRepoCommitTarget(
-        multiRepoQuery.data,
-        primaryRepoPath,
-        status?.branch ?? ""
-      )
-    : {
-        path: workingDirectory,
-        name: undefined,
-        branch: "",
-        multipleReposStaged: false,
-      };
+  const commitTarget = multiRepoCommitTarget(
+    isMultiRepo ? multiRepoQuery.data : null,
+    primaryRepoPath,
+    status?.branch || ""
+  );
 
   // Selected file for diff view
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
@@ -553,13 +506,11 @@ export function GitPanel({
 
       {/* Commit form */}
       <CommitForm
-        workingDirectory={isMultiRepo ? commitTarget.path : workingDirectory}
+        workingDirectory={commitTarget.path}
         stagedCount={status.staged.length}
-        branch={isMultiRepo ? commitTarget.branch : status.branch}
-        repoName={isMultiRepo ? commitTarget.name : undefined}
-        multipleReposWarning={
-          isMultiRepo ? commitTarget.multipleReposStaged : false
-        }
+        branch={commitTarget.branch}
+        repoName={commitTarget.name}
+        multipleReposWarning={commitTarget.multipleReposStaged}
         onCommit={() => {
           // multi-repo reads gitKeys.multiStatus(...); invalidate gitKeys.all so
           // the changes list AND the PR badge refresh after a commit.

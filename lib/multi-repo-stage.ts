@@ -4,12 +4,12 @@
  * Kept separate from `multi-repo-git.ts` ON PURPOSE: that module's
  * `getMultiRepoGitStatus` pulls in `git-status` → `platform` → node builtins, so
  * value-importing it from a client component (GitPanel/GitDrawer) would drag
- * those into the browser bundle and break the build. This file imports only the
- * `MultiRepoGitFile` *type* (erased at compile time), so it is safe to import
- * from client components.
+ * those into the browser bundle and break the build. This file imports only
+ * `MultiRepoGitFile`/`MultiRepoGitStatus` *types* (erased at compile time), so it
+ * is safe to import from client components.
  */
 
-import type { MultiRepoGitFile } from "./multi-repo-git";
+import type { MultiRepoGitFile, MultiRepoGitStatus } from "./multi-repo-git";
 
 /**
  * Group files by their `repoPath` into explicit per-repo file lists. Pure — the
@@ -62,4 +62,44 @@ export async function stageAllAcrossRepos(
     );
   }
   return responses;
+}
+
+/**
+ * Where a commit should land in multi-repo mode. The workspace root is a
+ * non-git directory, so committing against it 400s — we target the first repo
+ * that actually has staged changes (mirroring GitDrawer), falling back to the
+ * primary repo path/branch when nothing is staged yet. Pure so it's unit-tested.
+ */
+export function multiRepoCommitTarget(
+  data: MultiRepoGitStatus | null | undefined,
+  fallbackRepoPath: string,
+  fallbackBranch: string
+): {
+  path: string;
+  name?: string;
+  branch: string;
+  multipleReposStaged: boolean;
+} {
+  const reposWithStagedChanges = data
+    ? data.repositories.filter((repo) =>
+        data.staged.some((f) => f.repoId === repo.id)
+      )
+    : [];
+
+  if (reposWithStagedChanges.length > 0) {
+    const target = reposWithStagedChanges[0];
+    return {
+      path: target.path,
+      name: target.name,
+      branch: target.branch,
+      multipleReposStaged: reposWithStagedChanges.length > 1,
+    };
+  }
+
+  return {
+    path: fallbackRepoPath,
+    name: undefined,
+    branch: fallbackBranch,
+    multipleReposStaged: false,
+  };
 }
