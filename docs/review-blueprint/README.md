@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **4 tasks in 2 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 4 simplifications, removing
-an estimated -640 lines.
+The result is **3 tasks in 2 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 3 simplifications, removing
+an estimated -780 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -118,9 +118,9 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 
 | #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
-| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        2 |                220 |
+| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        1 |                 80 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **0** |    **4** |    **--------120** |
+|     | **Total**                                                                                                             | **0** |     **0** |    **3** |    **---------20** |
 
 ## Bug fixes by severity
 
@@ -135,10 +135,9 @@ an edge case; **low** = rare and cosmetic.
 
 The 25 dead-code and simplification tasks with the largest estimated payoff.
 
-| Est. lines | ID                                                     | Type     | Title                                                                                     |
-| ---------: | ------------------------------------------------------ | -------- | ----------------------------------------------------------------------------------------- |
-|        140 | [`app-shell-S2`](packages/21-app-shell.md)             | simplify | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user |
-|        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md) | simplify | The settings menu's 'only wired items show' filter can never filter anything              |
+| Est. lines | ID                                                     | Type     | Title                                                                        |
+| ---------: | ------------------------------------------------------ | -------- | ---------------------------------------------------------------------------- |
+|        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md) | simplify | The settings menu's 'only wired items show' filter can never filter anything |
 
 ## Overlaps
 
@@ -146,7 +145,7 @@ Files named by tasks from more than one package. Two tasks on the same file may
 describe the same change from two angles: do them in ID order, and when the
 first one lands, expect the pre-flight of the other to fail — then skip it.
 
-- `components/Pane/index.tsx`: [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
+- `components/Pane/index.tsx`: [`app-shell-S3`](packages/21-app-shell.md)
 
 ## Deferred — needs a human decision
 

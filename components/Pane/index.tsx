@@ -18,7 +18,6 @@ import type { SessionStatus } from "@/components/views/types";
 import { sessionKey } from "@/lib/providers/registry";
 import { shellQuoteArg } from "@/lib/providers";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
-import { sessionRegistry } from "@/lib/client/session-registry";
 import { getActiveBackend, buildSpawnForSession } from "@/lib/client/backend";
 import { ConductorPanel } from "@/components/ConductorPanel";
 import { useFileEditor } from "@/hooks/useFileEditor";
@@ -145,6 +144,9 @@ const ProjectsView = dynamic(
     import("@/components/views/ProjectsView").then((mod) => mod.ProjectsView),
   { ssr: false }
 );
+
+// Terminal scroll positions, kept while a pane remounts. Key: paneId:tabId.
+const savedScroll = new Map<string, TerminalScrollState>();
 
 interface PaneProps {
   paneId: string;
@@ -849,7 +851,6 @@ export const Pane = memo(function Pane({
                 </div>
               );
             }
-            const savedState = sessionRegistry.getTerminalState(paneId, tab.id);
             return (
               <div
                 key={tab.id}
@@ -862,23 +863,10 @@ export const Pane = memo(function Pane({
                 <Terminal
                   ref={getTerminalRef(tab.id)}
                   onConnected={getTerminalConnectedHandler(tab)}
-                  onBeforeUnmount={(scrollState) => {
-                    sessionRegistry.saveTerminalState(paneId, tab.id, {
-                      scrollTop: scrollState.scrollTop,
-                      scrollHeight: 0,
-                      lastActivity: Date.now(),
-                      cursorY: scrollState.cursorY,
-                    });
+                  onBeforeUnmount={(state) => {
+                    savedScroll.set(`${paneId}:${tab.id}`, state);
                   }}
-                  initialScrollState={
-                    savedState
-                      ? {
-                          scrollTop: savedState.scrollTop,
-                          cursorY: savedState.cursorY,
-                          baseY: 0,
-                        }
-                      : undefined
-                  }
+                  initialScrollState={savedScroll.get(`${paneId}:${tab.id}`)}
                   // 📎 inserts a file path into the agent's prompt — only useful
                   // when the tab is attached to a session (a scratch shell isn't).
                   showImageButton={!!(tab.sessionId || tab.attachedTmux)}
@@ -964,10 +952,6 @@ export const Pane = memo(function Pane({
                         </div>
                       );
                     }
-                    const savedState = sessionRegistry.getTerminalState(
-                      paneId,
-                      tab.id
-                    );
                     return (
                       <div
                         key={tab.id}
@@ -980,23 +964,12 @@ export const Pane = memo(function Pane({
                         <Terminal
                           ref={getTerminalRef(tab.id)}
                           onConnected={getTerminalConnectedHandler(tab)}
-                          onBeforeUnmount={(scrollState) => {
-                            sessionRegistry.saveTerminalState(paneId, tab.id, {
-                              scrollTop: scrollState.scrollTop,
-                              scrollHeight: 0,
-                              lastActivity: Date.now(),
-                              cursorY: scrollState.cursorY,
-                            });
+                          onBeforeUnmount={(state) => {
+                            savedScroll.set(`${paneId}:${tab.id}`, state);
                           }}
-                          initialScrollState={
-                            savedState
-                              ? {
-                                  scrollTop: savedState.scrollTop,
-                                  cursorY: savedState.cursorY,
-                                  baseY: 0,
-                                }
-                              : undefined
-                          }
+                          initialScrollState={savedScroll.get(
+                            `${paneId}:${tab.id}`
+                          )}
                           showImageButton={
                             !!(tab.sessionId || tab.attachedTmux)
                           }
