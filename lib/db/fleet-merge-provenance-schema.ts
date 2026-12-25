@@ -1,22 +1,5 @@
 import type Database from "better-sqlite3";
-
-function hasTable(db: Database.Database, table: string): boolean {
-  return Boolean(
-    db
-      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
-      .get(table)
-  );
-}
-
-function hasColumn(
-  db: Database.Database,
-  table: string,
-  column: string
-): boolean {
-  return (
-    db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
-  ).some((row) => row.name === column);
-}
+import { hasColumn, hasTable } from "./session-launch-profile-schema";
 
 function installFleetMergeProvenanceSchema(db: Database.Database): void {
   if (!hasTable(db, "fleet_merge_operations")) return;
@@ -84,9 +67,5 @@ function installFleetMergeProvenanceSchema(db: Database.Database): void {
 /** Install the durable exact-result binding used before a task merge moves its
  * Fleet-owned integration branch. Replaying repairs dropped triggers. */
 export function ensureFleetMergeProvenanceSchema(db: Database.Database): void {
-  if (db.inTransaction) {
-    installFleetMergeProvenanceSchema(db);
-    return;
-  }
   db.transaction(() => installFleetMergeProvenanceSchema(db)).immediate();
 }

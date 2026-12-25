@@ -1,6 +1,9 @@
 import type Database from "better-sqlite3";
 import type { Session } from "./types";
-import { ensureSessionLaunchProfileSchema } from "./session-launch-profile-schema";
+import {
+  ensureSessionLaunchProfileSchema,
+  hasTable,
+} from "./session-launch-profile-schema";
 import {
   fleetSessionProfile,
   type FleetSessionOwner,
@@ -9,14 +12,6 @@ import {
 
 interface FleetSessionOwnerCandidate extends FleetSessionOwner {
   sessionId: string;
-}
-
-function hasTable(db: Database.Database, table: string): boolean {
-  return Boolean(
-    db
-      .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
-      .get(table)
-  );
 }
 
 function hasColumns(
@@ -235,6 +230,5 @@ export function ensureFleetOwnedSessionRoleSchema(db: Database.Database): void {
     installFleetOwnedSessionRoles(db);
     ensureSessionLaunchProfileSchema(db);
   };
-  if (db.inTransaction) run();
-  else db.transaction(run).immediate();
+  db.transaction(run).immediate();
 }

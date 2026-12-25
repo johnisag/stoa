@@ -9,7 +9,7 @@ const PROFILE_COLUMNS = [
   { name: "launch_profile_hash", ddl: "launch_profile_hash TEXT" },
 ] as const;
 
-function hasTable(db: Database.Database, table: string): boolean {
+export function hasTable(db: Database.Database, table: string): boolean {
   return Boolean(
     db
       .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`)
@@ -17,7 +17,7 @@ function hasTable(db: Database.Database, table: string): boolean {
   );
 }
 
-function hasColumn(
+export function hasColumn(
   db: Database.Database,
   table: string,
   column: string
