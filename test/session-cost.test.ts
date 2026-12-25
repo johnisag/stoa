@@ -496,7 +496,6 @@ describe("computeSessionCosts (#22 — direct: short-circuits + bounded concurre
       contextTokens: 272_001,
       contextWindow: 1_050_000,
       model: "gpt-5.5",
-      longContext: true,
     });
     const costs = await computeSessionCosts([
       cs({ id: "codex", agent_type: "codex", model: "gpt-5.5" }),
@@ -527,71 +526,11 @@ describe("computeSessionCosts (#22 — direct: short-circuits + bounded concurre
       contextTokens: 10_000,
       contextWindow: 1_050_000,
       model: "gpt-5.5",
-      longContext: true,
     });
     const costs = await computeSessionCosts([
       cs({ id: "codex", agent_type: "codex", model: "gpt-5.5" }),
     ]);
     expect(costs["codex"].costUsd).toBeCloseTo(91.5, 8);
-  });
-
-  it("nets a fork baseline across Codex standard and long-context buckets", async () => {
-    vi.mocked(readCodexSessionUsage).mockResolvedValue({
-      tokens: {
-        input: 2_000_000,
-        cacheRead: 2_000_000,
-        output: 2_000_000,
-        cacheWrite: 0,
-      },
-      standardTokens: {
-        input: 1_000_000,
-        cacheRead: 1_000_000,
-        output: 1_000_000,
-        cacheWrite: 0,
-      },
-      longContextTokens: {
-        input: 1_000_000,
-        cacheRead: 1_000_000,
-        output: 1_000_000,
-        cacheWrite: 0,
-      },
-      contextTokens: 10_000,
-      contextWindow: 1_050_000,
-      model: "gpt-5.5",
-      longContext: true,
-    });
-    const costs = await computeSessionCosts([
-      cs({
-        id: "codex",
-        agent_type: "codex",
-        model: "gpt-5.5",
-        fork_cost_baseline: JSON.stringify({
-          input: 1_000_000,
-          cacheRead: 1_000_000,
-          output: 1_000_000,
-          cacheWrite: 0,
-        }),
-      }),
-    ]);
-    expect(costs["codex"].tokens).toEqual({
-      input: 1_000_000,
-      cacheRead: 1_000_000,
-      output: 1_000_000,
-      cacheWrite: 0,
-    });
-    expect(costs["codex"].standardTokens).toEqual({
-      input: 500_000,
-      cacheRead: 500_000,
-      output: 500_000,
-      cacheWrite: 0,
-    });
-    expect(costs["codex"].longContextTokens).toEqual({
-      input: 500_000,
-      cacheRead: 500_000,
-      output: 500_000,
-      cacheWrite: 0,
-    });
-    expect(costs["codex"].costUsd).toBeCloseTo(45.75, 8);
   });
 
   it("an unreadable transcript is best-effort ZERO (still supported, never a throw)", async () => {

@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **28 tasks in 16 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 8 dead-code removals and 20 simplifications, removing
-an estimated 2916 lines.
+The result is **27 tasks in 15 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 7 dead-code removals and 20 simplifications, removing
+an estimated 2786 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -128,13 +128,12 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         0 |        3 |                188 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
-| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |     0 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     0 |         4 |        1 |                593 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |     0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **8** |   **20** |           **2916** |
+|     | **Total**                                                                                                             | **0** |     **7** |   **20** |           **2786** |
 
 ## Bug fixes by severity
 
@@ -162,7 +161,6 @@ The 25 dead-code and simplification tasks with the largest estimated payoff.
 |        155 | [`app-shell-S1`](packages/21-app-shell.md)                     | simplify  | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                            |
 |        145 | [`git-ui-D4`](packages/18-git-ui.md)                           | dead-code | Delete the unused DiffModal component, its getDiffSummary helper and UnifiedDiff's onToggle option                        |
 |        140 | [`app-shell-S2`](packages/21-app-shell.md)                     | simplify  | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                 |
-|        130 | [`session-automation-D1`](packages/17-session-automation.md)   | dead-code | Fork-baseline netting of split standard/long-context token buckets can never run                                          |
 |        110 | [`new-session-nav-S1`](packages/22-new-session-nav.md)         | simplify  | The settings menu's 'only wired items show' filter can never filter anything                                              |
 |        105 | [`fleet-review-S1`](packages/03-fleet-review.md)               | simplify  | Review helpers are copied between plan-review.ts, task-review.ts and task-fix-runtime.ts, which already import each other |
 |        105 | [`fleet-core-S2`](packages/04-fleet-core.md)                   | simplify  | Delete the unused remote-executor layer around worker launch                                                              |
@@ -199,7 +197,6 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/task-review.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/orchestration.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/schedule-manual.ts`: [`schedules-S1`](packages/14-schedules.md)
-- `lib/session-cost.ts`: [`session-automation-D1`](packages/17-session-automation.md)
 
 ## Deferred — needs a human decision
 
