@@ -14,8 +14,8 @@ import {
   skipFleetTaskWithApproval,
   updateFleetRunConcurrency,
   type FleetApprovalControlDeps,
-  type FleetApprovalControlPreview,
 } from "@/lib/fleet/approval-controls";
+import type { FleetApprovalControlPreviewDto } from "@/lib/fleet/approval-control-types";
 import {
   hashFleetAutomationPolicy,
   hashFleetExecutionContract,
@@ -172,7 +172,7 @@ function seedApprovedRun(
   bindApprovedContract();
 }
 
-function preview(): FleetApprovalControlPreview {
+function preview(): FleetApprovalControlPreviewDto {
   return getFleetApprovalControlPreview(RUN_ID, db)!;
 }
 
