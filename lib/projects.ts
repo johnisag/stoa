@@ -5,7 +5,6 @@
  * Sessions inherit settings from their parent project.
  */
 
-import { randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
 import { execFile } from "child_process";
@@ -52,7 +51,6 @@ export interface CreateProjectOptions {
   workingDirectory: string;
   agentType?: AgentType;
   defaultModel?: string;
-  initialPrompt?: string;
   devServers?: CreateDevServerOptions[];
 }
 
@@ -150,7 +148,7 @@ export function createProject(
       canonicalFolderPath(opts.workingDirectory),
       opts.agentType || "claude",
       resolvedModel,
-      opts.initialPrompt || null,
+      null,
       maxOrder + 1
     );
 

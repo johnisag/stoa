@@ -35,7 +35,6 @@ vi.mock("@/lib/worktrees", () => ({
   getMainRepoPath: async () => "/repo",
 }));
 vi.mock("@/lib/multi-repo-worktree", () => ({ removeWorkspace: vi.fn() }));
-vi.mock("@/lib/ports", () => ({ releasePort: vi.fn() }));
 vi.mock("@/lib/git", () => ({
   generateBranchName: vi.fn(),
   getCurrentBranch: vi.fn(),

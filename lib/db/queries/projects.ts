@@ -56,9 +56,6 @@ export const projectsQueries = {
   updateProjectExpanded: (db: Database.Database) =>
     getStmt(db, `UPDATE projects SET expanded = ? WHERE id = ?`),
 
-  updateProjectOrder: (db: Database.Database) =>
-    getStmt(db, `UPDATE projects SET sort_order = ? WHERE id = ?`),
-
   deleteProject: (db: Database.Database) =>
     getStmt(db, `DELETE FROM projects WHERE id = ?`),
 
@@ -145,7 +142,4 @@ export const projectsQueries = {
 
   deleteProjectRepository: (db: Database.Database) =>
     getStmt(db, `DELETE FROM project_repositories WHERE id = ?`),
-
-  deleteProjectRepositories: (db: Database.Database) =>
-    getStmt(db, `DELETE FROM project_repositories WHERE project_id = ?`),
 };

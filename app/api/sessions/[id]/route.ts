@@ -16,7 +16,6 @@ import {
   normalizeWorktreePath,
 } from "@/lib/worktrees";
 import { removeWorkspace } from "@/lib/multi-repo-worktree";
-import { releasePort } from "@/lib/ports";
 import { killWorker } from "@/lib/orchestration";
 import {
   generateBranchName,
@@ -654,11 +653,6 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
         claimedSession.working_directory,
         claimedSession.id
       );
-    }
-
-    // Release port if this session had one assigned
-    if (claimedSession.dev_server_port) {
-      releasePort(id);
     }
 
     // Keep a folder that a remaining session still works in (a "Fresh start", or
