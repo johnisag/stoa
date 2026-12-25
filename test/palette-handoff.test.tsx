@@ -12,7 +12,6 @@ vi.mock("@/data/code-search", () => ({
 // The palette hosts the local dialogs; none is under test here, and the real
 // ones need ConfirmProvider/next-themes.
 vi.mock("@/components/nav/local-dialogs", () => ({
-  hasLocalDialog: () => false,
   LocalDialogHost: () => null,
 }));
 

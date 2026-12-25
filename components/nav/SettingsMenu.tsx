@@ -21,10 +21,10 @@ import { useAttentionCount } from "@/data/verdict-inbox/useAttentionCount";
 import { useSessionCosts } from "@/hooks/useSessionCosts";
 import { formatChord, isMacPlatform } from "@/lib/keybindings";
 import { cn } from "@/lib/utils";
-import { hasLocalDialog, LocalDialogHost } from "./local-dialogs";
+import { LocalDialogHost } from "./local-dialogs";
 import {
+  SETTINGS_MENU,
   spendLine,
-  visibleSettingsMenu,
   type LocalDialogId,
   type NavHandlerProps,
 } from "./settings-menu";
@@ -38,7 +38,7 @@ const TONE = {
 /**
  * The one "Settings & tools" menu (contract D13, D14): every destination in three
  * groups, then the spend line and the credits. `row` is the sidebar's last row,
- * `rail` the collapsed rail's icon button. Only wired items show.
+ * `rail` the collapsed rail's icon button.
  */
 export function SettingsMenu({
   variant,
@@ -46,9 +46,7 @@ export function SettingsMenu({
 }: { variant: "row" | "rail" } & NavHandlerProps) {
   // Reviews (verdict inbox, MCP questions, fleet runs): a cheap shared 30 s poll,
   // kept off when neither destination that shows the count is wired.
-  const reviews = useAttentionCount(
-    !!(handlers.onShowVerdictInbox || handlers.onShowFleetBoard)
-  );
+  const reviews = useAttentionCount();
   // Also keeps the 30 s cost poll alive, which records the day's spend history.
   const { data: costs } = useSessionCosts();
   const spend = spendLine(costs);
@@ -61,7 +59,6 @@ export function SettingsMenu({
     pending.current = fn ?? null;
   };
   const isMac = isMacPlatform();
-  const groups = visibleSettingsMenu(handlers, hasLocalDialog);
   const label =
     reviews > 0 ? `Settings & tools, ${reviews} to review` : "Settings & tools";
 
@@ -151,7 +148,7 @@ export function SettingsMenu({
             fn?.(); // runs just before Radix focuses the trigger; the state set here renders after that. Do NOT call preventDefault.
           }}
         >
-          {groups.map((group, i) => (
+          {SETTINGS_MENU.map((group, i) => (
             <Fragment key={group.label}>
               {i > 0 && <DropdownMenuSeparator />}
               <DropdownMenuGroup aria-label={group.label}>
@@ -189,8 +186,8 @@ export function SettingsMenu({
               </DropdownMenuGroup>
             </Fragment>
           ))}
-          {groups.length > 0 && <DropdownMenuSeparator />}
-          {spend && handlers.onShowAnalytics && (
+          <DropdownMenuSeparator />
+          {spend && (
             // Opens Insight; its Cost tab holds the per-session breakdown and the curve (contract D14).
             <DropdownMenuItem
               className="min-h-11 md:min-h-7 md:py-1"

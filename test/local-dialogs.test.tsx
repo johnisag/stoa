@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import {
-  hasLocalDialog,
-  LocalDialogHost,
-} from "@/components/nav/local-dialogs";
+import { LocalDialogHost } from "@/components/nav/local-dialogs";
 
 // The onCloseAutoFocus each stand-in dialog last received.
 const received = vi.hoisted(() => new Map<string, unknown>());
@@ -78,12 +75,6 @@ afterEach(() => {
 const shown = () => screen.queryAllByRole("button").map((b) => b.textContent);
 
 describe("local dialogs", () => {
-  it("Theme, Worktrees and Agents are registered", () => {
-    expect(hasLocalDialog("theme")).toBe(true);
-    expect(hasLocalDialog("worktrees")).toBe(true);
-    expect(hasLocalDialog("agents")).toBe(true);
-  });
-
   it("the host opens only the dialog named, and its close calls onClose", () => {
     const onClose = vi.fn();
     const { rerender } = render(

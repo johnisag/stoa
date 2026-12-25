@@ -34,7 +34,6 @@ import type { SessionStatus } from "@/components/views/types";
 const state = vi.hoisted(() => ({
   reviews: 0,
   costs: undefined as unknown,
-  dialogs: ["theme"] as string[],
   autoFocusEvents: [] as Event[],
 }));
 const themeState = vi.hoisted(() => ({
@@ -48,14 +47,12 @@ vi.mock("@/data/verdict-inbox/useAttentionCount", () => ({
 vi.mock("@/hooks/useSessionCosts", () => ({
   useSessionCosts: () => ({ data: state.costs }),
 }));
-// The registered dialogs are state.dialogs: Theme only unless a case says
-// otherwise, so Worktrees and Agents stay hidden. The host is a stand-in that
-// shows which dialog is open and lets the test close it; like Radix, it runs
-// onCloseAutoFocus after the dialog is gone, and records that event.
+// The host is a stand-in that shows which dialog is open and lets the test close
+// it; like Radix, it runs onCloseAutoFocus after the dialog is gone, and records
+// that event.
 vi.mock("@/components/nav/local-dialogs", async () => {
   const { createElement } = await import("react");
   return {
-    hasLocalDialog: (id: string) => state.dialogs.includes(id),
     LocalDialogHost: ({
       id,
       onClose,
@@ -116,7 +113,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   state.reviews = 0;
   state.costs = undefined;
-  state.dialogs = ["theme"];
   state.autoFocusEvents = [];
   themeState.theme = "dark-ocean";
   themeState.setTheme.mockReset();
@@ -222,13 +218,14 @@ describe("SettingsMenu", () => {
       "Activity",
     ]);
     expect(itemLabels(groups[1])).toEqual(["Notes", "Commands"]);
-    // Worktrees and Agents are not registered in this mock.
     expect(itemLabels(groups[2])).toEqual([
       "Sharing",
       "Notifications",
       "Theme",
       "Keyboard shortcuts",
       "Guide",
+      "Worktrees",
+      "Agents",
     ]);
     // Chords show beside their items in this platform's notation.
     expect(within(menuItem("Dispatch")).getByText("Ctrl+Shift+X")).toBeTruthy();
@@ -336,13 +333,6 @@ describe("SettingsMenu", () => {
     renderMenu(makeHandlers());
     openMenu();
     expect(menuItems().map(ownText)).not.toContain("Spend");
-    cleanup();
-
-    state.costs = { totalUsd: 12.3, sessions: {} };
-    renderMenu({ onShowNotes: vi.fn() });
-    openMenu();
-    expect(menuItems().map(ownText)).toContain("Notes");
-    expect(menuItems().map(ownText)).not.toContain("Spend");
   });
 
   it("credits link out safely", () => {
@@ -411,18 +401,6 @@ describe("SettingsMenu", () => {
     await waitFor(() => expect(document.activeElement).toBe(button));
     expect(handlers.onShowAnalytics).toHaveBeenCalledTimes(1);
     expect(button.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("only wired items show", () => {
-    renderMenu({ onShowNotes: vi.fn() });
-    openMenu();
-    const groups = screen.getAllByRole("group");
-    expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([
-      "Workspace",
-      "App",
-    ]);
-    expect(itemLabels(groups[0])).toEqual(["Notes"]);
-    expect(itemLabels(groups[1])).toEqual(["Theme"]);
   });
 
   it("no hue at rest", () => {
@@ -704,16 +682,13 @@ describe("QuickSwitcher", () => {
     );
   }
 
-  it("Theme and Worktrees open their own dialog; Agents waits for its dialog", () => {
-    state.dialogs = ["theme", "worktrees"];
+  it("Theme, Worktrees and Agents each open their own dialog", () => {
     for (const [label, id, other] of [
       ["Change theme", "theme", "worktrees"],
       ["Open Worktrees", "worktrees", "theme"],
+      ["Agent CLI updates", "agents", "theme"],
     ] as const) {
       render(<Palette />);
-      expect(
-        screen.queryByRole("button", { name: "Agent CLI updates" })
-      ).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: label }));
       expect(screen.getByRole("dialog", { name: `dialog ${id}` })).toBeTruthy();
       // Only its own: Theme opening Worktrees (or both) fails here.
@@ -723,12 +698,5 @@ describe("QuickSwitcher", () => {
       ).toBeNull();
       cleanup();
     }
-
-    // The Agents pull request registers its dialog (contract 5.3); then the
-    // command shows and opens it.
-    state.dialogs = ["theme", "worktrees", "agents"];
-    render(<Palette />);
-    fireEvent.click(screen.getByRole("button", { name: "Agent CLI updates" }));
-    expect(screen.getByRole("dialog", { name: "dialog agents" })).toBeTruthy();
   });
 });
