@@ -46,24 +46,17 @@ export function aggregateByModel(
     .sort((a, b) => b.costUsd - a.costUsd);
 }
 
-/** Aggregate session costs by provider from the agent type embedded in the cost name. */
+/** Aggregate session costs by agent provider, sorted by cost descending. */
 export function aggregateByProvider(
   sessions: Record<string, SessionCost>
 ): Array<{ provider: string; costUsd: number; sessions: number }> {
   const map = new Map<string, { costUsd: number; sessions: number }>();
   for (const s of Object.values(sessions)) {
     if (!s.costUsd || s.costUsd <= 0 || !Number.isFinite(s.costUsd)) continue;
-    // Best-effort provider label: the cost name may be "agent — description";
-    // if it isn't, fall back to the model, then Unknown so the UI always
-    // degrades gracefully. Guard against a malformed missing name.
-    const name = s.name || "";
-    const hasProviderPrefix = name.includes(" — ");
-    const prefix = hasProviderPrefix ? name.split(" — ")[0].trim() : "";
-    const provider = prefix || s.model || "Unknown";
-    const cur = map.get(provider) ?? { costUsd: 0, sessions: 0 };
+    const cur = map.get(s.agentType) ?? { costUsd: 0, sessions: 0 };
     cur.costUsd += s.costUsd;
     cur.sessions += 1;
-    map.set(provider, cur);
+    map.set(s.agentType, cur);
   }
   return Array.from(map.entries())
     .map(([provider, v]) => ({ provider, ...v }))

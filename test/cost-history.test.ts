@@ -31,6 +31,7 @@ function cost(partial: Partial<SessionCost>): SessionCost {
   return {
     name: "s",
     model: "claude-sonnet-4-6",
+    agentType: "claude",
     tokens: { input: 100, output: 50, cacheRead: 200, cacheWrite: 10 },
     costUsd: 0.01,
     contextTokens: 0,

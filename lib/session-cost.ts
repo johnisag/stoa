@@ -18,6 +18,7 @@ import type { AgentType } from "./providers";
 export interface SessionCost {
   name: string;
   model: string | null;
+  agentType: string;
   tokens: TokenUsage;
   costUsd: number | null;
   /**
@@ -360,7 +361,7 @@ export async function computeSessionCosts(
   await refreshCodexThreadVerifications(sessions);
 
   const mapOne = async (s: Session): Promise<[string, SessionCost]> => {
-    const base = { name: s.name, model: s.model };
+    const base = { name: s.name, model: s.model, agentType: s.agent_type };
     const reader = costReaderFor(s.agent_type);
     // `claude_session_id` is the stored provider transcript/thread id when one
     // is available. Some readers can safely resolve a source from the full
