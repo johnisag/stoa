@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **45 tasks in 17 packages**: 10 bug fixes
-(0 critical, 0 high, 10 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **44 tasks in 17 packages**: 9 bug fixes
+(0 critical, 0 high, 9 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4625 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -116,26 +116,26 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 
 ## Packages
 
-| #   | Package                                                                                                               |   Bugs | Dead code | Simplify | Est. lines removed |
-| --- | --------------------------------------------------------------------------------------------------------------------- | -----: | --------: | -------: | -----------------: |
-| 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |      0 |         0 |        1 |                 80 |
-| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |      0 |         2 |        1 |                159 |
-| 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |      0 |         0 |        1 |                105 |
-| 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |      0 |         0 |        2 |                295 |
-| 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |      0 |         0 |        1 |                 79 |
-| 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |      0 |         1 |        1 |                141 |
-| 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |      0 |         2 |        1 |                970 |
-| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |      0 |         1 |        3 |                303 |
-| 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      0 |         0 |        1 |                 35 |
-| 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      0 |         0 |        1 |                 90 |
-| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      0 |         1 |        0 |                410 |
-| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      0 |         1 |        0 |                130 |
-| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      4 |         4 |        1 |                597 |
-| 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
-| 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
-| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
-| 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      2 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **10** |    **15** |   **20** |           **4625** |
+| #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
+| --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
+| 01  | [Fleet: merge runtime, readiness and merge contract](packages/01-fleet-merge.md)                                      |     0 |         0 |        1 |                 80 |
+| 02  | [Fleet: scheduler, admission and resource accounting](packages/02-fleet-scheduler.md)                                 |     0 |         2 |        1 |                159 |
+| 03  | [Fleet: task review, task-fix runtime and worker output](packages/03-fleet-review.md)                                 |     0 |         0 |        1 |                105 |
+| 04  | [Fleet: service, lifecycle, engine, spawn/stop](packages/04-fleet-core.md)                                            |     0 |         0 |        2 |                295 |
+| 05  | [Fleet: approval controls, plan review, operator actions, interrupts](packages/05-fleet-approvals.md)                 |     0 |         0 |        1 |                 79 |
+| 06  | [Fleet: planner, sources, prompts, session profiles](packages/06-fleet-planning.md)                                   |     0 |         1 |        1 |                141 |
+| 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |     0 |         2 |        1 |                970 |
+| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         1 |        3 |                303 |
+| 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
+| 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
+| 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |     0 |         1 |        0 |                410 |
+| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |     0 |         1 |        0 |                130 |
+| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     4 |         4 |        1 |                597 |
+| 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |     0 |         1 |        0 |                406 |
+| 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     4 |         2 |        1 |                420 |
+| 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
+| 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     1 |         0 |        2 |                145 |
+|     | **Total**                                                                                                             | **9** |    **15** |   **20** |           **4625** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                           | high       |
 | medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                     | high       |
 | medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                | high       |
-| medium   | [`new-session-nav-B3`](packages/22-new-session-nav.md)         | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                           | high       |
 | medium   | [`new-session-nav-B4`](packages/22-new-session-nav.md)         | New Session: a late git check for a previous folder overwrites the current folder's git state                                                    | high       |
 | medium   | [`projects-devservers-B4`](packages/20-projects-devservers.md) | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                             | high       |
 | medium   | [`projects-devservers-B5`](packages/20-projects-devservers.md) | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                 | high       |

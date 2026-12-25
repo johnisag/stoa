@@ -13,6 +13,7 @@ import type { CreateSessionInput } from "@/data/sessions";
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   reset: vi.fn(),
+  isSuccess: false,
   setPendingPrompt: vi.fn(),
 }));
 
@@ -21,6 +22,7 @@ vi.mock("@/data/sessions", () => ({
     mutate: mocks.mutate,
     reset: mocks.reset,
     isPending: false,
+    isSuccess: mocks.isSuccess,
     error: null,
   }),
 }));
@@ -61,6 +63,7 @@ const submitted = (): CreateSessionInput =>
   mocks.mutate.mock.calls.at(-1)?.[0] as CreateSessionInput;
 
 beforeEach(() => {
+  mocks.isSuccess = false;
   mocks.mutate.mockReset();
   mocks.reset.mockReset();
   mocks.setPendingPrompt.mockReset();
@@ -282,6 +285,14 @@ describe("New Session form: a requested project", () => {
 });
 
 describe("New Session form: submitting", () => {
+  it("stays loading after creation succeeds until the form resets", () => {
+    mocks.isSuccess = true;
+    const { result } = renderHook(() =>
+      useNewSessionForm({ ...base, open: true, projects: [ALPHA] })
+    );
+    expect(result.current.isLoading).toBe(true);
+  });
+
   it("sends the project whose folder holds the directory", async () => {
     const { result } = renderHook(() =>
       useNewSessionForm({
