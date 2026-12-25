@@ -25,7 +25,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       name?: string;
       type?: string;
       command?: string;
-      port?: number;
+      port?: number | null;
       portEnvVar?: string;
       sortOrder?: number;
     }>(request);
