@@ -5,13 +5,12 @@
 
 - **Package key:** `git-ui`
 - **Scope:** Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button.
-- **Tasks:** 2 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
+- **Tasks:** 1 bug fixes · 4 dead-code removals · 1 simplifications · ≈ −1185 lines
 
 ## Task index
 
 | ID          | Type      | Severity | Title                                                                                                             | Lines removed |
 | ----------- | --------- | -------- | ----------------------------------------------------------------------------------------------------------------- | ------------: |
-| `git-ui-B6` | bug       | medium   | Git drawer treats a failed stage, unstage or discard as done                                                      |             0 |
 | `git-ui-B7` | bug       | medium   | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to |             0 |
 | `git-ui-D1` | dead-code | high     | GitPanel only renders on mobile, so its desktop layout (and CommitHistory's) can never appear                     |           480 |
 | `git-ui-D2` | dead-code | high     | PRCreationModal can never open: nothing sets showPRModal to true                                                  |           295 |
@@ -20,30 +19,6 @@
 | `git-ui-S1` | simplify  | medium   | GitDrawer re-implements two things GitPanel already has: the confirm dialog and the commit-target rule            |            70 |
 
 ## Bug fixes
-
-### `git-ui-B6` · Git drawer treats a failed stage, unstage or discard as done
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/GitDrawer/index.tsx`, `components/GitPanel/index.tsx`
-- **Find:** in `components/GitDrawer/index.tsx`, the line `const handleStage = async (file: GitFile | MultiRepoGitFile) => {`
-- **Symbol:** `handleStage / handleUnstage / handleDiscardConfirm`
-
-**Problem.** The three handlers do `await fetch("/api/git/stage", ...)`, `await fetch("/api/git/unstage", ...)` and `await fetch("/api/git/discard", ...)` without reading the response, and end in `catch { // Ignore errors }`. fetch resolves on a 4xx/5xx, so after a failed discard `setDiscardFile(null)` still closes the confirm dialog. GitPanel's versions were fixed in 7fd63c5 (`if (!res.ok) throw ...`, with the comment "A failed discard must not present as done"); that commit's diff does not touch these handlers. GitPanel still reports only with `console.error` (273, 299, 337), which a phone user cannot see.
-
-**Failure scenario.** An agent creates a new folder. The drawer lists it as one untracked row `newdir/`. Choose Discard Changes, then Discard: the server calls unlinkSync on a directory and answers 500. The dialog closes as if it worked, the row stays and no message appears. Stage and Unstage are equally silent while the agent's own git command holds .git/index.lock. Expected: an error message, and the discard dialog stays open.
-
-**Change.**
-
-components/GitDrawer/index.tsx: in each of the three handlers assign `const res = await fetch(...)`, add on the next line `if (!res.ok) throw new Error(`Failed to stage ${baseName(file.path)}`);` (use "unstage" / "discard" and `discardFile.path` in the others), and replace the empty catch with `catch (e) { toast.error(e instanceof Error ? e.message : "Git action failed"); }`. In handleDiscardConfirm the throw must come before `setDiscardFile(null)`. `toast` and `baseName` are already imported.
-components/GitPanel/index.tsx: replace the three `console.error("Failed to ...", err)` calls (273, 299, 337) with `toast.error(err instanceof Error ? err.message : "Git action failed")`.
-
-**Regression test.** Add test/git-drawer-action-errors.test.tsx (jsdom, sonner mocked, "@/data/git/queries" mocked to return one untracked file). Stub fetch to return `{ok:false,status:500}`, choose Discard Changes then Discard, and assert `toast.error` was called and the dialog is still open. Repeat for the Stage button.
-
-**Verify.** the full gate · `npx tsc --noEmit`
-
-**Risk.** Low. Only the failure path changes. If the drawer's discard modal is replaced by useConfirm (separate finding), carry the res.ok check and the toast into the new handler.
-
-**Commit.** `fix(git-ui): Git drawer treats a failed stage, unstage or discard as done`
 
 ### `git-ui-B7` · Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to
 

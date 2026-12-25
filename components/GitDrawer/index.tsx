@@ -191,14 +191,15 @@ export function GitDrawer({
     const repoPath =
       "repoPath" in file && file.repoPath ? file.repoPath : primaryRepoPath;
     try {
-      await fetch("/api/git/stage", {
+      const res = await fetch("/api/git/stage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: repoPath, files: [file.path] }),
       });
+      if (!res.ok) throw new Error(`Failed to stage ${baseName(file.path)}`);
       queryClient.invalidateQueries({ queryKey: gitKeys.all });
-    } catch {
-      // Ignore errors
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Git action failed");
     }
   };
 
@@ -207,14 +208,15 @@ export function GitDrawer({
     const repoPath =
       "repoPath" in file && file.repoPath ? file.repoPath : primaryRepoPath;
     try {
-      await fetch("/api/git/unstage", {
+      const res = await fetch("/api/git/unstage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: repoPath, files: [file.path] }),
       });
+      if (!res.ok) throw new Error(`Failed to unstage ${baseName(file.path)}`);
       queryClient.invalidateQueries({ queryKey: gitKeys.all });
-    } catch {
-      // Ignore errors
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Git action failed");
     }
   };
 
@@ -268,7 +270,7 @@ export function GitDrawer({
         "repoPath" in discardFile && discardFile.repoPath
           ? discardFile.repoPath
           : primaryRepoPath;
-      await fetch("/api/git/discard", {
+      const res = await fetch("/api/git/discard", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -276,10 +278,12 @@ export function GitDrawer({
           file: discardFile.path,
         }),
       });
+      if (!res.ok)
+        throw new Error(`Failed to discard ${baseName(discardFile.path)}`);
       queryClient.invalidateQueries({ queryKey: gitKeys.all });
       setDiscardFile(null);
-    } catch {
-      // Ignore errors
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Git action failed");
     } finally {
       setDiscarding(false);
     }
