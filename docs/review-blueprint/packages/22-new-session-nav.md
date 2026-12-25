@@ -5,42 +5,18 @@
 
 - **Package key:** `new-session-nav`
 - **Scope:** New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings.
-- **Tasks:** 3 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −235 lines
+- **Tasks:** 2 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −190 lines
 
 ## Task index
 
-| ID                   | Type     | Severity | Title                                                                                                                                           | Lines removed |
-| -------------------- | -------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `new-session-nav-B2` | bug      | medium   | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option |            45 |
-| `new-session-nav-B3` | bug      | medium   | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                          |             0 |
-| `new-session-nav-B4` | bug      | medium   | New Session: a late git check for a previous folder overwrites the current folder's git state                                                   |             0 |
-| `new-session-nav-S1` | simplify | medium   | The settings menu's 'only wired items show' filter can never filter anything                                                                    |           110 |
-| `new-session-nav-S2` | simplify | medium   | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it                                            |            80 |
+| ID                   | Type     | Severity | Title                                                                                                  | Lines removed |
+| -------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------ | ------------: |
+| `new-session-nav-B3` | bug      | medium   | New Session: Create is live again for 300 ms after success, so a double-click creates a second session |             0 |
+| `new-session-nav-B4` | bug      | medium   | New Session: a late git check for a previous folder overwrites the current folder's git state          |             0 |
+| `new-session-nav-S1` | simplify | medium   | The settings menu's 'only wired items show' filter can never filter anything                           |           110 |
+| `new-session-nav-S2` | simplify | medium   | QuickSwitcher takes 11 onOpen* props that duplicate the nav object both views already spread into it   |            80 |
 
 ## Bug fixes
-
-### `new-session-nav-B2` · The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `components/NewSessionDialog/AdvancedSettings.tsx`, `components/NewSessionDialog/hooks/useNewSessionForm.ts`, `components/NewSessionDialog/NewSessionDialog.types.ts`, `components/NewSessionDialog/index.tsx`, `data/sessions/queries.ts`, `app/api/sessions/route.ts`, `test/advanced-settings-auto-approve.test.tsx`, `test/respond-to-session-stale.test.tsx`, `test/session-create-project-route.test.ts`, `docs/v3/product-experience.md`
-- **Find:** in `components/NewSessionDialog/AdvancedSettings.tsx`, the line `useTmux: boolean;`
-- **Symbol:** `AdvancedSettings`
-
-**Problem.** app/api/sessions/route.ts:742-744: `const tmuxName = useTmux ? sessionKey({ kind: "agent", provider: agentType, id }) : null;`. With NULL, `backendKeyForSession` (lib/providers/registry.ts:524-537) computes the very same key, and the launch route uses it (`const sessionName = backendKeyForSession(session!)`, app/api/sessions/[id]/launch/route.ts:76), so the session runs in tmux anyway. Code that reads the column directly breaks: lib/live-wall.ts:35 (`!!s.tmux_name &&`) drops the session; lib/dispatch/session-ceremony.ts:149 (`if (liveNames.has(session.tmux_name))`) skips the collision guard; app/api/sessions/[id]/ceremony/route.ts:127 (`backend.exists(session.tmux_name)`) never sends the seed prompt. The choice is saved in localStorage `stoa:useTmux`, so one untick affects every later session. `rg useTmux` shows the dialog is the only sender; docs/api.md does not list the field.
-
-**Failure scenario.** The user unticks "Use tmux session" once and creates a worktree session. It still runs in tmux. It is missing from the Live Wall. When the user enrols it in the PR ceremony with a seed prompt, the prompt is never sent and the review can start while the agent is still editing the worktree. Expected: no option that does nothing except cause this.
-
-**Change.**
-
-Delete the option. AdvancedSettings.tsx: props useTmux/onUseTmuxChange (9-10, 19-20) and the checkbox block (42-56). useNewSessionForm.ts: import USE_TMUX_KEY (23), state (79), localStorage read (209-212), handleUseTmuxChange (316-319), `useTmux,` in the mutate input (408), and the returned useTmux/handleUseTmuxChange (469, 506). NewSessionDialog.types.ts: USE_TMUX_KEY (8) and `useTmux` in NewSessionFormState (167) if that type still exists. index.tsx: 180-181. data/sessions/queries.ts: 275. app/api/sessions/route.ts: remove `useTmux?: boolean;` (342) and `// Tmux option` / `useTmux = true,` (397-398), and make 742-744 `const tmuxName = sessionKey({ kind: "agent", provider: agentType, id });`. Tests: drop the two props in advanced-settings-auto-approve.test.tsx:19-20 and `useTmux: false,` in the typed input of respond-to-session-stale.test.tsx (about line 109). Docs: in docs/v3/product-experience.md:144-145 say that Advanced Settings holds only Auto-approve tool calls. Keep the null fallback in backendKeyForSession: old rows still need it.
-
-**Regression test.** test/session-create-project-route.test.ts: POST with `useTmux: false` in the body and expect the stored row's tmux_name to be `claude-<id>` (null today). test/advanced-settings-auto-approve.test.tsx: expect `screen.queryByLabelText(/tmux/i)` to be null.
-
-**Verify.** `npm run test:unit -- test/advanced-settings-auto-approve.test.tsx test/respond-to-session-stale.test.tsx test/session-create-project-route.test.ts` · `npx tsc --noEmit`
-
-**Risk.** The V3 product doc names this checkbox, so its line must change in the same commit. Many route tests post `useTmux: false` as raw JSON; the route ignores unknown fields, so leave them. Rows already stored with NULL are not repaired (see out_of_scope_notes).
-
-**Commit.** `fix(new-session-nav): The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tm`
 
 ### `new-session-nav-B3` · New Session: Create is live again for 300 ms after success, so a double-click creates a second session
 

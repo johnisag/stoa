@@ -20,7 +20,6 @@ import {
   SKIP_PERMISSIONS_KEY,
   AGENT_TYPE_KEY,
   RECENT_DIRS_KEY,
-  USE_TMUX_KEY,
   MAX_RECENT_DIRS,
   AGENT_OPTIONS,
   generateFeatureName,
@@ -76,7 +75,6 @@ export function useNewSessionForm({
     settingsFile.trim() !== "" &&
     !isDefaultSettingsFile(settingsFile);
   const [skipPermissions, setSkipPermissions] = useState(false);
-  const [useTmux, setUseTmux] = useState(true);
 
   // Worktree state
   const [useWorktree, setUseWorktree] = useState(false);
@@ -206,10 +204,6 @@ export function useNewSessionForm({
     ) {
       setAgentType(savedAgentType as AgentType);
     }
-    const savedUseTmux = localStorage.getItem(USE_TMUX_KEY);
-    if (savedUseTmux !== null) {
-      setUseTmux(savedUseTmux === "true");
-    }
     try {
       const saved = localStorage.getItem(RECENT_DIRS_KEY);
       if (saved) {
@@ -313,11 +307,6 @@ export function useNewSessionForm({
     localStorage.setItem(AGENT_TYPE_KEY, value);
   };
 
-  const handleUseTmuxChange = (checked: boolean) => {
-    setUseTmux(checked);
-    localStorage.setItem(USE_TMUX_KEY, String(checked));
-  };
-
   // Multi-repo workspace: a non-git root with sibling repos, and the user picked
   // at least one. The chosen repos each get a worktree under one workspace dir.
   const subRepos = gitInfo?.subRepos ?? [];
@@ -405,7 +394,6 @@ export function useNewSessionForm({
         // Same rule the Advanced Settings box shows: only an agent with a bypass
         // flag can launch with auto-approve on.
         autoApprove: dialogAutoApprove(agentType, skipPermissions),
-        useTmux,
       },
       {
         onSuccess: (data) => {
@@ -466,7 +454,6 @@ export function useNewSessionForm({
     setSettingsFile,
     customSettingsFile,
     skipPermissions,
-    useTmux,
     // Worktree
     useWorktree,
     setUseWorktree,
@@ -503,7 +490,6 @@ export function useNewSessionForm({
     handleProjectChange,
     handleSkipPermissionsChange,
     handleAgentTypeChange,
-    handleUseTmuxChange,
     handleSubmit,
     handleClose,
   };
