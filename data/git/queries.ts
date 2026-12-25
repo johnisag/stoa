@@ -4,6 +4,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { gitKeys } from "./keys";
 import { isWithinRoot } from "@/lib/git-surfaces-root";
 
@@ -203,6 +204,9 @@ export function useCreatePR(workingDir: string) {
       queryClient.invalidateQueries({ queryKey: gitKeys.pr(workingDir) });
       queryClient.invalidateQueries({ queryKey: gitKeys.status(workingDir) });
     },
+    onError: (error) => {
+      toast.error(error.message);
+    },
   });
 }
 
@@ -224,6 +228,9 @@ export function useStageFiles(workingDir: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: gitKeys.status(workingDir) });
     },
+    onError: (error) => {
+      toast.error(error.message);
+    },
   });
 }
 
@@ -244,6 +251,9 @@ export function useUnstageFiles(workingDir: string) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: gitKeys.status(workingDir) });
+    },
+    onError: (error) => {
+      toast.error(error.message);
     },
   });
 }

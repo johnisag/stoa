@@ -12,10 +12,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createElement, type ReactNode } from "react";
 import { renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
+  useCreatePR,
   useMultiRepoStageFiles,
   useMultiRepoUnstageFiles,
+  useStageFiles,
+  useUnstageFiles,
 } from "@/data/git/queries";
+
+vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 const res = (init: {
   ok?: boolean;
@@ -95,5 +101,54 @@ describe("multi-repo git mutations honor res.ok", () => {
     await expect(result.current.mutateAsync(["a.ts"])).resolves.toEqual({
       staged: true,
     });
+  });
+});
+
+describe("git mutations surface errors via toast", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(toast.error).mockClear();
+  });
+
+  it("useCreatePR toasts the server error message on failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        res({ ok: false, status: 400, json: { error: "gh missing" } })
+      )
+    );
+    const { result } = renderHook(() => useCreatePR("/repo"), {
+      wrapper: createWrapper(),
+    });
+    await expect(result.current.mutateAsync()).rejects.toThrow("gh missing");
+    expect(toast.error).toHaveBeenCalledWith("gh missing");
+  });
+
+  it("useStageFiles toasts the fallback message on a 500 without error body", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => res({ ok: false, status: 500, json: {} }))
+    );
+    const { result } = renderHook(() => useStageFiles("/repo"), {
+      wrapper: createWrapper(),
+    });
+    await expect(result.current.mutateAsync(undefined)).rejects.toThrow(
+      "Failed to stage files"
+    );
+    expect(toast.error).toHaveBeenCalledWith("Failed to stage files");
+  });
+
+  it("useUnstageFiles toasts the fallback message on a 500 without error body", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => res({ ok: false, status: 500, json: {} }))
+    );
+    const { result } = renderHook(() => useUnstageFiles("/repo"), {
+      wrapper: createWrapper(),
+    });
+    await expect(result.current.mutateAsync(undefined)).rejects.toThrow(
+      "Failed to unstage files"
+    );
+    expect(toast.error).toHaveBeenCalledWith("Failed to unstage files");
   });
 });
