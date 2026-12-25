@@ -88,6 +88,11 @@ export function parseClaudeTranscriptUsage(jsonl: string): ClaudeUsage {
     } catch {
       continue; // skip a malformed line
     }
+    // /compact shrinks the window, but the next assistant turn (and its usage)
+    // may be hours away: take the post-compact size from the boundary entry.
+    if (entry?.subtype === "compact_boundary" && !entry.isSidechain) {
+      contextTokens = entry.compactMetadata?.postTokens || 0;
+    }
     // Only assistant turns carry the authoritative per-turn usage; gating on
     // type avoids double-counting a summary/result line that echoes a total.
     if (entry?.type !== "assistant") continue;
