@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **44 tasks in 17 packages**: 9 bug fixes
-(0 critical, 0 high, 9 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **43 tasks in 17 packages**: 8 bug fixes
+(0 critical, 0 high, 8 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4625 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -134,8 +134,8 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |     0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
-| 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     1 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **9** |    **15** |   **20** |           **4625** |
+| 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
+|     | **Total**                                                                                                             | **8** |    **15** |   **20** |           **4625** |
 
 ## Bug fixes by severity
 
@@ -149,7 +149,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                           | high       |
 | medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                     | high       |
 | medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                | high       |
-| medium   | [`new-session-nav-B4`](packages/22-new-session-nav.md)         | New Session: a late git check for a previous folder overwrites the current folder's git state                                                    | high       |
 | medium   | [`projects-devservers-B4`](packages/20-projects-devservers.md) | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                             | high       |
 | medium   | [`projects-devservers-B5`](packages/20-projects-devservers.md) | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                 | high       |
 | medium   | [`projects-devservers-B6`](packages/20-projects-devservers.md) | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                        | high       |

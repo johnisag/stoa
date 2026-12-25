@@ -184,6 +184,70 @@ describe("New Session form: the project follows the working directory", () => {
     await submit(result.current);
     expect(submitted().workingDirectory).toBe("/work/gamma");
   });
+
+  it("ignores a late git check for a previous folder", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = new Map<string, (res: Response) => void>();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url !== "/api/git/check") {
+            return Promise.resolve(
+              new Response(JSON.stringify({ homeDir: HOME }), { status: 200 })
+            );
+          }
+          const path = JSON.parse(String(init?.body)).path as string;
+          return new Promise<Response>((resolve) => {
+            pending.set(path, resolve);
+          });
+        })
+      );
+
+      const { result } = renderHook(() =>
+        useNewSessionForm({ ...base, open: true, projects: [ALPHA] })
+      );
+
+      act(() => result.current.setWorkingDirectory("/work/parent"));
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      act(() => result.current.setWorkingDirectory("/work/parent/repo"));
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      await act(async () => {
+        pending.get("/work/parent/repo")!(
+          new Response(
+            JSON.stringify({
+              isGitRepo: true,
+              branches: ["main"],
+              defaultBranch: "main",
+            }),
+            { status: 200 }
+          )
+        );
+      });
+      await act(async () => {
+        pending.get("/work/parent")!(
+          new Response(
+            JSON.stringify({
+              isGitRepo: false,
+              subRepos: [{ path: "/work/parent/repo", name: "repo" }],
+            }),
+            { status: 200 }
+          )
+        );
+      });
+
+      expect(result.current.gitInfo?.isGitRepo).toBe(true);
+      expect(result.current.useWorktree).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("New Session form: seeding", () => {
