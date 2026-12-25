@@ -980,6 +980,66 @@ describe("Fleet exact-SHA task review and automatic fix runtime", () => {
     ).toEqual({ status: "ready_to_merge", review_status: "clean" });
   });
 
+  it("lets budget-ready runs review while another run waits for budget", async () => {
+    const { db } = setupDb();
+    const copyRow = (
+      table: string,
+      id: string,
+      overrides: Record<string, unknown>
+    ) => {
+      const row = db
+        .prepare(`SELECT * FROM ${table} WHERE id = ?`)
+        .get(id) as Record<string, unknown>;
+      const copy = { ...row, ...overrides };
+      const columns = Object.keys(copy);
+      db.prepare(
+        `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns
+          .map(() => "?")
+          .join(", ")})`
+      ).run(...columns.map((column) => copy[column]));
+    };
+
+    copyRow("fleet_runs", RUN_ID, { id: "run-2" });
+    copyRow("fleet_tasks", TASK_ID, {
+      id: "task-2",
+      fleet_run_id: "run-2",
+      verification_id: "verification-2",
+      verification_artifact_id: "verification-result-2",
+      updated_at: "2026-01-01T00:01:00.000Z",
+    });
+    copyRow("fleet_workers", WORKER_ID, {
+      id: "worker-2",
+      fleet_run_id: "run-2",
+      task_id: "task-2",
+    });
+    copyRow("fleet_verifications", VERIFICATION_ID, {
+      id: "verification-2",
+      fleet_run_id: "run-2",
+      task_id: "task-2",
+      worker_id: "worker-2",
+      output_artifact_id: "verification-result-2",
+    });
+    copyRow("fleet_artifacts", "verification-result-1", {
+      id: "verification-result-2",
+      fleet_run_id: "run-2",
+      task_id: "task-2",
+      worker_id: "worker-2",
+    });
+
+    db.prepare(`UPDATE fleet_runs SET budget_usd = 0.1 WHERE id = ?`).run(
+      RUN_ID
+    );
+    const harness = runtime(db);
+
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+    await reconcileFleetTaskReviews(harness.deps, { maxTasks: 1 });
+
+    expect(harness.spawnReview).toHaveBeenCalledTimes(4);
+    for (const [request] of harness.spawnReview.mock.calls) {
+      expect(request.contract.candidate.fleet_run_id).toBe("run-2");
+    }
+  });
+
   it("keeps budget-waiting review lanes pending across a run pause and finishes after resume", async () => {
     const { db } = setupDb();
     db.prepare(`UPDATE fleet_runs SET budget_usd = 0.1 WHERE id = ?`).run(
