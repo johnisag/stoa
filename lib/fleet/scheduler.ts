@@ -1331,85 +1331,21 @@ async function launchLease(
               lease.workerId
             );
           if (
-            current?.status === "running" &&
-            current.spawn_request_id === lease.spawnRequestId &&
-            (current.session_id == null ||
-              current.session_id === result.sessionId)
+            current?.status !== "running" ||
+            current.spawn_request_id !== lease.spawnRequestId ||
+            (current.session_id != null &&
+              current.session_id !== result.sessionId)
           ) {
-            const liveRun = queries.getFleetRun(deps.db).get(lease.run.id) as
-              FleetRunRow | undefined;
-            if (
-              liveRun?.status === "paused" &&
-              liveRun.pause_mode === "pause-and-interrupt"
-            ) {
-              return queueLaunchCleanup("run_interrupted_during_launch");
-            }
-            deps.db
-              .prepare(
-                `UPDATE fleet_runtime_leases SET lease_expires_at = NULL
-                 WHERE owner_type = 'worker' AND owner_id = ? AND status = 'reserved'`
-              )
-              .run(lease.workerId);
-            const session = queries
-              .getSession(deps.db)
-              .get(result.sessionId) as Session | undefined;
-            if (!session) return queueLaunchCleanup("cost_session_missing");
-            const currentWorker = deps.db
-              .prepare(`SELECT * FROM fleet_workers WHERE id = ?`)
-              .get(lease.workerId) as FleetWorkerRow | undefined;
-            const currentTask = deps.db
-              .prepare(`SELECT * FROM fleet_tasks WHERE id = ?`)
-              .get(lease.task.id) as FleetTaskRow | undefined;
-            if (
-              !currentWorker ||
-              !currentTask ||
-              validateFleetOwnedSession({
-                db: deps.db,
-                run: lease.run,
-                task: currentTask,
-                worker: currentWorker,
-                session,
-              })
-            ) {
-              return queueLaunchCleanup("session_profile_invalid");
-            }
-            if (
-              !registerFleetCostAccount(deps.db, {
-                runId: lease.run.id,
-                ownerType: "worker",
-                ownerId: lease.workerId,
-                taskId: lease.task.id,
-                session,
-                provider: lease.task.agent_type ?? lease.run.provider,
-                model: lease.task.model ?? lease.run.model,
-                confidence: currentWorker?.reservation_confidence,
-                reservation: currentWorker
-                  ? {
-                      usd: currentWorker.reservation_usd ?? 0,
-                      tokens: currentWorker.reservation_tokens ?? 0,
-                      confidence:
-                        currentWorker.reservation_confidence ?? "unknown",
-                      basis: (currentWorker.reservation_basis ??
-                        "unknown-provider") as FleetTaskReservation["basis"],
-                      sampleCount: 0,
-                    }
-                  : undefined,
-              })
-            )
-              return queueLaunchCleanup("cost_session_owner_collision");
-            clearFleetProviderCooldown(
-              deps.db,
-              lease.task.agent_type ?? lease.run.provider
-            );
-            releaseWorkerResources(
-              deps.db,
-              lease.workerId,
-              nowIso,
-              "git_operation"
-            );
-            return "idempotent";
+            return "cleanup";
           }
-          return "cleanup";
+          const liveRun = queries.getFleetRun(deps.db).get(lease.run.id) as
+            FleetRunRow | undefined;
+          if (
+            liveRun?.status === "paused" &&
+            liveRun.pause_mode === "pause-and-interrupt"
+          ) {
+            return queueLaunchCleanup("run_interrupted_during_launch");
+          }
         }
         const liveRun = queries.getFleetRun(deps.db).get(lease.run.id) as
           FleetRunRow | undefined;
@@ -1480,6 +1416,7 @@ async function launchLease(
           nowIso,
           "git_operation"
         );
+        if (workerUpdate.changes !== 1) return "idempotent";
         deps.db
           .prepare(
             `UPDATE fleet_tasks SET status = 'running', worktree_path = ?, branch_name = ?,
