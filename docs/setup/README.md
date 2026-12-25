@@ -146,12 +146,12 @@ A **project is simply the folder your agent works in**; you never have to create
 - Folders are never auto-registered as projects when they are your home folder itself, volume/drive roots, or `~/.stoa` / `STOA_HOME` (or inside them). Automatic registration also skips shell sessions and existing-worktree attaches, and compares canonical real paths so symlink/case aliases share one project.
 - Non-registered sessions appear under **Unfiled sessions** in the sidebar (no placeholder project). A project-less session may only work in a folder under your home directory or another root Stoa already knows (existing projects, dispatch repos, live sessions); other folders are refused.
 - The sidebar shows **Search, Tasks, Workflows, Runs, Projects**. Under **New session**, `…` > **Projects and sessions** offers **Open project** (register a folder without starting a session) and **Clone from GitHub** — both optional.
-- Deleting a project only removes the grouping: its sessions become Unfiled; sessions and source folders are never deleted. Project Settings hold folder defaults (name, folder, initial prompt, dev servers, verify/startup commands, Git repos); agent/model are chosen per session.
+- Deleting a project stops its running dev servers, removes its dev-server settings and grouping, and unfiles its sessions; sessions and source folders are never deleted. Project Settings hold folder defaults (name, folder, initial prompt, dev servers, verify/startup commands, Git repos); agent/model are chosen per session.
 - Git worktree sessions live under `~/.stoa/worktrees`. A non-git folder of multiple Git repos can open as a **multi-repo workspace** (one worktree per selected repo on a shared branch). Cost/token figures are observability only (no per-session spend cap).
 
 ### Workflows and Tasks
 
-- **Workflows** has **Build** and **Runs** tabs. **New workflow > From specifications** (project, Markdown spec file/folder, agent count, profiles) **Generate**s an editable canvas draft — spawning nothing. **Start** is a separate confirm step. Runs launch workers in isolated worktrees (independent steps parallel, failed steps skip dependents) and can be canceled; runs in flight when Stoa restarts are marked **interrupted**, not auto-resumed.
+- **Workflows** has **Build** and **Runs** tabs. **From specifications** on Build home (project, Markdown spec file/folder, agent count, profiles) **Generate**s an editable canvas draft — spawning nothing. **Start** is a separate confirm step. Runs launch workers in isolated worktrees (independent steps parallel, failed steps skip dependents) and can be canceled; runs in flight when Stoa restarts are marked **interrupted**, not auto-resumed.
 - **Tasks** schedule **send a prompt to a session**, **create a session**, or **start a workflow** (pinned revision or latest). They run on a 30-second timer inside the Stoa server — nothing fires while Stoa or the machine is off. Overlapping due runs record `skipped_overlap`. Missed runs while down follow the task policy: **`skip` (default)** records one `missed` entry and jumps to the next future time; **`catch-up once`** runs the latest missed instant only if within 15 minutes (older ones coalesce into one `missed` record). Keep the machine awake and Stoa running for unattended schedules; manage tasks via enable, pause, run now, archive (keeps history), or delete.
 
 ## CLI Commands
@@ -216,7 +216,7 @@ Stoa reads `.env` from the repo/server working directory (the CLI also loads `.e
 | `STOA_CHANNEL`              | `main`                                       | Channel for `install.sh` / `install.ps1` at install time only (`--channel` / `-Channel` wins).                                                                                            |
 | `STOA_ALLOW_REMOTE_INSTALL` | unset (off)                                  | `1` allows the POSIX installer's guarded remote Homebrew/Node/Claude install scripts.                                                                                                     |
 
-`.env.example` documents further opt-in flags (auto-resume on rate limits, auto-answer, push approve, auto-compact, stuck-loop alerts, watchdog, rate-limit backoff, channel push delivery, cost sampling, OpenTelemetry export, `STOA_ENV_SNAPSHOTS` worktree caches). Unattended features are off unless explicitly enabled.
+`.env.example` documents further opt-in flags (auto-resume on rate limits, auto-answer, push approve, auto-compact, stuck-loop alerts, watchdog, rate-limit backoff, channel push delivery, cost sampling, OpenTelemetry export). Those unattended features are off unless explicitly enabled; separately, warm `node_modules` worktree snapshots (`STOA_ENV_SNAPSHOTS`) are on by default and disabled with `STOA_ENV_SNAPSHOTS=0`.
 
 Set `STOA_PORT` to an integer in `1–65535`; Stoa never auto-increments an occupied port. Put persistent settings in `~/.stoa/repo/.env` (`STOA_PORT=8080`, `STOA_HOST=...`), or pass them per command (`STOA_PORT=8080 stoa start` in POSIX shells, `$env:STOA_PORT = "8080"` in PowerShell). If you copy `.env.example` to `.env`, adjust its `DB_PATH=./stoa.db` and `STOA_PORT=3011` lines.
 
@@ -292,7 +292,7 @@ With default `STOA_HOME`:
 |-- stoa.pid              # Background server PID from `stoa start`
 |-- stoa.log              # Bash CLI server log (rotates to stoa.log.old)
 |-- logs/stoa.log         # Node CLI server log
-|-- env-snapshots/        # Warm worktree node_modules caches (if enabled)
+|-- env-snapshots/        # Warm worktree node_modules caches (on by default; STOA_ENV_SNAPSHOTS=0 disables)
 |-- shared-origins        # Active `stoa share` origins (while sharing)
 `-- share.pid             # Running share tunnel PID (removed on clean exit)
 ```
