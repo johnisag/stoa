@@ -17,6 +17,7 @@ function makeCost(
   return {
     name,
     model: model ?? null,
+    agentType: "claude",
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     costUsd: costUsd ?? null,
     contextTokens: 0,
@@ -99,56 +100,30 @@ describe("aggregateByModel", () => {
 });
 
 describe("aggregateByProvider", () => {
-  it("extracts provider from the name prefix before —", () => {
+  it("groups by agent type, not by session name or model", () => {
     const sessions = {
       a: makeCost({
-        name: "claude — fix bug",
-        model: "claude-3-5-sonnet",
+        name: "Refactor — auth",
+        model: "claude-opus-4",
+        agentType: "claude",
         costUsd: 1.0,
       }),
       b: makeCost({
-        name: "claude — add test",
-        model: "claude-3-5-sonnet",
+        name: "Session 2",
+        model: "claude-sonnet-4-6",
+        agentType: "claude",
         costUsd: 0.5,
       }),
-      c: makeCost({ name: "codex — refactor", model: "gpt-4o", costUsd: 0.7 }),
+      c: makeCost({
+        name: "Session 3",
+        model: "gpt-5",
+        agentType: "codex",
+        costUsd: 0.7,
+      }),
     };
     expect(aggregateByProvider(sessions)).toEqual([
       { provider: "claude", costUsd: 1.5, sessions: 2 },
       { provider: "codex", costUsd: 0.7, sessions: 1 },
-    ]);
-  });
-
-  it("falls back to model when name has no prefix", () => {
-    const sessions = {
-      a: makeCost({ name: "bare name", model: "gpt-4o", costUsd: 1.0 }),
-    };
-    expect(aggregateByProvider(sessions)).toEqual([
-      { provider: "gpt-4o", costUsd: 1.0, sessions: 1 },
-    ]);
-  });
-
-  it("falls back to Unknown when neither prefix nor model exists", () => {
-    const sessions = {
-      a: makeCost({ name: "bare name", costUsd: 1.0 }),
-    };
-    expect(aggregateByProvider(sessions)).toEqual([
-      { provider: "Unknown", costUsd: 1.0, sessions: 1 },
-    ]);
-  });
-
-  it("falls back to model/Unknown when the name prefix is empty", () => {
-    const sessions = {
-      a: makeCost({
-        name: " — description only",
-        model: "gpt-4o",
-        costUsd: 1.0,
-      }),
-      b: makeCost({ name: "   — leading spaces", costUsd: 2.0 }),
-    };
-    expect(aggregateByProvider(sessions)).toEqual([
-      { provider: "Unknown", costUsd: 2.0, sessions: 1 },
-      { provider: "gpt-4o", costUsd: 1.0, sessions: 1 },
     ]);
   });
 
