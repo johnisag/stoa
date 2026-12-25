@@ -741,6 +741,91 @@ export const Pane = memo(function Pane({
     }
   }
 
+  // The pane's content, shared by both layouts; only the container differs.
+  const content = (
+    <>
+      {/* Tabs - terminal or workflows */}
+      {paneData.tabs.map((tab) => {
+        const isActive = tab.id === activeTab?.id;
+        if (isViewTab(tab.view)) {
+          return (
+            <div key={tab.id} className={isActive ? "h-full w-full" : "hidden"}>
+              {(isActive || keepViewMountedWhenHidden(tab.view)) &&
+                renderPaneView(tab)}
+            </div>
+          );
+        }
+        return (
+          <div
+            key={tab.id}
+            className={
+              viewMode === "terminal" && isActive ? "h-full w-full" : "hidden"
+            }
+          >
+            <Terminal
+              ref={getTerminalRef(tab.id)}
+              onConnected={getTerminalConnectedHandler(tab)}
+              onBeforeUnmount={(state) => {
+                savedScroll.set(`${paneId}:${tab.id}`, state);
+              }}
+              initialScrollState={savedScroll.get(`${paneId}:${tab.id}`)}
+              // 📎 inserts a file path into the agent's prompt — only useful
+              // when the tab is attached to a session (a scratch shell isn't).
+              showImageButton={!!(tab.sessionId || tab.attachedTmux)}
+              // Desktop pane surfaces copy/paste/attach in the tab bar, not
+              // floating over the terminal.
+              floatingActions={false}
+              // Open the attach picker in the session's project, not HOME.
+              filePickerInitialPath={
+                sessions.find((s) => s.id === tab.sessionId)
+                  ?.working_directory ?? undefined
+              }
+            />
+          </div>
+        );
+      })}
+
+      {/* Files */}
+      {filesRoot && (
+        <div className={viewMode === "files" ? "h-full" : "hidden"}>
+          <FileExplorer
+            workingDirectory={filesRoot}
+            fileEditor={fileEditor}
+            onAddToAgent={handleAddToAgent}
+            active={viewMode === "files"}
+          />
+        </div>
+      )}
+
+      {/* Git - mobile only */}
+      {isMobile && gitRoot && (
+        <div className={viewMode === "git" ? "h-full" : "hidden"}>
+          <GitPanel
+            // Remount on a repo switch: a diff/selection opened against
+            // the OLD repo must not stage or discard in the new one.
+            key={gitRoot}
+            workingDirectory={gitRoot}
+            projectId={currentProject?.id}
+            repositories={effectiveRepositories}
+            repoPaths={workspacePaths.length > 0 ? workspacePaths : undefined}
+            onOpenFile={handleGitFileOpen}
+          />
+        </div>
+      )}
+
+      {/* Workers */}
+      {viewMode === "workers" && session && (
+        <ConductorPanel
+          conductorSessionId={session.id}
+          onAttachToWorker={(workerId) => {
+            setViewMode("terminal");
+            onSelectSession?.(workerId);
+          }}
+        />
+      )}
+    </>
+  );
+
   return (
     <div
       className="flex h-full w-full flex-col overflow-hidden"
@@ -837,92 +922,7 @@ export const Pane = memo(function Pane({
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
-          {/* Tabs - terminal or workflows */}
-          {paneData.tabs.map((tab) => {
-            const isActive = tab.id === activeTab?.id;
-            if (isViewTab(tab.view)) {
-              return (
-                <div
-                  key={tab.id}
-                  className={isActive ? "h-full w-full" : "hidden"}
-                >
-                  {(isActive || keepViewMountedWhenHidden(tab.view)) &&
-                    renderPaneView(tab)}
-                </div>
-              );
-            }
-            return (
-              <div
-                key={tab.id}
-                className={
-                  viewMode === "terminal" && isActive
-                    ? "h-full w-full"
-                    : "hidden"
-                }
-              >
-                <Terminal
-                  ref={getTerminalRef(tab.id)}
-                  onConnected={getTerminalConnectedHandler(tab)}
-                  onBeforeUnmount={(state) => {
-                    savedScroll.set(`${paneId}:${tab.id}`, state);
-                  }}
-                  initialScrollState={savedScroll.get(`${paneId}:${tab.id}`)}
-                  // 📎 inserts a file path into the agent's prompt — only useful
-                  // when the tab is attached to a session (a scratch shell isn't).
-                  showImageButton={!!(tab.sessionId || tab.attachedTmux)}
-                  // Desktop pane surfaces copy/paste/attach in the tab bar, not
-                  // floating over the terminal.
-                  floatingActions={false}
-                  // Open the attach picker in the session's project, not HOME.
-                  filePickerInitialPath={
-                    sessions.find((s) => s.id === tab.sessionId)
-                      ?.working_directory ?? undefined
-                  }
-                />
-              </div>
-            );
-          })}
-
-          {/* Files */}
-          {filesRoot && (
-            <div className={viewMode === "files" ? "h-full" : "hidden"}>
-              <FileExplorer
-                workingDirectory={filesRoot}
-                fileEditor={fileEditor}
-                onAddToAgent={handleAddToAgent}
-                active={viewMode === "files"}
-              />
-            </div>
-          )}
-
-          {/* Git - mobile only */}
-          {gitRoot && (
-            <div className={viewMode === "git" ? "h-full" : "hidden"}>
-              <GitPanel
-                // Remount on a repo switch: a diff/selection opened against
-                // the OLD repo must not stage or discard in the new one.
-                key={gitRoot}
-                workingDirectory={gitRoot}
-                projectId={currentProject?.id}
-                repositories={effectiveRepositories}
-                repoPaths={
-                  workspacePaths.length > 0 ? workspacePaths : undefined
-                }
-                onOpenFile={handleGitFileOpen}
-              />
-            </div>
-          )}
-
-          {/* Workers */}
-          {viewMode === "workers" && session && (
-            <ConductorPanel
-              conductorSessionId={session.id}
-              onAttachToWorker={(workerId) => {
-                setViewMode("terminal");
-                onSelectSession?.(workerId);
-              }}
-            />
-          )}
+          {content}
         </div>
       ) : (
         <ResizablePanelGroup
@@ -937,77 +937,7 @@ export const Pane = memo(function Pane({
                 defaultSize={shellDrawerOpen ? 70 : 100}
                 minSize={10}
               >
-                <div className="relative h-full">
-                  {/* Tabs - terminal or workflows */}
-                  {paneData.tabs.map((tab) => {
-                    const isActive = tab.id === activeTab?.id;
-                    if (isViewTab(tab.view)) {
-                      return (
-                        <div
-                          key={tab.id}
-                          className={isActive ? "h-full" : "hidden"}
-                        >
-                          {(isActive || keepViewMountedWhenHidden(tab.view)) &&
-                            renderPaneView(tab)}
-                        </div>
-                      );
-                    }
-                    return (
-                      <div
-                        key={tab.id}
-                        className={
-                          viewMode === "terminal" && isActive
-                            ? "h-full"
-                            : "hidden"
-                        }
-                      >
-                        <Terminal
-                          ref={getTerminalRef(tab.id)}
-                          onConnected={getTerminalConnectedHandler(tab)}
-                          onBeforeUnmount={(state) => {
-                            savedScroll.set(`${paneId}:${tab.id}`, state);
-                          }}
-                          initialScrollState={savedScroll.get(
-                            `${paneId}:${tab.id}`
-                          )}
-                          showImageButton={
-                            !!(tab.sessionId || tab.attachedTmux)
-                          }
-                          // Desktop surfaces copy/paste/attach in the tab bar.
-                          floatingActions={false}
-                          // Open the attach picker in the session's project, not HOME.
-                          filePickerInitialPath={
-                            sessions.find((s) => s.id === tab.sessionId)
-                              ?.working_directory ?? undefined
-                          }
-                        />
-                      </div>
-                    );
-                  })}
-
-                  {/* Files */}
-                  {filesRoot && (
-                    <div className={viewMode === "files" ? "h-full" : "hidden"}>
-                      <FileExplorer
-                        workingDirectory={filesRoot}
-                        fileEditor={fileEditor}
-                        onAddToAgent={handleAddToAgent}
-                        active={viewMode === "files"}
-                      />
-                    </div>
-                  )}
-
-                  {/* Workers */}
-                  {viewMode === "workers" && session && (
-                    <ConductorPanel
-                      conductorSessionId={session.id}
-                      onAttachToWorker={(workerId) => {
-                        setViewMode("terminal");
-                        onSelectSession?.(workerId);
-                      }}
-                    />
-                  )}
-                </div>
+                <div className="relative h-full">{content}</div>
               </ResizablePanel>
 
               {/* Shell drawer - under main content */}
