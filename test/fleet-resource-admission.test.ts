@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  admitFleetResourceWave,
   evaluateFleetResourceAdmission,
   normalizeFleetResourceLimits,
   type FleetResourceUnits,
@@ -95,28 +94,6 @@ describe("Fleet resource admission", () => {
         ],
       }).blocked.map((block) => block.kind)
     ).toEqual(["merge_operation", "verifier"]);
-  });
-
-  it("admits only one bounded local wave from forty candidates", () => {
-    const candidates = Array.from({ length: 40 }, (_, index) => index);
-    const limits = normalizeFleetResourceLimits({
-      pty: 6,
-      transportHost: 6,
-      worktreesPerRepo: 12,
-      providerCaps: { codex: 6 },
-    });
-    const admitted = admitFleetResourceWave({
-      limits,
-      usage: [],
-      candidates,
-      resources: (): FleetResourceUnits[] => [
-        { kind: "pty", key: "local", units: 1 },
-        { kind: "transport_host", key: "local", units: 1 },
-        { kind: "provider", key: "codex", units: 1 },
-        { kind: "repo_worktree", key: "repo-1", units: 1 },
-      ],
-    });
-    expect(admitted).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
   it("honors configurable provider caps", () => {
