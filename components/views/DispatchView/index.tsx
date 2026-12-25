@@ -57,24 +57,18 @@ export function DispatchView({
             <NavIconButton
               entry={fleetNavEntry("workflows")}
               onClick={onOpenWorkflows}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenVerdictInbox && (
             <NavIconButton
               entry={fleetNavEntry("verdict-inbox")}
               onClick={onOpenVerdictInbox}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenFleetBoard && (
             <NavIconButton
               entry={fleetNavEntry("fleet-board")}
               onClick={onOpenFleetBoard}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           <Button

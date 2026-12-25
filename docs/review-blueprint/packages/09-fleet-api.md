@@ -4,78 +4,19 @@
 
 - **Package key:** `fleet-api`
 - **Scope:** The Fleet HTTP routes in `app/api/fleet/`, the client hooks in `data/fleet/` and `data/fleet-board/`, the Fleet SQL and schema helpers in `lib/db/`, and the Fleet board and nav components.
-- **Tasks:** 0 bug fixes · 1 dead-code removals · 3 simplifications · ≈ −303 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −188 lines
 
 ## Task index
 
-| ID             | Type      | Severity | Title                                                                          | Lines removed |
-| -------------- | --------- | -------- | ------------------------------------------------------------------------------ | ------------: |
-| `fleet-api-D1` | dead-code | medium   | NavIconButton label mode, footer variant, count badge and tooltip hint         |           115 |
-| `fleet-api-S1` | simplify  | medium   | Use the server's response types instead of three hand-written copies           |            80 |
-| `fleet-api-S2` | simplify  | medium   | Seven mutation hooks repeat the two helpers in the same file                   |            58 |
-| `fleet-api-S3` | simplify  | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions |            50 |
+| ID             | Type     | Severity | Title                                                                          | Lines removed |
+| -------------- | -------- | -------- | ------------------------------------------------------------------------------ | ------------: |
+| `fleet-api-S1` | simplify | medium   | Use the server's response types instead of three hand-written copies           |            80 |
+| `fleet-api-S2` | simplify | medium   | Seven mutation hooks repeat the two helpers in the same file                   |            58 |
+| `fleet-api-S3` | simplify | medium   | Fleet schema helpers copy hasTable/hasColumn and hand-roll nested transactions |            50 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `fleet-api-D1` · NavIconButton label mode, footer variant, count badge and tooltip hint
-
-- **Payoff:** medium (≈ −115 lines) · **Confidence:** high
-- **Files:** `components/nav/fleet-nav.tsx`, `components/views/WorkflowsView/index.tsx`, `components/views/DispatchView/index.tsx`, `components/views/VerdictInboxView/index.tsx`, `components/views/FleetBoardView/index.tsx`, `test/fleet-nav.test.ts`, `test/fleet-board-runs.test.tsx`
-- **Find:** in `components/nav/fleet-nav.tsx`, the line `export function NavIconButton({`
-- **Find:** in `components/nav/fleet-nav.tsx`, the line `export function CountBadge({ count }: { count: number }) {`
-- **Find:** in `test/fleet-nav.test.ts`, the line `it("entries with keyboard-shortcut tooltip hints have the expected chords", () => {`
-
-**What is dead.** The props `showLabel`, `count`, `variant="footer"` and `tooltipSide` other than "bottom", the `CountBadge` component, and `FleetNavEntry.tooltipHint`. They served a removed chatbox button and a removed footer.
-
-**Proof.** `rg -n "NavIconButton"` finds 12 production calls, three in each of the four views; every one passes only `entry`, `onClick`, `variant="header"` and `tooltipSide="bottom"`. `rg -n "\bCountBadge\b|showLabel"` finds only `components/nav/fleet-nav.tsx`. `rg -n "tooltipHint"` finds only that file and `test/fleet-nav.test.ts`; its one holder, `quick-switch`, is never passed to `NavIconButton`.
-
-**Change.**
-
-1. In `components/nav/fleet-nav.tsx` delete `CountBadge` with its doc comment, and replace `NavIconButton` with its doc comment by the code below.
-2. In the same file delete the `tooltipHint?: string;` property and its doc comment from `FleetNavEntry`, and the `tooltipHint` line from the `quick-switch` entry.
-3. In the four view files delete the `variant="header"` and `tooltipSide="bottom"` lines from every `<NavIconButton` element (12 elements). If one passes any other prop, STOP and report. Do not touch `variant` on `<Button` elements.
-4. In `test/fleet-board-runs.test.tsx` delete the `variant="header"` line from the one `<NavIconButton` element.
-5. In `test/fleet-nav.test.ts` delete the whole test "entries with keyboard-shortcut tooltip hints have the expected chords".
-
-```tsx
-/** One {@link FleetNavEntry} as a tooltipped icon button in a view's title bar. */
-export function NavIconButton({
-  entry,
-  onClick,
-}: {
-  entry: FleetNavEntry;
-  onClick: () => void;
-}) {
-  const Icon = entry.icon;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={entry.ariaLabel}
-          onClick={onClick}
-          // UI-007: a 44 px phone hit area, back to the 32 px desktop icon row.
-          className="h-11 w-11 md:h-8 md:w-8"
-        >
-          <Icon className="h-4 w-4" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">
-        <p>{entry.label}</p>
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-```
-
-**Verify.** `rg -n "\bCountBadge\b|tooltipHint|showLabel|tooltipSide" components test` prints nothing · `npx tsc --noEmit` · `npm run test:unit -- test/fleet-nav.test.ts test/fleet-board-runs.test.tsx test/fleet-board-view.test.tsx test/verdict-inbox-view.test.tsx`
-
-**Risk.** The 12 buttons look and behave the same. Keep the class tokens `h-11 w-11 md:h-8 md:w-8` and the accessible names: a test pins them. Do not change ids, labels or icons in `FLEET_NAV`.
-
-**Commit.** `chore(nav): remove unused NavIconButton modes`
 
 ## Simplifications
 

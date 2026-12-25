@@ -121,15 +121,6 @@ describe("FLEET_NAV", () => {
     expect(labels["quick-switch"]).toBe("Quick switch");
   });
 
-  it("entries with keyboard-shortcut tooltip hints have the expected chords", () => {
-    expect(fleetNavEntry("quick-switch").tooltipHint).toBe("⌘K");
-    for (const entry of FLEET_NAV) {
-      if (entry.id !== "quick-switch") {
-        expect(entry.tooltipHint).toBeUndefined();
-      }
-    }
-  });
-
   it("has unique ids", () => {
     const ids = FLEET_NAV.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);

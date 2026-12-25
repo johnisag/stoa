@@ -111,24 +111,18 @@ export function FleetBoardView({
             <NavIconButton
               entry={fleetNavEntry("dispatch")}
               onClick={onOpenDispatch}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenWorkflows && (
             <NavIconButton
               entry={fleetNavEntry("workflows")}
               onClick={onOpenWorkflows}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           {onOpenVerdictInbox && (
             <NavIconButton
               entry={fleetNavEntry("verdict-inbox")}
               onClick={onOpenVerdictInbox}
-              variant="header"
-              tooltipSide="bottom"
             />
           )}
           <Button
