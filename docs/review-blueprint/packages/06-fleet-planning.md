@@ -5,42 +5,18 @@
 
 - **Package key:** `fleet-planning`
 - **Scope:** Fleet: planner, sources, prompts, session profiles.
-- **Tasks:** 3 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
+- **Tasks:** 2 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −141 lines
 
 ## Task index
 
 | ID                  | Type      | Severity | Title                                                                                                                              | Lines removed |
 | ------------------- | --------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-planning-B3` | bug       | medium   | One planner that throws stops polling of all later planners and all Fleet automation                                               |             0 |
 | `fleet-planning-B4` | bug       | medium   | Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree |             0 |
 | `fleet-planning-B5` | bug       | medium   | A repository registered as ~/path leaves the planner in cleanup_pending forever                                                    |             0 |
 | `fleet-planning-D1` | dead-code | medium   | Delete the six exported Fleet*SourceInput types that nothing imports                                                               |            76 |
 | `fleet-planning-S1` | simplify  | medium   | Planner lifecycle repeats the same fail-and-clean block 8 times and the same detail return about 18 times                          |            65 |
 
 ## Bug fixes
-
-### `fleet-planning-B3` · One planner that throws stops polling of all later planners and all Fleet automation
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/planner.ts`, `server.ts`, `lib/fleet/automation.ts`, `test/fleet-planner-runtime.test.ts`
-- **Find:** in `lib/fleet/planner.ts`, the line `export async function reconcileFleetPlanners(limit = 40): Promise<void> {`
-- **Symbol:** `reconcileFleetPlanners`
-
-**Problem.** planner.ts:1728 `for (const row of rows) await pollFleetPlanner(row.id);` has no per-row try/catch, and rows are `ORDER BY updated_at ASC`. server.ts:1334-1337 runs `await reconcileFleetPlanners(); await reconcileFleetAutomation();` in one tick, so a throw also skips automation. The sibling loop isolates each run: automation.ts:1083-1086 `for (const run of runs) { try { await reconcileOneFleetAutomation(deps, run); } catch (error) {`. A permanent throw exists: writePlannerState inserts a planner_* event, and insertFleetEvent throws FleetRuntimeQuotaExceededError when the run's eventBytesTotal is spent (planner_* is not in CONTROL_PLANE_EVENT_TYPES). The existing test `keeps a planner starting when the started audit event cannot commit` proves both the throw and that the state stays `starting`. The transaction rolls back, so updated_at does not change and the same row stays first on every tick.
-
-**Failure scenario.** Run A was created with a small `Event total limit` (the form accepts any positive integer) and exhausts it while its planner is starting or running. Every 5 s tick throws on run A. Planners of all later runs never ingest their finished plan or time out, and automatic planning, approval and start stop for every run on the server until run A is removed.
-
-**Change.**
-
-Replace line 1728 with: `for (const row of rows) { try { await pollFleetPlanner(row.id); } catch (error) { console.error(`[fleet] planner reconciliation failed for ${row.id}:`, error); } }`.
-
-**Regression test.** In test/fleet-planner-runtime.test.ts create runs A and B. Start A with a spawn mock that sets `resource_limits_json = {"eventBytesTotal":1}` and returns session id `planner-quota` (same trick as the existing quota test, startFleetPlanner rejects). Start B normally and call writePlannerResult(B, [plannerTask()]). Set A's updated_at to '2000-01-01 00:00:00'. Expect `reconcileFleetPlanners()` to resolve and persistedPlanner(B).state to be `ready`. Before the fix it rejects with event_bytes_total and B stays `running`.
-
-**Verify.** `npm run test:unit -- test/fleet-planner-runtime.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low: errors are logged per run instead of once per tick; both server callers already only log.
-
-**Commit.** `fix(fleet-planning): One planner that throws stops polling of all later planners and all Fleet automation`
 
 ### `fleet-planning-B4` · Planner branch name gets the feature/ prefix twice, so failed launches leak the branch and crash recovery never finds the worktree
 

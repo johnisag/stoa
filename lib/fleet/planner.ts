@@ -1727,5 +1727,14 @@ export async function reconcileFleetPlanners(limit = 40): Promise<void> {
     .all(Math.max(1, Math.min(100, Math.trunc(limit)))) as Array<{
     id: string;
   }>;
-  for (const row of rows) await pollFleetPlanner(row.id);
+  for (const row of rows) {
+    try {
+      await pollFleetPlanner(row.id);
+    } catch (error) {
+      console.error(
+        `[fleet] planner reconciliation failed for ${row.id}:`,
+        error
+      );
+    }
+  }
 }
