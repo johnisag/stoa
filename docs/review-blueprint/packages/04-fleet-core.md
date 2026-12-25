@@ -5,44 +5,16 @@
 
 - **Package key:** `fleet-core`
 - **Scope:** Fleet: service, lifecycle, engine, spawn/stop.
-- **Tasks:** 1 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −308 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −303 lines
 
 ## Task index
 
 | ID              | Type     | Severity | Title                                                                                                                     | Lines removed |
 | --------------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ------------: |
-| `fleet-core-B3` | bug      | medium   | Worktrees of earlier attempts can never be cleaned and hold repository capacity forever                                   |             5 |
 | `fleet-core-S1` | simplify | high     | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |           198 |
 | `fleet-core-S2` | simplify | high     | Delete the unused remote-executor layer around worker launch                                                              |           105 |
 
 ## Bug fixes
-
-### `fleet-core-B3` · Worktrees of earlier attempts can never be cleaned and hold repository capacity forever
-
-- **Severity:** medium · **Confidence:** high
-- **Files:** `lib/fleet/lifecycle.ts`, `test/fleet-lifecycle.test.ts`
-- **Find:** in `lib/fleet/lifecycle.ts`, the line `interface CleanupCandidate {`
-- **Symbol:** `evaluateCleanupCandidate`
-
-**Problem.** For worker and fixer candidates, lines 653 and 656 require the task's current worktree_path to equal the candidate's path. A task row has only one path. retryFleetTask sets it to NULL (operator-actions.ts:477) and the next launch overwrites it (scheduler.ts:1519), so the path of every earlier attempt fails with "task and worker worktree records differ" (658). previewFleetCleanup, previewFleetDestructiveAction and executeWorktreeCleanup all use this function, so no path can clean those worktrees. A finished worker keeps its worktree, repo_worktree and disk_bytes leases until that cleanup (executeWorktreeCleanup 1652-1680 is what releases them), and host admission counts reserved leases against 48 worktrees per repository (resource-admission.ts:71). git grep finds no test that mentions "worktree records differ".
-
-**Failure scenario.** A task is retried, the run ends, and the operator archives it and cleans up. Attempt 1's worktree is silently left out, its directory stays on disk, and its repo_worktree and disk_bytes leases stay reserved. After enough retries across runs the per-repository limit is reached and Fleet refuses to launch anything in that repository.
-
-**Change.**
-
-Drop the task-path comparison. Ownership is still proven by the worker row path, hasExactWorkerLease, the session path, the Stoa worktree root and the main-repo check.
-
-1. In evaluateCleanupCandidate delete the line `!candidate.task_worktree_path ||` (653) and the condition `|| normalizeWorktreePath(candidate.task_worktree_path) !== normalizedTarget` (656). Change the reason text to "worker worktree record differs".
-2. Delete `task_worktree_path: string | null;` from CleanupCandidate (469).
-3. Remove the matching column from all four UNION arms so the column counts stay equal: line 506, delete `t.worktree_path AS task_worktree_path,`; line 520, `v.worktree_path, NULL, NULL, v.project_path,` becomes `v.worktree_path, NULL, v.project_path,`; line 528, `v.reviewer_worktree_path, NULL, NULL, v.project_path,` becomes `v.reviewer_worktree_path, NULL, v.project_path,`; line 537, `f.worktree_path, w.worktree_path, t.worktree_path,` becomes `f.worktree_path, w.worktree_path,`. Keep the fleet_tasks joins; other columns use them.
-
-**Regression test.** In test/fleet-lifecycle.test.ts: addRun(); addOwnedWorktree(); then set task-1's worktree_path to a second path under getWorktreesDir(), and insert worker-2 (attempt 2, completed) with that path plus a matching 'worktree' lease. `previewFleetCleanup("run-1", lifecycleDeps())` must list both paths in `eligible` and return an empty `skipped`. Before the fix, attempt 1's path is in `skipped`.
-
-**Verify.** `npm run test:unit -- test/fleet-lifecycle.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Removing the column from only some UNION arms breaks the query, so the four SQL edits must be made together. Cleanup still requires a terminal, archived run and an exact lease for the path.
-
-**Commit.** `fix(fleet-core): Worktrees of earlier attempts can never be cleaned and hold repository capacity forever`
 
 ## Simplifications
 

@@ -621,6 +621,36 @@ describe("Fleet archive and scoped cleanup", () => {
     ).toMatchObject({ queued: 0 });
   });
 
+  it("cleans worktrees from earlier attempts after the task moves to a new one", async () => {
+    addRun();
+    addOwnedWorktree();
+    const secondWorktree = path.join(
+      getWorktreesDir(),
+      "fleet-lifecycle-test-attempt-2"
+    );
+    db.prepare(
+      `UPDATE fleet_tasks SET worktree_path = ? WHERE id = 'task-1'`
+    ).run(secondWorktree);
+    db.prepare(
+      `INSERT INTO fleet_workers
+       (id, fleet_run_id, task_id, status, provider, attempt, worktree_path,
+        created_at, ended_at)
+       VALUES ('worker-2', 'run-1', 'task-1', 'completed', 'codex', 2, ?, ?, ?)`
+    ).run(secondWorktree, NOW.toISOString(), NOW.toISOString());
+    db.prepare(
+      `INSERT INTO fleet_resource_leases
+       (id, fleet_run_id, worker_id, resource_type, resource_key, status)
+       VALUES ('lease-2', 'run-1', 'worker-2', 'worktree', ?, 'reserved')`
+    ).run(secondWorktree);
+
+    const preview = await previewFleetCleanup("run-1", lifecycleDeps());
+    if ("error" in preview) throw new Error(preview.error);
+    expect(preview.eligible.map((item) => item.worktreePath).sort()).toEqual(
+      [WORKTREE, secondWorktree].sort()
+    );
+    expect(preview.skipped).toEqual([]);
+  });
+
   it("recovers an expired cleanup claim without double execution", async () => {
     addRun("completed", { archivedAt: NOW.toISOString() });
     addOwnedWorktree();
