@@ -5,54 +5,18 @@
 
 - **Package key:** `projects-devservers`
 - **Scope:** Projects and dev servers: libs, API routes, client data, UI.
-- **Tasks:** 0 bug fixes · 2 dead-code removals · 1 simplifications · ≈ −470 lines
+- **Tasks:** 0 bug fixes · 1 dead-code removals · 1 simplifications · ≈ −290 lines
 
 ## Task index
 
 | ID                       | Type      | Severity | Title                                                                                                                    | Lines removed |
 | ------------------------ | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------ | ------------: |
-| `projects-devservers-D1` | dead-code | high     | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries  |           180 |
 | `projects-devservers-D2` | dead-code | high     | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes |           180 |
 | `projects-devservers-S1` | simplify  | medium   | lib/projects.ts assembles 'project with its children' in three hand-written copies                                       |            60 |
 
 ## Bug fixes
 
 ## Dead code
-
-### `projects-devservers-D1` · Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries
-
-- **Payoff:** high (≈ −180 lines) · **Confidence:** high
-- **Files:** `lib/ports.ts`, `lib/dev-servers.ts`, `lib/projects.ts`, `lib/db/queries/projects.ts`, `lib/db/queries/workflows-kb.ts`, `lib/notes.ts`, `app/api/projects/[id]/detect/route.ts`, `app/api/projects/[id]/notes/route.ts`, `app/api/dev-servers/[id]/route.ts`, `app/api/sessions/[id]/route.ts`, `test/session-delete-route.test.ts`, `test/backend-key-boundary.test.ts`
-- **Find:** in `lib/ports.ts`, the line `export async function isPortInUse(port: number): Promise<boolean> {`
-- **Symbol:** `assignPort, releasePort, getSessionPort, getServersByProject, cleanupOrphanedServers, GET /api/projects/[id]/detect, GET /api/projects/[id]/notes, GET /api/dev-servers/[id]`
-
-**What is dead.** Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries.
-
-**Proof.** Repo-wide `rg -n -w <name> .` (app, lib, components, mcp, scripts, test, docs):
-
-- assignPort, getSessionPort: only their definitions in lib/ports.ts.
-- getServersByProject, cleanupOrphanedServers: only their definitions in lib/dev-servers.ts. getAllServers already refreshes stale statuses.
-- updateProjectOrder, deleteProjectRepositories: only their definitions in lib/db/queries/projects.ts. Repositories are removed by ON DELETE CASCADE.
-- releasePort: one caller, app/api/sessions/[id]/route.ts:650-653, which runs AFTER commitConductorSessionDeletion. That function deletes the session row or throws (lib/session-deletion.ts:541-552: deletionIds starts with the session's own id). So `UPDATE sessions SET dev_server_port = NULL WHERE id = ?` always matches zero rows, and getAssignedPorts reads only existing rows.
-- ports.ts isPortInUse: a try/catch around platform.isPortInUse, which resolves on 'error' and 'listening' and never rejects for the constant 3100-3900 range. It is imported nowhere else.
-- Routes: `rg "api/projects|api/dev-servers"` outside app/api shows no request to /api/projects/<id>/detect (the UI uses POST /api/projects/detect and GET /api/dev-servers/detect), none to /api/projects/<id>/notes, and no GET of /api/dev-servers/<id> (only DELETE, /stop, /restart and /logs). The MCP notes tools call only /api/notes. None of the three is in docs/api.md, and no test imports them. listNotesForProject is used only by the notes route.
-- lib/projects.ts: `randomUUID` is imported and never used (tsc TS6133). CreateProjectOptions.initialPrompt is never passed by either createProject caller (POST /api/projects and ensureProjectForDirectory).
-
-**Change.**
-
-1. lib/ports.ts: delete the isPortInUse wrapper (15-24) and import directly with `import { isPortInUse } from "./platform";`. Delete assignPort (61-72), releasePort (74-82) and getSessionPort (84-93). Drop `export` from getAssignedPorts.
-2. app/api/sessions/[id]/route.ts: delete the import on line 18 and the block 650-653. Delete the `vi.mock("@/lib/ports", ...)` line in test/session-delete-route.test.ts:36 and test/backend-key-boundary.test.ts:68.
-3. lib/dev-servers.ts: delete getServersByProject (193-210) and cleanupOrphanedServers (622-633). Keep the query getDevServersByProject; the project-deletion fix uses it.
-4. Delete the files app/api/projects/[id]/detect/route.ts and app/api/projects/[id]/notes/route.ts. Delete listNotesForProject in lib/notes.ts (107-114) and in lib/db/queries/workflows-kb.ts (149-153).
-5. app/api/dev-servers/[id]/route.ts: delete the GET handler (5-33) and the imports only it uses (`db, queries, DevServer` and `getServerStatus`). Keep DELETE. Then drop `export` from getServerStatus in lib/dev-servers.ts.
-6. lib/db/queries/projects.ts: delete updateProjectOrder (59-60) and deleteProjectRepositories (149-150).
-7. lib/projects.ts: delete the randomUUID import (8) and `initialPrompt?: string;` in CreateProjectOptions (55), and pass `null` instead of `opts.initialPrompt || null` (153).
-
-**Verify.** `npm run test:unit -- test/session-delete-route.test.ts test/backend-key-boundary.test.ts` · `npx tsc --noEmit`
-
-**Risk.** A private script that calls one of the three undocumented GET routes would get 404 or 405. Keep detectDevServers in lib/projects.ts, which POST /api/projects/detect still uses. Do not touch the sessions.dev_server_port column: findAvailablePort, the worktree setup and the monitor use it. Verify with tsc plus test/session-delete-route.test.ts, test/backend-key-boundary.test.ts and test/session-create-worktree-route.test.ts.
-
-**Commit.** `chore(projects-devservers): Unused server-side project and dev-server code: three route handlers, five lib functions,`
 
 ### `projects-devservers-D2` · Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes
 

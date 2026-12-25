@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **22 tasks in 14 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 2 dead-code removals and 20 simplifications, removing
-an estimated 1265 lines.
+The result is **21 tasks in 14 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 1 dead-code removals and 20 simplifications, removing
+an estimated 1085 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -129,10 +129,10 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     0 |         0 |        1 |             ---132 |
-| 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         2 |        1 |                360 |
+| 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         1 |        1 |                180 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **2** |   **20** |           **1265** |
+|     | **Total**                                                                                                             | **0** |     **1** |   **20** |           **1085** |
 
 ## Bug fixes by severity
 
@@ -151,7 +151,6 @@ The 25 dead-code and simplification tasks with the largest estimated payoff.
 | ---------: | -------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
 |        200 | [`fleet-supervision-S1`](packages/07-fleet-supervision.md)     | simplify  | Collapse the strong-confinement layer, which always evaluates to false                                                    |
 |        198 | [`fleet-core-S1`](packages/04-fleet-core.md)                   | simplify  | 17 hand-written BEGIN IMMEDIATE / COMMIT / ROLLBACK wrappers in lib/fleet duplicate better-sqlite3's built-in transaction |
-|        180 | [`projects-devservers-D1`](packages/20-projects-devservers.md) | dead-code | Unused server-side project and dev-server code: three route handlers, five lib functions, one no-op call, three queries   |
 |        180 | [`projects-devservers-D2`](packages/20-projects-devservers.md) | dead-code | Unused client code: DevServersSection, half of useDevServersManager, and props, types and mutation fields nothing passes  |
 |        155 | [`app-shell-S1`](packages/21-app-shell.md)                     | simplify  | Delete useDrawerAnimation and the always-true `open` prop of the three drawers                                            |
 |        140 | [`app-shell-S2`](packages/21-app-shell.md)                     | simplify  | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user                                 |
@@ -169,10 +168,8 @@ Files named by tasks from more than one package. Two tasks on the same file may
 describe the same change from two angles: do them in ID order, and when the
 first one lands, expect the pre-flight of the other to fail — then skip it.
 
-- `app/api/sessions/[id]/route.ts`: [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `components/GitDrawer/index.tsx`: [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
 - `components/Pane/index.tsx`: [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
-- `lib/db/queries/workflows-kb.ts`: [`projects-devservers-D1`](packages/20-projects-devservers.md)
 - `lib/fleet/approval-controls.ts`: [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-approvals-S1`](packages/05-fleet-approvals.md)
 - `lib/fleet/automation.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/fleet/capability-runtime.ts`: [`fleet-core-S1`](packages/04-fleet-core.md)
