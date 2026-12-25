@@ -10,13 +10,11 @@ import { FileTabs } from "./FileTabs";
 import { FileEditor } from "./FileEditor";
 import { useFileEditor } from "@/hooks/useFileEditor";
 import { useConfirm } from "@/components/ConfirmProvider";
-import { useDrawerAnimation } from "@/hooks/useDrawerAnimation";
 import { baseName } from "@/lib/path-display";
 import { cn } from "@/lib/utils";
 import type { FileNode } from "@/lib/file-utils";
 
 interface FileExplorerDrawerProps {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   workingDirectory: string;
 }
@@ -29,7 +27,6 @@ interface FileExplorerDrawerProps {
  * without leaving the terminal. Desktop only.
  */
 export function FileExplorerDrawer({
-  open,
   onOpenChange,
   workingDirectory,
 }: FileExplorerDrawerProps) {
@@ -37,7 +34,6 @@ export function FileExplorerDrawer({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const isAnimatingIn = useDrawerAnimation(open);
   const confirm = useConfirm();
 
   const fileEditor = useFileEditor();
@@ -82,23 +78,17 @@ export function FileExplorerDrawer({
   }, [workingDirectory]);
 
   useEffect(() => {
-    if (!open) return;
     void loadFiles();
-  }, [open, loadFiles]);
+  }, [loadFiles]);
 
   // Clear the previous directory's listing on a workingDirectory switch so a
   // failed load can't leave the old dir's tree rendered under the new path
-  // (the spinner/error gates only apply while no listing exists). Gated on
-  // `open` to match loadFiles — otherwise a dir switch while the drawer is
-  // closed bumps requestSeq-free, letting the old dir's in-flight fetch
-  // commit its listing AFTER the clear.
   const prevDirRef = useRef(workingDirectory);
   useEffect(() => {
-    if (!open) return;
     if (prevDirRef.current === workingDirectory) return;
     prevDirRef.current = workingDirectory;
     setFiles([]);
-  }, [open, workingDirectory]);
+  }, [workingDirectory]);
 
   const activeFile = activeFilePath ? getFile(activeFilePath) : undefined;
 
@@ -146,18 +136,9 @@ export function FileExplorerDrawer({
     [saveFile]
   );
 
-  if (!open) return null;
-
   return (
     <>
-      <div
-        className={cn(
-          "bg-muted/30 flex h-full flex-col transition-all duration-200 ease-out",
-          isAnimatingIn
-            ? "translate-x-0 opacity-100"
-            : "translate-x-4 opacity-0"
-        )}
-      >
+      <div className="bg-muted/30 flex h-full flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">

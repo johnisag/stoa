@@ -5,46 +5,18 @@
 
 - **Package key:** `app-shell`
 - **Scope:** App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views.
-- **Tasks:** 0 bug fixes · 0 dead-code removals · 3 simplifications · ≈ −375 lines
+- **Tasks:** 0 bug fixes · 0 dead-code removals · 2 simplifications · ≈ −220 lines
 
 ## Task index
 
 | ID             | Type     | Severity | Title                                                                                     | Lines removed |
 | -------------- | -------- | -------- | ----------------------------------------------------------------------------------------- | ------------: |
-| `app-shell-S1` | simplify | high     | Delete useDrawerAnimation and the always-true `open` prop of the three drawers            |           155 |
 | `app-shell-S2` | simplify | high     | Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user |           140 |
 | `app-shell-S3` | simplify | medium   | Pane renders its content (tabs, Files, Workers) twice, once per layout; build it once     |            80 |
 
 ## Bug fixes
 
 ## Simplifications
-
-### `app-shell-S1` · Delete useDrawerAnimation and the always-true `open` prop of the three drawers
-
-- **Payoff:** high (≈ −155 lines) · **Confidence:** high
-- **Files:** `hooks/useDrawerAnimation.ts`, `components/GitDrawer/index.tsx`, `components/ShellDrawer/index.tsx`, `components/FileExplorer/FileExplorerDrawer.tsx`, `components/Pane/index.tsx`, `test/hooks-drawer-animation.test.ts`
-- **Find:** in `hooks/useDrawerAnimation.ts`, the line `export function useDrawerAnimation(open: boolean, exitDurationMs = 200) {`
-- **Symbol:** `useDrawerAnimation`
-
-**Today.** rg `useDrawerAnimation|<GitDrawer|<ShellDrawer|<FileExplorerDrawer` (whole repo, no node_modules/.next): the hook is used only by the three drawers and its own test, and each drawer is rendered only in components/Pane/index.tsx (1031, 1048, 1062), always with `open={true}` inside a conditional that unmounts it on close. So the exit half (`isClosing`, `exitDurationMs`, `openRef`, the `else` branch) and every `!open` branch in the drawers can never run. FileExplorerDrawer.tsx:40 even misuses the hook: `const isAnimatingIn = useDrawerAnimation(open);` is an object, always truthy, so that drawer never animates. What is left is an enter fade/slide, which `tw-animate-css` (imported in app/globals.css:2, already used in components/ui/tooltip.tsx and dropdown-menu.tsx) does with classes; the reduced-motion rule at app/globals.css:96 covers animations too.
-
-**Simpler.** See the change below; it removes code and adds no new concept.
-
-**Why behavior is unchanged.** Covered by the evidence above; the existing tests must pass unchanged unless the change names them.
-
-**Change.**
-
-1. Delete hooks/useDrawerAnimation.ts and test/hooks-drawer-animation.test.ts.
-2. components/GitDrawer/index.tsx: remove the import (32), `open: boolean;` (63), `open,` (75), lines 178-179 and line 324; `enabled: open && !isMultiRepo` becomes `enabled: !isMultiRepo` and `enabled: open && isMultiRepo` becomes `enabled: isMultiRepo` (90, 95); replace the `cn(...)` at 329-334 with the string "bg-muted/30 animate-in fade-in-0 slide-in-from-right-4 flex h-full flex-col duration-200 ease-out". Keep the `cn` import (still used at 350 and 371).
-3. components/ShellDrawer/index.tsx: remove the hook import (8), the `cn` import (7), `useEffect` from the react import (3), `open` (19, 25), lines 33-34, the effect at 60-65 and line 67; replace the `cn(...)` at 71-76 with "bg-muted/30 animate-in fade-in-0 slide-in-from-bottom-4 flex h-full flex-col duration-200 ease-out". Keep `hasInitialized`.
-4. components/FileExplorer/FileExplorerDrawer.tsx: remove the hook import (13), `open` (19, 32), line 40, both `if (!open) return;` (85, 97), `open` from both dependency arrays (87, 101), the comment part about `open` (91-94) and line 149; replace the `cn(...)` at 154-159 with "bg-muted/30 flex h-full flex-col" (exactly today's rendering). Keep the `cn` import (used at 190).
-5. components/Pane/index.tsx: remove the three `open={true}` lines (1032, 1051, 1063). Leave the `onOpenChange` props alone.
-
-**Verify.** `npm run test:unit -- test/hooks-drawer-animation.test.ts` · `npx tsc --noEmit`
-
-**Risk.** Low. Git and Shell drawers keep the same 200 ms ease-out fade with a 1rem slide; the Files drawer stays un-animated as today. No other test renders these drawers.
-
-**Commit.** `refactor(app-shell): Delete useDrawerAnimation and the always-true open prop of the three drawers`
 
 ### `app-shell-S2` · Replace the 111-line SessionRegistry class with a module-level Map in Pane, its only user
 

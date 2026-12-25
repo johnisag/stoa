@@ -1,11 +1,9 @@
 "use client";
 
-import { useRef, useCallback, useEffect } from "react";
+import { useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { X, Copy, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { useDrawerAnimation } from "@/hooks/useDrawerAnimation";
 import { useCopyToClipboard } from "@/hooks/useCopyToClipboard";
 import type { TerminalHandle } from "@/components/Terminal";
 import { getActiveBackend } from "@/lib/client/backend";
@@ -16,22 +14,17 @@ const Terminal = dynamic(
 );
 
 interface ShellDrawerProps {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   workingDirectory: string;
 }
 
 export function ShellDrawer({
-  open,
   onOpenChange,
   workingDirectory,
 }: ShellDrawerProps) {
   const terminalRef = useRef<TerminalHandle | null>(null);
   const hasInitialized = useRef(false);
   const { copied, copy } = useCopyToClipboard();
-
-  // Animation
-  const { isAnimatingIn, isClosing } = useDrawerAnimation(open);
 
   // When the terminal connects, start a shell in the working directory.
   const handleConnected = useCallback(async () => {
@@ -57,24 +50,8 @@ export function ShellDrawer({
     }
   }, [workingDirectory]);
 
-  // Reset initialization flag when drawer closes
-  useEffect(() => {
-    if (!open) {
-      hasInitialized.current = false;
-    }
-  }, [open]);
-
-  if (!open && !isClosing) return null;
-
   return (
-    <div
-      className={cn(
-        "bg-muted/30 flex h-full flex-col transition-all duration-200 ease-out",
-        isAnimatingIn && !isClosing
-          ? "translate-y-0 opacity-100"
-          : "translate-y-4 opacity-0"
-      )}
-    >
+    <div className="bg-muted/30 animate-in fade-in-0 slide-in-from-bottom-4 flex h-full flex-col duration-200 ease-out">
       {/* Header */}
       <div className="flex items-center justify-between px-3 py-1.5">
         <div className="flex items-center gap-2">
