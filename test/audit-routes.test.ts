@@ -14,12 +14,10 @@ vi.mock("@/lib/db", async (importOriginal) => {
 });
 
 import { queries } from "@/lib/db";
-import { GET as sessionEvents } from "@/app/api/sessions/[id]/events/route";
 import { GET as fleetAudit } from "@/app/api/audit/route";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const reqOf = (url: string): any => ({ url });
-const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 const db = () => holder.db;
 const addEvent = (
@@ -78,56 +76,6 @@ beforeEach(() => {
   addEvent("claude-ghost", "session_kill", 500); // no session row (deleted)
   addEvent(COMMAND_AUDIT_KEY, "command_executed", 600);
   addEvent("claude-internal", "input_text", 700, '{"secret":true}');
-});
-
-describe("GET /api/sessions/[id]/events", () => {
-  it("404s for a missing session", async () => {
-    const res = await sessionEvents(reqOf("http://x/e"), ctx("nope"));
-    expect(res.status).toBe(404);
-  });
-
-  it("returns that session's events newest-first with the filtered total", async () => {
-    const res = await sessionEvents(reqOf("http://x/e"), ctx("sess-a"));
-    const body = await res.json();
-    expect(res.status).toBe(200);
-    expect(body.total).toBe(3);
-    expect(
-      body.events.map((e: { created_at: number }) => e.created_at)
-    ).toEqual([400, 300, 100]);
-  });
-
-  it("applies a types filter", async () => {
-    const res = await sessionEvents(
-      reqOf("http://x/e?types=input_enter"),
-      ctx("sess-a")
-    );
-    const body = await res.json();
-    expect(body.events).toHaveLength(1);
-    expect(body.events[0].event_type).toBe("input_enter");
-  });
-
-  it("types present but all invalid → empty, no SQL error", async () => {
-    const res = await sessionEvents(
-      reqOf("http://x/e?types=bogus"),
-      ctx("sess-a")
-    );
-    const body = await res.json();
-    expect(res.status).toBe(200);
-    expect(body.events).toEqual([]);
-    expect(body.total).toBe(0);
-  });
-
-  it("format=csv streams a download with the escaped rows", async () => {
-    const res = await sessionEvents(
-      reqOf("http://x/e?format=csv"),
-      ctx("sess-a")
-    );
-    expect(res.headers.get("content-type")).toContain("text/csv");
-    expect(res.headers.get("content-disposition")).toContain("attachment");
-    const text = await res.text();
-    expect(text.split("\r\n")[0]).toContain("event_type,payload");
-    expect(text).toContain("claude-a");
-  });
 });
 
 describe("GET /api/audit (fleet)", () => {

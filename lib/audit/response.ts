@@ -1,7 +1,6 @@
 /**
- * Audit read surface (#10) — shared HTTP response shaping for the per-session
- * (`/api/sessions/[id]/events`) and fleet (`/api/audit`) routes, so both agree on
- * the display envelope and the download headers.
+ * Audit read surface (#10) — HTTP response shaping for the fleet (`/api/audit`)
+ * route, covering the display envelope and the download headers.
  */
 import { NextResponse } from "next/server";
 import { eventsToCsv, type AuditCsvRow } from "./csv";
