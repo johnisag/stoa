@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **49 tasks in 19 packages**: 14 bug fixes
-(0 critical, 0 high, 14 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **48 tasks in 18 packages**: 13 bug fixes
+(0 critical, 0 high, 13 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4770 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -127,7 +127,6 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 07  | [Fleet: supervisor, automation, verification, capabilities](packages/07-fleet-supervision.md)                         |      0 |         2 |        1 |                970 |
 | 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |      0 |         1 |        3 |                303 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |      0 |         0 |        1 |                 35 |
-| 13  | [Workflows: pipeline engine, generation, saved workflows, command layer](packages/13-workflows-core.md)               |      1 |         0 |        0 |                -15 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      0 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      2 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      0 |         1 |        0 |                410 |
@@ -137,7 +136,7 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **14** |    **15** |   **20** |           **4770** |
+|     | **Total**                                                                                                             | **13** |    **15** |   **20** |           **4770** |
 
 ## Bug fixes by severity
 
@@ -160,7 +159,6 @@ an edge case; **low** = rare and cosmetic.
 | medium   | [`projects-devservers-B7`](packages/20-projects-devservers.md) | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder | high       |
 | medium   | [`views-secondary-B3`](packages/15-views-secondary.md)         | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened                                        | high       |
 | medium   | [`views-secondary-B4`](packages/15-views-secondary.md)         | Cost panel "By provider" lists models and session-name fragments instead of providers                                                            | high       |
-| medium   | [`workflows-core-B7`](packages/13-workflows-core.md)           | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted                      | high       |
 
 ## Largest removals
 
