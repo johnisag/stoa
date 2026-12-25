@@ -31,6 +31,7 @@ import {
 import { executePlanned } from "./schedule-tick";
 import {
   ScheduleConflictError,
+  ScheduleOverlapError,
   ScheduleValidationError,
 } from "./schedule-errors";
 import { getSchedule } from "./scheduler";
@@ -68,17 +69,6 @@ function getRun(id: string): ScheduleRunRow | null {
   return (
     (queries.getScheduleRun(db).get(id) as ScheduleRunRow | undefined) ?? null
   );
-}
-
-/** 409 with a link to the occurrence that blocks a manual dispatch. */
-export class ScheduleOverlapError extends ScheduleValidationError {
-  constructor(
-    message: string,
-    readonly activeOccurrenceId: string
-  ) {
-    super(message, 409, "OVERLAP_CONFLICT");
-    this.name = "ScheduleOverlapError";
-  }
 }
 
 export interface RunNowOptions {

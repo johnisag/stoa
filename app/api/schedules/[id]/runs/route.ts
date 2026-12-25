@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listScheduleOccurrences } from "@/lib/schedule-manual";
-import { ScheduleValidationError } from "@/lib/schedule-errors";
+import { scheduleErrorResponse } from "@/lib/schedule-errors";
 
 // GET /api/schedules/[id]/runs — the bounded occurrence history (newest first).
 // ?limit=&offset= page it; the response carries nextOffset.
@@ -27,12 +27,8 @@ export async function GET(
       Number.isFinite(parsedOffset) && parsedOffset > 0 ? parsedOffset : 0;
     return NextResponse.json(listScheduleOccurrences(id, limit, offset));
   } catch (error) {
-    if (error instanceof ScheduleValidationError) {
-      return NextResponse.json(
-        { error: error.message, ...(error.code ? { code: error.code } : {}) },
-        { status: error.status }
-      );
-    }
+    const mapped = scheduleErrorResponse(error);
+    if (mapped) return mapped;
     console.error("schedule runs GET failed:", error);
     return NextResponse.json(
       { error: "Failed to list occurrences" },

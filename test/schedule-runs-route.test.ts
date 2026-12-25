@@ -19,13 +19,6 @@ vi.mock("@/lib/schedule-manual", () => ({
   listScheduleOccurrences: mocks.listScheduleOccurrences,
   cancelScheduleOccurrence: mocks.cancelScheduleOccurrence,
   realScheduleDeps: vi.fn(() => ({})),
-  ScheduleOverlapError: class extends Error {
-    activeOccurrenceId: string;
-    constructor(message: string, activeOccurrenceId: string) {
-      super(message);
-      this.activeOccurrenceId = activeOccurrenceId;
-    }
-  },
 }));
 
 import { POST as archive } from "@/app/api/schedules/[id]/archive/route";
@@ -33,7 +26,7 @@ import { POST as runNow } from "@/app/api/schedules/[id]/run/route";
 import { GET as listRuns } from "@/app/api/schedules/[id]/runs/route";
 import { POST as cancel } from "@/app/api/schedules/[id]/runs/[runId]/cancel/route";
 import { ScheduleValidationError } from "@/lib/schedule-errors";
-import { ScheduleOverlapError } from "@/lib/schedule-manual";
+import { ScheduleOverlapError } from "@/lib/schedule-errors";
 
 const OCC = { id: "occ-1", status: "running", scheduleId: "s1" };
 
