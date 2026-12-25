@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **51 tasks in 19 packages**: 16 bug fixes
-(0 critical, 0 high, 16 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **50 tasks in 19 packages**: 15 bug fixes
+(0 critical, 0 high, 15 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4785 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -131,13 +131,13 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |      0 |         0 |        1 |                 90 |
 | 15  | [Views: Tasks, Verdict Inbox, Activity, Agent Monitor, Live Wall, Analytics](packages/15-views-secondary.md)          |      2 |         0 |        0 |                  0 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |      0 |         1 |        0 |                410 |
-| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      1 |         1 |        0 |                130 |
+| 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |      0 |         1 |        0 |                130 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |      4 |         4 |        1 |                597 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |      0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |      4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |      0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |      3 |         0 |        2 |                190 |
-|     | **Total**                                                                                                             | **16** |    **15** |   **20** |           **4785** |
+|     | **Total**                                                                                                             | **15** |    **15** |   **20** |           **4785** |
 
 ## Bug fixes by severity
 
@@ -145,24 +145,23 @@ Severity scale: **critical** = security hole, data loss, or server crash or
 hang; **high** = wrong behavior in a common flow; **medium** = wrong behavior in
 an edge case; **low** = rare and cosmetic.
 
-| Severity | ID                                                             | Title                                                                                                                                                           | Confidence |
-| -------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| medium   | [`git-ui-B4`](packages/18-git-ui.md)                           | The refresh button on the History tab does not reload the commits                                                                                               | high       |
-| medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                                          | high       |
-| medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                                    | high       |
-| medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                               | high       |
-| medium   | [`new-session-nav-B2`](packages/22-new-session-nav.md)         | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option                 | high       |
-| medium   | [`new-session-nav-B3`](packages/22-new-session-nav.md)         | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                                          | high       |
-| medium   | [`new-session-nav-B4`](packages/22-new-session-nav.md)         | New Session: a late git check for a previous folder overwrites the current folder's git state                                                                   | high       |
-| medium   | [`projects-devservers-B4`](packages/20-projects-devservers.md) | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                                            | high       |
-| medium   | [`projects-devservers-B5`](packages/20-projects-devservers.md) | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                                | high       |
-| medium   | [`projects-devservers-B6`](packages/20-projects-devservers.md) | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                                       | high       |
-| medium   | [`projects-devservers-B7`](packages/20-projects-devservers.md) | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder                | high       |
-| medium   | [`session-automation-B5`](packages/17-session-automation.md)   | After /compact the context reading keeps the pre-compact value until the next assistant turn, so auto-compact sends /compact again and again to an idle session | high       |
-| medium   | [`views-secondary-B3`](packages/15-views-secondary.md)         | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened                                                       | high       |
-| medium   | [`views-secondary-B4`](packages/15-views-secondary.md)         | Cost panel "By provider" lists models and session-name fragments instead of providers                                                                           | high       |
-| medium   | [`workflows-core-B6`](packages/13-workflows-core.md)           | A server restart while steps are launching leaves unattended workers running that nothing stops                                                                 | high       |
-| medium   | [`workflows-core-B7`](packages/13-workflows-core.md)           | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted                                     | high       |
+| Severity | ID                                                             | Title                                                                                                                                            | Confidence |
+| -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| medium   | [`git-ui-B4`](packages/18-git-ui.md)                           | The refresh button on the History tab does not reload the commits                                                                                | high       |
+| medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                           | high       |
+| medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                     | high       |
+| medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                | high       |
+| medium   | [`new-session-nav-B2`](packages/22-new-session-nav.md)         | The 'Use tmux session' checkbox does not turn tmux off; unticking it only stores a NULL tmux_name that breaks other features. Remove the option  | high       |
+| medium   | [`new-session-nav-B3`](packages/22-new-session-nav.md)         | New Session: Create is live again for 300 ms after success, so a double-click creates a second session                                           | high       |
+| medium   | [`new-session-nav-B4`](packages/22-new-session-nav.md)         | New Session: a late git check for a previous folder overwrites the current folder's git state                                                    | high       |
+| medium   | [`projects-devservers-B4`](packages/20-projects-devservers.md) | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                             | high       |
+| medium   | [`projects-devservers-B5`](packages/20-projects-devservers.md) | Failed dev-server launches are reported as success, and the 'failed' status never reaches the UI                                                 | high       |
+| medium   | [`projects-devservers-B6`](packages/20-projects-devservers.md) | Deleting a project leaves its running dev servers alive with nothing in Stoa to stop them                                                        | high       |
+| medium   | [`projects-devservers-B7`](packages/20-projects-devservers.md) | Cleared fields in Project Settings are saved wrongly: a dev-server port cannot be removed, and an empty folder is stored as the project's folder | high       |
+| medium   | [`views-secondary-B3`](packages/15-views-secondary.md)         | Tasks list keeps saying "Run active" and polls every 5 s after a run finishes, once its detail was opened                                        | high       |
+| medium   | [`views-secondary-B4`](packages/15-views-secondary.md)         | Cost panel "By provider" lists models and session-name fragments instead of providers                                                            | high       |
+| medium   | [`workflows-core-B6`](packages/13-workflows-core.md)           | A server restart while steps are launching leaves unattended workers running that nothing stops                                                  | high       |
+| medium   | [`workflows-core-B7`](packages/13-workflows-core.md)           | The "stuck run" limit counts the whole run, so a healthy run longer than about 3h20m is killed and its current work deleted                      | high       |
 
 ## Largest removals
 
@@ -225,7 +224,7 @@ first one lands, expect the pre-flight of the other to fail — then skip it.
 - `lib/fleet/task-review.ts`: [`fleet-review-S1`](packages/03-fleet-review.md), [`fleet-core-S1`](packages/04-fleet-core.md), [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/orchestration.ts`: [`fleet-supervision-S1`](packages/07-fleet-supervision.md)
 - `lib/schedule-manual.ts`: [`schedules-S1`](packages/14-schedules.md)
-- `lib/session-cost.ts`: [`views-secondary-B4`](packages/15-views-secondary.md), [`session-automation-B5`](packages/17-session-automation.md), [`session-automation-D1`](packages/17-session-automation.md)
+- `lib/session-cost.ts`: [`views-secondary-B4`](packages/15-views-secondary.md), [`session-automation-D1`](packages/17-session-automation.md)
 
 ## Deferred — needs a human decision
 
