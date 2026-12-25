@@ -16,8 +16,8 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **42 tasks in 17 packages**: 7 bug fixes
-(0 critical, 0 high, 7 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
+The result is **41 tasks in 17 packages**: 6 bug fixes
+(0 critical, 0 high, 6 medium, 0 low), 15 dead-code removals and 20 simplifications, removing
 an estimated 4621 lines.
 
 Every task is written so that an agent with no other context can execute it:
@@ -130,12 +130,12 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
 | 16  | [Sessions: API routes (app/api/sessions, tmux, backend)](packages/16-session-api.md)                                  |     0 |         1 |        0 |                410 |
 | 17  | [Session automation and cost: auto-features, watchdog, rate limits, cost, monitor](packages/17-session-automation.md) |     0 |         1 |        0 |                130 |
-| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     3 |         4 |        1 |                593 |
+| 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     2 |         4 |        1 |                593 |
 | 19  | [Files, search, preview, notes, snippets: UI, API routes and libs](packages/19-files-notes.md)                        |     0 |         1 |        0 |                406 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     4 |         2 |        1 |                420 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **7** |    **15** |   **20** |           **4621** |
+|     | **Total**                                                                                                             | **6** |    **15** |   **20** |           **4621** |
 
 ## Bug fixes by severity
 
@@ -145,7 +145,6 @@ an edge case; **low** = rare and cosmetic.
 
 | Severity | ID                                                             | Title                                                                                                                                            | Confidence |
 | -------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| medium   | [`git-ui-B5`](packages/18-git-ui.md)                           | A failed Create PR, Stage all or Unstage all shows nothing to the user                                                                           | high       |
 | medium   | [`git-ui-B6`](packages/18-git-ui.md)                           | Git drawer treats a failed stage, unstage or discard as done                                                                                     | high       |
 | medium   | [`git-ui-B7`](packages/18-git-ui.md)                           | Mobile Git panel in a multi-repo workspace: History is always empty and rows do not say which repo they belong to                                | high       |
 | medium   | [`projects-devservers-B4`](packages/20-projects-devservers.md) | Project Settings silently drops rejected dev servers and repositories, and a retry after an error creates duplicates                             | high       |
@@ -192,7 +191,7 @@ describe the same change from two angles: do them in ID order, and when the
 first one lands, expect the pre-flight of the other to fail — then skip it.
 
 - `app/api/sessions/[id]/route.ts`: [`projects-devservers-D1`](packages/20-projects-devservers.md)
-- `components/GitDrawer/index.tsx`: [`git-ui-B5`](packages/18-git-ui.md), [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
+- `components/GitDrawer/index.tsx`: [`git-ui-B6`](packages/18-git-ui.md), [`git-ui-S1`](packages/18-git-ui.md), [`app-shell-S1`](packages/21-app-shell.md)
 - `components/Pane/index.tsx`: [`app-shell-S1`](packages/21-app-shell.md), [`app-shell-S2`](packages/21-app-shell.md), [`app-shell-S3`](packages/21-app-shell.md)
 - `docs/api.md`: [`projects-devservers-B6`](packages/20-projects-devservers.md)
 - `lib/db/queries/workflows-kb.ts`: [`projects-devservers-D1`](packages/20-projects-devservers.md)
