@@ -33,8 +33,12 @@ export async function POST(request: NextRequest) {
     // Match Stoa-managed session names ({provider}-{uuid}) via the registry
     // pattern so this stays in sync with the supported provider list.
     const managedPattern = getManagedSessionPattern();
+    const genericKeys = new Set(genericSessions.map(backendKeyForSession));
     const tmuxSessions = sessions.filter(
-      (s) => s && managedPattern.test(s) && !protectedBackendKeys.has(s)
+      (s) =>
+        s &&
+        (managedPattern.test(s) || genericKeys.has(s)) &&
+        !protectedBackendKeys.has(s)
     );
 
     // Kill each tmux session
@@ -51,12 +55,18 @@ export async function POST(request: NextRequest) {
     // Delete only ordinary user sessions. Internal rows are durable ownership
     // records and must survive this generic emergency action.
     let deletedFromDb = 0;
-    for (const session of genericSessions) {
-      try {
-        deletedFromDb += queries.deleteSession(db).run(session.id).changes;
-      } catch {
-        // Continue on error
+    let remaining = genericSessions;
+    while (remaining.length > 0) {
+      const failed: Session[] = [];
+      for (const session of remaining) {
+        try {
+          deletedFromDb += queries.deleteSession(db).run(session.id).changes;
+        } catch {
+          failed.push(session); // e.g. a fork or worker still points at it
+        }
       }
+      if (failed.length === remaining.length) break;
+      remaining = failed;
     }
 
     return NextResponse.json({
