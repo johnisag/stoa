@@ -1108,6 +1108,36 @@ describe("fleet scheduler", () => {
     expect(statuses.map((row) => row.status)).toEqual(["running", "ready"]);
   });
 
+  it("keeps leasing other providers when one provider is denied at runtime admission", async () => {
+    const runId = addRun({ concurrency: 6 });
+    const claudeTaskId = addTask(runId, "lib/claude.ts", 1);
+    const codexTaskId = addTask(runId, "lib/codex.ts", 2);
+    db.prepare(`UPDATE fleet_tasks SET agent_type = 'claude' WHERE id = ?`).run(
+      claudeTaskId
+    );
+    const deps = schedulerDeps();
+    const insertLease = db.prepare(
+      `INSERT INTO fleet_runtime_leases
+       (id, fleet_run_id, owner_type, owner_id, resource_type, resource_key,
+        units, status)
+       VALUES (?, ?, 'task_review', ?, 'provider', 'claude', 1, 'reserved')`
+    );
+    for (let i = 0; i < 4; i++) {
+      insertLease.run(`review-lease-${i}`, runId, `review-${i}`);
+    }
+
+    expect(await reconcileFleetRun(runId, deps)).toBe(1);
+    const statuses = db
+      .prepare(`SELECT id, status FROM fleet_tasks WHERE fleet_run_id = ?`)
+      .all(runId) as { id: string; status: string }[];
+    expect(
+      Object.fromEntries(statuses.map((row) => [row.id, row.status]))
+    ).toEqual({
+      [claudeTaskId]: "ready",
+      [codexTaskId]: "running",
+    });
+  });
+
   it("serializes case-only overlaps only for case-insensitive repositories", async () => {
     const insensitiveRun = addRun();
     addTask(insensitiveRun, "Src/Foo.ts", 1);
