@@ -16,9 +16,9 @@ that looked for three things only:
 3. **Simplifications (KISS)** — code that can be replaced by a strictly smaller
    equivalent with identical behavior.
 
-The result is **11 tasks in 7 packages**: 0 bug fixes
-(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 11 simplifications, removing
-an estimated -82 lines.
+The result is **10 tasks in 7 packages**: 0 bug fixes
+(0 critical, 0 high, 0 medium, 0 low), 0 dead-code removals and 10 simplifications, removing
+an estimated -140 lines.
 
 Every task is written so that an agent with no other context can execute it:
 the exact files, a verbatim line that locates the code, numbered steps, the
@@ -118,14 +118,14 @@ other unless a task carries a **Depends on** bullet or its file is listed under
 
 | #   | Package                                                                                                               |  Bugs | Dead code | Simplify | Est. lines removed |
 | --- | --------------------------------------------------------------------------------------------------------------------- | ----: | --------: | -------: | -----------------: |
-| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         0 |        2 |                108 |
+| 09  | [Fleet: API routes, client data hooks, DB queries, Fleet board](packages/09-fleet-api.md)                             |     0 |         0 |        1 |                 50 |
 | 11  | [Dispatch: server-side engine (reconciler, reviewer, judge, merge train)](packages/11-dispatch-core.md)               |     0 |         0 |        1 |                 35 |
 | 14  | [Scheduled tasks: schedule libs, scheduler tick, API routes, client data](packages/14-schedules.md)                   |     0 |         0 |        1 |                 90 |
 | 18  | [Git UI: GitPanel, GitDrawer, DiffViewer, PR and diff modals, worktrees button](packages/18-git-ui.md)                |     0 |         0 |        1 |             ---132 |
 | 20  | [Projects and dev servers: libs, API routes, client data, UI](packages/20-projects-devservers.md)                     |     0 |         0 |        1 |                  0 |
 | 21  | [App shell: app/page.tsx, panes and tab bars, pane context, stores, desktop/mobile views](packages/21-app-shell.md)   |     0 |         0 |        3 |                375 |
 | 22  | [New Session dialog, quick switcher, settings menu/nav, commands, guide, keybindings](packages/22-new-session-nav.md) |     0 |         0 |        2 |                145 |
-|     | **Total**                                                                                                             | **0** |     **0** |   **11** |           **--78** |
+|     | **Total**                                                                                                             | **0** |     **0** |   **10** |           **--20** |
 
 ## Bug fixes by severity
 
