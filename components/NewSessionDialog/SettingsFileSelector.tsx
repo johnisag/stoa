@@ -24,8 +24,10 @@ interface FilePreview {
 /**
  * Claude Code's `--settings <file>` for this session (Claude only). The box
  * names a file in ~/.claude; `settings.json` is the default and adds no flag.
- * The listed files are clickable, and a preview is the file as the server
- * returns it — every API key already replaced by "XXX".
+ * The listed files are clickable. Picking one only sets the box — the file's
+ * contents stay collapsed behind an explicit "View file" button until asked for,
+ * and that preview is the file as the server returns it, every API key already
+ * replaced by "XXX".
  */
 export function SettingsFileSelector({
   value,
@@ -52,12 +54,14 @@ export function SettingsFileSelector({
     };
   }, []);
 
-  const name = value.trim();
+  // An empty box IS the default file (the server reads it as "settings.json"),
+  // so the default stays listable, highlighted, and previewable without typing
+  // its name.
+  const name = value.trim() || DEFAULT_SETTINGS_FILE;
   const listed = files?.includes(name) ?? false;
   // The preview belongs to one file: editing the box away from it hides it.
   const open = preview !== null && preview.name === name;
-  // An empty box is the default too (the server reads it as "settings.json").
-  const isDefault = name === "" || isDefaultSettingsFile(name);
+  const isDefault = isDefaultSettingsFile(name);
 
   useEffect(() => {
     if (!preview || preview.content !== null || preview.error) return;
@@ -126,8 +130,10 @@ export function SettingsFileSelector({
               type="button"
               aria-pressed={file === name}
               onClick={() => {
+                // Selecting a file sets it; it does not dump its contents into
+                // the dialog. "View file" below is the explicit step.
                 onChange(file);
-                setPreview(newPreview(file));
+                setPreview(null);
               }}
               className={cn(
                 "hover:bg-accent hover:text-foreground max-w-full rounded border px-2 py-0.5 text-left text-xs wrap-anywhere transition-colors",
