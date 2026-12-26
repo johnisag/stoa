@@ -6,6 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import { getTerminalThemeForApp } from "../constants";
 import { loadRenderer } from "./terminal-renderer";
+import { setupMobileEnterKey } from "./mobile-enter";
 import { extractFileLineLinks } from "@/lib/terminal-links";
 
 export interface TerminalInstance {
@@ -22,6 +23,86 @@ export type FileLinkHandler = (
   line: number,
   matchedText: string
 ) => void;
+
+const MOBILE_TEXTAREA_ATTRS = [
+  "autocapitalize",
+  "autocorrect",
+  "autocomplete",
+  "spellcheck",
+  "enterkeyhint",
+  "inputmode",
+] as const;
+
+/** Live mobile-input teardowns per open terminal (WeakMap: never leaks terms). */
+const mobileInputTeardowns = new WeakMap<XTerm, () => void>();
+
+function findHelperTextarea(
+  term: XTerm,
+  container?: HTMLElement
+): HTMLTextAreaElement | null {
+  if (container) {
+    const fromContainer = container.querySelector(".xterm-helper-textarea");
+    if (fromContainer) return fromContainer as HTMLTextAreaElement;
+  }
+  const root = term.element;
+  if (!root || typeof root.querySelector !== "function") return null;
+  return root.querySelector(
+    ".xterm-helper-textarea"
+  ) as HTMLTextAreaElement | null;
+}
+
+/**
+ * Attach/detach soft-keyboard Enter normalization and virtual-keyboard
+ * attributes to match `isMobile`, and re-sync whenever `isMobile` changes
+ * (e.g. phone rotation across the 768px viewport breakpoint). Idempotent for a
+ * given mode so mount effects don't stack listeners or clobber saved attrs.
+ */
+function syncMobileInput(
+  term: XTerm,
+  isMobile: boolean,
+  container?: HTMLElement
+): void {
+  const existing = mobileInputTeardowns.get(term);
+  if (isMobile) {
+    if (existing) return;
+    const textarea = findHelperTextarea(term, container);
+    if (!textarea) return;
+
+    const previousAttrs = MOBILE_TEXTAREA_ATTRS.map(
+      (name) => [name, textarea.getAttribute(name)] as const
+    );
+    textarea.setAttribute("autocapitalize", "off");
+    textarea.setAttribute("autocorrect", "off");
+    textarea.setAttribute("autocomplete", "off");
+    textarea.setAttribute("spellcheck", "false");
+    textarea.setAttribute("enterkeyhint", "send");
+    textarea.setAttribute("inputmode", "text");
+
+    // term.input sends data straight to the pty; term.paste applies xterm's
+    // bracketed-paste/newline semantics for multi-line IME commits.
+    const cleanupEnter = setupMobileEnterKey(
+      textarea,
+      (data) => term.input(data),
+      (text) => term.paste(text)
+    );
+    let tornDown = false;
+    const teardown = () => {
+      if (tornDown) return;
+      tornDown = true;
+      cleanupEnter();
+      for (const [name, value] of previousAttrs) {
+        if (value === null) textarea.removeAttribute(name);
+        else textarea.setAttribute(name, value);
+      }
+      mobileInputTeardowns.delete(term);
+    };
+    mobileInputTeardowns.set(term, teardown);
+  } else if (existing) {
+    // Restores prior attribute values (removing enterkeyhint/inputmode that
+    // desktop never had) and detaches listeners and pending timers.
+    existing();
+  }
+}
 
 export function createTerminal(
   container: HTMLElement,
@@ -89,21 +170,11 @@ export function createTerminal(
 
   // On mobile, the soft keyboard auto-capitalizes/corrects/spellchecks the
   // hidden xterm input by default, silently corrupting shell commands
-  // (`git status` → `Git status`). Turn that off on the helper textarea xterm
-  // creates during open(). Desktop is untouched (the attrs only affect virtual
-  // keyboards), but gate on isMobile to keep the desktop path byte-identical.
-  if (isMobile) {
-    const textarea = container.querySelector(
-      ".xterm-helper-textarea"
-    ) as HTMLTextAreaElement | null;
-    if (textarea) {
-      textarea.setAttribute("autocapitalize", "off");
-      textarea.setAttribute("autocorrect", "off");
-      textarea.setAttribute("autocomplete", "off");
-      textarea.setAttribute("spellcheck", "false");
-      textarea.setAttribute("enterkeyhint", "send");
-    }
-  }
+  // (`git status` → `Git status`), and its Enter key often arrives as
+  // insertLineBreak or "\n" instead of keydown keyCode 13. Turn those off and
+  // normalize Enter to CR on mobile; desktop stays byte-identical and toggles
+  // live via updateTerminalForMobile when rotation crosses 768px.
+  syncMobileInput(term, isMobile, container);
 
   fitAddon.fit();
 
@@ -161,6 +232,7 @@ export function createTerminal(
   document.addEventListener("keydown", handleKeyDown, true);
 
   const cleanup = () => {
+    mobileInputTeardowns.get(term)?.();
     document.removeEventListener("keydown", handleKeyDown, true);
     fileLinkDisposable?.dispose();
   };
@@ -174,6 +246,11 @@ export function updateTerminalForMobile(
   isMobile: boolean,
   sendResize: (cols: number, rows: number) => void
 ): void {
+  // Must run even when fontSize is unchanged — rotation across the 768px
+  // breakpoint flips isMobile and needs the Enter normalizer + enterkeyhint /
+  // inputmode attributes attached or detached.
+  syncMobileInput(term, isMobile);
+
   const newFontSize = isMobile ? 11 : 14;
   const newLineHeight = isMobile ? 1.15 : 1.2;
 
