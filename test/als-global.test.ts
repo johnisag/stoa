@@ -38,14 +38,11 @@ describe("installAsyncLocalStorageGlobal (startup E504 guard)", () => {
     expect(g.AsyncLocalStorage).toBe(sentinel);
   });
 
-  it("loads the guard before any other MCP orchestration-server import", () => {
-    const source = readFileSync(
-      path.join(process.cwd(), "mcp", "orchestration-server.ts"),
-      "utf8"
-    );
+  it("loads the guard before any other server.ts import", () => {
+    const source = readFileSync(path.join(process.cwd(), "server.ts"), "utf8");
     const firstImport = source
       .split(/\r?\n/)
       .find((line) => line.startsWith("import "));
-    expect(firstImport).toBe('import "../lib/als-global";');
+    expect(firstImport).toMatch(/^import "\.\/lib\/als-global";/);
   });
 });

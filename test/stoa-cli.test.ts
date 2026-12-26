@@ -50,19 +50,6 @@ const {
   NATIVE_MODULES,
   nativeRebuildArgs,
   toolchainHint,
-  statuslineHookPath,
-  buildStatusLineCommand,
-  isStoaStatusLine,
-  mergeStatusLine,
-  checkStatuslineHook,
-  selectTunnelProvider,
-  tunnelCommand,
-  parseTunnelUrl,
-  originFromUrl,
-  formatShareUrl,
-  addOriginToList,
-  removeOriginFromList,
-  decideShare,
   decideUninstall,
 } = require(CLI_PATH) as {
   isGitInstall: (dir?: string) => boolean;
@@ -78,8 +65,6 @@ const {
     logDir: string;
     logFile: string;
     tokenFile: string;
-    sharedOriginsFile: string;
-    sharePidFile: string;
   };
   commandSpec: (
     cmd: string,
@@ -115,43 +100,6 @@ const {
   NATIVE_MODULES: string[];
   nativeRebuildArgs: () => string[];
   toolchainHint: () => string;
-  statuslineHookPath: (repoDir?: string) => string;
-  buildStatusLineCommand: (hookPath: string) => string;
-  isStoaStatusLine: (statusLine: unknown) => boolean;
-  mergeStatusLine: (
-    settings: unknown,
-    command: string
-  ) => {
-    settings: Record<string, unknown>;
-    action: "added" | "updated" | "conflict";
-  };
-  checkStatuslineHook: (rawSettings: string | null) => {
-    name: string;
-    status: string;
-    detail: string;
-    hint?: string;
-  };
-  selectTunnelProvider: (
-    tailscaleBin: string | null,
-    cloudflaredBin: string | null
-  ) => "tailscale" | "cloudflared" | null;
-  tunnelCommand: (
-    provider: string,
-    port: string | number
-  ) => { cmd: string; args: string[] } | null;
-  parseTunnelUrl: (provider: string, line: string) => string | null;
-  originFromUrl: (url: string) => string | null;
-  formatShareUrl: (publicUrl: string, token: string) => string | null;
-  addOriginToList: (list: string[], origin: string, max?: number) => string[];
-  removeOriginFromList: (list: string[], origin: string) => string[];
-  decideShare: (state: {
-    authOff?: boolean;
-    probeStatus?: number | "refused" | "error";
-    token?: string | null;
-    provider?: string | null;
-  }) =>
-    | { ok: true; provider: string }
-    | { ok: false; code: string; message: string };
   decideUninstall: (state: {
     home: string;
     yes?: boolean;
@@ -556,129 +504,10 @@ describe("stoa CLI: checkPortFree (real net round-trip)", () => {
   });
 });
 
-describe("stoa CLI: statusline installer (M2b — never-clobber merge)", () => {
-  it("statuslineHookPath is forward-slashed and points at the bundled hook", () => {
-    const p = statuslineHookPath("C:\\Program Files\\stoa");
-    // Forward slashes only, so the quoted command is one shell-safe token even on
-    // Windows (Node accepts "/" paths, and "/" needs no escaping in double quotes).
-    expect(p).not.toContain("\\");
-    expect(p.endsWith("/scripts/claude-statusline-hook.js")).toBe(true);
-    expect(p).toContain("C:/Program Files/stoa");
-  });
-
-  it('buildStatusLineCommand wraps the hook path in `node "..."`', () => {
-    expect(
-      buildStatusLineCommand("/home/u/stoa/scripts/claude-statusline-hook.js")
-    ).toBe('node "/home/u/stoa/scripts/claude-statusline-hook.js"');
-  });
-
-  it("isStoaStatusLine recognizes ours and rejects a custom / missing one", () => {
-    expect(
-      isStoaStatusLine({
-        type: "command",
-        command: 'node "/x/claude-statusline-hook.js"',
-      })
-    ).toBe(true);
-    expect(isStoaStatusLine({ type: "command", command: "my-prompt.sh" })).toBe(
-      false
-    );
-    expect(isStoaStatusLine(undefined)).toBe(false);
-    expect(isStoaStatusLine("string")).toBe(false);
-    expect(isStoaStatusLine({ type: "command" })).toBe(false); // no command
-  });
-
-  it("adds our statusLine while preserving every other key (never clobbers config)", () => {
-    const { settings, action } = mergeStatusLine(
-      { mcpServers: { x: { command: "y" } }, env: { A: "1" } },
-      'node "/x/claude-statusline-hook.js"'
-    );
-    expect(action).toBe("added");
-    // Minimal config: only the documented required keys (padding defaults to 0).
-    expect(settings.statusLine).toEqual({
-      type: "command",
-      command: 'node "/x/claude-statusline-hook.js"',
-    });
-    // Untouched siblings.
-    expect(settings.mcpServers).toEqual({ x: { command: "y" } });
-    expect(settings.env).toEqual({ A: "1" });
-  });
-
-  it("leaves a user's CUSTOM statusLine untouched (action=conflict)", () => {
-    const original = { statusLine: { type: "command", command: "mine.sh" } };
-    const { settings, action } = mergeStatusLine(
-      original,
-      'node "/x/claude-statusline-hook.js"'
-    );
-    expect(action).toBe("conflict");
-    expect(settings.statusLine).toEqual({
-      type: "command",
-      command: "mine.sh",
-    });
-  });
-
-  it("treats a truthy NON-OBJECT statusLine as a conflict too (never discard user config)", () => {
-    // An invalid bare-string statusLine is still user-authored - preserve it rather
-    // than silently overwriting (Gate A nit).
-    const { settings, action } = mergeStatusLine(
-      { statusLine: "my-prompt.sh" },
-      'node "/x/claude-statusline-hook.js"'
-    );
-    expect(action).toBe("conflict");
-    expect(settings.statusLine).toBe("my-prompt.sh");
-  });
-
-  it("refreshes OUR own statusLine in place (action=updated, idempotent path change)", () => {
-    const { settings, action } = mergeStatusLine(
-      {
-        statusLine: {
-          type: "command",
-          command: 'node "/old/claude-statusline-hook.js"',
-        },
-      },
-      'node "/new/claude-statusline-hook.js"'
-    );
-    expect(action).toBe("updated");
-    expect((settings.statusLine as { command: string }).command).toBe(
-      'node "/new/claude-statusline-hook.js"'
-    );
-  });
-
-  it("defaults a non-object settings value to a fresh object (defensive)", () => {
-    const { settings, action } = mergeStatusLine(null, "cmd");
-    expect(action).toBe("added");
-    expect(settings.statusLine).toBeDefined();
-  });
-
-  it("checkStatuslineHook is ok when our hook is installed", () => {
-    const raw = JSON.stringify({
-      statusLine: {
-        type: "command",
-        command: 'node "/x/claude-statusline-hook.js"',
-      },
-    });
-    expect(checkStatuslineHook(raw).status).toBe("ok");
-  });
-
-  it("checkStatuslineHook warns (with a `stoa statusline` hint) when absent/custom/unreadable", () => {
-    const absent = checkStatuslineHook(null);
-    expect(absent.status).toBe("warn");
-    expect(absent.hint).toContain("stoa statusline");
-
-    // A user's custom statusLine is NOT ours → still "not installed" (advisory).
-    const custom = checkStatuslineHook(
-      JSON.stringify({ statusLine: { type: "command", command: "mine.sh" } })
-    );
-    expect(custom.status).toBe("warn");
-
-    // Malformed JSON reads as not installed, never throws.
-    expect(checkStatuslineHook("{not json").status).toBe("warn");
-  });
-});
-
 describe("STOA_HOME state paths", () => {
   const fakeHome = join(tmpdir(), "stoa-cli-user-home");
 
-  it("keeps token, origin, tunnel PID, and operational files under a custom STOA_HOME", () => {
+  it("keeps token and operational files under a custom STOA_HOME", () => {
     const customHome = join(tmpdir(), "custom-stoa-home");
     const loaded = loadCliWith({ STOA_HOME: customHome });
 
@@ -689,8 +518,6 @@ describe("STOA_HOME state paths", () => {
       logDir: join(customHome, "logs"),
       logFile: join(customHome, "logs", "stoa.log"),
       tokenFile: join(customHome, "token"),
-      sharedOriginsFile: join(customHome, "shared-origins"),
-      sharePidFile: join(customHome, "share.pid"),
     };
     expect(stoaStatePaths(customHome, fakeHome)).toEqual(expected);
     expect(loaded.stoaPaths).toEqual(expected);
@@ -706,8 +533,6 @@ describe("STOA_HOME state paths", () => {
       expect(resolveStoaHome(configuredHome, fakeHome)).toBe(expected);
       expect(paths.stoaHome).toBe(expected);
       expect(paths.tokenFile).toBe(join(expected, "token"));
-      expect(paths.sharedOriginsFile).toBe(join(expected, "shared-origins"));
-      expect(paths.sharePidFile).toBe(join(expected, "share.pid"));
       expect(loaded.stoaPaths.stoaHome).toBe(resolveStoaHome(configuredHome));
       expect(loaded.stoaPaths.tokenFile).toBe(
         join(resolveStoaHome(configuredHome), "token")
@@ -720,167 +545,6 @@ describe("STOA_HOME state paths", () => {
     expect(loadCliWith({ STOA_HOME: undefined }).stoaPaths.stoaHome).toBe(
       resolveStoaHome("")
     );
-  });
-});
-
-// share (#11) — the tunnel-detection, URL-parsing, origin-registry, and (crucially)
-// the FAIL-CLOSED decision are pure helpers, tested without any real tunnel binary.
-describe("stoa share helpers", () => {
-  describe("selectTunnelProvider", () => {
-    it("prefers Tailscale, falls back to cloudflared, else null", () => {
-      expect(
-        selectTunnelProvider("/usr/bin/tailscale", "/usr/bin/cloudflared")
-      ).toBe("tailscale");
-      expect(selectTunnelProvider(null, "/usr/bin/cloudflared")).toBe(
-        "cloudflared"
-      );
-      expect(selectTunnelProvider("/usr/bin/tailscale", null)).toBe(
-        "tailscale"
-      );
-      expect(selectTunnelProvider(null, null)).toBeNull();
-    });
-  });
-
-  describe("tunnelCommand", () => {
-    it("builds the argv per provider (bare name, no shell string)", () => {
-      expect(tunnelCommand("tailscale", 3011)).toEqual({
-        cmd: "tailscale",
-        args: ["funnel", "3011"],
-      });
-      expect(tunnelCommand("cloudflared", "3011")).toEqual({
-        cmd: "cloudflared",
-        args: ["tunnel", "--url", "http://localhost:3011"],
-      });
-      expect(tunnelCommand("nope", 3011)).toBeNull();
-    });
-  });
-
-  describe("parseTunnelUrl", () => {
-    it("extracts the cloudflared trycloudflare.com URL from a noisy line", () => {
-      expect(
-        parseTunnelUrl(
-          "cloudflared",
-          "2026-07-01 INF |  https://tidy-otter-42.trycloudflare.com  |"
-        )
-      ).toBe("https://tidy-otter-42.trycloudflare.com");
-      expect(parseTunnelUrl("cloudflared", "starting tunnel…")).toBeNull();
-    });
-
-    it("extracts the Tailscale funnel ts.net URL", () => {
-      expect(
-        parseTunnelUrl(
-          "tailscale",
-          "Available on the internet:\n  https://my-box.tail1a2b.ts.net/"
-        )
-      ).toBe("https://my-box.tail1a2b.ts.net");
-      // never matches a non-funnel https URL
-      expect(
-        parseTunnelUrl("tailscale", "see https://tailscale.com/docs")
-      ).toBeNull();
-    });
-  });
-
-  describe("originFromUrl / formatShareUrl", () => {
-    it("derives the scheme://host origin", () => {
-      expect(originFromUrl("https://x.trycloudflare.com/path?q=1")).toBe(
-        "https://x.trycloudflare.com"
-      );
-      expect(originFromUrl("not a url")).toBeNull();
-    });
-    it("appends the token at the root path", () => {
-      expect(formatShareUrl("https://x.ts.net", "tok_ABC-123")).toBe(
-        "https://x.ts.net/?token=tok_ABC-123"
-      );
-      expect(formatShareUrl("garbage", "t")).toBeNull();
-    });
-  });
-
-  describe("addOriginToList / removeOriginFromList", () => {
-    it("dedup-adds and trims; remove drops exactly the origin", () => {
-      expect(addOriginToList([], "https://a.ts.net")).toEqual([
-        "https://a.ts.net",
-      ]);
-      expect(
-        addOriginToList([" https://a.ts.net ", ""], "https://a.ts.net")
-      ).toEqual(["https://a.ts.net"]); // already present (after trim) → no dupe
-      expect(addOriginToList(["https://a.ts.net"], "https://b.ts.net")).toEqual(
-        ["https://a.ts.net", "https://b.ts.net"]
-      );
-      expect(
-        removeOriginFromList(
-          ["https://a.ts.net", "https://b.ts.net"],
-          "https://a.ts.net"
-        )
-      ).toEqual(["https://b.ts.net"]);
-    });
-
-    it("caps the list to the newest `max` (bounds unbounded growth across runs)", () => {
-      const many = Array.from({ length: 25 }, (_, i) => `https://o${i}.ts.net`);
-      const out = addOriginToList(many, "https://new.ts.net", 20);
-      expect(out).toHaveLength(20);
-      expect(out[out.length - 1]).toBe("https://new.ts.net"); // newest kept
-      expect(out[0]).toBe("https://o6.ts.net"); // oldest dropped (26 - 20 = 6)
-    });
-  });
-
-  describe("decideShare (FAIL-CLOSED)", () => {
-    const ok = {
-      authOff: false,
-      probeStatus: 401 as const,
-      token: "tok",
-      provider: "tailscale",
-    };
-
-    it("shares only when auth on + server enforces token (401) + token + provider", () => {
-      expect(decideShare(ok)).toEqual({ ok: true, provider: "tailscale" });
-    });
-
-    it("refuses when auth is off (STOA_AUTH=off)", () => {
-      const d = decideShare({ ...ok, authOff: true });
-      expect(d.ok).toBe(false);
-      expect((d as { code: string }).code).toBe("auth-off");
-    });
-
-    it("refuses when nothing is listening / probe failed", () => {
-      expect(
-        (decideShare({ ...ok, probeStatus: "refused" }) as { code: string })
-          .code
-      ).toBe("not-running");
-      expect(
-        (decideShare({ ...ok, probeStatus: "error" }) as { code: string }).code
-      ).toBe("probe-failed");
-    });
-
-    it("refuses when the server trusts localhost (any non-401 to an unauthed probe) — the tunnel would bypass the token", () => {
-      for (const status of [200, 302, 404, 500]) {
-        const d = decideShare({ ...ok, probeStatus: status });
-        expect(d.ok).toBe(false);
-        expect((d as { code: string }).code).toBe("loopback-trusted");
-      }
-    });
-
-    it("refuses when the token is unknown, or no tunnel tool is present", () => {
-      expect(
-        (decideShare({ ...ok, token: null }) as { code: string }).code
-      ).toBe("no-token");
-      expect(
-        (decideShare({ ...ok, provider: null }) as { code: string }).code
-      ).toBe("no-tunnel");
-    });
-
-    it("checks auth-off BEFORE the probe (never leaks that it reached the server)", () => {
-      // auth-off + a would-be-safe probe still refuses with auth-off (order matters)
-      expect(
-        (
-          decideShare({
-            authOff: true,
-            probeStatus: 401,
-            token: "t",
-            provider: "x",
-          }) as { code: string }
-        ).code
-      ).toBe("auth-off");
-    });
   });
 });
 
