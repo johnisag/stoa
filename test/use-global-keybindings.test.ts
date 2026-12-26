@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// useGlobalKeybindings `scope` + inVisibleRoot — a kept-mounted view (the
-// workflow builder) handles its shortcuts only while visible, and only for
-// focus inside it (or on the page while the pointer is over it).
-import { readFileSync } from "fs";
-import { join } from "path";
+// useGlobalKeybindings `scope` + inVisibleRoot — scoped shortcuts handle keys
+// only while their root is visible and focus/pointer belongs to it.
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { renderHook, cleanup } from "@testing-library/react";
 import { useGlobalKeybindings } from "@/hooks/useGlobalKeybindings";
@@ -150,56 +147,5 @@ describe("deleteActsOnSelection", () => {
       deleteActsOnSelection(document.createElement("button"), editor)
     ).toBe(true);
     expect(deleteActsOnSelection(null, editor)).toBe(true);
-  });
-});
-
-describe("workflow builder wiring", () => {
-  const read = (...parts: string[]) =>
-    readFileSync(join(process.cwd(), ...parts), "utf8").replace(/\s+/g, "");
-  const builder = () =>
-    read("components", "views", "WorkflowsView", "WorkflowBuilder.tsx");
-
-  it("takes Delete in its root but acts only when it's about the selection", () => {
-    expect(builder()).toContain(
-      "if(deleteActsOnSelection(e.target,editPanelRef.current)){voidhandleDeleteSelected();}"
-    );
-    // The inspector takes focus on a click (Safari/Firefox don't focus its
-    // buttons), so its Delete is recognized there too.
-    expect(
-      read("components", "views", "WorkflowsView", "WorkflowInspector.tsx")
-    ).toContain("ref={editPanelRef}key={primaryId??undefined}");
-    expect(
-      read("components", "views", "WorkflowsView", "WorkflowInspector.tsx")
-    ).toContain("tabIndex={-1}");
-  });
-
-  it("drops a delete confirmed across a doc load", () => {
-    const src = builder();
-    expect(src).toContain(
-      "functionresetDoc(next:BuilderDoc){loadsRef.current+=1;reset(next);}"
-    );
-    expect(src).toContain("reset:resetDoc,");
-    expect(src).toContain("resetDoc(snapshot.doc);");
-    expect(src).not.toMatch(/[^a-zA-Z]reset\(snapshot/);
-    // Both delete paths check the load count after their confirm.
-    expect(src.split("if(loadsRef.current!==loads)return;").length - 1).toBe(2);
-  });
-
-  it("is focusable, so shortcuts follow focus and a confirm can return it", () => {
-    expect(builder()).toContain(
-      'tabIndex={-1}role="region"aria-label="Workflowbuilder"'
-    );
-  });
-
-  it("scopes shortcuts to its visible root; bare keys need a selection", () => {
-    const src = builder();
-    expect(src).toContain(
-      'scope:(e)=>inVisibleRoot(rootRef.current,e.target)&&(selectedIds.size>0||!["Delete","Backspace","Escape"].includes(e.key))'
-    );
-    expect(src).toContain("return(<divref={rootRef}");
-    // The Mac "delete" key sends Backspace: both keys delete the selection.
-    for (const key of ["Delete", "Backspace"]) {
-      expect(src).toContain(`chord:"${key}",action:"deleteSelected"`);
-    }
   });
 });

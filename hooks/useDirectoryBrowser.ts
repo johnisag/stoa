@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useMemo, useRef } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDirectoryFilesQuery, useRecursiveFilesQuery } from "@/data/files";
 import {
@@ -68,9 +68,6 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
     recursiveSearch = false,
     browse = false,
   } = options;
-  const filterRef = useRef(filter);
-  filterRef.current = filter;
-
   const [requestedPath, setRequestedPath] = useState(initialPath);
   const [search, setSearch] = useState("");
 
@@ -121,11 +118,9 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
       }));
     }
     if (!data?.files) return [];
-    const items = filterRef.current
-      ? data.files.filter(filterRef.current)
-      : data.files;
+    const items = filter ? data.files.filter(filter) : data.files;
     return sortFiles(items);
-  }, [showRoots, roots, data?.files]);
+  }, [showRoots, roots, data?.files, filter]);
 
   // Fuzzy file search across the subtree, opt-in. Only fetch the (bounded)
   // recursive listing while the user is actually searching, so plain browsing
@@ -150,7 +145,7 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
       const root = currentPath || requestedPath;
       const scored: { node: FileNode; score: number }[] = [];
       for (const node of flattenFileNodes(recursiveQuery.data!.files)) {
-        if (filterRef.current && !filterRef.current(node)) continue;
+        if (filter && !filter(node)) continue;
         const byName = fuzzyScore(q, node.name);
         const byPath = fuzzyScore(q, relativeDisplayPath(root, node.path));
         const score = Math.max(byName ?? -Infinity, byPath ?? -Infinity);
@@ -175,6 +170,7 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
     search,
     currentPath,
     requestedPath,
+    filter,
   ]);
 
   const navigateTo = useCallback((path: string) => {
