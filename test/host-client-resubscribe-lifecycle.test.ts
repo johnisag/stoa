@@ -717,7 +717,6 @@ describe("HostClient resubscribeAll with overlapping attach and empty snapshots"
 
   it("repaints established viewer with reset+snapshot and no stale-screen deltas when overlapping attach reconnects", async () => {
     let snapCounter = 0;
-    let s1: FakeSocket;
     const respondAttach = (m: ClientMessage, s: FakeSocket) => {
       if (m.t !== "attach") return;
       snapCounter++;
@@ -735,7 +734,7 @@ describe("HostClient resubscribeAll with overlapping attach and empty snapshots"
     const h = reconnectHarness((s) => {
       s.onSend = respondAttach;
     });
-    s1 = await h.start();
+    const s1 = await h.start();
 
     const v1: string[] = [];
     const v2: string[] = [];
@@ -779,7 +778,6 @@ describe("HostClient resubscribeAll with overlapping attach and empty snapshots"
     const risEvents = v1.filter((d) => d.startsWith("\x1bc"));
     expect(risEvents.length).toBe(1);
     expect(risEvents[0]).toContain("GAP-MARKER");
-    const joinedV1 = v1.join("|");
     const risIdx = v1.findIndex((d) => d.startsWith("\x1bc"));
     const liveIdxs = v1
       .map((d, i) => (d.includes("LIVE") ? i : -1))

@@ -21,7 +21,6 @@ import { SettingsFileSelector } from "./SettingsFileSelector";
 import { ModelSelector } from "./ModelSelector";
 import { WorkingDirectoryInput } from "./WorkingDirectoryInput";
 import { WorktreeSection } from "./WorktreeSection";
-import { WorkspaceSection } from "./WorkspaceSection";
 import { ProjectSelector } from "./ProjectSelector";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { CreatingOverlay } from "./CreatingOverlay";
@@ -45,6 +44,7 @@ export function NewSessionDialog({
     onCreated,
     onClose,
   });
+  const isShell = form.agentType === "shell";
 
   return (
     <>
@@ -67,7 +67,7 @@ export function NewSessionDialog({
           {/* Loading overlay */}
           {form.isLoading && (
             <CreatingOverlay
-              isWorktree={form.useWorktree || form.isWorkspace}
+              isWorktree={form.effectiveUseWorktree}
               step={form.creationStep}
             />
           )}
@@ -108,12 +108,14 @@ export function NewSessionDialog({
                 />
               )}
 
-              <ModelSelector
-                agentType={form.agentType}
-                value={form.model}
-                onChange={form.setModel}
-                decidedBySettingsFile={form.customSettingsFile}
-              />
+              {!isShell && (
+                <ModelSelector
+                  agentType={form.agentType}
+                  value={form.model}
+                  onChange={form.setModel}
+                  decidedBySettingsFile={form.customSettingsFile}
+                />
+              )}
 
               <div className="space-y-2">
                 <label className="text-sm font-medium">
@@ -138,10 +140,10 @@ export function NewSessionDialog({
                 onBrowse={() => form.setShowDirectoryPicker(true)}
               />
 
-              {form.gitInfo?.isGitRepo && (
+              {!isShell && form.gitInfo?.isGitRepo && (
                 <WorktreeSection
                   gitInfo={form.gitInfo}
-                  useWorktree={form.useWorktree}
+                  useWorktree={form.effectiveUseWorktree}
                   onUseWorktreeChange={form.setUseWorktree}
                   featureName={form.featureName}
                   onFeatureNameChange={form.setFeatureName}
@@ -154,20 +156,6 @@ export function NewSessionDialog({
                 />
               )}
 
-              {form.gitInfo &&
-                !form.gitInfo.isGitRepo &&
-                form.subRepos.length > 0 && (
-                  <WorkspaceSection
-                    subRepos={form.subRepos}
-                    selectedSubRepos={form.selectedSubRepos}
-                    onToggleRepo={form.toggleSubRepo}
-                    allSelected={form.allSubReposSelected}
-                    onToggleAll={form.toggleAllSubRepos}
-                    featureName={form.featureName}
-                    onFeatureNameChange={form.setFeatureName}
-                  />
-                )}
-
               <ProjectSelector
                 projects={projects}
                 projectId={form.projectId}
@@ -175,13 +163,15 @@ export function NewSessionDialog({
                 workingDirectory={form.trimmedDirectory}
               />
 
-              <AdvancedSettings
-                open={form.advancedOpen}
-                onOpenChange={form.setAdvancedOpen}
-                agentType={form.agentType}
-                skipPermissions={form.skipPermissions}
-                onSkipPermissionsChange={form.handleSkipPermissionsChange}
-              />
+              {!isShell && (
+                <AdvancedSettings
+                  open={form.advancedOpen}
+                  onOpenChange={form.setAdvancedOpen}
+                  agentType={form.agentType}
+                  skipPermissions={form.skipPermissions}
+                  onSkipPermissionsChange={form.handleSkipPermissionsChange}
+                />
+              )}
 
               {form.error && (
                 <p className="text-sm wrap-anywhere text-red-500">

@@ -23,13 +23,15 @@ export async function GET(request: NextRequest) {
       if (adminError) return adminError;
     }
     const recursive = searchParams.get("recursive") === "true" && !browse;
-    // Optional recursion depth (recursive only), clamped so a caller can't ask
-    // the server to walk an unbounded tree. Defaults to the historical 2.
-    const depthParam = Number(searchParams.get("depth"));
-    const depth =
-      Number.isFinite(depthParam) && depthParam >= 1
-        ? Math.min(Math.floor(depthParam), 8)
-        : 2;
+    // Optional recursion depth (recursive only), clamped into 1..8 so a caller
+    // can't ask the server to walk an unbounded tree. Defaults to 2 when omitted
+    // or non-numeric.
+    const rawDepth = searchParams.get("depth");
+    const depthParam =
+      rawDepth !== null && rawDepth !== "" ? Number(rawDepth) : NaN;
+    const depth = Number.isFinite(depthParam)
+      ? Math.max(1, Math.min(Math.floor(depthParam), 8))
+      : 2;
 
     if (!inputPath) {
       return NextResponse.json(

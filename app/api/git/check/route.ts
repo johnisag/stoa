@@ -21,7 +21,6 @@ import {
   requireLocalhost,
 } from "@/lib/api-security";
 import { homeDir } from "@/lib/platform";
-import { isInteractiveSessionRole } from "@/lib/session-role";
 
 /**
  * POST /api/git/check
@@ -101,32 +100,31 @@ export async function POST(request: NextRequest) {
         listWorktrees(resolved),
       ]);
 
-    // Annotate Stoa-managed worktrees with whether a live session already owns
-    // each — orphans (isStoa && !attached) are the "attach to recover" targets.
+    // Offer live LINKED worktrees for explicit attach (Stoa-managed owned=1 and
+    // external canonically registered owned=0 alike). git porcelain puts the main
+    // checkout first; exclude it so main source checkout is never offered.
+    // Server attach still revalidates linked status, common repo, registration.
     let worktrees: AnnotatedWorktree[] = [];
+    let sessionDirs: string[] = [];
     try {
       const db = getDb();
-      const allSessions = queries.getAllSessions(db).all() as Session[];
-      const sessions = allSessions.filter(isInteractiveSessionRole);
-      const internalDirs = new Set(
-        allSessions
-          .filter((session) => !isInteractiveSessionRole(session))
-          .flatMap((session) => [
-            session.working_directory,
-            session.worktree_path,
-          ])
-          .filter((dir): dir is string => !!dir)
-          .map(normalizeWorktreePath)
+      const sessions = queries.getAllSessions(db).all() as Session[];
+      sessionDirs = sessions.flatMap((s) =>
+        [s.working_directory, s.current_directory, s.worktree_path].filter(
+          (dir): dir is string => typeof dir === "string" && dir.length > 0
+        )
       );
-      worktrees = annotateWorktrees(
-        rawWorktrees.filter(
-          (worktree) => !internalDirs.has(normalizeWorktreePath(worktree.path))
-        ),
-        sessions.map((s) => s.working_directory)
-      ).filter((w) => w.isStoa);
     } catch {
-      worktrees = [];
+      // DB unavailable for advisory attached flags — still return git worktrees;
+      // session create re-checks occupancy atomically in the DB transaction.
     }
+    const mainPathKey = rawWorktrees[0]?.path
+      ? normalizeWorktreePath(rawWorktrees[0].path)
+      : null;
+    const linkedWorktrees = rawWorktrees.filter(
+      (w) => !mainPathKey || normalizeWorktreePath(w.path) !== mainPathKey
+    );
+    worktrees = annotateWorktrees(linkedWorktrees, sessionDirs);
 
     return NextResponse.json({
       isGitRepo: true,

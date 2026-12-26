@@ -1,15 +1,8 @@
 /**
- * PATCH /api/sessions/[id] and the working directory: the 403 says which rule was
- * broken, and a move OUTSIDE the current folder re-files the session under the
- * project for the folder it lands in (the same rule session creation applies).
- * Without that, auto-filing at creation would strand every session: the first
- * registration would make all later moves refuse.
- *
- * The refusal still stands where re-filing is unsafe — an explicit target project
- * (the anti "satisfy A, relocate to B" invariant), a worktree/workspace session
- * (their paths carry their own Git-ownership rules), a server-owned session (the
- * launch-profile immutability trigger aborts its project_id), and a folder outside
- * any home for a session that cannot register (a volume root, Stoa's own tree).
+ * PATCH /api/sessions/[id] workingDirectory and project on clean createSchema.
+ * Locks containment messages, deepest-project re-filing on cwd moves without
+ * rewriting destination cwd, durable auto-registration, and target-project
+ * path checks. Clean 17-param createSession and 3-param createProject.
  */
 import {
   afterAll,
@@ -32,20 +25,13 @@ import {
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import { tmpDir } from "@/lib/platform";
-import { SYSTEM_PROMPT_MAX_LENGTH } from "@/lib/api-security";
 
 const holder = vi.hoisted(() => ({
   db: null as unknown as Database.Database,
   home: "",
 }));
 
-// Pin the home folder beside the fixtures. The OS temp dir is inside the real
-// home on Windows and outside it on Linux/macOS, so without this the
-// "outside the home folder" cases mean different things on each runner — and the
-// re-filing path (which only runs when the current root refuses) would be tested
-// on one OS and skipped on another.
 vi.mock("@/lib/platform", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/platform")>();
   return {
@@ -71,7 +57,6 @@ vi.mock("@/lib/db", async (importOriginal) => {
 });
 
 import { queries, type Session } from "@/lib/db";
-import { insertFleetOwnedSession } from "./fleet-session-fixture";
 import { PATCH } from "@/app/api/sessions/[id]/route";
 
 const HOME_FOLDERS_ONLY =
@@ -102,20 +87,27 @@ function addSession(
   projectId: string | null,
   agentType = "claude"
 ): void {
+  const noModel = agentType === "shell" || agentType === "opencode";
   queries
     .createSession(holder.db)
     .run(
       id,
       id,
-      `claude-${id}`,
+      `${agentType}-${id}`,
       workingDirectory,
-      null,
-      "sonnet",
-      null,
-      "sessions",
       agentType,
+      noModel ? null : "sonnet",
       0,
-      projectId
+      "prompt",
+      projectId,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
     );
 }
 
@@ -125,23 +117,21 @@ let insideProject = "";
 let targetRoot = "";
 let insideTarget = "";
 let foreignRoot = "";
-// Exists on every OS and sits outside any home folder.
 const filesystemRoot = path.parse(tmpDir()).root;
 
 beforeAll(() => {
   const memory = new Database(":memory:");
   createSchema(memory);
-  runMigrations(memory);
   holder.db = memory;
 });
 
 afterAll(() => holder.db.close());
 
 beforeEach(() => {
-  holder.db.exec("DELETE FROM sessions; DELETE FROM projects;");
+  holder.db.exec(
+    "DELETE FROM session_deletion_tombstones; DELETE FROM sessions; DELETE FROM worktrees; DELETE FROM projects;"
+  );
   fixtureRoot = mkdtempSync(path.join(tmpDir(), "stoa-session-patch-"));
-  // A home BESIDE the fixtures: every other folder below is outside it, so
-  // "outside the home folder" is the same fact on Windows and POSIX runners.
   holder.home = path.join(fixtureRoot, "home");
   projectRoot = path.join(fixtureRoot, "project");
   insideProject = path.join(projectRoot, "inside");
@@ -152,17 +142,8 @@ beforeEach(() => {
     mkdirSync(dir, { recursive: true });
   }
   const createProject = queries.createProject(holder.db);
-  createProject.run(
-    "proj1",
-    "Project",
-    projectRoot,
-    "claude",
-    "sonnet",
-    null,
-    1
-  );
-  createProject.run("proj2", "Target", targetRoot, "claude", "sonnet", null, 2);
-  // No placeholder project is seeded.
+  createProject.run("proj1", "Project", projectRoot);
+  createProject.run("proj2", "Target", targetRoot);
 });
 
 afterEach(() => {
@@ -175,17 +156,13 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     const response = await patch("bound", { workingDirectory: foreignRoot });
     expect(response.status).toBe(200);
     const session = await sessionRow(response);
-    // The registrar stores the canonical folder (realpath), which is what the
-    // sandbox authorizes against — on macOS the temp dir itself is a link.
     expect(session.working_directory).toBe(realpathSync(foreignRoot));
-    // …under the project for the folder it landed in, not the one it left: the
-    // project-to-path invariant is preserved by re-deriving it, not by refusing.
     expect(session.project_id).not.toBe("proj1");
     const row = holder.db
-      .prepare("SELECT name, working_directory FROM projects WHERE id = ?")
-      .get(session.project_id) as { name: string; working_directory: string };
+      .prepare("SELECT name, directory FROM projects WHERE id = ?")
+      .get(session.project_id) as { name: string; directory: string };
     expect(row.name).toBe("foreign");
-    expect(row.working_directory).toBe(realpathSync(foreignRoot));
+    expect(row.directory).toBe(realpathSync(foreignRoot));
   });
 
   it("re-files a session that had no project at all", async () => {
@@ -203,17 +180,13 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     expect(response.status).toBe(200);
     const session = await sessionRow(response);
     expect(session.project_id).toBe("proj2");
-    // The destination is a SUBFOLDER of proj2: filing must not move the session's
-    // cwd up to the project root (that would run the agent in the wrong directory).
     expect(session.working_directory).toBe(realpathSync(insideTarget));
   });
 
   it("adopts the destination project even when home already allows the move", async () => {
     const homeProject = path.join(holder.home, "code", "home-project");
     mkdirSync(homeProject, { recursive: true });
-    queries
-      .createProject(holder.db)
-      .run("home", "Home project", homeProject, "claude", "sonnet", null, 3);
+    queries.createProject(holder.db).run("home", "Home project", homeProject);
     addSession("loose", holder.home, null);
 
     const response = await patch("loose", { workingDirectory: homeProject });
@@ -277,26 +250,25 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     expect(row.project_id).toBeNull();
   });
 
-  it("keeps the registered project when a later field is invalid", async () => {
+  it("refuses combined cwd+unfile outside home without re-filing, then re-files on a plain move", async () => {
     addSession("loose", fixtureRoot, null);
     const before = (
       holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
         n: number;
       }
     ).n;
+    // Explicit projectId: null in the same request disables auto-re-filing.
     const response = await patch("loose", {
       workingDirectory: foreignRoot,
-      systemPrompt: "x".repeat(SYSTEM_PROMPT_MAX_LENGTH + 1),
+      projectId: null,
     });
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(403);
     const after = (
       holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
         n: number;
       }
     ).n;
-    // Registration is durable: the new row survives, but the failed PATCH does
-    // not move or re-file the session itself.
-    expect(after).toBe(before + 1);
+    expect(after).toBe(before);
     const row = holder.db
       .prepare(
         "SELECT project_id, working_directory FROM sessions WHERE id = 'loose'"
@@ -305,15 +277,17 @@ describe("PATCH /api/sessions/[id] working directory", () => {
     expect(row.project_id).toBeNull();
     expect(row.working_directory).toBe(fixtureRoot);
 
-    // A later move to the same folder reuses the surviving project.
-    const retry = await patch("loose", { workingDirectory: foreignRoot });
-    expect(retry.status).toBe(200);
-    const moved = await sessionRow(retry);
-    expect(
-      holder.db
-        .prepare("SELECT id FROM projects WHERE working_directory = ?")
-        .get(realpathSync(foreignRoot))
-    ).toMatchObject({ id: moved.project_id });
+    // A plain cwd move auto-registers once and reuses the row afterwards.
+    const firstMove = await patch("loose", { workingDirectory: foreignRoot });
+    expect(firstMove.status).toBe(200);
+    const moved = await sessionRow(firstMove);
+    expect(moved.working_directory).toBe(realpathSync(foreignRoot));
+
+    addSession("loose2", fixtureRoot, null);
+    const secondMove = await patch("loose2", { workingDirectory: foreignRoot });
+    expect(secondMove.status).toBe(200);
+    expect((await sessionRow(secondMove)).project_id).toBe(moved.project_id);
+
     const finalCount = (
       holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
         n: number;
@@ -323,8 +297,6 @@ describe("PATCH /api/sessions/[id] working directory", () => {
   });
 
   it("does not re-file a session that owns a worktree", async () => {
-    // Its paths carry their own Git-ownership rules; fusing them to project
-    // re-filing is a separate decision, so this keeps the old refusal.
     addSession("wt", projectRoot, "proj1");
     holder.db
       .prepare("UPDATE sessions SET worktree_path = ? WHERE id = 'wt'")
@@ -336,42 +308,6 @@ describe("PATCH /api/sessions/[id] working directory", () => {
       .prepare("SELECT project_id FROM sessions WHERE id = 'wt'")
       .get() as { project_id: string };
     expect(row.project_id).toBe("proj1");
-  });
-
-  it("refuses a server-owned session before any re-filing", async () => {
-    // A fleet-owned row is not user-editable at all, and its project_id is
-    // immutable by trigger — so the re-file path must never be reached for it.
-    insertFleetOwnedSession(holder.db, {
-      runId: "run-1",
-      ownerType: "plan_review",
-      ownerId: "review-1",
-      sessionId: "owned",
-      provider: "claude",
-      model: "sonnet",
-      approvalMode: "manual",
-      workingDirectory: projectRoot,
-      workerTask: "review the commit",
-      worktreePath: null,
-      branchName: null,
-      baseBranch: null,
-    });
-    const before = (
-      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
-        n: number;
-      }
-    ).n;
-    const response = await patch("owned", { workingDirectory: foreignRoot });
-    expect(response.status).toBe(409);
-    const after = (
-      holder.db.prepare("SELECT COUNT(*) n FROM projects").get() as {
-        n: number;
-      }
-    ).n;
-    expect(after).toBe(before);
-    const row = holder.db
-      .prepare("SELECT project_id FROM sessions WHERE id = 'owned'")
-      .get() as { project_id: string };
-    expect(row.project_id).toBeNull();
   });
 
   it("still accepts a folder inside the project", async () => {
@@ -403,7 +339,7 @@ describe("PATCH /api/sessions/[id] project", () => {
     expect(await errorOf(response)).toBe("Project not found");
   });
 
-  it("answers not found for a projectId that is not a string", async () => {
+  it("answers Project not found for a projectId that is not a string", async () => {
     addSession("bound", projectRoot, "proj1");
     for (const projectId of [123, {}, [], true]) {
       const response = await patch("bound", { projectId });
@@ -414,6 +350,18 @@ describe("PATCH /api/sessions/[id] project", () => {
       .prepare(`SELECT project_id FROM sessions WHERE id = 'bound'`)
       .get() as { project_id: string };
     expect(row.project_id).toBe("proj1");
+  });
+
+  it("rejects removed systemPrompt/groupPath columns never written by PATCH", async () => {
+    addSession("bound", projectRoot, "proj1");
+    const response = await patch("bound", {
+      systemPrompt: "legacy prompt",
+      groupPath: "legacy/group",
+    });
+    expect(response.status).toBe(200);
+    const session = await sessionRow(response);
+    expect(session).not.toHaveProperty("system_prompt");
+    expect(session).not.toHaveProperty("group_path");
   });
 });
 
@@ -452,7 +400,7 @@ describe("PATCH /api/sessions/[id] move with a new folder", () => {
     expect(await errorOf(response)).toBe(OUTSIDE_PROJECT);
   });
 
-  it("treats the legacy Uncategorized id as an explicit unfile request", async () => {
+  it("treats Uncategorized as an explicit unfile request", async () => {
     addSession("bound", projectRoot, "proj1");
     const response = await patch("bound", {
       projectId: "uncategorized",

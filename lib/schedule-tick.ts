@@ -1,269 +1,239 @@
 /**
- * The scheduler dispatch engine (docs/v3 §7.2, SCH-010…014): at most 50 due
- * dispatches per tick in nextRunAt order, at most 4 concurrent async target
- * calls, and ONE SQLite transaction per dispatch that verifies enabled state,
- * version, action hash, the due instant, overlap and the unique occurrence
- * key, inserts the occurrence + lease and advances the cadence BEFORE any side
- * effect. A duplicate tick or retry with the same occurrence key can never
- * create a second occurrence (SCH-012); once a side effect is possible the
- * recovery rules apply instead of firing again (SCH-013).
+ * Durable Tasks dispatch engine over `tasks` / `task_occurrences`.
+ *
+ * Per due task, ONE transaction materializes the occurrence as `dispatching`
+ * and advances `next_run_at` (guarded update; 0 rows changed -> throw to roll
+ * back) BEFORE any side effect runs. At most one `dispatching` row per task is
+ * enforced by the partial unique index. Settlement is a CAS on
+ * `status = 'dispatching'`. Unknown action kinds fail closed (never queue_prompt).
  */
-import { randomUUID } from "crypto";
-import { db, queries, type ScheduleRow, type ScheduleRunRow } from "./db";
+import { randomUUID } from "node:crypto";
+import { db } from "./db";
+import { createTaskQueries } from "./db/queries/tasks";
 import {
-  type ScheduleAction,
-  SCHEDULE_DISPATCH_LEASE_MS,
   SCHEDULE_MAX_CONCURRENT_TARGETS,
   SCHEDULE_TICK_MAX_DISPATCHES,
+  type TaskAction,
 } from "./schedule-contract";
 import {
-  actionFromRow,
+  actionFromTaskRecord,
   computeActionHash,
-  definitionSnapshotJson,
   nextRunAfterInstant,
+  scheduleFromTaskRecord,
+  type TaskRecord,
 } from "./schedule-definition";
 import {
-  handlerForScheduleRow,
+  getTaskTargetHandler,
+  isTargetAvailable,
+  targetUnavailableSummary,
   type ScheduleDispatchDeps,
-  type ScheduleExecuteResult,
+  type TaskExecuteResult,
 } from "./schedule-targets";
 import {
   applyOccurrenceOutcome,
   boundedSummary,
-  notifyAttention,
-  reconcileLongRunningOccurrences,
+  type OccurrenceOutcome,
 } from "./schedule-progression";
+import { validateTaskAction } from "./schedule-validation";
 import { broadcastServerEvent } from "./server-events";
 
 export type { ScheduleDispatchDeps } from "./schedule-targets";
-/** Re-exported for the recovery module (its historical import path). */
-export { boundedSummary };
+
+const q = createTaskQueries();
 
 function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-interface DispatchLease {
-  owner: string;
-  expiresAt: string;
-}
-
-/** The dispatch-lease owner identity of THIS process (exact persisted
- * ownership for startup recovery). */
-export function leaseOwner(): string {
-  return `scheduler-${process.pid}`;
-}
-
-function newLease(nowMs: number): string {
-  const lease: DispatchLease = {
-    owner: leaseOwner(),
-    expiresAt: iso(nowMs + SCHEDULE_DISPATCH_LEASE_MS),
-  };
-  return JSON.stringify(lease);
-}
-
-export function parseLease(raw: string | null): DispatchLease | null {
-  if (!raw) return null;
-  try {
-    const lease = JSON.parse(raw) as Partial<DispatchLease>;
-    return typeof lease.owner === "string" &&
-      typeof lease.expiresAt === "string"
-      ? { owner: lease.owner, expiresAt: lease.expiresAt }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Thrown inside the planning transaction to roll it back when the guarded
- * cadence update wins zero rows (a concurrent writer moved the row). */
 class PlanAborted extends Error {}
 
-type PlanResult =
-  | {
-      kind: "planned";
-      plan: {
-        occurrenceId: string;
-        action: ScheduleAction;
-        scheduledFor: string;
-      };
-    }
-  | { kind: "duplicate" | "blocked" }
-  // Terminal occurrences written synchronously: the dispatch is blocked, the
-  // instant is consumed and the failure is recorded.
-  | { kind: "hash-mismatch"; occurrenceId: string }
-  | { kind: "overlap"; occurrenceId: string };
-
-/** Insert a terminal occurrence (missed / skipped_overlap / failed) directly. */
-function insertTerminalRun(
-  row: ScheduleRow,
-  action: ScheduleAction,
-  scheduledFor: string,
-  idempotencyKey: string,
-  status: string,
-  opts: {
-    failureCode?: string | null;
-    errorSummary?: string | null;
-    actor: string;
-    nowMs: number;
-  }
-): string {
-  const id = randomUUID();
-  queries
-    .insertScheduleRun(db)
-    .run(
-      id,
-      row.id,
-      row.version,
-      definitionSnapshotJson(row, action),
-      scheduledFor,
-      idempotencyKey,
-      status,
-      null,
-      action.kind === "send_prompt" ? action.sessionId : null,
-      null,
-      null,
-      row.action_hash,
-      opts.failureCode ?? null,
-      opts.errorSummary ?? null,
-      opts.actor,
-      iso(opts.nowMs),
-      iso(opts.nowMs),
-      iso(opts.nowMs)
-    );
-  return id;
+export interface InsertOccurrenceArgs {
+  id: string;
+  taskId: string;
+  version: number;
+  scheduledFor: string;
+  idempotencyKey: string | null;
+  status: string;
+  sessionId?: string | null;
+  failureCode?: string | null;
+  errorSummary?: string | null;
+  actor: string;
+  nowMs: number;
+  started?: boolean;
 }
 
-/** Advance the cadence past the due instant (v2 rule or legacy math), guarded
- * on the exact next_run_at we planned from; a spent rule disables the row. */
+export function insertOccurrence(args: InsertOccurrenceArgs): void {
+  const t = iso(args.nowMs);
+  q.insertOccurrence(db).run(
+    args.id,
+    args.taskId,
+    args.version,
+    args.scheduledFor,
+    args.idempotencyKey,
+    args.status,
+    args.sessionId ?? null,
+    args.failureCode ?? null,
+    args.errorSummary ? boundedSummary(args.errorSummary) : null,
+    args.actor,
+    t,
+    args.started ? t : null,
+    args.status === "dispatching" ? null : t
+  );
+}
+
 function advanceCadence(
-  row: ScheduleRow,
+  fresh: TaskRecord,
   dueMs: number,
   occurrenceId: string | null,
   nowMs: number
 ): void {
-  const next = nextRunAfterInstant(row, dueMs, nowMs);
-  const res =
-    next !== null
-      ? queries
-          .advanceScheduleGuarded(db)
-          .run(iso(nowMs), next, occurrenceId, row.id, row.next_run_at)
-      : queries
-          .markScheduleFiredOnceGuarded(db)
-          .run(iso(nowMs), occurrenceId, row.id, row.next_run_at);
+  const schedule = scheduleFromTaskRecord(fresh);
+  if (!schedule) throw new PlanAborted();
+  const next = nextRunAfterInstant(schedule, fresh.timezone, dueMs, nowMs);
+  const res = q
+    .advanceTaskCursor(db)
+    .run(
+      next,
+      next !== null ? 1 : 0,
+      occurrenceId,
+      iso(nowMs),
+      iso(nowMs),
+      fresh.id,
+      fresh.nextRunAt as string
+    );
   if (res.changes === 0) throw new PlanAborted();
 }
 
-/** THE pre-side-effect transaction body (SCH-011): verify, insert occurrence +
- * lease, advance cadence. Only a "planned" result may touch a target. */
+type PlanResult =
+  | { kind: "planned"; outcome: PlannedExecution }
+  | { kind: "duplicate" | "blocked" }
+  | {
+      kind: "overlap" | "hash-mismatch" | "invalid-action";
+      occurrenceId: string;
+    };
+
+export interface PlannedExecution {
+  occurrenceId: string;
+  action: TaskAction;
+  scheduledFor: string;
+}
+
 function planBody(
-  row: ScheduleRow,
+  row: TaskRecord,
   dueMs: number,
   actor: string,
   nowMs: number
 ): PlanResult {
-  const fresh =
-    (queries.getSchedule(db).get(row.id) as ScheduleRow | undefined) ?? null;
+  const fresh = (q.getTask(db).get(row.id) as TaskRecord | undefined) ?? null;
   if (
     !fresh ||
     fresh.enabled !== 1 ||
     fresh.version !== row.version ||
-    fresh.next_run_at !== row.next_run_at
+    fresh.nextRunAt !== row.nextRunAt ||
+    !fresh.nextRunAt
   ) {
     return { kind: "blocked" };
   }
-  const action = actionFromRow(fresh);
-  if (!action) return { kind: "blocked" };
   const scheduledFor = iso(dueMs);
-  const idempotencyKey = scheduledFor;
-
-  // Unique (schedule, occurrence key): a duplicate tick or retry never creates
-  // a second occurrence. Consume the instant so the row cannot churn; an
-  // in-flight occurrence keeps its own lease.
-  const existing = queries
-    .getScheduleRunByKey(db)
-    .get(fresh.id, idempotencyKey) as ScheduleRunRow | undefined;
-  if (existing) {
-    advanceCadence(fresh, dueMs, existing.id, nowMs);
+  if (q.getOccurrenceByKey(db).get(fresh.id, scheduledFor)) {
+    advanceCadence(fresh, dueMs, fresh.lastOccurrenceId, nowMs);
     return { kind: "duplicate" };
   }
 
-  // Action-hash re-check before any side effect (v2 rows; migrated legacy rows
-  // carry no hash and keep their legacy semantics).
-  if (
-    fresh.action_hash !== null &&
-    computeActionHash(action) !== fresh.action_hash
-  ) {
-    const occurrenceId = insertTerminalRun(
-      fresh,
-      action,
+  const action = actionFromTaskRecord(fresh);
+  const handler = action ? getTaskTargetHandler(action.kind) : null;
+  if (!action || !handler) {
+    const occurrenceId = randomUUID();
+    insertOccurrence({
+      id: occurrenceId,
+      taskId: fresh.id,
+      version: fresh.version,
       scheduledFor,
-      idempotencyKey,
-      "failed",
-      {
-        failureCode: "ACTION_HASH_MISMATCH",
-        errorSummary: "stored action hash does not match the definition",
-        actor,
-        nowMs,
-      }
-    );
+      idempotencyKey: scheduledFor,
+      status: "failed",
+      failureCode: "INVALID_ACTION",
+      errorSummary: "stored action is unknown or invalid — dispatch refused",
+      actor,
+      nowMs,
+    });
     advanceCadence(fresh, dueMs, occurrenceId, nowMs);
-    queries
-      .setScheduleLastError(db)
-      .run("action hash mismatch — dispatch blocked", fresh.id);
+    q.disableTaskWithError(db).run(
+      "invalid action definition — task paused",
+      iso(nowMs),
+      fresh.id
+    );
+    return { kind: "invalid-action", occurrenceId };
+  }
+
+  if (
+    fresh.actionHash !== null &&
+    computeActionHash(action) !== fresh.actionHash
+  ) {
+    const occurrenceId = randomUUID();
+    insertOccurrence({
+      id: occurrenceId,
+      taskId: fresh.id,
+      version: fresh.version,
+      scheduledFor,
+      idempotencyKey: scheduledFor,
+      status: "failed",
+      sessionId: action.kind === "queue_prompt" ? action.sessionId : null,
+      failureCode: "ACTION_HASH_MISMATCH",
+      errorSummary: "stored action hash does not match the definition",
+      actor,
+      nowMs,
+    });
+    advanceCadence(fresh, dueMs, occurrenceId, nowMs);
+    q.setTaskLastError(db).run(
+      "action hash mismatch — dispatch blocked",
+      iso(nowMs),
+      fresh.id
+    );
     return { kind: "hash-mismatch", occurrenceId };
   }
 
-  // Overlap (SCH-020): a previous occurrence still dispatching / waiting /
-  // running. Persist the skip, link it, advance.
-  const active = queries.listActiveScheduleRunsForSchedule(db).get(fresh.id) as
-    ScheduleRunRow | undefined;
+  const active = q.getActiveOccurrenceForTask(db).get(fresh.id) as
+    { id: string } | undefined;
   if (active) {
-    const occurrenceId = insertTerminalRun(
-      fresh,
-      action,
+    const occurrenceId = randomUUID();
+    insertOccurrence({
+      id: occurrenceId,
+      taskId: fresh.id,
+      version: fresh.version,
       scheduledFor,
-      idempotencyKey,
-      "skipped_overlap",
-      {
-        errorSummary: `overlap of in-flight occurrence ${active.id}`,
-        actor,
-        nowMs,
-      }
-    );
+      idempotencyKey: scheduledFor,
+      status: "skipped_overlap",
+      sessionId: action.kind === "queue_prompt" ? action.sessionId : null,
+      errorSummary: `overlap of in-flight occurrence ${active.id}`,
+      actor,
+      nowMs,
+    });
     advanceCadence(fresh, dueMs, occurrenceId, nowMs);
     return { kind: "overlap", occurrenceId };
   }
 
   const occurrenceId = randomUUID();
-  queries
-    .insertScheduleRun(db)
-    .run(
-      occurrenceId,
-      fresh.id,
-      fresh.version,
-      definitionSnapshotJson(fresh, action),
-      scheduledFor,
-      idempotencyKey,
-      "dispatching",
-      newLease(nowMs),
-      action.kind === "send_prompt" ? action.sessionId : null,
-      null,
-      null,
-      fresh.action_hash,
-      null,
-      null,
-      actor,
-      iso(nowMs),
-      iso(nowMs),
-      null
-    );
+  insertOccurrence({
+    id: occurrenceId,
+    taskId: fresh.id,
+    version: fresh.version,
+    scheduledFor,
+    idempotencyKey: scheduledFor,
+    status: "dispatching",
+    sessionId: action.kind === "queue_prompt" ? action.sessionId : null,
+    actor,
+    nowMs,
+    started: true,
+  });
   advanceCadence(fresh, dueMs, occurrenceId, nowMs);
-  return { kind: "planned", plan: { occurrenceId, action, scheduledFor } };
+  return {
+    kind: "planned",
+    outcome: { occurrenceId, action, scheduledFor },
+  };
 }
 
 function planOccurrence(
-  row: ScheduleRow,
+  row: TaskRecord,
   dueMs: number,
   actor: string,
   nowMs: number
@@ -276,171 +246,147 @@ function planOccurrence(
   }
 }
 
-/**
- * Execute one PLANNED occurrence and resolve it in the ledger. Shared by the
- * tick's dispatchInstant and by a manual Run now — the occurrence row (with
- * its lease) is already committed; only the target call and its resolution
- * happen here.
- */
+/** Run a COMMITTED occurrence's side effect and settle by CAS. */
 export async function executePlanned(
-  row: ScheduleRow,
-  plan: { occurrenceId: string; action: ScheduleAction; scheduledFor: string },
-  actor: string,
+  row: TaskRecord,
+  plan: PlannedExecution,
   deps: ScheduleDispatchDeps
-): Promise<ScheduleExecuteResult> {
-  const handler = handlerForScheduleRow(row);
-  const startedAt = Date.now();
-  let outcome: ScheduleExecuteResult;
-  try {
-    outcome = await handler.execute(plan.action, {
-      occurrenceId: plan.occurrenceId,
-      scheduledFor: plan.scheduledFor,
-      deps,
-    });
-  } catch (err) {
-    // A throw here may mean the side effect already happened — recovery rules,
-    // never a blind re-fire (SCH-013 / SCH-033).
+): Promise<TaskExecuteResult> {
+  const handler = getTaskTargetHandler(plan.action.kind);
+  const validated = validateTaskAction(plan.action);
+  let outcome: OccurrenceOutcome;
+  if (!handler || !validated.ok || validated.value.kind !== plan.action.kind) {
     outcome = {
-      status: "interrupted",
-      failureCode: "EXECUTOR_FAILED",
-      errorSummary: boundedSummary(err) || "executor failed",
+      status: "failed",
+      failureCode: "INVALID_ACTION",
+      errorSummary: "unknown or invalid action — refused",
+      disableTask: true,
     };
+  } else {
+    try {
+      outcome = await handler.execute(validated.value, {
+        occurrenceId: plan.occurrenceId,
+        deps,
+      });
+    } catch (err) {
+      outcome =
+        plan.action.kind === "create_session"
+          ? {
+              status: "failed",
+              failureCode: "RECOVERY_BLOCKED",
+              errorSummary: boundedSummary(err) || "session creation failed",
+              disableTask: true,
+            }
+          : {
+              status: "interrupted",
+              failureCode: "EXECUTOR_FAILED",
+              errorSummary: boundedSummary(err) || "executor failed",
+            };
+    }
   }
-  const durationMs = Date.now() - startedAt;
-  return applyOccurrenceOutcome(row, plan.occurrenceId, outcome, {
-    durationMs,
-  });
+  applyOccurrenceOutcome(
+    row.id,
+    plan.occurrenceId,
+    outcome,
+    deps.now?.() ?? Date.now()
+  );
+  console.log(
+    `scheduler: task=${row.id} kind=${plan.action.kind} status=${outcome.status}${outcome.failureCode ? ` code=${outcome.failureCode}` : ""}`
+  );
+  return outcome as TaskExecuteResult;
 }
 
-/** One dispatch attempt for one due instant: plan, execute, resolve. Shared by
- * the tick and by recovery's catch-up dispatch. */
 export type DispatchOutcome =
   | "dispatched"
   | "duplicate"
   | "blocked"
   | "hash-mismatch"
   | "overlap"
+  | "invalid-action"
   | "target-gone";
 
 export async function dispatchInstant(
-  row: ScheduleRow,
+  row: TaskRecord,
   dueMs: number,
   actor: string,
   deps: ScheduleDispatchDeps,
   nowMs: number
 ): Promise<DispatchOutcome> {
-  const handler = handlerForScheduleRow(row);
-  const probeAction = actionFromRow(row);
-  if (!probeAction) return "blocked";
-
-  // Target availability BEFORE the transaction — the legacy missing-session
-  // disable (a deleted session never returns), now with a bounded diagnostic.
-  if (!handler.preflight(probeAction, deps)) {
-    queries
-      .disableScheduleWithError(db)
-      .run(
-        boundedSummary(handler.unavailableSummary(probeAction)) ||
-          "target unavailable",
-        row.id
-      );
-    broadcastServerEvent({ type: "schedule_changed", scheduleId: row.id });
-    console.log(
-      `scheduler: schedule=${row.id} kind=${handler.kind} status=disabled code=TARGET_UNAVAILABLE`
+  const probeAction = actionFromTaskRecord(row);
+  if (probeAction && !isTargetAvailable(probeAction)) {
+    q.disableTaskWithError(db).run(
+      boundedSummary(targetUnavailableSummary(probeAction)),
+      iso(nowMs),
+      row.id
     );
+    broadcastServerEvent({ type: "task_changed", taskId: row.id });
     return "target-gone";
   }
 
   const result = planOccurrence(row, dueMs, actor, nowMs);
   if (result.kind !== "planned") {
-    if (result.kind === "overlap" || result.kind === "hash-mismatch") {
-      broadcastServerEvent({ type: "schedule_changed", scheduleId: row.id });
-      console.log(
-        result.kind === "overlap"
-          ? `scheduler: schedule=${row.id} kind=${handler.kind} status=skipped_overlap code=OVERLAP_CONFLICT`
-          : `scheduler: schedule=${row.id} kind=${handler.kind} status=failed code=ACTION_HASH_MISMATCH`
-      );
-      if (result.kind === "hash-mismatch") {
-        // A failed occurrence is one of the §8 attention statuses.
-        await notifyAttention(row.id, result.occurrenceId, "failed");
-      }
+    if (result.kind !== "duplicate" && result.kind !== "blocked") {
+      broadcastServerEvent({ type: "task_changed", taskId: row.id });
     }
     return result.kind;
   }
-
-  await executePlanned(row, result.plan, actor, deps);
+  await executePlanned(row, result.outcome, deps);
   return "dispatched";
 }
 
-/** Record one elapsed-but-unfired instant as `missed` (the skip policy and the
- * catch-up overflow), link it and — unless `advance` is false (the coalesced
- * overflow record beside a catch-up dispatch) — advance past it. `truncated`
- * anchors the advance at `nowMs` instead of the (cap-limited) instant, so a
- * cap-hit outage still lands in the future and can never replay a backlog.
- * Idempotent on the key. */
+/** Record one bounded `missed` row for the startup downtime policy. */
 export function recordMissedInstant(
-  row: ScheduleRow,
+  row: TaskRecord,
   dueMs: number,
   olderCount: number,
-  actor: string,
   nowMs: number,
   opts: { advance?: boolean; truncated?: boolean } = {}
 ): "recorded" | "duplicate" | "blocked" {
   const { advance = true, truncated = false } = opts;
-  const advanceFromMs = truncated ? nowMs : dueMs;
   const olderLabel = `${olderCount}${truncated ? "+" : ""}`;
-  let recordedId: string | null = null;
   try {
     const result = db.transaction(() => {
       const fresh =
-        (queries.getSchedule(db).get(row.id) as ScheduleRow | undefined) ??
-        null;
-      if (!fresh || fresh.next_run_at !== row.next_run_at)
+        (q.getTask(db).get(row.id) as TaskRecord | undefined) ?? null;
+      if (!fresh || fresh.nextRunAt !== row.nextRunAt)
         return "blocked" as const;
-      const action = actionFromRow(fresh);
-      if (!action) return "blocked" as const;
       const scheduledFor = iso(dueMs);
-      const existing = queries
-        .getScheduleRunByKey(db)
-        .get(fresh.id, scheduledFor) as ScheduleRunRow | undefined;
+      const existing = q.getOccurrenceByKey(db).get(fresh.id, scheduledFor) as
+        { id: string } | undefined;
       if (existing) {
-        if (advance) advanceCadence(fresh, advanceFromMs, existing.id, nowMs);
+        if (advance)
+          advanceCadence(fresh, truncated ? nowMs : dueMs, existing.id, nowMs);
         return "duplicate" as const;
       }
-      const occurrenceId = insertTerminalRun(
-        fresh,
-        action,
+      const occurrenceId = randomUUID();
+      const action = actionFromTaskRecord(fresh);
+      insertOccurrence({
+        id: occurrenceId,
+        taskId: fresh.id,
+        version: fresh.version,
         scheduledFor,
-        scheduledFor,
-        "missed",
-        {
-          errorSummary:
-            olderCount > 0
-              ? `missed ${olderLabel} older elapsed instant(s) during downtime`
-              : "missed: elapsed instant outside the selected policy",
-          actor,
-          nowMs,
-        }
-      );
-      if (advance) advanceCadence(fresh, advanceFromMs, occurrenceId, nowMs);
-      recordedId = occurrenceId;
+        idempotencyKey: scheduledFor,
+        status: "missed",
+        sessionId: action?.kind === "queue_prompt" ? action.sessionId : null,
+        errorSummary:
+          olderCount > 0
+            ? `missed ${olderLabel} older elapsed instant(s) during downtime`
+            : "missed elapsed instant during downtime",
+        actor: "recovery",
+        nowMs,
+      });
+      if (advance) {
+        advanceCadence(fresh, truncated ? nowMs : dueMs, occurrenceId, nowMs);
+      }
       return "recorded" as const;
     })();
     if (result === "recorded") {
-      broadcastServerEvent({ type: "schedule_changed", scheduleId: row.id });
-      console.log(
-        `scheduler-recovery: schedule=${row.id} status=missed${olderCount > 0 ? ` olderCoalesced=${olderLabel}` : ""}`
-      );
+      broadcastServerEvent({ type: "task_changed", taskId: row.id });
     }
     return result;
   } catch (err) {
     if (err instanceof PlanAborted) return "blocked";
     throw err;
-  } finally {
-    // A missed occurrence is one of the §8 attention statuses (fire-and-forget:
-    // the recovery pass must not await the push).
-    if (recordedId !== null) {
-      void notifyAttention(row.id, recordedId, "missed");
-    }
   }
 }
 
@@ -455,17 +401,14 @@ export interface SchedulerTickResult {
   failures: number;
 }
 
-/** The scheduler tick (SCH-010): ≤50 due rows in nextRunAt order, ≤4
- * concurrent target calls. Each row plans its own transaction; a bad row must
- * not abort the rest. After the due batch, the active occurrences of
- * long-running kinds are reconciled against their canonical state. */
+/** Bounded tick: <=50 due tasks, <=4 concurrent dispatches, per-row isolation. */
 export async function runSchedulerTick(
   deps: ScheduleDispatchDeps
 ): Promise<SchedulerTickResult> {
   const nowMs = deps.now?.() ?? Date.now();
-  const rows = queries
-    .listDueSchedules(db)
-    .all(iso(nowMs), SCHEDULE_TICK_MAX_DISPATCHES) as ScheduleRow[];
+  const rows = q
+    .listDueTasks(db)
+    .all(iso(nowMs), SCHEDULE_TICK_MAX_DISPATCHES) as TaskRecord[];
   const stats: SchedulerTickResult = {
     dueCount: rows.length,
     dispatched: 0,
@@ -481,9 +424,10 @@ export async function runSchedulerTick(
     while (next < rows.length) {
       const row = rows[next++];
       try {
+        if (!row.nextRunAt) continue;
         const outcome = await dispatchInstant(
           row,
-          Date.parse(row.next_run_at),
+          Date.parse(row.nextRunAt),
           "scheduler",
           deps,
           nowMs
@@ -493,21 +437,15 @@ export async function runSchedulerTick(
         else if (outcome === "blocked") stats.blocked++;
         else if (outcome === "hash-mismatch") stats.hashMismatches++;
         else if (outcome === "overlap") stats.overlaps++;
-        else stats.targetGone++;
+        else if (outcome === "target-gone") stats.targetGone++;
+        else stats.failures++;
       } catch (err) {
         stats.failures++;
-        console.error(`scheduler: schedule ${row.id} failed:`, err);
+        console.error(`scheduler: task ${row.id} failed:`, boundedSummary(err));
       }
     }
   };
   const width = Math.min(SCHEDULE_MAX_CONCURRENT_TARGETS, rows.length) || 1;
   await Promise.all(Array.from({ length: width }, () => worker()));
-  // Assistant turns and workflow runs settle out of band: walk the active
-  // occurrences of those kinds and mirror their canonical state.
-  try {
-    await reconcileLongRunningOccurrences(deps);
-  } catch (err) {
-    console.error("scheduler: occurrence progression failed:", err);
-  }
   return stats;
 }

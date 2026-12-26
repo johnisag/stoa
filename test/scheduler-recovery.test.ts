@@ -1,407 +1,395 @@
 /**
- * Scheduler v2 startup recovery (SCH-030…034) over a real in-memory SQLite
- * (the `db` proxy mocked) with a fake clock and fake targets: crash before
- * launch, crash during the prompt enqueue, the interrupted status, one-jump
- * skip, the 15-minute catch-up window, the multi-month missed-backlog cap,
- * hash tampering, pause, and the one-timer lifecycle.
+ * Conservative startup recovery, missed policies, and startScheduler lifecycle
+ * for Durable Tasks (clean schema, single process, no lease framework).
  */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
-  describe,
-  it,
-  expect,
-  beforeAll,
-  beforeEach,
+  afterAll,
   afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
   vi,
 } from "vitest";
-import Database from "better-sqlite3";
-import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
-
-const state = vi.hoisted(() => ({ db: null as unknown }));
-vi.mock("@/lib/db", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/db")>();
-  return {
-    ...actual,
-    getDb: () => state.db,
-    get db() {
-      return state.db;
-    },
-  };
-});
-
-import { createSchedule } from "@/lib/scheduler";
-import { createScheduledTask, getScheduleTask } from "@/lib/schedule-service";
-import {
-  dispatchInstant,
-  runSchedulerTick,
-  type ScheduleDispatchDeps,
-} from "@/lib/schedule-tick";
+import { db } from "@/lib/db";
+import { createTask } from "@/lib/schedule-service";
 import { recoverSchedulesAtStartup } from "@/lib/schedule-recovery";
-import {
-  SCHEDULER_TICK_INTERVAL_MS,
-  startScheduler,
-} from "@/lib/schedule-lifecycle";
-import type { ScheduleRow, ScheduleRunRow } from "@/lib/db/types";
-import type { ScheduleAction } from "@/lib/schedule-contract";
-import { internalSessionProfile } from "./internal-session-fixture";
+import { startScheduler } from "@/lib/scheduler";
+import { SCHEDULER_TICK_INTERVAL_MS } from "@/lib/schedule-lifecycle";
+import { listTaskOccurrences } from "@/lib/schedule-manual";
+import { clearQueue, listQueue } from "@/lib/prompt-queue";
 
-function db() {
-  return state.db as InstanceType<typeof Database>;
+const tempDirs: string[] = [];
+const sessionIds = new Set<string>();
+
+function seedSession(id: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stoa-rec-sess-"));
+  tempDirs.push(dir);
+  db.prepare(
+    `INSERT INTO sessions (id, name, status, working_directory, agent_type, auto_approve, approval_mode)
+     VALUES (?, ?, 'idle', ?, 'claude', 0, 'prompt')`
+  ).run(id, `Session ${id}`, dir);
+  sessionIds.add(id);
+  return id;
 }
 
-const HOUR = 3_600_000;
-const T0 = Date.parse("2026-06-27T12:00:00.000Z");
-const iso = (ms: number) => new Date(ms).toISOString();
-
-let nowMs = T0;
-let enqueueCalls: { sessionId: string; prompt: string }[] = [];
-
-const deps: ScheduleDispatchDeps = {
-  enqueuePrompt: (sessionId, prompt) => {
-    enqueueCalls.push({ sessionId, prompt });
-  },
-  isQueued: () => false,
-  now: () => nowMs,
-};
-
-function addSession(id: string, role = "interactive") {
-  const profile = role === "interactive" ? null : internalSessionProfile(role);
-  db()
-    .prepare(
-      `INSERT INTO sessions
-       (id, name, session_role, launch_profile_json, launch_profile_hash)
-       VALUES (?, ?, ?, ?, ?)`
-    )
-    .run(
-      id,
-      id,
-      role,
-      profile?.profileJson ?? null,
-      profile?.profileHash ?? null
-    );
+function seedProject(id: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stoa-rec-proj-"));
+  tempDirs.push(dir);
+  db.prepare(`INSERT INTO projects (id, name, directory) VALUES (?, ?, ?)`).run(
+    id,
+    `Project ${id}`,
+    dir
+  );
+  return id;
 }
 
-const SEND: ScheduleAction = {
-  kind: "send_prompt",
-  sessionId: "sess-1",
-  prompt: "run tests",
-};
+function insertInFlight(taskId: string, occId: string, atMs: number): void {
+  const t = new Date(atMs).toISOString();
+  db.prepare(
+    `INSERT INTO task_occurrences (id, task_id, version, scheduled_for, idempotency_key, status, session_id, actor, created_at, started_at)
+     VALUES (?, ?, 1, ?, ?, 'dispatching', NULL, 'scheduler', ?, ?)`
+  ).run(occId, taskId, t, occId, t, t);
+}
 
-/** An interval task anchored at T0 (first due T0+1h). */
-function intervalTask(everyMinutes = 60, missedPolicy?: string) {
-  return createScheduledTask(
-    {
-      name: "t",
-      action: SEND,
-      schedule: { kind: "interval", everyMinutes, anchorAt: iso(T0) },
-      missedPolicy,
-    },
-    T0
+function setCursor(taskId: string, nextRunAtIso: string): void {
+  db.prepare(`UPDATE tasks SET next_run_at = ? WHERE id = ?`).run(
+    nextRunAtIso,
+    taskId
   );
 }
 
-/** Simulate a crash mid-dispatch: an occurrence leased by a DEAD process. */
-function crashMidDispatch(
-  scheduleId: string,
-  dueMs: number,
-  lease: { owner: string; expiresAt: string }
-): void {
-  db()
-    .prepare(
-      `INSERT INTO schedule_runs
-        (id, schedule_id, schedule_version, definition_snapshot, scheduled_for,
-         idempotency_key, status, dispatch_lease_json, actor, created_at, started_at)
-       VALUES ('occ-crash', ?, 1, '{}', ?, ?, 'dispatching', ?, 'scheduler', ?, ?)`
-    )
-    .run(
-      scheduleId,
-      iso(dueMs),
-      iso(dueMs),
-      JSON.stringify(lease),
-      iso(dueMs),
-      iso(dueMs)
-    );
+function spyDeps(nowMs: number) {
+  const sent: Array<{ sessionId: string; prompt: string }> = [];
+  return {
+    sent,
+    deps: {
+      enqueuePrompt: (sessionId: string, prompt: string) => {
+        sent.push({ sessionId, prompt });
+      },
+      isQueued: () => false,
+      now: () => nowMs,
+    },
+  };
 }
 
-function allRuns(scheduleId: string): ScheduleRunRow[] {
-  return db()
-    .prepare(
-      `SELECT * FROM schedule_runs WHERE schedule_id = ? ORDER BY created_at, id`
-    )
-    .all(scheduleId) as ScheduleRunRow[];
+function cleanAll(): void {
+  for (const id of sessionIds) clearQueue(id);
+  sessionIds.clear();
+  db.exec(
+    `DELETE FROM task_occurrences; DELETE FROM tasks; DELETE FROM sessions; DELETE FROM worktrees; DELETE FROM projects;`
+  );
 }
-
-beforeAll(() => {
-  const d = new Database(":memory:");
-  createSchema(d);
-  runMigrations(d);
-  state.db = d;
-});
 
 beforeEach(() => {
-  db().prepare("DELETE FROM schedule_runs").run();
-  db().prepare("DELETE FROM schedules").run();
-  db().prepare("DELETE FROM sessions").run();
-  addSession("sess-1");
-  nowMs = T0;
-  enqueueCalls = [];
+  cleanAll();
 });
-
 afterEach(() => {
   vi.useRealTimers();
+  cleanAll();
+});
+afterAll(() => {
+  cleanAll();
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
 
-describe("in-flight reconciliation (SCH-030/033)", () => {
-  it("a crash before launch becomes interrupted — never delivered, never re-fired", async () => {
-    const s = intervalTask();
-    crashMidDispatch(s.id, T0 + HOUR, {
-      owner: "scheduler-999999",
-      expiresAt: iso(T0 + 30 * 60_000), // stale: expired before the restart
-    });
-    nowMs = T0 + HOUR + 60_000;
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.resolved).toBe(1);
-    expect(enqueueCalls).toHaveLength(0);
-    const run = allRuns(s.id)[0];
-    expect(run.status).toBe("interrupted");
-    expect(run.failure_code).toBe("INTERRUPTED");
-    expect(run.dispatch_lease_json).toBeNull();
-    expect(run.ended_at).not.toBeNull();
-
-    // The tick cannot re-fire the interrupted instant: recovery's missed pass
-    // saw the existing occurrence key and consumed the instant (advanced).
-    const stats = await runSchedulerTick(deps);
-    expect(stats.dispatched).toBe(0);
-    expect(stats.dueCount).toBe(0);
-    expect(enqueueCalls).toHaveLength(0);
-    expect(getScheduleTask(s.id)!.next_run_at).toBe(iso(T0 + 2 * HOUR));
-  });
-
-  it("a throw during the prompt enqueue records interrupted and never duplicates", async () => {
-    const s = intervalTask();
-    let attempts = 0;
-    const throwing: ScheduleDispatchDeps = {
-      ...deps,
-      enqueuePrompt: () => {
-        attempts++;
-        throw new Error("pane died mid-tick");
-      },
-    };
-    nowMs = T0 + HOUR;
-    await dispatchInstant(
-      getScheduleTask(s.id)! as unknown as ScheduleRow,
-      T0 + HOUR,
-      "scheduler",
-      throwing,
-      nowMs
-    );
-    expect(attempts).toBe(1);
-    const run = allRuns(s.id)[0];
-    expect(run.status).toBe("interrupted");
-    expect(run.failure_code).toBe("EXECUTOR_FAILED");
-    // The cadence already advanced, so a later tick cannot blindly re-fire.
-    const stats = await runSchedulerTick(deps);
-    expect(stats.dispatched).toBe(0);
-    expect(enqueueCalls).toHaveLength(0);
-    expect(getScheduleTask(s.id)!.next_run_at).toBe(iso(T0 + 2 * HOUR));
-  });
-});
-
-describe("missed policies (SCH-031/032)", () => {
-  it("skip keeps the one-jump behavior: one missed record + bounded count", async () => {
-    const s = createSchedule({
-      sessionId: "sess-1",
-      prompt: "p",
-      recurrence: "hourly",
-      runAt: iso(T0),
-      nowMs: T0,
-    });
-    nowMs = T0 + 72 * HOUR + 30 * 60_000; // a 3-day outage
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.missed).toBe(1);
-    expect(enqueueCalls).toHaveLength(0);
-    const runs = allRuns(s.id);
-    expect(runs).toHaveLength(1); // no backlog replay
-    expect(runs[0].status).toBe("missed");
-    expect(runs[0].idempotency_key).toBe(iso(T0 + 72 * HOUR)); // latest elapsed
-    expect(runs[0].error_summary).toContain("71 older");
-    // One jump to the next FUTURE instant.
-    expect(getScheduleTask(s.id)!.next_run_at).toBe(iso(T0 + 73 * HOUR));
-    expect(getScheduleTask(s.id)!.enabled).toBe(1);
-  });
-
-  it("catchup_once dispatches the latest instant within 15 minutes", async () => {
-    const s = intervalTask(60, "catchup_once");
-    nowMs = T0 + 3 * HOUR + 5 * 60_000; // latest missed instant is 5 min old
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.caughtUp).toBe(1);
-    expect(result.missed).toBe(1); // the 2 older instants coalesce into one
-    expect(enqueueCalls).toEqual([
-      { sessionId: "sess-1", prompt: SEND.prompt },
-    ]);
-    const runs = allRuns(s.id);
-    const delivered = runs.find((r) => r.status === "delivered")!;
-    expect(delivered.idempotency_key).toBe(iso(T0 + 3 * HOUR));
-    expect(delivered.actor).toBe("recovery");
-    const missedRun = runs.find((r) => r.status === "missed")!;
-    expect(missedRun.idempotency_key).toBe(iso(T0 + HOUR));
-    expect(missedRun.error_summary).toContain("2 older");
-    expect(getScheduleTask(s.id)!.next_run_at).toBe(iso(T0 + 4 * HOUR));
-  });
-
-  it("catchup_once outside the window coalesces into missed without dispatch", async () => {
-    const s = intervalTask(120, "catchup_once"); // first due T0+2h
-    nowMs = T0 + 9 * HOUR; // latest elapsed T0+8h, one hour old
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.caughtUp).toBe(0);
-    expect(result.missed).toBe(1);
-    expect(enqueueCalls).toHaveLength(0);
-    const missedRun = allRuns(s.id)[0];
-    expect(missedRun.status).toBe("missed");
-    expect(missedRun.idempotency_key).toBe(iso(T0 + 8 * HOUR));
-    expect(getScheduleTask(s.id)!.next_run_at).toBe(iso(T0 + 10 * HOUR));
-    expect(getScheduleTask(s.id)!.enabled).toBe(1);
-  });
-
-  it("a one-time catchup task outside the window becomes missed and stops", async () => {
-    const s = createScheduledTask(
+describe("recoverSchedulesAtStartup: conservative in-flight recovery", () => {
+  it("queue_prompt in-flight -> interrupted (never re-sent, task not paused); terminal rows untouched", async () => {
+    const sessionId = seedSession("s-rec-qp");
+    const now = Date.parse("2026-06-10T12:00:00.000Z");
+    const future = new Date(now + 60 * 60_000).toISOString();
+    const task = createTask(
       {
-        name: "t",
-        action: SEND,
-        schedule: { kind: "once", runAt: iso(T0 + HOUR) },
+        action: { kind: "queue_prompt", sessionId, prompt: "never resend me" },
+        schedule: { kind: "once", runAt: future },
+      },
+      now
+    );
+    insertInFlight(task.id, "occ-qp-inflight", now - 5000);
+    const { deps, sent } = spyDeps(now);
+
+    const res = await recoverSchedulesAtStartup(deps);
+    expect(res.resolved).toBe(1);
+    expect(res.quarantined).toBe(0);
+    expect(sent).toEqual([]);
+
+    const occs = listTaskOccurrences(task.id).occurrences;
+    const settled = occs.find((o) => o.id === "occ-qp-inflight")!;
+    expect(settled.status).toBe("interrupted");
+    expect(settled.failureCode).toBe("INTERRUPTED");
+    expect(settled.endedAt).not.toBeNull();
+    // Task is NOT paused by an interrupted queue_prompt; its cursor is intact.
+    const t = db
+      .prepare(`SELECT enabled, next_run_at FROM tasks WHERE id = ?`)
+      .get(task.id) as { enabled: number; next_run_at: string };
+    expect(t.enabled).toBe(1);
+    expect(t.next_run_at).toBe(future);
+    expect(listQueue(sessionId)).toEqual([]);
+
+    // Second pass is a no-op on already-settled rows (CAS only touches dispatching).
+    const res2 = await recoverSchedulesAtStartup(deps);
+    expect(res2).toEqual({
+      resolved: 0,
+      quarantined: 0,
+      missed: 0,
+      caughtUp: 0,
+    });
+  });
+
+  it("create_session in-flight without provenance -> failed/RECOVERY_BLOCKED + task paused; with exact provenance -> delivered without re-creating or pausing", async () => {
+    const projectId = seedProject("p-rec-cs");
+    const now = Date.parse("2026-06-10T12:00:00.000Z");
+    const future = new Date(now + 60 * 60_000).toISOString();
+
+    const ambiguous = createTask(
+      {
+        action: {
+          kind: "create_session",
+          projectId,
+          agentType: "claude",
+          model: null,
+          name: "",
+          prompt: "ambig",
+        },
+        schedule: { kind: "once", runAt: future },
+      },
+      now
+    );
+    insertInFlight(ambiguous.id, "occ-cs-ambig", now - 1000);
+
+    const proven = createTask(
+      {
+        action: {
+          kind: "create_session",
+          projectId,
+          agentType: "claude",
+          model: null,
+          name: "",
+          prompt: "proven",
+        },
+        schedule: { kind: "once", runAt: future },
+      },
+      now
+    );
+    insertInFlight(proven.id, "occ-cs-proven", now - 1000);
+    // Exact occurrence provenance proves the session exists (auto-approve off).
+    db.prepare(
+      `INSERT INTO sessions (id, name, status, working_directory, project_id, agent_type, auto_approve, approval_mode, task_occurrence_id)
+       VALUES ('sess-proven', 'Proven session', 'idle', ?, ?, 'claude', 0, 'prompt', 'occ-cs-proven')`
+    ).run(
+      (
+        db
+          .prepare(`SELECT directory FROM projects WHERE id = ?`)
+          .get(projectId) as { directory: string }
+      ).directory,
+      projectId
+    );
+    sessionIds.add("sess-proven");
+
+    const { deps, sent } = spyDeps(now);
+    const createSpy = vi.fn();
+    const res = await recoverSchedulesAtStartup({
+      ...deps,
+      createTaskSession: createSpy,
+    });
+
+    expect(res.quarantined).toBe(1);
+    expect(res.resolved).toBe(1);
+    expect(sent).toEqual([]);
+    expect(createSpy).not.toHaveBeenCalled();
+
+    const aOcc = listTaskOccurrences(ambiguous.id).occurrences.find(
+      (o) => o.id === "occ-cs-ambig"
+    )!;
+    expect(aOcc.status).toBe("failed");
+    expect(aOcc.failureCode).toBe("RECOVERY_BLOCKED");
+    expect(
+      (
+        db
+          .prepare(`SELECT enabled FROM tasks WHERE id = ?`)
+          .get(ambiguous.id) as {
+          enabled: number;
+        }
+      ).enabled
+    ).toBe(0);
+
+    const pOcc = listTaskOccurrences(proven.id).occurrences.find(
+      (o) => o.id === "occ-cs-proven"
+    )!;
+    expect(pOcc.status).toBe("delivered");
+    expect(pOcc.sessionId).toBe("sess-proven");
+    expect(
+      (
+        db.prepare(`SELECT enabled FROM tasks WHERE id = ?`).get(proven.id) as {
+          enabled: number;
+        }
+      ).enabled
+    ).toBe(1);
+    expect(listQueue("sess-proven")).toEqual([]);
+  });
+});
+
+describe("recoverSchedulesAtStartup: missed policies (skip / catchup_once)", () => {
+  it("skip records ONE bounded missed row, jumps past backlog, and enqueues nothing", async () => {
+    const sessionId = seedSession("s-rec-skip");
+    const now = Date.parse("2026-06-10T12:00:00.000Z");
+    const task = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "skip me" },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 10,
+          anchorAt: new Date(now - 2 * 3_600_000).toISOString(),
+        },
+        missedPolicy: "skip",
+      },
+      now - 2 * 3_600_000
+    );
+    // Force cursor to an overdue instant (12 intervals elapsed during downtime).
+    const overdueIso = new Date(now - 120 * 60_000).toISOString();
+    setCursor(task.id, overdueIso);
+
+    const { deps, sent } = spyDeps(now);
+    const res = await recoverSchedulesAtStartup(deps);
+    expect(res.missed).toBe(1);
+    expect(res.caughtUp).toBe(0);
+    expect(sent).toEqual([]);
+
+    const occs = listTaskOccurrences(task.id).occurrences;
+    expect(occs).toHaveLength(1);
+    expect(occs[0].status).toBe("missed");
+    expect(occs[0].actor).toBe("recovery");
+    const after = db
+      .prepare(`SELECT next_run_at FROM tasks WHERE id = ?`)
+      .get(task.id) as { next_run_at: string };
+    expect(Date.parse(after.next_run_at)).toBeGreaterThan(now);
+  });
+
+  it("catchup_once within 15 minutes coalesces older instants into one missed row and dispatches ONLY the latest once", async () => {
+    const sessionId = seedSession("s-rec-catch");
+    const now = Date.parse("2026-06-10T12:00:00.000Z");
+    const anchor = new Date(now - 12 * 60_000).toISOString();
+    const task = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "catch up once" },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 5,
+          anchorAt: anchor,
+        },
         missedPolicy: "catchup_once",
       },
-      T0
+      Date.parse(anchor)
     );
-    nowMs = T0 + 2 * HOUR;
-    await recoverSchedulesAtStartup(deps);
-    expect(enqueueCalls).toHaveLength(0);
-    const runs = allRuns(s.id);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].status).toBe("missed");
-    const after = getScheduleTask(s.id)!;
-    expect(after.enabled).toBe(0); // spent one-shot
-    expect(after.next_run_at).toBe(iso(T0 + HOUR));
+    setCursor(task.id, anchor); // instants at -12, -7, -2 min: older=2, latest=-2 (<=15m)
+
+    const { deps, sent } = spyDeps(now);
+    const res = await recoverSchedulesAtStartup(deps);
+    expect(res.caughtUp).toBe(1);
+    expect(res.missed).toBe(1);
+    expect(sent).toEqual([{ sessionId, prompt: "catch up once" }]);
+
+    const occs = listTaskOccurrences(task.id).occurrences;
+    expect(occs).toHaveLength(2);
+    const missed = occs.find((o) => o.status === "missed")!;
+    expect(missed.errorSummary).toMatch(/missed 2 older elapsed instant/);
+    const after = db
+      .prepare(`SELECT next_run_at FROM tasks WHERE id = ?`)
+      .get(task.id) as { next_run_at: string };
+    expect(Date.parse(after.next_run_at)).toBeGreaterThan(now);
   });
 
-  it("a multi-month outage creates ONE bounded missed record, not a backlog", async () => {
-    const s = intervalTask(5); // every 5 minutes
-    nowMs = T0 + 92 * 24 * HOUR; // ~3 months ≈ 26k elapsed instants
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.missed).toBe(1);
-    const runs = allRuns(s.id);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].status).toBe("missed");
-    expect(runs[0].error_summary).toMatch(/missed \d+ older elapsed instant/);
-    const next = getScheduleTask(s.id)!.next_run_at!;
-    expect(Date.parse(next)).toBeGreaterThan(nowMs); // advanced to the future
-    expect(enqueueCalls).toHaveLength(0);
-  });
-
-  it("daily wall-clock probing is capped on a huge outage", async () => {
-    const s = createScheduledTask(
+  it("catchup_once older than 15 minutes skips catch-up and records missed", async () => {
+    const sessionId = seedSession("s-rec-stale");
+    const now = Date.parse("2026-06-10T12:00:00.000Z");
+    const anchor = new Date(now - 50 * 60_000).toISOString();
+    const task = createTask(
       {
-        name: "t",
-        action: SEND,
-        schedule: { kind: "daily", hour: 9, minute: 0 },
-        timezone: "America/New_York",
+        action: { kind: "queue_prompt", sessionId, prompt: "too old" },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 60,
+          anchorAt: anchor,
+        },
+        missedPolicy: "catchup_once",
       },
-      T0
+      Date.parse(anchor)
     );
-    nowMs = T0 + 400 * 24 * HOUR; // ~13 months of daily instants
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.missed).toBe(1);
-    const runs = allRuns(s.id);
-    expect(runs).toHaveLength(1);
-    expect(runs[0].error_summary).toContain("199+"); // probe cap, bounded
-    const next = getScheduleTask(s.id)!.next_run_at!;
-    expect(Date.parse(next)).toBeGreaterThan(nowMs);
-  });
+    setCursor(task.id, anchor);
 
-  it("a paused task recovers no policy and dispatches nothing", async () => {
-    const s = intervalTask();
-    db().prepare("UPDATE schedules SET enabled = 0 WHERE id = ?").run(s.id);
-    nowMs = T0 + 5 * HOUR;
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.missed).toBe(0);
-    expect(enqueueCalls).toHaveLength(0);
-    expect(allRuns(s.id)).toHaveLength(0);
-    expect(getScheduleTask(s.id)!.next_run_at).toBe(iso(T0 + HOUR));
+    const { deps, sent } = spyDeps(now);
+    const res = await recoverSchedulesAtStartup(deps);
+    expect(res.caughtUp).toBe(0);
+    expect(res.missed).toBe(1);
+    expect(sent).toEqual([]);
+    expect(listTaskOccurrences(task.id).occurrences[0].status).toBe("missed");
   });
 });
 
-describe("tamper and lifecycle", () => {
-  it("a tampered hash cannot catch up: bounded failure, no dispatch", async () => {
-    const s = intervalTask(60, "catchup_once");
-    db()
-      .prepare("UPDATE schedules SET action_hash = 'deadbeef' WHERE id = ?")
-      .run(s.id);
-    nowMs = T0 + HOUR + 5 * 60_000; // within the catch-up window
-    const result = await recoverSchedulesAtStartup(deps);
-    expect(result.caughtUp).toBe(0);
-    expect(enqueueCalls).toHaveLength(0);
-    const run = allRuns(s.id)[0];
-    expect(run.status).toBe("failed");
-    expect(run.failure_code).toBe("ACTION_HASH_MISMATCH");
-    expect(getScheduleTask(s.id)!.next_run_at).toBe(iso(T0 + 2 * HOUR));
-    expect(getScheduleTask(s.id)!.last_error).toContain("hash");
-  });
-
-  it("startScheduler arms exactly one timer, recovers first, stop is idempotent", async () => {
-    const s = createSchedule({
-      sessionId: "sess-1",
-      prompt: "p",
-      recurrence: "hourly",
-      runAt: iso(T0),
-      nowMs: T0,
-    });
-    nowMs = T0 + 5 * HOUR; // overdue at boot
-    const setIntervalSpy = vi.spyOn(global, "setInterval");
-    const clearIntervalSpy = vi.spyOn(global, "clearInterval");
-    const handle = startScheduler(deps);
-    try {
-      expect(setIntervalSpy).toHaveBeenCalledTimes(1);
-      // Recovery ran without any timer advance: the missed record exists.
-      await vi.waitFor(() => {
-        const runs = allRuns(s.id);
-        expect(runs).toHaveLength(1);
-        expect(runs[0].status).toBe("missed");
-      });
-      expect(enqueueCalls).toHaveLength(0);
-      const timer = setIntervalSpy.mock.results[0].value;
-      handle.stop();
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-      expect(clearIntervalSpy.mock.calls[0][0]).toBe(timer);
-      handle.stop();
-      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      setIntervalSpy.mockRestore();
-      clearIntervalSpy.mockRestore();
-    }
-  });
-
-  it("the armed tick fires due tasks, and nothing fires after stop", async () => {
+describe("startScheduler lifecycle contract (for server.ts)", () => {
+  it("returns { stop() }, completes startup recovery BEFORE first tick, and stops cleanly without lease timers", async () => {
     vi.useFakeTimers();
-    const handle = startScheduler(deps); // recovery: nothing in the DB yet
-    const s = createSchedule({
-      sessionId: "sess-1",
-      prompt: "tick",
-      recurrence: "hourly",
-      runAt: iso(T0),
-      nowMs: T0 - 1,
+    const sessionId = seedSession("s-lifecycle");
+    const bootNow = Date.parse("2026-06-10T12:00:00.000Z");
+    let clockNow = bootNow;
+
+    // In-flight from prior process must be settled before any dispatch runs.
+    const inflightTask = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "inflight old" },
+        schedule: {
+          kind: "once",
+          runAt: new Date(bootNow + 3_600_000).toISOString(),
+        },
+      },
+      bootNow
+    );
+    insertInFlight(inflightTask.id, "occ-boot-inflight", bootNow - 1000);
+
+    // Due 1s AFTER boot: recovery leaves it alone, then the timer tick fires it once.
+    const dueAfterBoot = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "fire on timer" },
+        schedule: {
+          kind: "once",
+          runAt: new Date(bootNow + 1000).toISOString(),
+        },
+      },
+      bootNow
+    );
+    setCursor(dueAfterBoot.id, new Date(bootNow + 1000).toISOString());
+
+    const sent: string[] = [];
+    const handle = startScheduler({
+      enqueuePrompt: (sid, prompt) => {
+        sent.push(`${sid}:${prompt}`);
+      },
+      isQueued: () => false,
+      now: () => clockNow,
     });
-    nowMs = T0; // due right now
-    try {
-      await vi.advanceTimersByTimeAsync(SCHEDULER_TICK_INTERVAL_MS);
-      expect(enqueueCalls).toEqual([{ sessionId: "sess-1", prompt: "tick" }]);
-      handle.stop();
-      nowMs = T0 + 3 * HOUR;
-      await vi.advanceTimersByTimeAsync(SCHEDULER_TICK_INTERVAL_MS * 3);
-      expect(enqueueCalls).toHaveLength(1); // no dispatch after stop
-      void s;
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(typeof handle.stop).toBe("function");
+
+    await vi.advanceTimersByTimeAsync(0);
+    const settled = listTaskOccurrences(inflightTask.id).occurrences.find(
+      (o) => o.id === "occ-boot-inflight"
+    )!;
+    expect(settled.status).toBe("interrupted");
+    expect(sent).toEqual([]); // first immediate tick saw nothing due
+
+    clockNow = bootNow + SCHEDULER_TICK_INTERVAL_MS;
+    await vi.advanceTimersByTimeAsync(SCHEDULER_TICK_INTERVAL_MS);
+    expect(sent).toEqual([`${sessionId}:fire on timer`]);
+
+    // Stopping the handle halts future timer fires.
+    handle.stop();
+    clockNow += 5 * SCHEDULER_TICK_INTERVAL_MS;
+    await vi.advanceTimersByTimeAsync(5 * SCHEDULER_TICK_INTERVAL_MS);
+    expect(sent).toEqual([`${sessionId}:fire on timer`]);
+    expect(listQueue(sessionId)).toEqual([]);
   });
 });

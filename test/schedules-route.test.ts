@@ -1,285 +1,413 @@
 /**
- * /api/schedules route contract (V3-09): the additive v2 body dispatches to the
- * v2 service while every legacy body keeps the legacy path and its 400s; errors
- * map as the spec says — 409 stale revision, 422 field/schedule validation, 404
- * unknown/inaccessible target. The service and scheduler modules are mocked;
- * only the HTTP mapping is under test.
+ * Public Tasks HTTP API tests: /api/tasks and its nested lifecycle/history
+ * routes ONLY (no /api/schedules, no archive/cancel/custom-command routes).
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { NextRequest } from "next/server";
-
-const mocks = vi.hoisted(() => ({
-  createScheduledTask: vi.fn(),
-  listScheduleTasks: vi.fn(),
-  updateScheduledTask: vi.fn(),
-  getScheduleTask: vi.fn(),
-  createSchedule: vi.fn(),
-  setScheduleEnabled: vi.fn(),
-  deleteSchedule: vi.fn(),
-}));
-vi.mock("@/lib/schedule-service", () => ({
-  createScheduledTask: mocks.createScheduledTask,
-  listScheduleTasks: mocks.listScheduleTasks,
-  updateScheduledTask: mocks.updateScheduledTask,
-  getScheduleTask: mocks.getScheduleTask,
-}));
-vi.mock("@/lib/scheduler", async () => {
-  const errors = await import("@/lib/schedule-errors");
-  return {
-    createSchedule: mocks.createSchedule,
-    setScheduleEnabled: mocks.setScheduleEnabled,
-    deleteSchedule: mocks.deleteSchedule,
-    ScheduleValidationError: errors.ScheduleValidationError,
-  };
-});
-
-import { GET as list, POST as create } from "@/app/api/schedules/route";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/lib/db";
+import { clearQueue, listQueue } from "@/lib/prompt-queue";
 import {
-  GET as getOne,
-  PATCH as patch,
-  DELETE as remove,
-} from "@/app/api/schedules/[id]/route";
+  GET as listTasksGet,
+  POST as createTaskPost,
+} from "@/app/api/tasks/route";
 import {
-  ScheduleValidationError,
-  ScheduleConflictError,
-} from "@/lib/schedule-errors";
+  GET as getTaskGet,
+  PATCH as patchTask,
+  DELETE as deleteTaskReq,
+} from "@/app/api/tasks/[id]/route";
+import { POST as pausePost } from "@/app/api/tasks/[id]/pause/route";
+import { POST as resumePost } from "@/app/api/tasks/[id]/resume/route";
+import { POST as runPost } from "@/app/api/tasks/[id]/run/route";
+import { GET as occurrencesGet } from "@/app/api/tasks/[id]/occurrences/route";
 
-const ROW = { id: "s1", version: 1, next_run_at: "2026-06-28T00:00:00.000Z" };
+const tempDirs: string[] = [];
+const sessionIds = new Set<string>();
 
-// server.ts stamps the resolved scope on every request it forwards.
-const ADMIN = { host: "localhost:3011", "x-stoa-scope": "admin" };
+function seedSession(id: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stoa-route-sess-"));
+  tempDirs.push(dir);
+  db.prepare(
+    `INSERT INTO sessions (id, name, status, working_directory, agent_type, auto_approve, approval_mode)
+     VALUES (?, ?, 'idle', ?, 'claude', 0, 'prompt')`
+  ).run(id, `Session ${id}`, dir);
+  sessionIds.add(id);
+  return id;
+}
 
-function post(body: unknown, headers: Record<string, string> = ADMIN) {
-  return new NextRequest("http://localhost:3011/api/schedules", {
-    method: "POST",
-    headers,
-    body: typeof body === "string" ? body : JSON.stringify(body),
+function seedProject(id: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stoa-route-proj-"));
+  tempDirs.push(dir);
+  db.prepare(`INSERT INTO projects (id, name, directory) VALUES (?, ?, ?)`).run(
+    id,
+    `Project ${id}`,
+    dir
+  );
+  return id;
+}
+
+function req(
+  url: string,
+  opts: { method?: string; body?: unknown; admin?: boolean } = {}
+): NextRequest {
+  const admin = opts.admin ?? true;
+  return new NextRequest(`http://localhost${url}`, {
+    method: opts.method ?? "GET",
+    headers: {
+      "Content-Type": "application/json",
+      ...(admin ? { "x-stoa-scope": "admin" } : {}),
+    },
+    ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
   });
 }
 
-function patchRequest(body: unknown, headers: Record<string, string> = ADMIN) {
-  return new NextRequest("http://localhost:3011/api/schedules/s1", {
-    method: "PATCH",
-    headers,
-    body: JSON.stringify(body),
-  });
+function paramsOf(id: string) {
+  return { params: Promise.resolve({ id }) };
 }
 
-function deleteRequest(headers: Record<string, string> = ADMIN) {
-  return new NextRequest("http://localhost:3011/api/schedules/s1", {
-    method: "DELETE",
-    headers,
-  });
+function cleanAll(): void {
+  for (const id of sessionIds) clearQueue(id);
+  sessionIds.clear();
+  db.exec(
+    `DELETE FROM task_occurrences; DELETE FROM tasks; DELETE FROM sessions; DELETE FROM worktrees; DELETE FROM projects;`
+  );
 }
 
-const params = { params: Promise.resolve({ id: "s1" }) };
-
-beforeEach(() => {
-  vi.clearAllMocks();
+beforeEach(cleanAll);
+afterEach(cleanAll);
+afterAll(() => {
+  cleanAll();
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
 
-describe("schedule writes need the admin scope", () => {
-  it("answers an observer 403 on create, edit, and delete before any service runs", async () => {
-    const observer = { host: "localhost:3011" };
-    const created = await create(
-      post({ sessionId: "s", prompt: "p" }, observer)
-    );
-    const edited = await patch(
-      patchRequest({ enabled: false }, observer),
-      params as never
-    );
-    const removed = await remove(deleteRequest(observer), params as never);
-
-    expect(created.status).toBe(403);
-    expect(edited.status).toBe(403);
-    expect(removed.status).toBe(403);
-    expect(mocks.createSchedule).not.toHaveBeenCalled();
-    expect(mocks.createScheduledTask).not.toHaveBeenCalled();
-    expect(mocks.setScheduleEnabled).not.toHaveBeenCalled();
-    expect(mocks.updateScheduledTask).not.toHaveBeenCalled();
-    expect(mocks.deleteSchedule).not.toHaveBeenCalled();
-  });
-});
-
-describe("POST /api/schedules", () => {
-  it("dispatches a v2 body (action/schedule) to the v2 service", async () => {
-    mocks.createScheduledTask.mockReturnValue(ROW);
-    const res = await create(
-      post({ action: { kind: "send_prompt" }, schedule: { kind: "once" } })
-    );
-    expect(res.status).toBe(201);
-    expect(mocks.createScheduledTask).toHaveBeenCalledTimes(1);
-    expect(mocks.createSchedule).not.toHaveBeenCalled();
+describe("/api/tasks and /api/schedules retirement", () => {
+  it("deletes the legacy /api/schedules route tree and exposes only /api/tasks routes", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    expect(
+      fs.existsSync(path.join(here, "..", "app", "api", "schedules"))
+    ).toBe(false);
+    expect(
+      fs.existsSync(path.join(here, "..", "app", "api", "tasks", "route.ts"))
+    ).toBe(true);
   });
 
-  it("passes only the fail-closed MCP actor through to the v2 service", async () => {
-    mocks.createScheduledTask.mockReturnValue(ROW);
-    const body = {
-      action: { kind: "start_workflow" },
-      schedule: { kind: "once" },
-      actor: "mcp",
-      enabled: false,
-    };
-    await create(post(body));
-    expect(mocks.createScheduledTask).toHaveBeenCalledWith(
-      body,
-      expect.any(Number),
-      { actor: "mcp" }
-    );
+  it("GET/POST /api/tasks enforces admin scope on writes, four rules and two actions, and rejects legacy shapes with 422", async () => {
+    const sessionId = seedSession("s-api-1");
+    const projectId = seedProject("p-api-1");
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
 
-    mocks.createScheduledTask.mockClear();
-    await create(post({ ...body, actor: "assistant_proposal", enabled: true }));
-    expect(mocks.createScheduledTask).toHaveBeenCalledWith(
-      expect.objectContaining({ actor: "assistant_proposal" }),
-      expect.any(Number),
-      { actor: "operator" }
-    );
-  });
-
-  it("keeps the legacy body on the legacy path", async () => {
-    mocks.createSchedule.mockReturnValue(ROW);
-    const res = await create(
-      post({ sessionId: "s", prompt: "p", recurrence: "daily" })
-    );
-    expect(res.status).toBe(201);
-    expect(mocks.createSchedule).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sessionId: "s",
-        prompt: "p",
-        recurrence: "daily",
+    const anon = await createTaskPost(
+      req("/api/tasks", {
+        method: "POST",
+        admin: false,
+        body: {
+          action: { kind: "queue_prompt", sessionId, prompt: "hi" },
+          schedule: { kind: "daily", hour: 9, minute: 0 },
+          timezone: "UTC",
+        },
       })
     );
-    expect(mocks.createScheduledTask).not.toHaveBeenCalled();
-  });
+    expect(anon.status).toBe(403);
 
-  it("maps a v2 field error to 422 with its code", async () => {
-    mocks.createScheduledTask.mockImplementation(() => {
-      throw new ScheduleValidationError("bad rule", 422, "INVALID_SCHEDULE");
-    });
-    const res = await create(
-      post({ action: { kind: "send_prompt" }, schedule: { kind: "once" } })
+    const once = await createTaskPost(
+      req("/api/tasks", {
+        method: "POST",
+        body: {
+          name: "Once",
+          action: { kind: "queue_prompt", sessionId, prompt: "hi" },
+          schedule: { kind: "once", runAt: futureIso },
+        },
+      })
     );
-    expect(res.status).toBe(422);
-    expect(await res.json()).toEqual({
-      error: "bad rule",
-      code: "INVALID_SCHEDULE",
-    });
-  });
+    expect(once.status).toBe(201);
+    const onceBody = await once.json();
+    expect(onceBody.task.schedule.kind).toBe("once");
+    expect(onceBody.task.action.kind).toBe("queue_prompt");
 
-  it("maps an unknown target to 404", async () => {
-    mocks.createScheduledTask.mockImplementation(() => {
-      throw new ScheduleValidationError(
-        "target session ghost missing",
-        404,
-        "TARGET_UNAVAILABLE"
+    const interval = await createTaskPost(
+      req("/api/tasks", {
+        method: "POST",
+        body: {
+          name: "Interval",
+          action: {
+            kind: "create_session",
+            projectId,
+            agentType: "claude",
+            model: null,
+            name: "Worker",
+            prompt: "start",
+          },
+          schedule: {
+            kind: "interval",
+            everyMinutes: 20,
+            anchorAt: new Date().toISOString(),
+          },
+          timezone: "UTC",
+        },
+      })
+    );
+    expect(interval.status).toBe(201);
+    expect((await interval.json()).task.action.kind).toBe("create_session");
+
+    const daily = await createTaskPost(
+      req("/api/tasks", {
+        method: "POST",
+        body: {
+          action: { kind: "queue_prompt", sessionId, prompt: "daily" },
+          schedule: { kind: "daily", hour: 8, minute: 15 },
+          timezone: "Europe/Athens",
+        },
+      })
+    );
+    expect(daily.status).toBe(201);
+
+    const weekly = await createTaskPost(
+      req("/api/tasks", {
+        method: "POST",
+        body: {
+          action: { kind: "queue_prompt", sessionId, prompt: "weekly" },
+          schedule: { kind: "weekly", weekdays: [1, 5], hour: 7, minute: 45 },
+          timezone: "UTC",
+        },
+      })
+    );
+    expect(weekly.status).toBe(201);
+
+    for (const bad of [
+      {
+        action: { kind: "send_prompt", sessionId, prompt: "hi" },
+        schedule: { kind: "daily", hour: 9, minute: 0 },
+        timezone: "UTC",
+      },
+      {
+        action: { kind: "start_workflow", workflowId: "wf1", prompt: "hi" },
+        schedule: { kind: "daily", hour: 9, minute: 0 },
+        timezone: "UTC",
+      },
+      {
+        action: {
+          kind: "create_session",
+          projectId,
+          agentType: "claude",
+          prompt: "hi",
+          autoApprove: true,
+        },
+        schedule: { kind: "daily", hour: 9, minute: 0 },
+        timezone: "UTC",
+      },
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "hi" },
+        recurrence: "hourly",
+        schedule: { kind: "daily", hour: 9, minute: 0 },
+        timezone: "UTC",
+      },
+    ]) {
+      const res = await createTaskPost(
+        req("/api/tasks", { method: "POST", body: bad })
       );
-    });
-    const res = await create(
-      post({ action: { kind: "send_prompt" }, schedule: { kind: "once" } })
+      expect(res.status).toBe(422);
+      expect((await res.json()).error).toBeTruthy();
+    }
+
+    // Invalid JSON body -> 400.
+    const badJson = await createTaskPost(
+      new NextRequest("http://localhost/api/tasks", {
+        method: "POST",
+        headers: {
+          "x-stoa-scope": "admin",
+          "Content-Type": "application/json",
+        },
+        body: "{not json",
+      })
     );
-    expect(res.status).toBe(404);
+    expect(badJson.status).toBe(400);
+
+    const list = await listTasksGet(req("/api/tasks"));
+    expect(list.status).toBe(200);
+    const listed = await list.json();
+    expect(listed.tasks).toHaveLength(4);
+    expect(listed.nextOffset).toBeNull();
   });
 
-  it("keeps legacy validation errors at 400 without a code", async () => {
-    mocks.createSchedule.mockImplementation(() => {
-      throw new ScheduleValidationError("prompt is required");
-    });
-    const res = await create(post({ sessionId: "s", prompt: "" }));
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "prompt is required" });
-  });
+  it("GET/PATCH/DELETE /api/tasks/[id] and pause/resume/run/occurrences nested routes work end to end", async () => {
+    const sessionId = seedSession("s-api-2");
+    const futureIso = new Date(Date.now() + 3_600_000).toISOString();
 
-  it("rejects a malformed body with 400", async () => {
-    const res = await create(post("not json"));
-    expect(res.status).toBe(400);
-  });
-});
+    const created = await (
+      await createTaskPost(
+        req("/api/tasks", {
+          method: "POST",
+          body: {
+            name: "Lifecycle",
+            action: { kind: "queue_prompt", sessionId, prompt: "queued!" },
+            schedule: { kind: "once", runAt: futureIso },
+          },
+        })
+      )
+    ).json();
+    const id = created.task.id as string;
 
-describe("GET /api/schedules", () => {
-  it("returns the wire list", async () => {
-    mocks.listScheduleTasks.mockReturnValue({
-      schedules: [ROW],
-      nextOffset: null,
-    });
-    const res = await list();
-    expect(res.status).toBe(200);
-    expect((await res.json()).schedules).toEqual([ROW]);
-  });
-});
-
-describe("PATCH /api/schedules/[id]", () => {
-  it("keeps {enabled} on the legacy path", async () => {
-    mocks.setScheduleEnabled.mockReturnValue(ROW);
-    const res = await patch(patchRequest({ enabled: false }), params as never);
-    expect(res.status).toBe(200);
-    expect(mocks.setScheduleEnabled).toHaveBeenCalledWith("s1", false);
-    expect(mocks.updateScheduledTask).not.toHaveBeenCalled();
-  });
-
-  it("routes a v2 edit body to the v2 update", async () => {
-    mocks.updateScheduledTask.mockReturnValue({ ...ROW, version: 2 });
-    const res = await patch(
-      patchRequest({ name: "x", version: 1 }),
-      params as never
+    const anonPatch = await patchTask(
+      req(`/api/tasks/${id}`, {
+        method: "PATCH",
+        admin: false,
+        body: { name: "Nope" },
+      }),
+      paramsOf(id)
     );
-    expect(res.status).toBe(200);
-    expect(mocks.updateScheduledTask).toHaveBeenCalledWith(
-      "s1",
-      { name: "x", version: 1 },
-      expect.any(Number)
-    );
-  });
+    expect(anonPatch.status).toBe(403);
 
-  it("maps a stale revision to 409 with the current version", async () => {
-    mocks.updateScheduledTask.mockImplementation(() => {
-      throw new ScheduleConflictError(
-        "stale revision",
-        3,
-        "2026-06-27T00:00:00.000Z"
-      );
-    });
-    const res = await patch(
-      patchRequest({ name: "x", version: 1 }),
-      params as never
-    );
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({
-      error: "stale revision",
-      code: "REVISION_CONFLICT",
-      current: { version: 3, updatedAt: "2026-06-27T00:00:00.000Z" },
-    });
-  });
+    const got = await getTaskGet(req(`/api/tasks/${id}`), paramsOf(id));
+    expect(got.status).toBe(200);
+    expect((await got.json()).task.name).toBe("Lifecycle");
 
-  it("keeps the legacy enabled-type error at 400 and unknown id at 404", async () => {
-    const bad = await patch(patchRequest({ enabled: "yes" }), params as never);
-    expect(bad.status).toBe(400);
-    mocks.setScheduleEnabled.mockReturnValue(null);
-    const missing = await patch(
-      patchRequest({ enabled: true }),
-      params as never
+    const missingGet = await getTaskGet(
+      req("/api/tasks/does-not-exist"),
+      paramsOf("does-not-exist")
     );
-    expect(missing.status).toBe(404);
-  });
-});
+    expect(missingGet.status).toBe(404);
 
-describe("GET/DELETE /api/schedules/[id]", () => {
-  it("returns 404 for an unknown task and the task otherwise", async () => {
-    mocks.getScheduleTask.mockReturnValue(null);
+    // Stale version -> 409 REVISION_CONFLICT; fresh version -> 200.
+    const stale = await patchTask(
+      req(`/api/tasks/${id}`, {
+        method: "PATCH",
+        body: { name: "Stale", version: 99 },
+      }),
+      paramsOf(id)
+    );
+    expect(stale.status).toBe(409);
+    expect((await stale.json()).code).toBe("REVISION_CONFLICT");
+
+    const patched = await patchTask(
+      req(`/api/tasks/${id}`, {
+        method: "PATCH",
+        body: { name: "Renamed", version: created.task.version },
+      }),
+      paramsOf(id)
+    );
+    expect(patched.status).toBe(200);
+    expect((await patched.json()).task.name).toBe("Renamed");
+
+    // Pause / resume nested routes.
+    const anonPause = await pausePost(
+      req(`/api/tasks/${id}/pause`, { method: "POST", admin: false, body: {} }),
+      paramsOf(id)
+    );
+    expect(anonPause.status).toBe(403);
+    const paused = await pausePost(
+      req(`/api/tasks/${id}/pause`, { method: "POST", body: {} }),
+      paramsOf(id)
+    );
+    expect(paused.status).toBe(200);
+    const pausedTask = (await paused.json()).task;
+    expect(pausedTask.enabled).toBe(false);
+
+    const resumed = await resumePost(
+      req(`/api/tasks/${id}/resume`, { method: "POST", body: {} }),
+      paramsOf(id)
+    );
+    expect(resumed.status).toBe(200);
+    expect((await resumed.json()).task.enabled).toBe(true);
+
+    // Pause again then run-now while paused via /run route.
+    await pausePost(
+      req(`/api/tasks/${id}/pause`, { method: "POST", body: {} }),
+      paramsOf(id)
+    );
+    const run1 = await runPost(
+      req(`/api/tasks/${id}/run`, {
+        method: "POST",
+        body: { idempotencyKey: "route-key-1" },
+      }),
+      paramsOf(id)
+    );
+    expect(run1.status).toBe(201);
+    const run1Body = await run1.json();
+    expect(run1Body.created).toBe(true);
+    expect(run1Body.occurrence.status).toBe("delivered");
+    expect(run1Body.occurrence.kind).toBe("queue_prompt");
+    expect(listQueue(sessionId)).toEqual(["queued!"]);
+
+    // Idempotent replay returns 200 created:false without re-enqueueing.
+    const runReplay = await runPost(
+      req(`/api/tasks/${id}/run`, {
+        method: "POST",
+        body: { idempotencyKey: "route-key-1" },
+      }),
+      paramsOf(id)
+    );
+    expect(runReplay.status).toBe(200);
+    expect((await runReplay.json()).created).toBe(false);
+    expect(listQueue(sessionId)).toEqual(["queued!"]);
+
+    // Occurrences history endpoint + pagination (add a 2nd settled occurrence).
+    const run2 = await runPost(
+      req(`/api/tasks/${id}/run`, {
+        method: "POST",
+        body: { idempotencyKey: "route-key-2" },
+      }),
+      paramsOf(id)
+    );
+    expect(run2.status).toBe(201);
+
+    const occPage1 = await occurrencesGet(
+      req(`/api/tasks/${id}/occurrences?limit=1`),
+      paramsOf(id)
+    );
+    expect(occPage1.status).toBe(200);
+    const pageBody = await occPage1.json();
+    expect(pageBody.occurrences).toHaveLength(1);
+    expect(pageBody.nextOffset).toBe(1);
+
+    const occAll = await occurrencesGet(
+      req(`/api/tasks/${id}/occurrences`),
+      paramsOf(id)
+    );
+    const allBody = await occAll.json();
+    expect(allBody.occurrences).toHaveLength(2);
+    expect(allBody.nextOffset).toBeNull();
+
+    // Seed a `dispatching` row to trigger overlap 409 through the route.
+    db.prepare(
+      `INSERT INTO task_occurrences (id, task_id, version, scheduled_for, idempotency_key, status, created_at)
+       VALUES ('route-active-occ', ?, 1, ?, 'route-active-occ', 'dispatching', ?)`
+    ).run(id, new Date().toISOString(), new Date().toISOString());
+    const overlapRes = await runPost(
+      req(`/api/tasks/${id}/run`, { method: "POST", body: {} }),
+      paramsOf(id)
+    );
+    expect(overlapRes.status).toBe(409);
+    const overlapBody = await overlapRes.json();
+    expect(overlapBody.code).toBe("OVERLAP_CONFLICT");
+    expect(overlapBody.activeOccurrenceId).toBe("route-active-occ");
+
+    // Delete cascades history and requires admin scope.
+    const anonDel = await deleteTaskReq(
+      req(`/api/tasks/${id}`, { method: "DELETE", admin: false }),
+      paramsOf(id)
+    );
+    expect(anonDel.status).toBe(403);
+    const del = await deleteTaskReq(
+      req(`/api/tasks/${id}`, { method: "DELETE" }),
+      paramsOf(id)
+    );
+    expect(del.status).toBe(200);
+    expect((await del.json()).removed).toBe(true);
     expect(
-      (await getOne(new NextRequest("http://localhost/x"), params as never))
-        .status
-    ).toBe(404);
-    mocks.getScheduleTask.mockReturnValue(ROW);
-    const ok = await getOne(
-      new NextRequest("http://localhost/x"),
-      params as never
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM task_occurrences WHERE task_id = ?`)
+        .get(id)
+    ).toEqual({ n: 0 });
+    const delAgain = await deleteTaskReq(
+      req(`/api/tasks/${id}`, { method: "DELETE" }),
+      paramsOf(id)
     );
-    expect((await ok.json()).schedule).toEqual(ROW);
-  });
-
-  it("keeps the legacy delete contract", async () => {
-    mocks.deleteSchedule.mockReturnValue(true);
-    const res = await remove(deleteRequest(), params as never);
-    expect(await res.json()).toEqual({ removed: true });
+    expect(delAgain.status).toBe(404);
+    expect(listQueue(sessionId)).toEqual(["queued!", "queued!"]);
   });
 });

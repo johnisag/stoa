@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Loader2, MessagesSquare, ScanSearch } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -30,7 +30,7 @@ export function OutputSearchResults({
     trimmed,
     enabled
   );
-  const results = data?.results ?? [];
+  const results = useMemo(() => data?.results ?? [], [data?.results]);
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   useEffect(() => setSelectedIndex(0), [trimmed]);

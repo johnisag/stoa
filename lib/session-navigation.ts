@@ -5,13 +5,10 @@ import type { Session } from "@/lib/db";
  * three switch paths (Alt+arrows, the phone More menu's Previous/Next, pane
  * swipe) so they all agree with what the sidebar shows.
  *
- * Returns the ids of the **switchable** sessions — i.e. excluding conductor
- * workers (`conductor_session_id` set), which are nested rows in the sidebar and
- * never standalone switch targets — in the order they're laid out:
+ * Returns every session id in the order shown by the sidebar:
  *
- *  - Project order, then each project's sessions in list order (matching
- *    `ProjectsSection`). Unfiled sessions follow in list order, ignoring the
- *    legacy `group_path`.
+ *  - Project order, then each project's sessions in list order. Unfiled sessions
+ *    follow in list order.
  *  - Any switchable session not captured by a project (e.g. an orphan
  *    `project_id` that matches no project, or every session when `projects` is
  *    empty) follows in list order at the end, so every switchable session stays
@@ -21,11 +18,7 @@ export function getSwitchableSessionOrder(
   sessions: Session[],
   projects: readonly { id: string }[]
 ): string[] {
-  const navigable = sessions.filter(
-    (s) =>
-      !s.conductor_session_id &&
-      (!s.session_role || s.session_role === "interactive")
-  );
+  const navigable = sessions;
 
   const ids: string[] = [];
   const seen = new Set<string>();

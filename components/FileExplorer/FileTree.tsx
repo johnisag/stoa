@@ -60,6 +60,7 @@ export function FileTree({
   }>({ expanded: new Set(), loadedChildren: new Map() });
   const { expanded, loadedChildren } = cache;
   const [loadingDirs, setLoadingDirs] = useState<Set<string>>(new Set());
+  const [errorDirs, setErrorDirs] = useState<Set<string>>(new Set());
   const { copy } = useCopyToClipboard();
   const lastRefreshKey = useRef(refreshKey);
   // Ref mirror of `expanded` so the refresh effect can depend on refreshKey
@@ -95,19 +96,25 @@ export function FileTree({
         const res = await fetch(
           `/api/files?path=${encodeURIComponent(dirPath)}`
         );
-        if (!res.ok) throw new Error(`Failed to load directory: ${res.status}`);
-        const data = await res.json();
-        if (data.files) {
-          setCache((prev) => ({
-            ...prev,
-            loadedChildren: new Map(prev.loadedChildren).set(
-              dirPath,
-              data.files
-            ),
-          }));
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.error || !Array.isArray(data.files)) {
+          throw new Error(
+            data.error || `Failed to load directory: ${res.status}`
+          );
         }
+        setCache((prev) => ({
+          ...prev,
+          loadedChildren: new Map(prev.loadedChildren).set(dirPath, data.files),
+        }));
+        setErrorDirs((prev) => {
+          if (!prev.has(dirPath)) return prev;
+          const next = new Set(prev);
+          next.delete(dirPath);
+          return next;
+        });
       } catch (err) {
         console.error("Failed to load directory:", err);
+        setErrorDirs((prev) => new Set(prev).add(dirPath));
       } finally {
         setLoadingDirs((prev) => {
           const next = new Set(prev);
@@ -203,6 +210,14 @@ export function FileTree({
             <ContextMenu>
               <ContextMenuTrigger asChild>
                 <button
+                  type="button"
+                  aria-expanded={isDirectory ? isExpanded : undefined}
+                  aria-label={
+                    isDirectory
+                      ? `${isExpanded ? "Collapse" : "Expand"} folder ${node.name}`
+                      : `Open file ${node.name}`
+                  }
+                  title={node.path}
                   onClick={() => {
                     if (isDirectory) {
                       toggleExpand(node.path);
@@ -287,17 +302,49 @@ export function FileTree({
               </ContextMenuContent>
             </ContextMenu>
 
-            {/* Children (if expanded) */}
-            {isDirectory && isExpanded && children && children.length > 0 && (
-              <FileTree
-                nodes={children}
-                basePath={basePath}
-                onFileClick={onFileClick}
-                onAddToAgent={onAddToAgent}
-                refreshKey={refreshKey}
-                depth={depth + 1}
-              />
+            {/* Children (if expanded) or honest error/empty state */}
+            {isDirectory && isExpanded && errorDirs.has(node.path) && (
+              <div
+                className="text-muted-foreground flex items-center gap-2 py-1.5 pr-2 text-xs"
+                style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
+              >
+                <span className="truncate">Couldn&apos;t load folder</span>
+                <button
+                  type="button"
+                  className="text-primary hover:underline"
+                  onClick={() => void fetchChildren(node.path)}
+                >
+                  Retry
+                </button>
+              </div>
             )}
+            {isDirectory &&
+              isExpanded &&
+              !errorDirs.has(node.path) &&
+              children &&
+              children.length > 0 && (
+                <FileTree
+                  nodes={children}
+                  basePath={basePath}
+                  onFileClick={onFileClick}
+                  onAddToAgent={onAddToAgent}
+                  refreshKey={refreshKey}
+                  depth={depth + 1}
+                />
+              )}
+            {isDirectory &&
+              isExpanded &&
+              !isLoading &&
+              !errorDirs.has(node.path) &&
+              children &&
+              children.length === 0 && (
+                <div
+                  className="text-muted-foreground py-1 pr-2 text-xs italic"
+                  style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
+                >
+                  Empty folder
+                </div>
+              )}
           </div>
         );
       })}

@@ -18,12 +18,28 @@ const COMMIT_THRESHOLD = 50;
  * scroll, not a swipe (the terminal's touch scroll uses the same 8px rule). */
 const AXIS_SLOP = 8;
 
+/** Visible, enabled focusable controls inside the drawer, in tab order. */
+function drawerFocusables(root: HTMLElement): HTMLElement[] {
+  return Array.from(
+    root.querySelectorAll<HTMLElement>(
+      "a[href], button, input, select, textarea, summary, [tabindex]"
+    )
+  ).filter(
+    (el) =>
+      el.tabIndex >= 0 &&
+      !(el as HTMLButtonElement).disabled &&
+      !(el instanceof HTMLInputElement && el.type === "hidden") &&
+      !el.hidden &&
+      !el.closest("[hidden], [inert]") &&
+      getComputedStyle(el).display !== "none"
+  );
+}
+
 /**
- * Mobile sidebar with swipe gestures
- * Slides in from left, backdrop dismissal. Swipe left to close; swipe right
- * from the left screen edge to open (the only other open path is the hamburger).
- * A close swipe must start on the drawer itself: menus and dialogs opened from
- * it are portaled to <body>, and swiping inside them must not drag the drawer.
+ * Mobile sidebar with swipe gestures and modal-drawer accessibility:
+ * swipe left on the drawer to close, edge swipe right to open, backdrop to
+ * dismiss. While open it traps focus and closes on Escape; while closed it is
+ * inert. Restores focus to the trigger that opened it.
  */
 export function SwipeSidebar({
   isOpen,
@@ -34,12 +50,15 @@ export function SwipeSidebar({
   const sidebarRef = useRef<HTMLDivElement>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const touchCurrentX = useRef<number | null>(null);
-  // True once the drag has proved horizontal (past AXIS_SLOP).
   const isSwipe = useRef(false);
 
-  // Handle swipe-to-close (when open) and edge-swipe-to-open (when closed).
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const wasOpenRef = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  // Swipe-to-close (when open) and edge-swipe-to-open (when closed).
   useEffect(() => {
-    // Drop the gesture; the open/closed CSS class takes over again.
     const reset = () => {
       touchStart.current = null;
       touchCurrentX.current = null;
@@ -50,14 +69,10 @@ export function SwipeSidebar({
     const handleTouchStart = (e: TouchEvent) => {
       const touch = e.touches[0];
       const sidebar = sidebarRef.current;
-      // Close: only from a touch on the open drawer itself. Open: only from
-      // the left screen edge.
       const starts = isOpen
         ? !!sidebar && e.target instanceof Node && sidebar.contains(e.target)
         : touch.clientX < EDGE_ZONE;
       if (!starts) {
-        // Still drop a leftover gesture: a touchend fired at a node removed
-        // mid-swipe never reaches the document, and would drive this touch.
         if (touchStart.current) reset();
         return;
       }
@@ -83,10 +98,8 @@ export function SwipeSidebar({
       }
       touchCurrentX.current = touch.clientX;
       if (isOpen) {
-        // Drag left to peel the open sidebar off-screen (rubber-band).
         if (diff < 0) sidebar.style.transform = `translateX(${diff}px)`;
       } else if (diff > 0) {
-        // Drag right to pull the closed sidebar in from -100% (clamped).
         const w = sidebar.offsetWidth || 280;
         const shown = Math.min(diff, w);
         sidebar.style.transform = `translateX(${shown - w}px)`;
@@ -105,8 +118,6 @@ export function SwipeSidebar({
       reset();
     };
 
-    // The OS can take a touch over (a system gesture). It then never ends, so
-    // reset here without committing, or the inline transform is left behind.
     const handleTouchCancel = () => {
       if (touchStart.current) reset();
     };
@@ -126,48 +137,109 @@ export function SwipeSidebar({
     };
   }, [isOpen, onClose, onOpen]);
 
-  // Prevent body scroll when open
+  // Lock page scroll only while open.
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
+    document.body.style.overflow = isOpen ? "hidden" : "";
     return () => {
       document.body.style.overflow = "";
     };
   }, [isOpen]);
 
+  // Small focus trap / restore hook for the modal drawer.
+  useEffect(() => {
+    const drawer = sidebarRef.current;
+    if (!isOpen || !drawer) {
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        const active = document.activeElement;
+        // Leave focus alone if a dialog opened from the drawer already owns it.
+        if (
+          !active ||
+          active === document.body ||
+          !drawer ||
+          drawer.contains(active)
+        ) {
+          const saved = openerRef.current;
+          const fallback = document.querySelector<HTMLElement>(
+            "button[aria-label='Open sessions sidebar']"
+          );
+          const target =
+            saved && saved.isConnected && saved !== document.body
+              ? saved
+              : fallback;
+          target?.focus();
+        }
+      }
+      return;
+    }
+
+    if (!drawer.contains(document.activeElement)) {
+      openerRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    }
+    wasOpenRef.current = true;
+    (drawerFocusables(drawer)[0] ?? drawer).focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        // Radix tooltips preventDefault Escape; an open menu closes itself first.
+        const openMenu = document.querySelector(
+          '[role="menu"][data-state="open"]'
+        );
+        if (openMenu && !drawer.contains(openMenu)) return;
+        e.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === "Tab" && !e.defaultPrevented) {
+        e.preventDefault();
+        const items = drawerFocusables(drawer);
+        if (items.length === 0) return drawer.focus();
+        const idx = items.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey
+          ? idx <= 0
+            ? items.length - 1
+            : idx - 1
+          : idx === -1 || idx === items.length - 1
+            ? 0
+            : idx + 1;
+        items[next].focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isOpen]);
+
   return (
     <>
-      {/* Backdrop */}
       <div
+        data-drawer-overlay
+        aria-hidden="true"
         className={cn(
-          "fixed inset-0 z-40 bg-black/50 transition-opacity md:hidden",
+          "fixed inset-0 z-40 bg-black/50 transition-opacity",
           isOpen ? "opacity-100" : "pointer-events-none opacity-0"
         )}
         onClick={onClose}
       />
 
-      {/* Sidebar */}
       <aside
         ref={sidebarRef}
-        // Closed, it sits off-screen: keep it out of the tab order and the
-        // accessibility tree.
+        role="dialog"
+        aria-modal={isOpen ? true : undefined}
+        aria-label="Sessions"
+        tabIndex={-1}
         inert={!isOpen}
         className={cn(
-          "bg-background fixed top-0 bottom-0 left-0 z-50 w-[280px] border-r transition-transform duration-300 md:hidden",
+          "bg-background fixed top-0 bottom-0 left-0 z-50 w-[280px] border-r transition-transform duration-300",
           "flex flex-col",
           isOpen ? "translate-x-0" : "-translate-x-full"
         )}
       >
-        {/* Content. Nothing in it may pan sideways: a sideways drag here is
-            the drawer's own close swipe. */}
         <div className="flex-1 overflow-x-hidden overflow-y-auto">
           {children}
         </div>
-
-        {/* Safe area spacer */}
         <div className="h-[env(safe-area-inset-bottom)]" />
       </aside>
     </>

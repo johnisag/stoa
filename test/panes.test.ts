@@ -1,12 +1,23 @@
 import { describe, it, expect } from "vitest";
 import {
+  VIEW_KINDS,
   createTab,
   createPaneData,
   createInitialPaneState,
+  isViewKind,
+  sanitizeViewKind,
   isViewTab,
   keepViewMountedWhenHidden,
   type ViewKind,
 } from "@/lib/panes";
+
+const NON_TERMINAL_VIEWS: ViewKind[] = [
+  "projects",
+  "tasks",
+  "search",
+  "files",
+  "git",
+];
 
 describe("lib/panes", () => {
   it("createTab defaults to a terminal view", () => {
@@ -17,37 +28,63 @@ describe("lib/panes", () => {
     expect(tab.id).toBeTruthy();
   });
 
-  it("createTab accepts any fleet view kind", () => {
-    const views: ViewKind[] = [
-      "workflows",
-      "dispatch",
-      "analytics",
-      "verdict-inbox",
-      "fleet-board",
-      "fleet-management",
-      "tasks",
+  it("VIEW_KINDS is exactly the six internal view IDs", () => {
+    expect([...VIEW_KINDS]).toEqual([
+      "terminal",
       "projects",
+      "tasks",
+      "search",
+      "files",
+      "git",
+    ]);
+    for (const view of VIEW_KINDS) expect(isViewKind(view)).toBe(true);
+  });
+
+  it("createTab accepts any of the six view kinds", () => {
+    const views: ViewKind[] = [
+      "terminal",
+      "projects",
+      "tasks",
+      "search",
+      "files",
+      "git",
     ];
     for (const view of views) {
       expect(createTab(view).view).toBe(view);
     }
   });
 
-  it("isViewTab: terminal/undefined are NOT views; every other kind is", () => {
-    expect(isViewTab("terminal")).toBe(false);
-    expect(isViewTab(undefined)).toBe(false);
-    expect(isViewTab("workflows")).toBe(true);
-    expect(isViewTab("fleet-board")).toBe(true);
-    expect(isViewTab("fleet-management")).toBe(true);
-    expect(isViewTab("tasks")).toBe(true);
-    expect(isViewTab("projects")).toBe(true);
+  it("excluded fleet/legacy view kinds are rejected and sanitize to terminal", () => {
+    for (const legacy of [
+      "workflows",
+      "dispatch",
+      "analytics",
+      "verdict-inbox",
+      "fleet-board",
+      "fleet-management",
+      "live-wall",
+      "agent-monitor",
+      "activity",
+    ]) {
+      expect(isViewKind(legacy)).toBe(false);
+      expect(sanitizeViewKind(legacy)).toBe("terminal");
+    }
   });
 
-  it("keepViewMountedWhenHidden: only Live Wall + Agent Monitor unmount when hidden", () => {
-    expect(keepViewMountedWhenHidden("live-wall")).toBe(false);
-    expect(keepViewMountedWhenHidden("agent-monitor")).toBe(false);
-    expect(keepViewMountedWhenHidden("workflows")).toBe(true);
-    expect(keepViewMountedWhenHidden("tasks")).toBe(true);
+  it("isViewTab: terminal/undefined are NOT views; the five other kinds are", () => {
+    expect(isViewTab("terminal")).toBe(false);
+    expect(isViewTab(undefined)).toBe(false);
+    for (const view of NON_TERMINAL_VIEWS) {
+      expect(isViewTab(view)).toBe(true);
+    }
+  });
+
+  it("keepViewMountedWhenHidden: view tabs stay mounted when hidden; terminals are not view tabs", () => {
+    expect(keepViewMountedWhenHidden("terminal")).toBe(false);
+    expect(keepViewMountedWhenHidden(undefined)).toBe(false);
+    for (const view of NON_TERMINAL_VIEWS) {
+      expect(keepViewMountedWhenHidden(view)).toBe(true);
+    }
   });
 
   it("createPaneData seeds a terminal tab", () => {

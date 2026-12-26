@@ -83,6 +83,7 @@ import {
   annotateWorktrees,
   isStoaWorktree,
   getWorktreesDir,
+  WorktreeRemovalRefusedError,
 } from "@/lib/worktrees";
 
 const argvOf = (pred: (a: string[]) => boolean) =>
@@ -146,75 +147,55 @@ describe("worktree git invocations — shell-free execFile argv", () => {
     expect(main).toBe("/Users/me/proj");
   });
 
-  it("deleteWorktree removes via argv and deletes the branch", async () => {
-    await deleteWorktree("/Users/me/wt", "/Users/me/proj", true);
-    expect(argvOf((a) => a[0] === "worktree" && a[1] === "remove")).toEqual([
-      "worktree",
-      "remove",
-      "/Users/me/wt",
-      "--force",
-    ]);
-    expect(argvOf((a) => a[0] === "branch")).toEqual([
-      "branch",
-      "-D",
-      "feature/feat",
-    ]);
-  });
+  describe("deleteWorktree — explicit confirmation and path fences (no --force, never rm)", () => {
+    const wtPath = () => `${getWorktreesDir()}/proj-feat`;
 
-  it("does NOT force-delete a branch Stoa didn't create (e.g. develop)", async () => {
-    // A worktree manually repointed to a real branch must not lose unmerged
-    // commits to `branch -D` on reclaim (F9).
-    state.headBranch = "develop";
-    await deleteWorktree("/Users/me/wt", "/Users/me/proj", true);
-    expect(argvOf((a) => a[0] === "branch")).toBeUndefined();
-  });
+    it("refuses without a confirmation envelope before touching git or fs", async () => {
+      for (const options of [
+        undefined,
+        { confirm: false, confirmation: wtPath() },
+        { confirm: true, confirmation: "" },
+        { confirm: true, confirmation: `${getWorktreesDir()}/other` },
+      ]) {
+        await expect(
+          deleteWorktree(wtPath(), "/Users/me/proj", true, options)
+        ).rejects.toBeInstanceOf(WorktreeRemovalRefusedError);
+      }
+      expect(calls).toEqual([]);
+    });
 
-  it("does NOT delete a non-`main` default branch like trunk", async () => {
-    state.headBranch = "trunk";
-    await deleteWorktree("/Users/me/wt", "/Users/me/proj", true);
-    expect(argvOf((a) => a[0] === "branch")).toBeUndefined();
-  });
+    it("never uses force or fs.rm — legacy 3-arg calls are refused outright", async () => {
+      // options is optional in the signature for legacy callers, so refusal is enforced at runtime.
+      await expect(
+        deleteWorktree(wtPath(), "/Users/me/proj", true)
+      ).rejects.toThrow(/Explicit confirmation is required/);
+      expect(calls).toEqual([]);
+    });
 
-  it("always prunes stale registrations after removal", async () => {
-    await deleteWorktree("/Users/me/wt", "/Users/me/proj", false);
-    expect(argvOf((a) => a[0] === "worktree" && a[1] === "prune")).toEqual([
-      "worktree",
-      "prune",
-    ]);
-  });
-
-  it("falls back to a manual rm + prune when `git worktree remove` fails (EBUSY)", async () => {
-    // The fake path doesn't exist, so the rm fallback resolves and the worktree
-    // is considered gone — deleteWorktree must NOT let the EBUSY escape.
-    state.removeFails = true;
-    await expect(
-      deleteWorktree("/Users/me/wt", "/Users/me/proj", false)
-    ).resolves.toBeUndefined();
-    expect(
-      argvOf((a) => a[0] === "worktree" && a[1] === "remove")
-    ).toBeDefined();
-    expect(
-      argvOf((a) => a[0] === "worktree" && a[1] === "prune")
-    ).toBeDefined();
-  });
-
-  it("throws a clear error (not bare EBUSY) when the dir stays locked", async () => {
-    // git remove fails, the manual rm keeps throwing EBUSY, and the dir is still
-    // there after every retry → a clear, actionable error rather than a raw EBUSY.
-    vi.useFakeTimers();
-    try {
-      state.removeFails = true;
-      state.pathsExist = true;
-      state.rmThrows = true;
-      const pending = deleteWorktree("/Users/me/wt", "/Users/me/proj", false);
-      const assertion = expect(pending).rejects.toThrow(
-        /still locked after \d+ attempts/
-      );
-      await vi.runAllTimersAsync();
-      await assertion;
-    } finally {
-      vi.useRealTimers();
-    }
+    it("refuses non-Stoa source checkouts, the worktrees root itself, and prefix siblings with a valid envelope", async () => {
+      const targets = [
+        "/Users/me/proj",
+        getWorktreesDir(),
+        `${getWorktreesDir()}-evil`,
+        `${getWorktreesDir()}-evil/child`,
+        `${getWorktreesDir()}/../escape`,
+        "relative/wt",
+        "C:\\wt\\nul\0byte",
+      ];
+      for (const target of targets) {
+        await expect(
+          deleteWorktree(target, "/Users/me/proj", true, {
+            confirm: true,
+            confirmation: target,
+          })
+        ).rejects.toBeInstanceOf(WorktreeRemovalRefusedError);
+      }
+      // Only `rev-parse --show-toplevel`/porcelain-free path checks may run; never a removal.
+      expect(
+        argvOf((a) => a[0] === "worktree" && a[1] === "remove")
+      ).toBeUndefined();
+      expect(argvOf((a) => a[0] === "branch")).toBeUndefined();
+    });
   });
 });
 

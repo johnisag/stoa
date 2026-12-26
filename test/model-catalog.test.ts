@@ -4,70 +4,12 @@ import {
   getModelOptions,
   getDefaultModelForAgent,
   isSupportedModelForAgent,
-  resolveExactModelForAgent,
   resolveModelForAgent,
   isFreeTextModelAgent,
   nextModelOnAgentChange,
   isSafeModel,
   picksModelInSession,
 } from "@/lib/model-catalog";
-
-describe("resolveExactModelForAgent", () => {
-  it("rejects unsafe and unsupported explicit static models without clamping", () => {
-    expect(resolveExactModelForAgent("claude", "gpt-5.5")).toEqual({
-      ok: false,
-      error: "model is not supported by claude",
-    });
-    expect(resolveExactModelForAgent("claude", "sonnet;whoami")).toEqual({
-      ok: false,
-      error: "model is not a safe claude model id",
-    });
-  });
-
-  it("preserves provider-owned dynamic ids and explicit defaults", () => {
-    expect(
-      resolveExactModelForAgent("hermes", "openrouter/vendor-model")
-    ).toEqual({ ok: true, model: "openrouter/vendor-model" });
-    expect(resolveExactModelForAgent("hermes", null)).toEqual({
-      ok: true,
-      model: "kimi-k3",
-    });
-    expect(resolveExactModelForAgent("kimi", null)).toEqual({
-      ok: true,
-      model: null,
-    });
-  });
-
-  it("accepts ANY safe free-text codex slug (incl. legacy/unknown ones)", () => {
-    // Codex is free-text: its --model takes arbitrary slugs, so even a slug
-    // from the frozen legacy catalog (gpt-5.2-codex) or an unseen custom id
-    // resolves verbatim; only unsafe or Claude-owned tokens are refused.
-    expect(resolveExactModelForAgent("codex", "gpt-5.2-codex")).toEqual({
-      ok: true,
-      model: "gpt-5.2-codex",
-    });
-    expect(resolveExactModelForAgent("codex", "my-provider/custom")).toEqual({
-      ok: true,
-      model: "my-provider/custom",
-    });
-    expect(resolveExactModelForAgent("codex", null)).toEqual({
-      ok: true,
-      model: null,
-    }); // blank → Codex's own configured default
-    expect(resolveExactModelForAgent("codex", "opus")).toEqual({
-      ok: false,
-      error: "model belongs to a different provider catalog, not codex",
-    });
-  });
-
-  it("rejects a static model owned by another provider on dynamic agents", () => {
-    expect(resolveExactModelForAgent("hermes", "gpt-5.5")).toEqual({
-      ok: false,
-      error: "model belongs to a different provider catalog, not hermes",
-    });
-  });
-});
-
 describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection defense)", () => {
   it("accepts catalog + provider-qualified model ids", () => {
     for (const m of [
@@ -321,7 +263,7 @@ describe("model catalog — OpenCode and FreeHand defaults", () => {
       "glm:glm-5.4[1m]"
     );
     expect(resolveModelForAgent("freehand", "glm-5.4")).toBe("glm-5.4");
-    expect(getProviderDefinition("freehand").supportsInitialPrompt).toBe(false);
+    expect(getProviderDefinition("freehand").initialPromptFlag).toBeUndefined();
   });
 
   it("qwen is free-text with a blank default (its own config) and no static list", () => {
@@ -335,10 +277,6 @@ describe("model catalog — OpenCode and FreeHand defaults", () => {
     // A foreign static model must NOT leak in.
     expect(resolveModelForAgent("qwen", "opus")).toBe("");
     expect(resolveModelForAgent("qwen", "gpt-5.5")).toBe("");
-    expect(resolveExactModelForAgent("qwen", null)).toEqual({
-      ok: true,
-      model: null,
-    });
   });
 });
 

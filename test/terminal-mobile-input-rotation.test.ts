@@ -24,7 +24,7 @@ vi.mock("@/components/Terminal/hooks/terminal-renderer", () => ({
 describe("terminal-init mobile Enter + enterkeyhint/inputmode reactive sync", () => {
   let container: HTMLDivElement | null = null;
   let instance: TerminalInstance | null = null;
-  let termsToDispose: Array<{ dispose(): void }> = [];
+  const termsToDispose: Array<{ dispose(): void }> = [];
   let originalMatchMedia: typeof window.matchMedia | undefined;
 
   beforeEach(() => {
@@ -288,7 +288,7 @@ describe("terminal-init mobile Enter + enterkeyhint/inputmode reactive sync", ()
 describe("terminal-init real term.paste + keyCode 229 diff regression", () => {
   let container: HTMLDivElement | null = null;
   let instance: TerminalInstance | null = null;
-  let termsToDispose: Array<{ dispose(): void }> = [];
+  const termsToDispose: Array<{ dispose(): void }> = [];
   let originalMatchMedia: typeof window.matchMedia | undefined;
 
   beforeEach(() => {
@@ -376,7 +376,7 @@ describe("terminal-init real term.paste + keyCode 229 diff regression", () => {
 describe("terminal-init implicit composition termination (real xterm CompositionHelper)", () => {
   let container: HTMLDivElement | null = null;
   let instance: TerminalInstance | null = null;
-  let termsToDispose: Array<{ dispose(): void }> = [];
+  const termsToDispose: Array<{ dispose(): void }> = [];
   let originalMatchMedia: typeof window.matchMedia | undefined;
 
   beforeEach(() => {

@@ -11,6 +11,7 @@ import {
   Check,
   MoreVertical,
   Undo2,
+  SquarePen,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -21,22 +22,20 @@ import {
 import { cn } from "@/lib/utils";
 import { baseName, dirName } from "@/lib/path-display";
 import type { GitFile } from "@/lib/git-status";
-import type { MultiRepoGitFile } from "@/lib/multi-repo-git";
-
-type AnyGitFile = GitFile | MultiRepoGitFile;
 
 interface FileChangesProps {
-  files: AnyGitFile[];
+  files: GitFile[];
   title: string;
-  emptyMessage: string;
-  onFileClick: (file: AnyGitFile) => void;
-  onStage?: (file: AnyGitFile) => void;
-  onUnstage?: (file: AnyGitFile) => void;
+  emptyMessage?: string;
+  onFileClick: (file: GitFile) => void;
+  onStage?: (file: GitFile) => void;
+  onUnstage?: (file: GitFile) => void;
   onStageAll?: () => void;
   onUnstageAll?: () => void;
-  onDiscard?: (file: AnyGitFile) => void;
+  onDiscard?: (file: GitFile) => void;
+  /** Open a non-deleted file in the host's editor/files view. */
+  onOpenFile?: (file: GitFile) => void;
   isStaged?: boolean;
-  groupByRepo?: boolean;
 }
 
 const SWIPE_THRESHOLD = 80;
@@ -44,15 +43,14 @@ const SWIPE_THRESHOLD = 80;
 export function FileChanges({
   files,
   title,
-  emptyMessage,
   onFileClick,
   onStage,
   onUnstage,
   onStageAll,
   onUnstageAll,
   onDiscard,
+  onOpenFile,
   isStaged = false,
-  groupByRepo = false,
 }: FileChangesProps) {
   const [expanded, setExpanded] = useState(true);
 
@@ -62,24 +60,12 @@ export function FileChanges({
 
   const showAllButton = files.length > 1 && (onStageAll || onUnstageAll);
 
-  // Group files by repo if enabled
-  const groupedFiles = groupByRepo
-    ? (() => {
-        const grouped = new Map<string, AnyGitFile[]>();
-        for (const f of files) {
-          const repoKey = "repoName" in f && f.repoName ? f.repoName : "";
-          const existing = grouped.get(repoKey) || [];
-          existing.push(f);
-          grouped.set(repoKey, existing);
-        }
-        return Array.from(grouped.entries());
-      })()
-    : [["", files] as [string, AnyGitFile[]]];
-
   return (
-    <div className="mb-4">
+    <section className="mb-3" aria-label={title}>
       <div className="flex items-center gap-2 px-3 py-2">
         <button
+          type="button"
+          aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
           className="text-muted-foreground hover:text-foreground flex items-center gap-2 text-sm font-medium transition-colors"
         >
@@ -96,9 +82,13 @@ export function FileChanges({
         </span>
         {showAllButton && (
           <button
+            type="button"
+            aria-label={isStaged ? "Unstage all" : "Stage all"}
+            title={isStaged ? "Unstage all" : "Stage all"}
             onClick={(e) => {
               e.stopPropagation();
-              isStaged ? onUnstageAll?.() : onStageAll?.();
+              if (isStaged) onUnstageAll?.();
+              else onStageAll?.();
             }}
             className="text-muted-foreground hover:text-foreground flex items-center gap-1 text-xs transition-colors"
           >
@@ -114,46 +104,37 @@ export function FileChanges({
 
       {expanded && (
         <div className="space-y-0.5">
-          {groupedFiles.map(([repoName, repoFiles]) => (
-            <div key={repoName || "default"}>
-              {repoName && (
-                <div className="bg-muted/30 text-muted-foreground mx-2 mt-2 mb-1 rounded px-2 py-1 text-xs font-medium">
-                  {repoName}
-                </div>
-              )}
-              {repoFiles.map((file) => {
-                const fileKey =
-                  "repoPath" in file
-                    ? `${file.repoPath}-${file.path}`
-                    : file.path;
-                return (
-                  <FileItem
-                    key={fileKey}
-                    file={file}
-                    onClick={() => onFileClick(file)}
-                    onStage={onStage ? () => onStage(file) : undefined}
-                    onUnstage={onUnstage ? () => onUnstage(file) : undefined}
-                    onDiscard={onDiscard ? () => onDiscard(file) : undefined}
-                    onSwipeLeft={isStaged ? () => onUnstage?.(file) : undefined}
-                    onSwipeRight={!isStaged ? () => onStage?.(file) : undefined}
-                    isStaged={isStaged}
-                  />
-                );
-              })}
-            </div>
+          {files.map((file) => (
+            <FileItem
+              key={`${isStaged ? "staged" : "unstaged"}:${file.status}:${file.path}`}
+              file={file}
+              onClick={() => onFileClick(file)}
+              onStage={onStage ? () => onStage(file) : undefined}
+              onUnstage={onUnstage ? () => onUnstage(file) : undefined}
+              onDiscard={onDiscard ? () => onDiscard(file) : undefined}
+              onOpenFile={
+                onOpenFile && file.status !== "deleted"
+                  ? () => onOpenFile(file)
+                  : undefined
+              }
+              onSwipeLeft={isStaged ? () => onUnstage?.(file) : undefined}
+              onSwipeRight={!isStaged ? () => onStage?.(file) : undefined}
+              isStaged={isStaged}
+            />
           ))}
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
 interface FileItemProps {
-  file: AnyGitFile;
+  file: GitFile;
   onClick: () => void;
   onStage?: () => void;
   onUnstage?: () => void;
   onDiscard?: () => void;
+  onOpenFile?: () => void;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   isStaged: boolean;
@@ -165,6 +146,7 @@ function FileItem({
   onStage,
   onUnstage,
   onDiscard,
+  onOpenFile,
   onSwipeLeft,
   onSwipeRight,
   isStaged,
@@ -172,7 +154,6 @@ function FileItem({
   const [swipeOffset, setSwipeOffset] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
   const startXRef = useRef(0);
-  const containerRef = useRef<HTMLDivElement>(null);
 
   const handleTouchStart = useCallback((e: React.TouchEvent) => {
     startXRef.current = e.touches[0].clientX;
@@ -186,11 +167,9 @@ function FileItem({
       const currentX = e.touches[0].clientX;
       const diff = currentX - startXRef.current;
 
-      // Limit swipe direction based on whether we can stage/unstage
       if (diff > 0 && !onSwipeRight) return;
       if (diff < 0 && !onSwipeLeft) return;
 
-      // Add resistance at the edges
       const maxSwipe = 100;
       const resistedDiff =
         diff > 0 ? Math.min(diff, maxSwipe) : Math.max(diff, -maxSwipe);
@@ -203,14 +182,12 @@ function FileItem({
   const handleTouchEnd = useCallback(() => {
     setIsSwiping(false);
 
-    // Trigger action if swipe threshold reached
     if (swipeOffset > SWIPE_THRESHOLD && onSwipeRight) {
       onSwipeRight();
     } else if (swipeOffset < -SWIPE_THRESHOLD && onSwipeLeft) {
       onSwipeLeft();
     }
 
-    // Reset position
     setSwipeOffset(0);
   }, [swipeOffset, onSwipeLeft, onSwipeRight]);
 
@@ -221,15 +198,13 @@ function FileItem({
 
   return (
     <div
-      ref={containerRef}
       className="group relative overflow-hidden"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Background action indicators */}
+      {/* Swipe action indicators */}
       <div className="absolute inset-0 flex">
-        {/* Stage indicator (swipe right) */}
         {onSwipeRight && (
           <div
             className={cn(
@@ -244,10 +219,8 @@ function FileItem({
           </div>
         )}
 
-        {/* Spacer */}
         <div className="flex-1" />
 
-        {/* Unstage indicator (swipe left) */}
         {onSwipeLeft && (
           <div
             className={cn(
@@ -265,12 +238,11 @@ function FileItem({
         )}
       </div>
 
-      {/* File item */}
+      {/* File row */}
       <div
         className={cn(
           "relative flex w-full items-center gap-2 px-3 py-2 text-sm",
-          "transition-colors",
-          "min-h-[44px]", // Mobile touch target
+          "min-h-[44px] transition-colors",
           "bg-background hover:bg-accent/50"
         )}
         style={{
@@ -278,15 +250,13 @@ function FileItem({
           transition: isSwiping ? "none" : "transform 0.2s ease-out",
         }}
       >
-        {/* Clickable area for file */}
         <button
+          type="button"
           onClick={onClick}
+          title={file.path}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
-          {/* Status icon */}
           <span className={cn("flex-shrink-0", statusColor)}>{statusIcon}</span>
-
-          {/* File info */}
           <div className="min-w-0 flex-1">
             <span className="block truncate">{fileName}</span>
             {filePath && (
@@ -297,12 +267,12 @@ function FileItem({
           </div>
         </button>
 
-        {/* Action buttons - visible on hover (desktop) */}
-        <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-          {/* Stage/Unstage button */}
+        {/* Action buttons */}
+        <div className="flex items-center gap-1 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
           {isStaged
             ? onUnstage && (
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onUnstage();
@@ -315,6 +285,7 @@ function FileItem({
               )
             : onStage && (
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onStage();
@@ -326,10 +297,26 @@ function FileItem({
                 </button>
               )}
 
-          {/* Context menu */}
+          {onOpenFile && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenFile();
+              }}
+              className="text-muted-foreground hover:text-foreground hover:bg-accent flex h-7 w-7 items-center justify-center rounded transition-colors"
+              title="Open in editor"
+              aria-label="Open in editor"
+            >
+              <SquarePen className="h-3.5 w-3.5" />
+            </button>
+          )}
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
+                type="button"
+                aria-label="File actions"
                 onClick={(e) => e.stopPropagation()}
                 className="text-muted-foreground hover:text-foreground hover:bg-accent flex h-7 w-7 items-center justify-center rounded transition-colors"
               >
@@ -350,6 +337,12 @@ function FileItem({
                       Stage
                     </DropdownMenuItem>
                   )}
+              {onOpenFile && (
+                <DropdownMenuItem onClick={onOpenFile}>
+                  <SquarePen className="mr-2 h-4 w-4" />
+                  Open in editor
+                </DropdownMenuItem>
+              )}
               {onDiscard && !isStaged && (
                 <DropdownMenuItem
                   onClick={onDiscard}
@@ -363,12 +356,10 @@ function FileItem({
           </DropdownMenu>
         </div>
 
-        {/* Staged indicator - always visible */}
         {isStaged && (
           <Check className="h-4 w-4 flex-shrink-0 text-green-500 group-hover:hidden" />
         )}
 
-        {/* Arrow - visible when not hovering */}
         <ArrowRight className="text-muted-foreground h-4 w-4 flex-shrink-0 group-hover:hidden" />
       </div>
     </div>

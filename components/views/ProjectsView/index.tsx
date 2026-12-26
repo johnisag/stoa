@@ -6,36 +6,26 @@ import {
   FolderKanban,
   FolderOpen,
   FolderPlus,
-  GitBranch,
   Plus,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ProjectSectionSkeleton } from "@/components/ui/skeleton";
-import {
-  NewProjectDialog,
-  ProjectSettingsDialog,
-  ProjectsSection,
-} from "@/components/Projects";
+import { ProjectSettingsDialog, ProjectsSection } from "@/components/Projects";
 import { FolderPicker } from "@/components/FolderPicker";
-import { ServerLogsModal } from "@/components/DevServers";
 import { useSessionListMutations } from "@/components/SessionList/hooks/useSessionListMutations";
 import { useSessionsQuery } from "@/data/sessions";
 import { useProjectsQuery, useCreateProject } from "@/data/projects";
-import { useDevServersQuery } from "@/data/dev-servers";
 import { detectSharedCheckouts } from "@/lib/worktree-conflict";
 import { baseName } from "@/lib/path-display";
 import type { Session } from "@/lib/db";
-import type { ProjectWithRepositories } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 import type { SessionStatus } from "@/components/views/types";
 
 /**
- * The Projects destination (V3 §3.1): the existing project-management surface
- * (ProjectsSection — repository list, defaults, per-project actions) hosted in
- * a full pane, with its Open project and Clone from GitHub actions.
- * Composes the same query hooks and mutations the sidebar's session list uses
- * (React Query dedupes them) — no new project backend.
+ * The Projects destination: registered project folders and their grouped
+ * sessions (plus Unfiled sessions).
  */
 export function ProjectsView({
   sessions: sidebarSessions,
@@ -45,7 +35,6 @@ export function ProjectsView({
   onOpenSessionInTab,
   onNewSessionInProject,
   onOpenTerminal,
-  onStartDevServer,
   onClose,
 }: {
   /** The sessions the page already holds — ProjectCard rows and conflict checks. */
@@ -56,7 +45,6 @@ export function ProjectsView({
   onOpenSessionInTab?: (sessionId: string) => void;
   onNewSessionInProject?: (projectId: string) => void;
   onOpenTerminal?: (projectId: string) => void;
-  onStartDevServer?: (projectId: string) => void;
   onClose?: () => void;
 }) {
   const {
@@ -74,7 +62,6 @@ export function ProjectsView({
     refetch: refetchProjects,
     isFetching: isFetchingProjects,
   } = useProjectsQuery();
-  const { data: devServers = [] } = useDevServersQuery();
   const createProject = useCreateProject();
 
   const isInitialLoading = isSessionsPending || isProjectsPending;
@@ -102,15 +89,8 @@ export function ProjectsView({
     [sessions, sessionStatuses, sessionsData?.homeDir, sessionsData?.isWindows]
   );
 
-  // Local-dialog state for Open project and Clone from GitHub.
-  const [showCloneDialog, setShowCloneDialog] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
-  const [editingProject, setEditingProject] =
-    useState<ProjectWithRepositories | null>(null);
-  const [logsServerId, setLogsServerId] = useState<string | null>(null);
-  const logsServer = logsServerId
-    ? devServers.find((s) => s.id === logsServerId)
-    : null;
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
 
   const retry = () => {
     void refetchSessions();
@@ -125,8 +105,7 @@ export function ProjectsView({
           <span className="text-sm font-medium">Projects</span>
           {!isInitialLoading && (
             <span className="text-muted-foreground text-xs">
-              {projects.length}{" "}
-              {projects.length === 1 ? "repository" : "repositories"}
+              {projects.length} {projects.length === 1 ? "project" : "projects"}
             </span>
           )}
         </span>
@@ -139,15 +118,6 @@ export function ProjectsView({
           >
             <FolderOpen className="h-4 w-4" />
             Open project
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setShowCloneDialog(true)}
-            className="h-11 md:h-8"
-          >
-            <GitBranch className="h-4 w-4" />
-            Clone from GitHub
           </Button>
           {onClose && (
             <Button
@@ -218,9 +188,6 @@ export function ProjectsView({
                 activeSessionId={activeSessionId}
                 sessionStatuses={sessionStatuses}
                 conflictCounts={conflictCounts}
-                summarizingSessionId={mutations.summarizingSessionId}
-                devServers={devServers}
-                onToggleProject={mutations.handleToggleProject}
                 onEditProject={(projectId) => {
                   const project = projects.find((p) => p.id === projectId);
                   if (project) setEditingProject(project);
@@ -233,32 +200,12 @@ export function ProjectsView({
                 onOpenSessionInTab={onOpenSessionInTab}
                 onMoveSession={mutations.handleMoveSessionToProject}
                 onForkSession={mutations.handleForkSession}
-                onSummarize={mutations.handleSummarize}
                 onDeleteSession={mutations.handleDeleteSession}
                 onRenameSession={mutations.handleRenameSession}
-                onStartDevServer={onStartDevServer}
-                onStopDevServer={mutations.handleStopDevServer}
-                onRestartDevServer={mutations.handleRestartDevServer}
-                onRemoveDevServer={mutations.handleRemoveDevServer}
-                onViewDevServerLogs={setLogsServerId}
               />
             )}
         </div>
       </ScrollArea>
-
-      {logsServer && (
-        <ServerLogsModal
-          serverId={logsServer.id}
-          serverName={logsServer.name}
-          onClose={() => setLogsServerId(null)}
-        />
-      )}
-
-      <NewProjectDialog
-        open={showCloneDialog}
-        onClose={() => setShowCloneDialog(false)}
-        onCreated={() => setShowCloneDialog(false)}
-      />
 
       {showFolderPicker && (
         <FolderPicker
@@ -269,7 +216,7 @@ export function ProjectsView({
             createProject.mutate(
               {
                 name,
-                workingDirectory: path,
+                directory: path,
               },
               {
                 onSuccess: () => setShowFolderPicker(false),

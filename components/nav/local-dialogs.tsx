@@ -1,7 +1,6 @@
 "use client";
 
 import type { ComponentType } from "react";
-import { AgentsDialog } from "@/components/Agents/AgentsDialog";
 import { ThemeDialog } from "@/components/ThemeDialog";
 import { WorktreesDialog } from "@/components/Worktrees/WorktreesButton";
 import type { LocalDialogId } from "./settings-menu";
@@ -14,22 +13,12 @@ type LocalDialog = ComponentType<{
   onCloseAutoFocus?: (event: Event) => void;
 }>;
 
-/**
- * Dialogs whose open state lives in the component that opens them (the Settings
- * & tools menu, the quick switcher), so no view or page state is needed for them
- * (contract D21).
- */
+/** Retained settings utilities (Theme and Worktrees; never primary nav items). */
 export const LOCAL_DIALOGS: Record<LocalDialogId, LocalDialog> = {
   theme: ThemeDialog,
   worktrees: WorktreesDialog,
-  agents: AgentsDialog,
 };
 
-/**
- * Renders every registered dialog, each with open={id === its key}, so a closing
- * dialog keeps its exit animation. Calls onClose when the open one asks to close.
- * The caller decides where focus goes, in onCloseAutoFocus.
- */
 export function LocalDialogHost({
   id,
   onClose,

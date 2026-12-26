@@ -1,3 +1,8 @@
+/**
+ * DELETE /api/sessions/[id] on clean createSchema: session-only tombstone claim,
+ * backend stop via SessionBackend, single-row delete, and ZERO filesystem,
+ * worktree-row, project, or folder cleanup.
+ */
 import {
   afterAll,
   beforeAll,
@@ -7,91 +12,77 @@ import {
   it,
   vi,
 } from "vitest";
-import { internalSessionProfile } from "./internal-session-fixture";
+import DatabaseConstructor from "better-sqlite3";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  existsSync,
+  readFileSync,
+} from "fs";
+import path from "path";
+import { createSchema } from "@/lib/db/schema";
+import { tmpDir } from "@/lib/platform";
 
 const state = vi.hoisted(() => ({
-  db: null as unknown,
+  db: null as unknown as InstanceType<typeof DatabaseConstructor>,
   backendKill: vi.fn(async (_key: string) => {}),
-  workerKill: vi.fn(async (_id: string) => {}),
   clearQueue: vi.fn((_id: string) => {}),
-  deleteChannels: vi.fn((_id: string) => 0),
-  deleteSchedules: vi.fn((_id: string) => 0),
-  deleteWorktree: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/db")>();
-  return { ...actual, getDb: () => state.db };
+  return {
+    ...actual,
+    get db() {
+      return state.db;
+    },
+    getDb: () => state.db,
+  };
 });
 vi.mock("@/lib/session-backend", () => ({
   getSessionBackend: () => ({ kill: state.backendKill }),
 }));
-vi.mock("@/lib/orchestration", () => ({ killWorker: state.workerKill }));
-vi.mock("@/lib/projects", () => ({ getProject: () => null }));
-vi.mock("@/lib/worktrees", () => ({
-  deleteWorktree: state.deleteWorktree,
-  isStoaWorktree: (p: string) => p.startsWith("/wt/"),
-  normalizeWorktreePath: (p: string) => p,
-  getMainRepoPath: async () => "/repo",
-}));
-vi.mock("@/lib/multi-repo-worktree", () => ({ removeWorkspace: vi.fn() }));
-vi.mock("@/lib/git", () => ({
-  generateBranchName: vi.fn(),
-  getCurrentBranch: vi.fn(),
-  renameBranch: vi.fn(),
-}));
-vi.mock("@/lib/async-operations", () => ({
-  runInBackground: (task: () => unknown) => task(),
-}));
-vi.mock("@/lib/mcp-config", () => ({ removeConductorMarker: vi.fn() }));
 vi.mock("@/lib/prompt-queue", () => ({ clearQueue: state.clearQueue }));
-vi.mock("@/lib/channels", () => ({
-  deleteChannelMessagesForSession: state.deleteChannels,
-}));
-vi.mock("@/lib/scheduler", () => ({
-  deleteSchedulesForSession: state.deleteSchedules,
-}));
 
-import DatabaseConstructor from "better-sqlite3";
-import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
+import { queries, type Session } from "@/lib/db";
 import { DELETE as deleteSession } from "@/app/api/sessions/[id]/route";
+import {
+  isSessionDeletionBackendKeyFenced,
+  isSessionDeletionFenced,
+} from "@/lib/session-deletion";
 
-function db(): InstanceType<typeof DatabaseConstructor> {
-  return state.db as InstanceType<typeof DatabaseConstructor>;
-}
+let rootDir = "";
 
-function addSession(input: {
-  id: string;
-  role?: string;
-  conductorId?: string | null;
-}): void {
-  const role = input.role ?? "interactive";
-  const profile = role === "interactive" ? null : internalSessionProfile(role);
-  db()
-    .prepare(
-      `INSERT INTO sessions
-       (id, name, tmux_name, agent_type, session_role, launch_profile_json,
-        launch_profile_hash, conductor_session_id)
-       VALUES (?, ?, ?, 'claude', ?, ?, ?, ?)`
-    )
+function addSession(id: string, over: Partial<Session> = {}): void {
+  queries
+    .createSession(state.db)
     .run(
-      input.id,
-      input.id,
-      `claude-${input.id}`,
-      role,
-      profile?.profileJson ?? null,
-      profile?.profileHash ?? null,
-      input.conductorId ?? null
+      id,
+      over.name ?? id,
+      over.tmux_name === undefined ? `claude-${id}` : over.tmux_name,
+      over.working_directory ?? "/repo",
+      over.agent_type ?? "claude",
+      "sonnet",
+      0,
+      "prompt",
+      over.project_id ?? null,
+      over.worktree_id ?? null,
+      over.worktree_path ?? null,
+      over.branch_name ?? null,
+      over.parent_session_id ?? null,
+      null,
+      null,
+      null,
+      null
     );
 }
 
 async function remove(id: string) {
   return deleteSession(
     new Request(`http://localhost/api/sessions/${id}`) as never,
-    {
-      params: Promise.resolve({ id }),
-    }
+    { params: Promise.resolve({ id }) }
   );
 }
 
@@ -99,205 +90,146 @@ beforeAll(() => {
   const database = new DatabaseConstructor(":memory:");
   database.pragma("foreign_keys = ON");
   createSchema(database);
-  runMigrations(database);
   state.db = database;
 });
 
-afterAll(() => db().close());
+afterAll(() => {
+  state.db?.close();
+  if (rootDir) rmSync(rootDir, { recursive: true, force: true });
+});
 
 beforeEach(() => {
-  db().exec(`
+  state.db.exec(`
     DROP TABLE IF EXISTS test_session_delete_blocker;
-    DELETE FROM session_deletion_claims;
-    DELETE FROM session_comments;
+    DELETE FROM session_deletion_tombstones;
     DELETE FROM sessions;
+    DELETE FROM worktrees;
+    DELETE FROM projects;
   `);
   state.backendKill.mockReset();
   state.backendKill.mockResolvedValue(undefined);
-  state.workerKill.mockReset();
-  state.workerKill.mockResolvedValue(undefined);
   state.clearQueue.mockClear();
-  state.deleteChannels.mockClear();
-  state.deleteSchedules.mockClear();
-  state.deleteWorktree.mockReset();
-  state.deleteWorktree.mockResolvedValue(undefined);
 });
 
-describe("DELETE /api/sessions/[id] conductor boundary", () => {
-  it("atomically deletes ordinary sessions and preserves Fleet evidence", async () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary", conductorId: "conductor" });
-    addSession({
-      id: "reviewer",
-      role: "fleet_task_reviewer",
-      conductorId: "conductor",
-    });
+describe("DELETE /api/sessions/[id] session-only boundary", () => {
+  it("deletes only the target row, stops its exact backend key, and unfiles fork children", async () => {
+    addSession("target", { tmux_name: "renamed-tmux-key" });
+    addSession("fork-child", {
+      parent_session_id: "target",
+    } as Partial<Session>);
+    addSession("bystander");
 
-    const response = await remove("conductor");
-
+    const response = await remove("target");
     expect(response.status).toBe(200);
-    expect(state.workerKill).toHaveBeenCalledWith("ordinary", false, "failed", {
-      failOnBackendError: true,
-    });
-    expect(state.backendKill).toHaveBeenCalledWith("claude-conductor");
+    expect(await response.json()).toEqual({ success: true });
+    expect(state.backendKill).toHaveBeenCalledWith("renamed-tmux-key");
+    expect(state.backendKill).toHaveBeenCalledTimes(1);
+    expect(state.clearQueue).toHaveBeenCalledWith("target");
+
+    expect(queries.getSession(state.db).get("target")).toBeUndefined();
     expect(
-      db()
-        .prepare(`SELECT id, conductor_session_id FROM sessions ORDER BY id`)
-        .all()
-    ).toEqual([{ id: "reviewer", conductor_session_id: null }]);
-    expect(
-      db()
-        .prepare(
-          `SELECT session_id FROM session_deletion_claim_members ORDER BY session_id`
-        )
-        .all()
-    ).toEqual([{ session_id: "conductor" }, { session_id: "ordinary" }]);
+      (queries.getSession(state.db).get("fork-child") as Session)
+        .parent_session_id
+    ).toBeNull();
+    expect(queries.getSession(state.db).get("bystander")).toBeDefined();
+    expect(isSessionDeletionFenced(state.db, "target")).toBe(true);
   });
 
-  it("deletes comments for the target and its workers only", async () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary", conductorId: "conductor" });
-    addSession({ id: "bystander" });
-    const insertComment = db().prepare(
-      `INSERT INTO session_comments (id, session_id, body) VALUES (?, ?, 'note')`
-    );
-    insertComment.run("c-target", "conductor");
-    insertComment.run("c-worker", "ordinary");
-    insertComment.run("c-bystander", "bystander");
-
-    const response = await remove("conductor");
-
-    expect(response.status).toBe(200);
-    expect(
-      db().prepare(`SELECT id, session_id FROM session_comments`).all()
-    ).toEqual([{ id: "c-bystander", session_id: "bystander" }]);
-  });
-
-  it("rejects a child attached during the backend-stop window", async () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary", conductorId: "conductor" });
-    state.workerKill.mockImplementationOnce(async () => {
-      expect(() =>
-        addSession({ id: "late-child", conductorId: "conductor" })
-      ).toThrow(/session deletion is in progress/i);
-    });
-
-    const response = await remove("conductor");
-
-    expect(response.status).toBe(200);
-    expect(db().prepare(`SELECT id FROM sessions ORDER BY id`).all()).toEqual(
-      []
-    );
-  });
-
-  it("keeps a failed backend stop claimed across a retry", async () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary", conductorId: "conductor" });
-    state.backendKill.mockRejectedValueOnce(new Error("daemon unavailable"));
-
-    const failed = await remove("conductor");
-
-    expect(failed.status).toBe(503);
-    expect(
-      db()
-        .prepare(
-          `SELECT conductor_session_id, state FROM session_deletion_claims`
-        )
-        .get()
-    ).toEqual({ conductor_session_id: "conductor", state: "claimed" });
-    expect(() =>
-      addSession({ id: "late-child", conductorId: "conductor" })
-    ).toThrow(/session deletion is in progress/i);
-
-    const retried = await remove("conductor");
-
-    expect(retried.status).toBe(200);
-    expect(db().prepare(`SELECT id FROM sessions`).all()).toEqual([]);
-    expect(
-      db()
-        .prepare(
-          `SELECT conductor_session_id, state FROM session_deletion_claims`
-        )
-        .get()
-    ).toEqual({ conductor_session_id: "conductor", state: "deleted" });
-  });
-
-  it("rejects an unknown internal child before any backend process is killed", async () => {
-    addSession({ id: "conductor" });
-    addSession({
-      id: "future-child",
-      role: "future_internal_role",
-      conductorId: "conductor",
-    });
-
-    const response = await remove("conductor");
-
-    expect(response.status).toBe(409);
-    expect(state.workerKill).not.toHaveBeenCalled();
+  it("404s on an unknown session without killing any backend", async () => {
+    const response = await remove("missing");
+    expect(response.status).toBe(404);
     expect(state.backendKill).not.toHaveBeenCalled();
-    expect(
-      db()
-        .prepare(`SELECT conductor_session_id FROM sessions WHERE id = ?`)
-        .get("future-child")
-    ).toEqual({ conductor_session_id: "conductor" });
   });
 
-  it("rejects a restrictive foreign-key blocker before any backend stop", async () => {
-    addSession({ id: "conductor" });
-    db().exec(`
+  it("NEVER removes a worktree folder, source folder, or worktrees DB row (even owned=1)", async () => {
+    rootDir = rootDir || mkdtempSync(path.join(tmpDir(), "stoa-del-safe-"));
+    const caseDir = mkdtempSync(path.join(rootDir, "case-"));
+    const sourceDir = path.join(caseDir, "source-checkout");
+    const wtDir = path.join(rootDir, ".stoa", "worktrees", "feat");
+    mkdirSync(sourceDir, { recursive: true });
+    mkdirSync(wtDir, { recursive: true });
+    writeFileSync(path.join(sourceDir, "src.ts"), "export const keep = 1;\n");
+    writeFileSync(path.join(wtDir, "work.txt"), "uncommitted work\n");
+
+    queries
+      .createWorktree(state.db)
+      .run("wt-owned", null, sourceDir, wtDir, "feature/feat", "main", 1);
+    addSession("solo", {
+      working_directory: wtDir,
+      worktree_id: "wt-owned",
+      worktree_path: wtDir,
+      branch_name: "feature/feat",
+    });
+    // Also a corrupt workspace-style row whose cwd is an ordinary source folder
+    // while worktree_path points elsewhere.
+    addSession("source-cwd", {
+      working_directory: sourceDir,
+      worktree_path: wtDir,
+    });
+
+    try {
+      for (const id of ["solo", "source-cwd"]) {
+        const res = await remove(id);
+        expect(res.status).toBe(200);
+      }
+      expect(readFileSync(path.join(sourceDir, "src.ts"), "utf8")).toBe(
+        "export const keep = 1;\n"
+      );
+      expect(readFileSync(path.join(wtDir, "work.txt"), "utf8")).toBe(
+        "uncommitted work\n"
+      );
+      // Worktree DB rows are never implicitly deleted by session delete.
+      expect(state.db.prepare("SELECT id, owned FROM worktrees").all()).toEqual(
+        [{ id: "wt-owned", owned: 1 }]
+      );
+      expect(existsSync(caseDir)).toBe(true);
+    } finally {
+      rmSync(caseDir, { recursive: true, force: true });
+      rmSync(path.join(rootDir, ".stoa"), { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a restrictive foreign-key blocker before any backend stop or tombstone", async () => {
+    addSession("s1");
+    state.db.exec(`
       CREATE TABLE test_session_delete_blocker (
         id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL REFERENCES sessions(id)
       );
       INSERT INTO test_session_delete_blocker (id, session_id)
-      VALUES ('blocker', 'conductor');
+      VALUES ('blocker', 's1');
     `);
 
-    const response = await remove("conductor");
-
+    const response = await remove("s1");
     expect(response.status).toBe(409);
-    expect(state.workerKill).not.toHaveBeenCalled();
     expect(state.backendKill).not.toHaveBeenCalled();
-    expect(db().prepare(`SELECT id FROM sessions`).all()).toEqual([
-      { id: "conductor" },
+    expect(state.db.prepare(`SELECT id FROM sessions`).all()).toEqual([
+      { id: "s1" },
     ]);
+    expect(isSessionDeletionFenced(state.db, "s1")).toBe(false);
   });
 
-  it("keeps a worktree that a remaining session still works in", async () => {
-    addSession({ id: "original" });
-    addSession({ id: "fresh" });
-    db()
-      .prepare(
-        `UPDATE sessions SET worktree_path = '/wt/feat', working_directory = '/wt/feat' WHERE id = 'original'`
-      )
-      .run();
-    db()
-      .prepare(
-        `UPDATE sessions SET working_directory = '/wt/feat' WHERE id = 'fresh'`
-      )
-      .run();
+  it("keeps tombstone fences on a failed backend stop and completes on retry", async () => {
+    addSession("s1");
+    state.backendKill.mockRejectedValueOnce(new Error("daemon unavailable"));
 
-    const response = await remove("original");
+    const failed = await remove("s1");
+    expect(failed.status).toBe(503);
+    expect(isSessionDeletionFenced(state.db, "s1")).toBe(true);
+    expect(isSessionDeletionBackendKeyFenced(state.db, "claude-s1")).toBe(true);
+    expect(
+      state.db.prepare(`SELECT id FROM sessions WHERE id = 's1'`).get()
+    ).toEqual({ id: "s1" });
 
-    expect(response.status).toBe(200);
-    expect(state.deleteWorktree).not.toHaveBeenCalled();
-  });
-
-  it("deletes the worktree when no remaining session works in it", async () => {
-    addSession({ id: "solo" });
-    db()
-      .prepare(
-        `UPDATE sessions SET worktree_path = '/wt/feat', working_directory = '/wt/feat' WHERE id = 'solo'`
-      )
-      .run();
-
-    const response = await remove("solo");
-
-    expect(response.status).toBe(200);
-    expect(state.deleteWorktree).toHaveBeenCalledWith(
-      "/wt/feat",
-      "/repo",
-      false
+    // While tombstoned, re-creating the session or reusing its key is blocked.
+    expect(() => addSession("s1")).toThrow(/session deletion is in progress/i);
+    expect(() => addSession("other", { tmux_name: "claude-s1" })).toThrow(
+      /session deletion is in progress/i
     );
+
+    const retried = await remove("s1");
+    expect(retried.status).toBe(200);
+    expect(state.db.prepare(`SELECT id FROM sessions`).all()).toEqual([]);
+    expect(isSessionDeletionFenced(state.db, "s1")).toBe(true);
   });
 });

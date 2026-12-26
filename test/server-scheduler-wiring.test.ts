@@ -1,20 +1,23 @@
 /**
  * server.ts arms exactly ONE scheduler loop (SCH-010) and clears it on
- * shutdown: the v2 lifecycle replaces the old inline due-query tick, so every
- * scheduled dispatch goes through the occurrence transaction and startup
- * recovery runs before the first tick.
+ * shutdown: the lifecycle runs Tasks startup recovery before the first tick,
+ * so every scheduled dispatch goes through the occurrence transaction.
  */
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
 
 const source = readFileSync(new URL("../server.ts", import.meta.url), "utf8");
+const lifecycleSource = readFileSync(
+  new URL("../lib/schedule-lifecycle.ts", import.meta.url),
+  "utf8"
+);
 
 function count(pattern: RegExp): number {
   return source.match(pattern)?.length ?? 0;
 }
 
 describe("server.ts scheduler wiring", () => {
-  it("starts the scheduler exactly once through the v2 lifecycle", () => {
+  it("starts the scheduler exactly once through the lifecycle", () => {
     expect(count(/\bstartScheduler\(/g)).toBe(1);
     expect(source).toMatch(/from "\.\/lib\/schedule-lifecycle"/);
   });
@@ -40,25 +43,28 @@ describe("server.ts scheduler wiring", () => {
   });
 });
 
-describe("server.ts startup reconciliation", () => {
-  it("settles interrupted workflow runs before the server listens", () => {
-    const runsAt = source.indexOf("await reconcileWorkflowRunsAtStartup();");
-    const listenAt = source.indexOf("server.listen(");
-    expect(runsAt).toBeGreaterThan(0);
-    expect(listenAt).toBeGreaterThan(runsAt);
-  });
-
-  it("no longer reconciles assistant turns (the backend is removed)", () => {
+describe("server.ts startup scheduling order", () => {
+  it("no longer runs removed workflow or assistant-turn startup reconcilers", () => {
+    expect(source).not.toContain("reconcileWorkflowRunsAtStartup");
     expect(source).not.toContain("reconcileAssistantTurnsAtStartup");
     expect(source).not.toMatch(/lib\/assistant/);
   });
 
-  it("arms the scheduler only after the reconciler, still before listening", () => {
-    // A catch-up dispatch must never run before interrupted runs have been
-    // settled (SCH-030).
+  it("arms the scheduler before listening on the HTTP server", () => {
     const startAt = source.indexOf("const scheduler = startScheduler({");
-    const runsAt = source.indexOf("await reconcileWorkflowRunsAtStartup();");
-    expect(startAt).toBeGreaterThan(runsAt);
-    expect(source.indexOf("server.listen(")).toBeGreaterThan(startAt);
+    const listenAt = source.indexOf("server.listen(");
+    expect(startAt).toBeGreaterThan(0);
+    expect(listenAt).toBeGreaterThan(startAt);
+  });
+
+  it("runs Tasks startup recovery before the first tick inside startScheduler", () => {
+    const recoverAt = lifecycleSource.indexOf(
+      "recoverSchedulesAtStartup(deps)"
+    );
+    const tickAt = lifecycleSource.indexOf("void tick();", recoverAt);
+    const intervalAt = lifecycleSource.indexOf("setInterval(", tickAt);
+    expect(recoverAt).toBeGreaterThan(0);
+    expect(tickAt).toBeGreaterThan(recoverAt);
+    expect(intervalAt).toBeGreaterThan(tickAt);
   });
 });

@@ -1,11 +1,10 @@
 /**
  * The test harness must never resolve a real Stoa deployment database.
  *
- * `lib/db/index.ts` captures its path at module load from `DB_PATH`, else
- * `STOA_HOME/stoa.db`, else a legacy in-repo `./stoa.db`. `test/setup.ts` always
- * overrides `DB_PATH` to a per-worker temp file so that neither a worker nor a
- * process it spawns can open — and migrate — a database a caller or deployment
- * pointed it at. These assertions fail if that pin is removed OR replaced (a
+ * `lib/db/index.ts` resolves its path from `DB_PATH`, else
+ * `STOA_HOME/stoa-clean.db`. `test/setup.ts` always overrides `DB_PATH` to a
+ * per-worker temp file so neither a worker nor a child process can open a real
+ * deployment database. These assertions fail if that pin is removed OR replaced (a
  * relative path is the #147/#154 hazard in disguise), because the hazard is
  * otherwise invisible: every suite still passes while writing into real data.
  */
@@ -35,7 +34,9 @@ describe("test-suite DB isolation (test/setup.ts pin)", () => {
 
   it("never resolves inside the canonical Stoa home", () => {
     const resolved = path.resolve(resolveDbPath());
-    const liveDb = path.resolve(path.join(os.homedir(), ".stoa", "stoa.db"));
+    const liveDb = path.resolve(
+      path.join(os.homedir(), ".stoa", "stoa-clean.db")
+    );
     expect(resolved).not.toBe(liveDb);
     // Not merely the file — nothing inside the deployment's own directory either
     // (guardrails, logs and worktrees live beside it).

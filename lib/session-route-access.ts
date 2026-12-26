@@ -1,25 +1,17 @@
 import type { Session } from "./db";
 import { backendKeyForSession } from "./providers/registry";
-import { isInteractiveSessionRole } from "./session-role";
 
 export interface GenericSessionRouteFailure {
   error: string;
   status: 404 | 409;
 }
 
-/** Ordinary session routes must never observe or mutate a server-owned launch
- * profile. Internal sessions have a dedicated owner/API that preserves their
- * exact process identity, admission account, and recovery semantics. */
+/** All retained sessions are ordinary interactive agent/shell sessions; only a
+ * missing row is refused by generic session routes. */
 export function genericSessionRouteFailure(
   session: Session | undefined | null
 ): GenericSessionRouteFailure | null {
   if (!session) return { error: "Session not found", status: 404 };
-  if (!isInteractiveSessionRole(session)) {
-    return {
-      error: "Internal sessions are managed only by their owning subsystem",
-      status: 409,
-    };
-  }
   return null;
 }
 
@@ -48,17 +40,13 @@ export function backendKeyOwners(
   );
 }
 
-/** Generic terminal access fails closed for both internal ownership and an
- * already-corrupt duplicate mapping. An unowned key remains valid for the
- * intentionally ephemeral shell surfaces. */
+/** Generic terminal access fails closed on a corrupt duplicate mapping. An
+ * unowned key remains valid for the intentionally ephemeral shell surfaces. */
 export function genericBackendKeyAccessFailure(
   sessions: readonly Session[],
   key: string
 ): string | null {
   const owners = backendKeyOwners(sessions, key);
-  if (owners.some((session) => !isInteractiveSessionRole(session))) {
-    return "Internal sessions cannot be attached through the generic terminal";
-  }
   if (owners.length > 1) {
     return "Ambiguous session key cannot be attached through the generic terminal";
   }

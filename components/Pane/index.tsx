@@ -7,19 +7,20 @@ import {
   isViewTab,
   keepViewMountedWhenHidden,
   type TabData,
+  type ViewKind,
 } from "@/lib/panes";
 import { useViewport } from "@/hooks/useViewport";
 import type {
   TerminalHandle,
   TerminalScrollState,
 } from "@/components/Terminal";
-import type { Session, Project } from "@/lib/db";
+import type { Session } from "@/lib/db";
+import type { Project } from "@/lib/projects";
 import type { SessionStatus } from "@/components/views/types";
 import { sessionKey } from "@/lib/providers/registry";
 import { shellQuoteArg } from "@/lib/providers";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
 import { getActiveBackend, buildSpawnForSession } from "@/lib/client/backend";
-import { ConductorPanel } from "@/components/ConductorPanel";
 import { useFileEditor } from "@/hooks/useFileEditor";
 import { useSessionLiveCwd } from "@/data/statuses";
 import { useGitRepoRoot } from "@/data/git/queries";
@@ -43,10 +44,8 @@ import {
   Separator as ResizablePanelHandle,
 } from "react-resizable-panels";
 import { GitDrawer } from "@/components/GitDrawer";
-import {
-  parseWorktreePaths,
-  worktreePathsToRepositories,
-} from "@/lib/workspace-session";
+import { dirName } from "@/lib/path-display";
+import { viewMeta } from "@/components/views/view-meta";
 import {
   gitChangeEditorPath,
   type GitChangeEditorFile,
@@ -82,59 +81,6 @@ const GitPanel = dynamic(
   { ssr: false, loading: () => <GitPanelSkeleton /> }
 );
 
-const WorkflowsView = dynamic(
-  () =>
-    import("@/components/views/WorkflowsView").then((mod) => mod.WorkflowsView),
-  { ssr: false }
-);
-const FleetBoardView = dynamic(
-  () =>
-    import("@/components/views/FleetBoardView").then(
-      (mod) => mod.FleetBoardView
-    ),
-  { ssr: false }
-);
-const FleetManagementView = dynamic(
-  () =>
-    import("@/components/views/FleetManagementView").then(
-      (mod) => mod.FleetManagementView
-    ),
-  { ssr: false }
-);
-const AnalyticsView = dynamic(
-  () =>
-    import("@/components/views/AnalyticsView").then((mod) => mod.AnalyticsView),
-  { ssr: false }
-);
-const DispatchView = dynamic(
-  () =>
-    import("@/components/views/DispatchView").then((mod) => mod.DispatchView),
-  { ssr: false }
-);
-const VerdictInboxView = dynamic(
-  () =>
-    import("@/components/views/VerdictInboxView").then(
-      (mod) => mod.VerdictInboxView
-    ),
-  { ssr: false }
-);
-const LiveWallView = dynamic(
-  () =>
-    import("@/components/views/LiveWallView").then((mod) => mod.LiveWallView),
-  { ssr: false }
-);
-const AgentMonitorView = dynamic(
-  () =>
-    import("@/components/views/AgentMonitorView").then(
-      (mod) => mod.AgentMonitorView
-    ),
-  { ssr: false }
-);
-const ActivityView = dynamic(
-  () =>
-    import("@/components/views/ActivityView").then((mod) => mod.ActivityView),
-  { ssr: false }
-);
 const TasksView = dynamic(
   () => import("@/components/views/TasksView").then((mod) => mod.TasksView),
   { ssr: false }
@@ -145,8 +91,23 @@ const ProjectsView = dynamic(
   { ssr: false }
 );
 
+// Connected Search surface under components/views/SearchView: it fills
+// sessions and tasks from the shared React Query caches (React Query dedupes
+// with the shell), while Pane supplies `projects` (mapped to SearchProject),
+// the focused session/root, and file/session open handlers.
+const SearchView = dynamic(
+  () =>
+    import("@/components/views/SearchView").then(
+      (mod) => mod.SearchViewContainer
+    ),
+  { ssr: false }
+);
+
 // Terminal scroll positions, kept while a pane remounts. Key: paneId:tabId.
 const savedScroll = new Map<string, TerminalScrollState>();
+// Shell drawer open state is persisted PER PANE so reopening a window never
+// spawns a shell drawer + PTY in every pane at once.
+const SHELL_DRAWER_KEY_PREFIX = "shellDrawer.v1:";
 
 interface PaneProps {
   paneId: string;
@@ -158,18 +119,14 @@ interface PaneProps {
     ref: TerminalHandle | null
   ) => void;
   onMenuClick?: () => void;
-  onDispatchClick?: () => void;
-  onWorkflowsClick?: () => void;
-  onVerdictInboxClick?: () => void;
-  onFleetBoardClick?: () => void;
+  /** Primary-destination navigation overrides (default: open a view tab). */
   onTasksClick?: () => void;
   onProjectsClick?: () => void;
-  /** Mobile-only tab-bar destinations (desktop reaches them from Settings & tools and Ctrl/Cmd+K). */
-  onFleetManagementClick?: () => void;
-  onLiveWallClick?: () => void;
-  onAgentMonitorClick?: () => void;
-  onInsightClick?: () => void;
-  onActivityClick?: () => void;
+  onSearchClick?: () => void;
+  onFilesClick?: () => void;
+  onGitClick?: () => void;
+  onOpenView?: (view: ViewKind) => void;
+  /** Opens the Quick switcher dialog (mobile session menu). */
   onQuickSwitchClick?: () => void;
   onSelectSession?: (sessionId: string) => void;
   /** Display statuses, threaded to the Projects view's cards (optional; absent
@@ -178,13 +135,20 @@ interface PaneProps {
   /** Per-project actions the Projects view's cards offer (page-owned). */
   onNewSessionInProject?: (projectId: string) => void;
   onOpenTerminal?: (projectId: string) => void;
-  onStartDevServer?: (projectId: string) => void;
   /** Open a session from one of this pane's views, beside the view: switch to
    * a tab already showing it, else a new tab (the page's viewOpenTarget). */
   onOpenSessionInNewTab?: (sessionId: string) => void;
 }
 
-type ViewMode = "terminal" | "files" | "git" | "workers";
+type ViewMode = "terminal" | "files" | "git";
+
+function ViewEmptyState({ label }: { label: string }) {
+  return (
+    <div className="text-muted-foreground flex h-full w-full items-center justify-center px-4 text-center text-sm">
+      {label}
+    </div>
+  );
+}
 
 export const Pane = memo(function Pane({
   paneId,
@@ -192,23 +156,17 @@ export const Pane = memo(function Pane({
   projects,
   onRegisterTerminal,
   onMenuClick,
-  onDispatchClick,
-  onWorkflowsClick,
-  onVerdictInboxClick,
-  onFleetBoardClick,
   onTasksClick,
   onProjectsClick,
-  onFleetManagementClick,
-  onLiveWallClick,
-  onAgentMonitorClick,
-  onInsightClick,
-  onActivityClick,
+  onSearchClick,
+  onFilesClick,
+  onGitClick,
+  onOpenView,
   onQuickSwitchClick,
   onSelectSession,
   sessionStatuses,
   onNewSessionInProject,
   onOpenTerminal,
-  onStartDevServer,
   onOpenSessionInNewTab,
 }: PaneProps) {
   const { isMobile } = useViewport();
@@ -230,26 +188,34 @@ export const Pane = memo(function Pane({
   } = usePanes();
 
   const [viewMode, setViewMode] = useState<ViewMode>("terminal");
-  const [fleetSelection, setFleetSelection] = useState<{
-    runId: string;
-    taskId?: string;
-    requestKey: string;
-  } | null>(null);
   // The right-side drawer shows Git OR Files — never both. Persisted per-pane
   // (paneId is stable across reloads). Starts closed; the key is versioned so
   // panes saved while Git was the default start closed once (lib/pane-drawer.ts).
-  const [rightDrawer, setRightDrawer] = useState<RightDrawer>(() =>
-    typeof window === "undefined"
-      ? null
-      : parseRightDrawer(
-          localStorage.getItem(`${RIGHT_DRAWER_KEY_PREFIX}${paneId}`)
-        )
-  );
+  const [rightDrawer, setRightDrawer] = useState<RightDrawer>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      return parseRightDrawer(
+        localStorage.getItem(`${RIGHT_DRAWER_KEY_PREFIX}${paneId}`)
+      );
+    } catch {
+      return null;
+    }
+  });
   const [shellDrawerOpen, setShellDrawerOpen] = useState(() => {
     if (typeof window === "undefined") return false;
-    const stored = localStorage.getItem("shellDrawerOpen");
-    return stored === "true";
+    try {
+      return (
+        localStorage.getItem(`${SHELL_DRAWER_KEY_PREFIX}${paneId}`) === "true"
+      );
+    } catch {
+      return false;
+    }
   });
+  // Root for the transient Files overlay when opened from a file outside the
+  // focused session's root (or with no session root in this pane at all).
+  const [filesOverlayRoot, setFilesOverlayRoot] = useState<string | undefined>(
+    undefined
+  );
   // Full-screen prompt composer — sends straight to this pane's active terminal.
   const [showCompose, setShowCompose] = useState(false);
   const terminalRefs = useRef<Map<string, TerminalHandle | null>>(new Map());
@@ -262,66 +228,61 @@ export const Pane = memo(function Pane({
     ? (terminalRefs.current.get(activeTab.id) ?? null)
     : null;
   const isFocused = focusedPaneId === paneId;
-  const session = activeTab
+  const activeSession = activeTab
     ? sessions.find((s) => s.id === activeTab.sessionId)
-    : null;
+    : undefined;
 
-  // Files view root: the session's LIVE pane cwd when the backend reports one
-  // (the terminal may have cd'd — e.g. into a git worktree — since the session
-  // was created), else the creation-time working_directory. Shares the status
-  // poll's query cache, so this adds no extra network traffic.
-  const liveCwd = useSessionLiveCwd(session?.id);
-  const filesRoot = liveCwd ?? session?.working_directory;
+  // The pane's last focused session backs Files, Git and Search surfaces when a
+  // view tab (which owns no session of its own) is active in this pane. On mount
+  // with a view tab already active (restored layout), fall back to this pane's
+  // own terminal tab session. It stays per pane, so every pane's Files/Git/
+  // Search root is independent.
+  const lastSessionRef = useRef<Session | undefined>(undefined);
+  useEffect(() => {
+    if (activeSession) lastSessionRef.current = activeSession;
+  }, [activeSession]);
+  const paneFallbackSession = useMemo(() => {
+    for (const t of paneData.tabs) {
+      if (!isViewTab(t.view) && t.sessionId) {
+        const found = sessions.find((s) => s.id === t.sessionId);
+        if (found) return found;
+      }
+    }
+    return undefined;
+  }, [paneData.tabs, sessions]);
+  const focusedSession =
+    activeSession ?? lastSessionRef.current ?? paneFallbackSession;
+
+  // Files root: the focused session's LIVE pane cwd when the backend reports
+  // one (the terminal may have cd'd — e.g. into a git worktree — since the
+  // session was created), else the creation-time working_directory. Shares the
+  // status poll's query cache, so this adds no extra network traffic.
+  const liveCwd = useSessionLiveCwd(focusedSession?.id);
+  const filesRoot = liveCwd ?? focusedSession?.working_directory;
 
   // GIT surfaces root: the REPO containing the Files root — git's porcelain
   // paths and per-file pathspecs are repo-ROOT relative even when run from a
   // subdirectory, so anchoring on a subdir cwd breaks every per-file action.
   // A non-repo cwd keeps git on the stored directory (the Files view still
-  // follows the live cwd).
+  // follows the live cwd). For a worktree session this is its worktree checkout.
   const { data: resolvedRepoRoot } = useGitRepoRoot(filesRoot ?? "");
   const gitRoot = resolveGitSurfacesRoot(
     resolvedRepoRoot,
     filesRoot,
-    session?.working_directory
+    focusedSession?.working_directory
   );
 
   // File editor state - lifted here so it persists across view switches
   const fileEditor = useFileEditor();
 
-  // Check if this session is a conductor (has workers)
-  const workerCount = useMemo(() => {
-    if (!session) return 0;
-    return sessions.filter((s) => s.conductor_session_id === session.id).length;
-  }, [session, sessions]);
-
-  const isConductor = workerCount > 0;
-
-  // Get current project and its repositories
-  const currentProject = useMemo(() => {
-    if (!session?.project_id) return null;
-    return projects.find((p) => p.id === session.project_id) || null;
-  }, [session?.project_id, projects]);
-
-  // Type assertion for repositories (projects passed here should have repositories)
-  const projectRepositories = useMemo(() => {
-    if (!currentProject) return [];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (currentProject as any).repositories || [];
-  }, [currentProject]);
-
-  // A multi-repo "workspace" session: its working_directory holds one git worktree
-  // per picked sub-repo (paths in worktree_paths). Show THOSE in the Git panel (the
-  // session's actual edits live there), not the project's original checkouts.
-  const workspacePaths = useMemo(
-    () => parseWorktreePaths(session?.worktree_paths),
-    [session?.worktree_paths]
-  );
-  const effectiveRepositories = useMemo(
+  const searchProjects = useMemo(
     () =>
-      workspacePaths.length > 0
-        ? worktreePathsToRepositories(workspacePaths, session?.project_id ?? "")
-        : projectRepositories,
-    [workspacePaths, session?.project_id, projectRepositories]
+      projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        directory: p.directory,
+      })),
+    [projects]
   );
 
   // Watch for file open requests
@@ -333,31 +294,53 @@ export const Pane = memo(function Pane({
   useEffect(() => {
     setViewMode("terminal");
     if (!fileEditor.hasUnsavedChanges) fileEditor.reset();
-  }, [session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    setFilesOverlayRoot(undefined);
+  }, [activeSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Persist drawer states
+  // Persist drawer states (per pane, storage-denial safe)
   useEffect(() => {
-    localStorage.setItem(
-      `${RIGHT_DRAWER_KEY_PREFIX}${paneId}`,
-      rightDrawer ?? "none"
-    );
+    try {
+      localStorage.setItem(
+        `${RIGHT_DRAWER_KEY_PREFIX}${paneId}`,
+        rightDrawer ?? "none"
+      );
+    } catch {
+      // Ignore storage failures in private or restricted contexts.
+    }
   }, [rightDrawer, paneId]);
 
   useEffect(() => {
-    localStorage.setItem("shellDrawerOpen", String(shellDrawerOpen));
-  }, [shellDrawerOpen]);
+    try {
+      localStorage.setItem(
+        `${SHELL_DRAWER_KEY_PREFIX}${paneId}`,
+        String(shellDrawerOpen)
+      );
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [shellDrawerOpen, paneId]);
+
+  // Open a file in this pane's Files surface (editor overlay). Falls back to
+  // the file's own directory when this pane has no session root yet, so the
+  // overlay always mounts and never leaves a blank main area.
+  const handleOpenFile = useCallback(
+    (filePath: string, line?: number) => {
+      setFilesOverlayRoot(filesRoot ?? dirName(filePath));
+      setViewMode("files");
+      void fileEditor.openFile(filePath, line);
+    },
+    [filesRoot, fileEditor]
+  );
 
   // Handle file open requests (only if this pane is focused)
   useEffect(() => {
-    if (fileOpenRequest && isFocused && session) {
-      // Switch to files view
-      setViewMode("files");
+    if (fileOpenRequest && isFocused) {
       // Open the file at the requested line (#23 — terminal links, code search)
-      fileEditor.openFile(fileOpenRequest.path, fileOpenRequest.line);
+      handleOpenFile(fileOpenRequest.path, fileOpenRequest.line);
       // Clear the request
       fileOpenActions.clearRequest();
     }
-  }, [fileOpenRequest, isFocused, session, fileEditor]);
+  }, [fileOpenRequest, isFocused, handleOpenFile]);
 
   // Handle keyboard pane-commands — only the focused pane reacts, then clears
   // the request (mirrors the fileOpen handler above). Lets global chords drive
@@ -366,10 +349,18 @@ export const Pane = memo(function Pane({
     if (!paneCommand || !isFocused) return;
     switch (paneCommand.command) {
       case "toggle-git":
-        setRightDrawer((d) => (d === "git" ? null : "git"));
+        if (isMobile) {
+          setViewMode((m) => (m === "git" ? "terminal" : "git"));
+        } else {
+          setRightDrawer((d) => (d === "git" ? null : "git"));
+        }
         break;
       case "toggle-files":
-        setRightDrawer((d) => (d === "files" ? null : "files"));
+        if (isMobile) {
+          setViewMode((m) => (m === "files" ? "terminal" : "files"));
+        } else {
+          setRightDrawer((d) => (d === "files" ? null : "files"));
+        }
         break;
       case "toggle-shell":
         setShellDrawerOpen((prev) => !prev);
@@ -394,7 +385,15 @@ export const Pane = memo(function Pane({
         break;
     }
     paneCommandActions.clear();
-  }, [paneCommand, isFocused, paneData, paneId, switchTab, terminalRef]);
+  }, [
+    paneCommand,
+    isFocused,
+    isMobile,
+    paneData,
+    paneId,
+    switchTab,
+    terminalRef,
+  ]);
 
   const handleFocus = useCallback(
     (e: React.MouseEvent) => {
@@ -429,18 +428,6 @@ export const Pane = memo(function Pane({
     });
   }, [activeTab?.id, detachSession, paneId]);
 
-  const handleOpenFleetRun = useCallback(
-    (runId: string, taskId?: string) => {
-      setFleetSelection({
-        runId,
-        taskId,
-        requestKey: `${Date.now()}:${Math.random().toString(36).slice(2)}`,
-      });
-      addViewTab(paneId, "fleet-management");
-    },
-    [addViewTab, paneId]
-  );
-
   // Create ref callback for a specific tab
   const getTerminalRef = useCallback(
     (tabId: string) => (handle: TerminalHandle | null) => {
@@ -455,7 +442,7 @@ export const Pane = memo(function Pane({
 
   // Create onConnected callback for a specific tab
   const getTerminalConnectedHandler = useCallback(
-    (tab: (typeof paneData.tabs)[0]) => () => {
+    (tab: TabData) => () => {
       console.log(
         `[Stoa] Terminal connected for pane: ${paneId}, tab: ${tab.id}`
       );
@@ -537,10 +524,9 @@ export const Pane = memo(function Pane({
       const filePath = gitChangeEditorPath(file, gitRoot);
       if (!filePath) return;
 
-      setViewMode("files");
-      void fileEditor.openFile(filePath);
+      handleOpenFile(filePath);
     },
-    [fileEditor, gitRoot]
+    [gitRoot, handleOpenFile]
   );
 
   // Insert a saved snippet (from the shared store the mobile toolbar also uses)
@@ -601,7 +587,9 @@ export const Pane = memo(function Pane({
     () => getSwitchableSessionOrder(sessions, projects),
     [sessions, projects]
   );
-  const currentIndex = session ? switchOrder.indexOf(session.id) : -1;
+  const currentIndex = activeSession
+    ? switchOrder.indexOf(activeSession.id)
+    : -1;
   const SWIPE_THRESHOLD = 120;
 
   const handleTouchStart = useCallback(
@@ -632,87 +620,36 @@ export const Pane = memo(function Pane({
     [viewMode, currentIndex, switchOrder, onSelectSession]
   );
 
+  const openDestination = useCallback(
+    (view: ViewKind) => {
+      if (onOpenView) onOpenView(view);
+      else addViewTab(paneId, view);
+    },
+    [addViewTab, onOpenView, paneId]
+  );
+
+  // Mobile "Back to terminal" from a view tab: activate one of THIS pane's
+  // terminal tabs (preferring the last terminal tab in the strip), never a
+  // view tab, and focus its terminal once shown.
+  const handleBackToTerminal = useCallback(() => {
+    const terminals = paneData.tabs.filter((t) => !isViewTab(t.view));
+    const target = terminals[terminals.length - 1];
+    if (!target) return;
+    setViewMode("terminal");
+    if (target.id !== activeTab?.id) switchTab(paneId, target.id);
+    requestAnimationFrame(() => {
+      terminalRefs.current.get(target.id)?.focus();
+    });
+  }, [paneData.tabs, switchTab, paneId, activeTab?.id]);
+
   // Render the component for a non-terminal VIEW tab. One place wires every
-  // fleet view to this pane's handlers, so the mobile + desktop tab-render paths
-  // share it (no per-view if-blocks duplicated across both). An unknown view kind
-  // returns null (renders an empty pane) rather than mis-rendering a terminal.
+  // surviving view to this pane's handlers, so the mobile + desktop tab-render
+  // paths share it (no per-view if-blocks duplicated across both). An unknown
+  // view kind returns null (renders an empty pane) rather than mis-rendering a
+  // terminal.
   function renderPaneView(tab: TabData) {
+    const isTabVisible = tab.id === activeTab?.id && viewMode === "terminal";
     switch (tab.view) {
-      case "workflows":
-        return (
-          <WorkflowsView
-            tabId={tab.id}
-            sessions={sessions}
-            onOpenSession={onSelectSession}
-            onOpenSessionInNewTab={onOpenSessionInNewTab}
-            onOpenDispatch={onDispatchClick}
-            onOpenVerdictInbox={onVerdictInboxClick}
-            onOpenFleetBoard={onFleetBoardClick}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        );
-      case "fleet-board":
-        return (
-          <FleetBoardView
-            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
-            onOpenDispatch={onDispatchClick}
-            onOpenWorkflows={onWorkflowsClick}
-            onOpenVerdictInbox={onVerdictInboxClick}
-            onOpenFleetRun={handleOpenFleetRun}
-            sessions={sessions}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        );
-      case "fleet-management":
-        return (
-          <FleetManagementView
-            initialRunId={fleetSelection?.runId}
-            initialTaskId={fleetSelection?.taskId}
-            selectionKey={fleetSelection?.requestKey}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        );
-      case "analytics":
-        return <AnalyticsView onClose={() => closeTab(paneId, tab.id)} />;
-      case "dispatch":
-        return (
-          <DispatchView
-            onOpenWorkflows={onWorkflowsClick}
-            onOpenVerdictInbox={onVerdictInboxClick}
-            onOpenFleetBoard={onFleetBoardClick}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        );
-      case "verdict-inbox":
-        return (
-          <VerdictInboxView
-            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
-            onOpenDispatch={onDispatchClick}
-            onOpenWorkflows={onWorkflowsClick}
-            onOpenFleetBoard={onFleetBoardClick}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        );
-      case "live-wall":
-        return (
-          <LiveWallView
-            sessions={sessions}
-            sessionStatuses={sessionStatuses}
-            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        );
-      case "agent-monitor":
-        return (
-          <AgentMonitorView
-            sessions={sessions}
-            sessionStatuses={sessionStatuses}
-            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
-            onClose={() => closeTab(paneId, tab.id)}
-          />
-        );
-      case "activity":
-        return <ActivityView onClose={() => closeTab(paneId, tab.id)} />;
       case "tasks":
         return (
           <TasksView
@@ -725,16 +662,57 @@ export const Pane = memo(function Pane({
           <ProjectsView
             sessions={sessions}
             sessionStatuses={sessionStatuses}
-            activeSessionId={activeTab?.sessionId ?? undefined}
+            activeSessionId={
+              activeTab?.sessionId ?? focusedSession?.id ?? undefined
+            }
             onSelectSession={(id) => {
               onSelectSession?.(id);
             }}
             onOpenSessionInTab={onOpenSessionInNewTab}
             onNewSessionInProject={onNewSessionInProject}
             onOpenTerminal={onOpenTerminal}
-            onStartDevServer={onStartDevServer}
             onClose={() => closeTab(paneId, tab.id)}
           />
+        );
+      case "search":
+        return (
+          <SearchView
+            initialRootPath={filesRoot}
+            selectedSessionId={focusedSession?.id ?? null}
+            sessions={sessions}
+            projects={searchProjects}
+            onOpenFile={handleOpenFile}
+            onOpenSession={onOpenSessionInNewTab ?? onSelectSession}
+            onOpenProject={() => openDestination("projects")}
+            onClose={() => closeTab(paneId, tab.id)}
+          />
+        );
+      case "files":
+        // While the Files overlay covers this tab, only the overlay mounts a
+        // FileExplorer — two FileExplorers must not share one `fileEditor`.
+        if (viewMode !== "terminal") return null;
+        return filesRoot ? (
+          <FileExplorer
+            workingDirectory={filesRoot}
+            fileEditor={fileEditor}
+            onAddToAgent={terminalRef ? handleAddToAgent : undefined}
+            active={isTabVisible}
+          />
+        ) : (
+          <ViewEmptyState label="Open a session to browse its files." />
+        );
+      case "git":
+        return gitRoot ? (
+          <GitPanel
+            // Remount on a repo switch: a diff/selection opened against
+            // the OLD repo must not stage or discard in the new one.
+            key={gitRoot}
+            workingDirectory={gitRoot}
+            active={isTabVisible}
+            onOpenFile={handleGitFileOpen}
+          />
+        ) : (
+          <ViewEmptyState label="Open a session to view its Git changes." />
         );
       default:
         return null;
@@ -742,14 +720,22 @@ export const Pane = memo(function Pane({
   }
 
   // The pane's content, shared by both layouts; only the container differs.
+  // Every terminal tab mounts ONE Terminal (keyed by tab id through the wrapper
+  // div) and stays CSS-hidden when inactive — no duplicated sockets, one PTY
+  // attachment per logical mounted tab.
   const content = (
     <>
-      {/* Tabs - terminal or workflows */}
+      {/* Tabs - terminal or view */}
       {paneData.tabs.map((tab) => {
         const isActive = tab.id === activeTab?.id;
         if (isViewTab(tab.view)) {
           return (
-            <div key={tab.id} className={isActive ? "h-full w-full" : "hidden"}>
+            <div
+              key={tab.id}
+              className={
+                isActive && viewMode === "terminal" ? "h-full w-full" : "hidden"
+              }
+            >
               {(isActive || keepViewMountedWhenHidden(tab.view)) &&
                 renderPaneView(tab)}
             </div>
@@ -785,43 +771,29 @@ export const Pane = memo(function Pane({
         );
       })}
 
-      {/* Files */}
-      {filesRoot && (
-        <div className={viewMode === "files" ? "h-full" : "hidden"}>
+      {/* Files overlay (view-mode switch / opened file) — one per pane, only
+          mounted while active so view tabs never duplicate it. */}
+      {(filesOverlayRoot ?? filesRoot) && viewMode === "files" && (
+        <div className="h-full">
           <FileExplorer
-            workingDirectory={filesRoot}
+            workingDirectory={(filesOverlayRoot ?? filesRoot)!}
             fileEditor={fileEditor}
-            onAddToAgent={handleAddToAgent}
-            active={viewMode === "files"}
+            onAddToAgent={terminalRef ? handleAddToAgent : undefined}
           />
         </div>
       )}
 
-      {/* Git - mobile only */}
-      {isMobile && gitRoot && (
-        <div className={viewMode === "git" ? "h-full" : "hidden"}>
+      {/* Git overlay - mobile only (desktop uses the right Git drawer) */}
+      {isMobile && gitRoot && viewMode === "git" && (
+        <div className="h-full">
           <GitPanel
             // Remount on a repo switch: a diff/selection opened against
             // the OLD repo must not stage or discard in the new one.
             key={gitRoot}
             workingDirectory={gitRoot}
-            projectId={currentProject?.id}
-            repositories={effectiveRepositories}
-            repoPaths={workspacePaths.length > 0 ? workspacePaths : undefined}
             onOpenFile={handleGitFileOpen}
           />
         </div>
-      )}
-
-      {/* Workers */}
-      {viewMode === "workers" && session && (
-        <ConductorPanel
-          conductorSessionId={session.id}
-          onAttachToWorker={(workerId) => {
-            setViewMode("terminal");
-            onSelectSession?.(workerId);
-          }}
-        />
       )}
     </>
   );
@@ -836,26 +808,29 @@ export const Pane = memo(function Pane({
       {/* Tab Bar - Mobile vs Desktop */}
       {isMobile ? (
         <MobileTabBar
-          session={session}
+          session={activeSession}
           sessions={sessions}
           projects={projects}
           viewMode={viewMode}
-          isConductor={isConductor}
-          workerCount={workerCount}
+          activeViewLabel={
+            isViewTab(activeTab?.view)
+              ? viewMeta(activeTab?.view)?.label
+              : undefined
+          }
+          isViewTabActive={isViewTab(activeTab?.view)}
+          onBackToTerminal={handleBackToTerminal}
           onMenuClick={onMenuClick}
-          onDispatchClick={onDispatchClick}
-          onWorkflowsClick={onWorkflowsClick}
-          onVerdictInboxClick={onVerdictInboxClick}
-          onFleetBoardClick={onFleetBoardClick}
-          onTasksClick={onTasksClick}
-          onProjectsClick={onProjectsClick}
-          onFleetManagementClick={onFleetManagementClick}
-          onLiveWallClick={onLiveWallClick}
-          onAgentMonitorClick={onAgentMonitorClick}
-          onInsightClick={onInsightClick}
-          onActivityClick={onActivityClick}
+          onTasksClick={onTasksClick ?? (() => openDestination("tasks"))}
+          onProjectsClick={
+            onProjectsClick ?? (() => openDestination("projects"))
+          }
+          onSearchClick={onSearchClick ?? (() => openDestination("search"))}
+          onFilesClick={onFilesClick ?? (() => openDestination("files"))}
+          onGitClick={onGitClick ?? (() => openDestination("git"))}
           onQuickSwitchClick={onQuickSwitchClick}
-          onComposeClick={session ? () => setShowCompose(true) : undefined}
+          onComposeClick={
+            activeSession ? () => setShowCompose(true) : undefined
+          }
           onViewModeChange={setViewMode}
           onSelectSession={onSelectSession}
         />
@@ -863,12 +838,11 @@ export const Pane = memo(function Pane({
         <DesktopTabBar
           tabs={paneData.tabs}
           activeTabId={paneData.activeTabId}
-          session={session}
+          session={activeSession}
           sessions={sessions}
+          hasWorkspace={Boolean(filesRoot)}
           viewMode={viewMode}
           isFocused={isFocused}
-          isConductor={isConductor}
-          workerCount={workerCount}
           canSplit={canSplit}
           canClose={canClose}
           hasAttachedTmux={!!activeTab?.attachedTmux}
@@ -897,7 +871,7 @@ export const Pane = memo(function Pane({
           onClose={() => close(paneId)}
           onDetach={handleDetach}
           // viewMode is per pane, so it stays "terminal" on a view tab
-          // (Live Wall/…) — which has no terminal ref to act on.
+          // (Tasks/Projects/…) — which has no terminal ref to act on.
           showTerminalActions={
             viewMode === "terminal" && !!activeTab && !isViewTab(activeTab.view)
           }
@@ -911,7 +885,7 @@ export const Pane = memo(function Pane({
             terminalRef?.attachSelectionToAgent()
           }
           onSnippetInsert={handleSnippetInsert}
-          onCompose={session ? () => setShowCompose(true) : undefined}
+          onCompose={activeSession ? () => setShowCompose(true) : undefined}
         />
       )}
 
@@ -941,14 +915,15 @@ export const Pane = memo(function Pane({
               </ResizablePanel>
 
               {/* Shell drawer - under main content */}
-              {shellDrawerOpen && session?.working_directory && (
+              {shellDrawerOpen && filesRoot && (
                 <>
                   <ResizablePanelHandle className="bg-border/30 hover:bg-primary/30 active:bg-primary/50 h-px cursor-row-resize transition-colors" />
                   <ResizablePanel defaultSize={30} minSize={10}>
                     <ShellDrawer
-                      key={session.working_directory}
+                      key={`${paneId}:${filesRoot}`}
+                      paneId={paneId}
                       onOpenChange={setShellDrawerOpen}
-                      workingDirectory={session.working_directory}
+                      workingDirectory={filesRoot}
                     />
                   </ResizablePanel>
                 </>
@@ -957,27 +932,23 @@ export const Pane = memo(function Pane({
           </ResizablePanel>
 
           {/* Right drawer - Git OR Files (mutually exclusive), full height */}
-          {rightDrawer && session?.working_directory && (
+          {rightDrawer && filesRoot && (
             <>
               <ResizablePanelHandle className="bg-border/30 hover:bg-primary/30 active:bg-primary/50 w-px cursor-col-resize transition-colors" />
               <ResizablePanel defaultSize={30} minSize={10}>
-                {rightDrawer === "git" ? (
+                {rightDrawer === "git" && gitRoot ? (
                   <GitDrawer
                     // Remount on a repo switch (see GitPanel above).
-                    key={gitRoot ?? session.working_directory}
+                    key={gitRoot}
                     onOpenChange={(o) => !o && setRightDrawer(null)}
-                    workingDirectory={gitRoot ?? session.working_directory}
-                    projectId={currentProject?.id}
-                    repositories={effectiveRepositories}
-                    repoPaths={
-                      workspacePaths.length > 0 ? workspacePaths : undefined
-                    }
+                    workingDirectory={gitRoot}
                     onOpenFile={handleGitFileOpen}
                   />
                 ) : (
                   <FileExplorerDrawer
+                    key={filesRoot}
                     onOpenChange={(o) => !o && setRightDrawer(null)}
-                    workingDirectory={filesRoot ?? session.working_directory}
+                    workingDirectory={filesRoot}
                   />
                 )}
               </ResizablePanel>
@@ -990,11 +961,11 @@ export const Pane = memo(function Pane({
           terminal, then closes. Uses xterm BRACKETED paste (not sendCommand,
           which is a raw write that would submit a multi-line prompt line-by-line)
           then a single Enter, and surfaces the terminal so the send is visible. */}
-      {showCompose && session && (
+      {showCompose && activeSession && (
         <PromptQueueModal
-          sessionId={session.id}
-          name={session.name}
-          workingDirectory={session.working_directory}
+          sessionId={activeSession.id}
+          name={activeSession.name}
+          workingDirectory={activeSession.working_directory}
           mode="compose"
           onSend={(text) => {
             terminalRef?.paste(text);

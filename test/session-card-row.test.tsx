@@ -20,21 +20,33 @@ import {
 } from "@testing-library/react";
 import { SessionCard } from "@/components/SessionCard";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { sessionDeepLinkPath } from "@/lib/session-deep-link";
 import type { Session } from "@/lib/db";
+import type { Project } from "@/lib/projects";
 
-const h = vi.hoisted(() => ({
-  muted: false,
-  mutate: vi.fn(),
-  toggleMute: vi.fn(),
+const mocks = vi.hoisted(() => ({
+  launchTmuxSession: vi.fn(async (_id: string) => {}),
+  getActiveBackend: vi.fn(async () => "tmux" as const),
+  copyText: vi.fn(async (_text: string) => true),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
 }));
 
-vi.mock("@/hooks/useSessionMute", () => ({
-  useSessionMute: () => ({ muted: h.muted, toggle: h.toggleMute }),
+vi.mock("@/lib/client/backend", () => ({
+  getActiveBackend: mocks.getActiveBackend,
+  launchTmuxSession: mocks.launchTmuxSession,
 }));
-vi.mock("@/data/sessions/queries", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/data/sessions/queries")>()),
-  useRespondToSession: () => ({ mutate: h.mutate, isPending: false }),
+vi.mock("@/lib/clipboard", () => ({
+  copyText: mocks.copyText,
 }));
+vi.mock("sonner", () => ({
+  toast: {
+    success: mocks.toastSuccess,
+    error: mocks.toastError,
+    warning: vi.fn(),
+  },
+}));
+
 // Stream calm owns the dot's shapes and colours (tested in its own file). A
 // neutral stub keeps this file about the row's own classes, and still shows
 // the row draws its dot through statusGlyph.
@@ -52,18 +64,9 @@ vi.mock("@/components/status-glyph", async () => {
 vi.mock("@/components/SessionDiffModal", () => ({
   SessionDiffModal: () => null,
 }));
-vi.mock("@/components/PreviewPanel", () => ({ PreviewPanel: () => null }));
-vi.mock("@/components/SnapshotTimeline", () => ({
-  SnapshotTimeline: () => null,
-}));
 vi.mock("@/components/PromptQueueModal", () => ({
   PromptQueueModal: () => null,
 }));
-vi.mock("@/components/SessionSummaryModal", () => ({
-  SessionSummaryModal: () => null,
-}));
-vi.mock("@/components/AutoModeDialog", () => ({ AutoModeDialog: () => null }));
-
 beforeAll(() => {
   // Radix Popper measures its anchor; jsdom has no ResizeObserver.
   vi.stubGlobal(
@@ -77,8 +80,11 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  h.muted = false;
-  h.mutate.mockClear();
+  mocks.launchTmuxSession.mockClear();
+  mocks.getActiveBackend.mockClear();
+  mocks.copyText.mockClear();
+  mocks.toastSuccess.mockClear();
+  mocks.toastError.mockClear();
 });
 
 afterEach(() => {
@@ -95,38 +101,48 @@ const fiveMinutesAgo = () =>
     .slice(0, 19)
     .replace("T", " ");
 
-function makeSession(overrides: Record<string, unknown> = {}): Session {
+function makeSession(overrides: Partial<Session> = {}): Session {
   return {
     id: "s1",
     name: "alpha",
     tmux_name: "stoa-alpha",
+    created_at: "2026-01-01 00:00:00",
     updated_at: fiveMinutesAgo(),
+    status: "idle",
     working_directory: "/repo",
-    parent_session_id: null,
+    current_directory: null,
     project_id: null,
-    agent_type: "claude",
-    auto_approve: 0,
+    worktree_id: null,
+    worktree_path: null,
     branch_name: null,
-    pr_url: null,
-    pr_number: null,
-    pr_status: null,
-    conductor_session_id: null,
+    parent_session_id: null,
+    claude_session_id: null,
+    model: "sonnet",
+    agent_type: "claude",
+    auto_approve: false,
+    approval_mode: "prompt",
+    settings_file: null,
+    launch_options_json: null,
+    task_occurrence_id: null,
     ...overrides,
-  } as unknown as Session;
+  };
 }
 
-const PR = {
-  pr_number: 12,
-  pr_status: "open",
-  pr_url: "https://example.com/pull/12",
-};
+const project = (id: string, name: string, directory: string): Project => ({
+  id,
+  name,
+  directory,
+  created_at: "2026-01-01 00:00:00",
+  updated_at: "2026-01-01 00:00:00",
+});
 
-// Every input that used to be its own badge, at once (mute comes from the hook).
-const everyBadge = (): Partial<Props> => ({
-  session: makeSession({ auto_approve: 1, parent_session_id: "p1", ...PR }),
-  verifyStatus: "fail",
-  verifyOutput: "1 test failed",
-  verifyRanAt: "2026-12-11 11:59:00",
+// Every signal input SessionCard passes to rowSignals, at once (auto-approve
+// keeps its own shield and is not a signal line).
+const everySignal = (): Partial<Props> => ({
+  session: makeSession({
+    auto_approve: true,
+    parent_session_id: "p1",
+  }),
   rateLimited: true,
   rateLimitResetAt: Date.now() + 5 * 60_000,
   conflictCount: 3,
@@ -162,27 +178,26 @@ const pastRenameGuard = () => new Promise((r) => setTimeout(r, 150));
 const tokens = (el: Element) =>
   (el.getAttribute("class") ?? "").split(/\s+/).filter(Boolean);
 
-const CASES: { name: string; props: () => Partial<Props>; muted?: boolean }[] =
-  [
-    { name: "idle", props: () => ({ tmuxStatus: "idle" }) },
-    {
-      name: "running",
-      props: () => ({ tmuxStatus: "running", lastLine: "Compiling" }),
-    },
-    {
-      name: "waiting",
-      props: () => ({ tmuxStatus: "waiting", hasPrompt: true }),
-    },
-    { name: "error", props: () => ({ tmuxStatus: "error" }) },
-    { name: "dead", props: () => ({ tmuxStatus: "dead" }) },
-    { name: "active", props: () => ({ isActive: true }) },
-    {
-      name: "selected",
-      props: () => ({ isSelected: true, isInSelectMode: true }),
-    },
-    { name: "select mode", props: () => ({ isInSelectMode: true }) },
-    { name: "every badge", props: everyBadge, muted: true },
-  ];
+const CASES: { name: string; props: () => Partial<Props> }[] = [
+  { name: "idle", props: () => ({ tmuxStatus: "idle" }) },
+  {
+    name: "running",
+    props: () => ({ tmuxStatus: "running", lastLine: "Compiling" }),
+  },
+  {
+    name: "waiting",
+    props: () => ({ tmuxStatus: "waiting", hasPrompt: true }),
+  },
+  { name: "error", props: () => ({ tmuxStatus: "error" }) },
+  { name: "dead", props: () => ({ tmuxStatus: "dead" }) },
+  { name: "active", props: () => ({ isActive: true }) },
+  {
+    name: "selected",
+    props: () => ({ isSelected: true, isInSelectMode: true }),
+  },
+  { name: "select mode", props: () => ({ isInSelectMode: true }) },
+  { name: "every signal", props: everySignal },
+];
 
 function openMenu() {
   fireEvent.keyDown(screen.getByRole("button", { name: "Session actions" }), {
@@ -217,7 +232,6 @@ describe("SessionCard row", () => {
       ).toEqual([]);
     };
     for (const c of CASES) {
-      h.muted = !!c.muted;
       const { row } = renderCard(c.props());
       expectFixedHeight(row, c.name);
       cleanup();
@@ -231,7 +245,6 @@ describe("SessionCard row", () => {
 
   it("no hue at rest", () => {
     for (const c of CASES) {
-      h.muted = !!c.muted;
       renderCard(c.props());
       const html = document.body.innerHTML;
       expect(html, c.name).not.toMatch(
@@ -253,16 +266,23 @@ describe("SessionCard row", () => {
     expect(unknown.querySelector('[data-status="dead"]')).toBeTruthy();
   });
 
-  it("one signal icon", () => {
-    h.muted = true;
-    const { container, onSelect } = renderCard(everyBadge());
+  it("one signal icon folds rate limit, shared checkout and fork in severity order", () => {
+    const { container, onSelect } = renderCard(everySignal());
     const signals = container.querySelectorAll("[data-row-signal]");
     expect(signals).toHaveLength(1);
-    const signal = screen.getByRole("button", {
-      name: (name) =>
-        name.includes("Verify failed") && name.includes("Notifications muted"),
-    });
-    expect(signal).toBe(signals[0]);
+    const signal = signals[0] as HTMLElement;
+    const label = signal.getAttribute("aria-label") ?? "";
+    expect(label).toContain("Rate limited, resets in about 5m");
+    expect(label).toContain(
+      "3 sessions share this working directory; their edits can overwrite each other."
+    );
+    expect(label).toContain("Forked session");
+    expect(label.indexOf("Rate limited")).toBeLessThan(
+      label.indexOf("3 sessions share")
+    );
+    expect(label.indexOf("3 sessions share")).toBeLessThan(
+      label.indexOf("Forked session")
+    );
     // The status dot is still drawn, with the row's status (idle here).
     expect(screen.getByTestId("status-dot").getAttribute("data-status")).toBe(
       "idle"
@@ -280,102 +300,97 @@ describe("SessionCard row", () => {
     );
     cleanup();
 
-    h.muted = false;
     const plain = renderCard();
     expect(plain.container.querySelectorAll("[data-row-signal]")).toHaveLength(
       0
     );
   });
 
-  it("signal by exception", () => {
+  it("signal by exception: info-only lines stay off the row and live in the menu, warn stays grey", () => {
     const icon = (container: HTMLElement) =>
       tokens(container.querySelector("[data-row-signal] svg")!);
 
-    // Info lines only (a pull request, a muted session): nothing on the row,
-    // the lines are in More.
-    h.muted = true;
+    // Info-only lines (a fork, or a branch name) draw no signal icon; menu carries them.
     const info = renderCard({
-      session: makeSession({ pr_number: 12, pr_status: "open" }),
+      session: makeSession({ parent_session_id: "p1", branch_name: "feat/x" }),
     });
     expect(info.container.querySelector("[data-row-signal]")).toBeNull();
     const menu = openMenu();
-    expect(within(menu).getByText("Pull request #12: open")).toBeTruthy();
-    expect(within(menu).getByText("Notifications muted")).toBeTruthy();
+    expect(within(menu).getByText("Forked session")).toBeTruthy();
+    expect(within(menu).getByText("feat/x")).toBeTruthy();
     cleanup();
-    h.muted = false;
 
     // Warn is grey: amber means needs you only.
     const warn = renderCard({ conflictCount: 2 });
     expect(icon(warn.container)).toContain("text-muted-foreground");
     expect(icon(warn.container)).not.toContain("text-status-waiting");
+    expect(icon(warn.container)).not.toContain("text-status-error");
     cleanup();
 
-    const danger = renderCard({ verifyStatus: "fail" });
-    expect(icon(danger.container)).toContain("text-status-error");
+    const rate = renderCard({ rateLimited: true });
+    expect(icon(rate.container)).toContain("text-muted-foreground");
   });
 
-  it("the menu's line dots: red for danger, grey for warn", () => {
+  it("the menu's line dots: grey for warn, fainter grey for info", () => {
     // Amber means needs you only: a warn line's dot is grey like the row's
     // warn icon, and an info line's dot is fainter still.
     renderCard({
-      session: makeSession({ pr_number: 12, pr_status: "open" }),
-      verifyStatus: "fail",
+      rateLimited: true,
       conflictCount: 2,
+      session: makeSession({ parent_session_id: "p1" }),
     });
     const menu = openMenu();
-    const dot = (line: RegExp) =>
+    const dot = (line: RegExp | string) =>
       tokens(within(menu).getByText(line).querySelector("span")!);
-    expect(dot(/^Verify failed/)).toContain("bg-status-error");
+    expect(dot(/^Rate limited/)).toContain("bg-muted-foreground");
+    expect(dot(/^Rate limited/)).not.toContain("bg-status-waiting");
     expect(dot(/^2 sessions share/)).toContain("bg-muted-foreground");
     expect(dot(/^2 sessions share/)).not.toContain("bg-status-waiting");
-    expect(dot(/^Pull request #12/)).toContain("bg-muted-foreground/50");
+    expect(dot("Forked session")).toContain("bg-muted-foreground/50");
   });
 
-  it("reset time is kept", () => {
-    // The clock times ride on every copy of a line: the signal's name, its
-    // tooltip, and the menu (the only path on a phone).
+  it("reset time is kept on the signal label, tooltip, and menu line", () => {
+    // The clock time rides on every copy of the rate-limit line: the signal's
+    // name, its tooltip, and the menu (the only path on a phone).
     const rateLimitResetAt = Date.now() + 5 * 60_000;
     const reset = `Rate limited, resets in about 5m · ${new Date(rateLimitResetAt).toLocaleTimeString()}`;
-    const verify = `Verify could not run · ${new Date("2026-12-11T11:59:00Z").toLocaleTimeString()}`;
     const { container } = renderCard({
       rateLimited: true,
       rateLimitResetAt,
-      verifyStatus: "error",
-      verifyRanAt: "2026-12-11 11:59:00",
     });
     const signal = container.querySelector("[data-row-signal]")!;
-    expect(signal.getAttribute("aria-label")).toBe(`${verify}. ${reset}`);
+    expect(signal.getAttribute("aria-label")).toBe(reset);
 
     fireEvent.focus(signal); // opens the tooltip
     expect(document.body.textContent).toContain(reset);
-    expect(document.body.textContent).toContain(verify);
 
     const menu = openMenu();
     expect(menu.textContent).toContain(reset);
-    expect(menu.textContent).toContain(verify);
   });
 
   it("a click inside the signal's tooltip does not open the session", () => {
+    const rateLimitResetAt = Date.now() + 5 * 60_000;
+    const resetLine = `Rate limited, resets in about 5m · ${new Date(rateLimitResetAt).toLocaleTimeString()}`;
     const { container, onSelect } = renderCard({
-      verifyStatus: "fail",
-      verifyOutput: "expected 1 to be 2",
+      rateLimited: true,
+      rateLimitResetAt,
     });
     // Keyboard focus opens the tooltip; it is portaled out of the row.
     fireEvent.focus(container.querySelector("[data-row-signal]")!);
-    const [output] = screen.getAllByText("expected 1 to be 2");
-    expect(container.contains(output)).toBe(false);
-    fireEvent.click(output);
+    const [line] = screen.getAllByText(resetLine);
+    expect(container.contains(line)).toBe(false);
+    fireEvent.click(line);
     expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("the shield stays", () => {
-    renderCard({ session: makeSession({ auto_approve: 1 }) });
+    renderCard({ session: makeSession({ auto_approve: true }) });
     expect(screen.getByRole("button", { name: SHIELD })).toBeTruthy();
     cleanup();
 
     const { container } = renderCard({
-      session: makeSession({ auto_approve: 1 }),
-      verifyStatus: "fail",
+      session: makeSession({ auto_approve: true }),
+      rateLimited: true,
     });
     const shield = screen.getByRole("button", { name: SHIELD });
     expect(shield.nextElementSibling).toBe(
@@ -383,13 +398,13 @@ describe("SessionCard row", () => {
     );
   });
 
-  it("the worker tag can shrink", () => {
-    // At the narrowest sidebar a hovered worker row leaves the name no room;
-    // a tag that cannot shrink would then paint over the shield.
-    renderCard({ session: makeSession({ conductor_session_id: "c1" }) });
-    const tag = tokens(screen.getByText("claude"));
-    expect(tag).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
-    expect(tag).not.toContain("shrink-0");
+  it("the session name truncates and can shrink", () => {
+    const longName = "a-very-long-session-name-that-must-truncate";
+    renderCard({ session: makeSession({ name: longName }) });
+    const nameSpan = tokens(screen.getByText(longName));
+    expect(nameSpan).toEqual(
+      expect.arrayContaining(["min-w-0", "truncate", "flex-1"])
+    );
   });
 
   it("detail", () => {
@@ -434,29 +449,25 @@ describe("SessionCard row", () => {
     expect(current?.getAttribute("title")).toBe("alpha · running · Compiling");
   });
 
-  it("stop", () => {
+  it("relaunch is offered for stopped sessions and never as a Stop button", async () => {
     for (const status of ["idle", "running", "waiting", "error"] as const) {
       renderCard({ tmuxStatus: status });
-      expect(
-        screen.getByRole("button", { name: "Stop alpha" }),
-        status
-      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Stop alpha" })).toBeNull();
+      openMenu();
+      expect(menuItemTexts()).not.toContain("Relaunch session");
       cleanup();
     }
-    renderCard({ tmuxStatus: "dead" });
-    expect(screen.queryByRole("button", { name: "Stop alpha" })).toBeNull();
-    cleanup();
 
-    const { onSelect } = renderCard({ tmuxStatus: "running" });
-    fireEvent.click(screen.getByRole("button", { name: "Stop alpha" }));
-    expect(h.mutate).toHaveBeenCalledTimes(1);
-    expect(h.mutate).toHaveBeenCalledWith(
-      { sessionId: "s1", action: "stop" },
-      expect.objectContaining({ onError: expect.any(Function) })
+    renderCard({ tmuxStatus: "dead" });
+    openMenu();
+    expect(menuItemTexts()).not.toContain("Stop session");
+    const item = screen.getByRole("menuitem", { name: "Relaunch session" });
+    fireEvent.click(item);
+
+    await waitFor(() =>
+      expect(mocks.launchTmuxSession).toHaveBeenCalledWith("s1")
     );
-    expect(onSelect).not.toHaveBeenCalled();
-    // Hidden at once after the tap (re-armed by the next status change).
-    expect(screen.queryByRole("button", { name: "Stop alpha" })).toBeNull();
+    await waitFor(() => expect(mocks.getActiveBackend).toHaveBeenCalled());
   });
 
   it("rename", () => {
@@ -494,7 +505,7 @@ describe("SessionCard row", () => {
     }
   });
 
-  it("keyboard rename and stop hand focus back to the row", async () => {
+  it("keyboard rename hands focus back to the row", async () => {
     const { row, onRename } = renderCard({ tmuxStatus: "running" });
     const primary = () => row.querySelector("[data-row-primary]");
 
@@ -513,13 +524,6 @@ describe("SessionCard row", () => {
     fireEvent.change(input, { target: { value: "beta" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onRename).toHaveBeenCalledWith("s1", "beta");
-    expect(document.activeElement).toBe(primary());
-
-    // Stop vanishes when pressed; focus moves to the row, not to <body>.
-    const stop = screen.getByRole("button", { name: "Stop alpha" });
-    act(() => stop.focus());
-    fireEvent.click(stop);
-    expect(screen.queryByRole("button", { name: "Stop alpha" })).toBeNull();
     expect(document.activeElement).toBe(primary());
   });
 
@@ -540,33 +544,35 @@ describe("SessionCard row", () => {
     }
   });
 
-  it("menu carries the touch path", () => {
-    h.muted = true;
-    const projects = [
-      {
-        id: "p1",
-        name: "Other project",
-        working_directory: "/repo-b",
-        devServers: [],
-      },
-    ] as unknown as Props["projects"];
-    renderCard({
-      session: makeSession({ auto_approve: 1, ...PR }),
-      verifyStatus: "fail",
+  it("menu carries the touch path and clean grouping/fork/delete items", () => {
+    const onDelete = vi.fn();
+    const onFork = vi.fn();
+    const projects = [project("p1", "Other project", "/repo-b")];
+    const { onSelect } = renderCard({
+      session: makeSession({
+        auto_approve: true,
+        parent_session_id: "parent-1",
+        branch_name: "feat/touch",
+      }),
+      rateLimited: true,
+      rateLimitResetAt: Date.now() + 5 * 60_000,
       projects,
       onMoveToProject: vi.fn(),
+      onDelete,
+      onFork,
     });
     const menu = openMenu();
 
     const items = menuItemTexts();
-    expect(items).toContain("Stop session");
-    expect(items).toContain("Open pull request #12");
+    expect(items).toContain("Open session");
+    expect(items).toContain("Fork session");
+    expect(items).toContain("Delete session");
     expect(items).not.toContain("Export");
     for (const line of [
       "Auto-approve is on: this agent runs tool calls without asking",
-      "Verify failed",
-      "Pull request #12: open",
-      "Notifications muted",
+      /^Rate limited, resets in about 5m/,
+      "Forked session",
+      "feat/touch",
     ]) {
       expect(within(menu).getByText(line)).toBeTruthy();
     }
@@ -581,18 +587,21 @@ describe("SessionCard row", () => {
     expect(menuItemTexts()).toContain("Other project");
     expectTouchHeight();
 
-    fireEvent.click(screen.getByRole("menuitem", { name: "Stop session" }));
-    expect(h.mutate).toHaveBeenCalledTimes(1);
-    expect(h.mutate).toHaveBeenCalledWith(
-      { sessionId: "s1", action: "stop" },
-      expect.anything()
-    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete session" }));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onDelete).toHaveBeenCalledWith("s1");
+    expect(onSelect).not.toHaveBeenCalled();
     cleanup();
 
     // The context menu renders the same items, at the same height.
-    const { row } = renderCard({ session: makeSession(PR) });
+    const { row } = renderCard({
+      session: makeSession({ parent_session_id: "parent-1" }),
+      onDelete: vi.fn(),
+      onFork,
+    });
     fireEvent.contextMenu(row);
-    expect(menuItemTexts()).toContain("Stop session");
+    expect(menuItemTexts()).toContain("Delete session");
+    expect(menuItemTexts()).toContain("Fork session");
     expectTouchHeight();
   });
 
@@ -601,9 +610,7 @@ describe("SessionCard row", () => {
     // advice makes it about 800 px wide, off a phone. With 44 px items the
     // long-press menu and a long Move list outgrow a phone's height, so they
     // scroll, as More already does.
-    const projects = [
-      { id: "p1", name: "Other project", devServers: [] },
-    ] as unknown as Props["projects"];
+    const projects = [project("p1", "Other project", "/repo-b")];
     for (const path of ["More", "context menu"] as const) {
       const { row } = renderCard({
         conflictCount: 3,
@@ -636,17 +643,12 @@ describe("SessionCard row", () => {
     }
   });
 
-  it("moves to the destination folder and offers an explicit unfile action", () => {
+  it("moves grouping without overriding cwd and offers an explicit Unfile session action", () => {
     const onMoveToProject = vi.fn();
     const projects = [
-      { id: "p1", name: "First", working_directory: "/repo-a", devServers: [] },
-      {
-        id: "p2",
-        name: "Second",
-        working_directory: "/repo-b",
-        devServers: [],
-      },
-    ] as unknown as Props["projects"];
+      project("p1", "First", "/repo-a"),
+      project("p2", "Second", "/repo-b"),
+    ];
     renderCard({
       session: makeSession({ project_id: "p1" }),
       projects,
@@ -661,7 +663,8 @@ describe("SessionCard row", () => {
       }
     );
     fireEvent.click(screen.getByRole("menuitem", { name: "Second" }));
-    expect(onMoveToProject).toHaveBeenCalledWith("s1", "p2", "/repo-b");
+    // Two arguments only: no workingDirectory override is sent from the card.
+    expect(onMoveToProject).toHaveBeenCalledWith("s1", "p2");
     cleanup();
 
     onMoveToProject.mockClear();
@@ -677,20 +680,22 @@ describe("SessionCard row", () => {
         key: "ArrowRight",
       }
     );
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Unfile and move to home" })
-    );
-    expect(onMoveToProject).toHaveBeenCalledWith("s1", null, "~");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unfile session" }));
+    expect(onMoveToProject).toHaveBeenCalledWith("s1", null);
   });
 
   it("choosing from More does not select the row", () => {
     // The menu is portalled, but React bubbles its clicks to the row; the
     // content's click guard keeps a choice from also opening the session.
-    // Stop comes first: while renaming, the row ignores clicks anyway.
-    const { onSelect } = renderCard({ tmuxStatus: "running" });
+    const onDelete = vi.fn();
+    const { onSelect } = renderCard({
+      tmuxStatus: "running",
+      onDelete,
+    });
     openMenu();
-    fireEvent.click(screen.getByRole("menuitem", { name: "Stop session" }));
-    expect(h.mutate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete session" }));
+    expect(onDelete).toHaveBeenCalledWith("s1");
+    expect(onSelect).not.toHaveBeenCalled();
 
     openMenu();
     fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
@@ -723,53 +728,61 @@ describe("SessionCard row", () => {
     }
   });
 
-  it("the menu does not start on Stop", () => {
+  it("the menu does not start on a destructive item", () => {
     // A menu opened from the keyboard focuses its first item, so a second
-    // Enter there must not kill the session: Stop sits with Delete at the end.
-    renderCard({ session: makeSession(PR), onDelete: vi.fn() });
+    // Enter there must not delete the session: Delete sits at the end.
+    renderCard({ onDelete: vi.fn() });
     openMenu();
     const items = menuItemTexts();
-    expect(items[0]).not.toBe("Stop session");
-    expect(items.slice(-2)).toEqual(["Stop session", "Delete session"]);
+    expect(items[0]).toBe("Open session");
+    expect(items[items.length - 1]).toBe("Delete session");
+    expect(items).not.toContain("Stop session");
   });
 
-  it("menu opens the pull request, and offers no Stop for a stopped session", () => {
-    const open = vi.spyOn(window, "open").mockReturnValue(null);
-    renderCard({ session: makeSession(PR), tmuxStatus: "dead" });
+  it("fork is offered for agent sessions and never for a plain shell", () => {
+    const onFork = vi.fn();
+    const { onSelect } = renderCard({ onFork });
     openMenu();
-    expect(menuItemTexts()).not.toContain("Stop session");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Fork session" }));
+    expect(onFork).toHaveBeenCalledWith("s1");
+    expect(onSelect).not.toHaveBeenCalled();
+    cleanup();
 
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "Open pull request #12" })
-    );
-    expect(open).toHaveBeenCalledWith(
-      "https://example.com/pull/12",
-      "_blank",
-      "noopener,noreferrer"
-    );
-  });
-
-  it("does not repeat the PR link when the Create PR item already opens it", () => {
     renderCard({
-      session: makeSession({ branch_name: "feat/x", ...PR }),
-      onCreatePR: vi.fn(),
+      session: makeSession({ agent_type: "shell", model: null }),
+      onFork: vi.fn(),
     });
     openMenu();
-    const items = menuItemTexts();
-    expect(items).toContain("Open PR");
-    expect(items.some((text) => text?.startsWith("Open pull request"))).toBe(
-      false
-    );
+    expect(menuItemTexts()).not.toContain("Fork session");
   });
 
-  it("offers the PR link only for a web URL", () => {
-    renderCard({
-      session: makeSession({ ...PR, pr_url: "javascript:alert(1)" }),
-    });
+  it("copy deep link copies the session deep link without selecting the row", async () => {
+    const { onSelect } = renderCard();
     openMenu();
-    expect(
-      menuItemTexts().some((text) => text?.startsWith("Open pull request"))
-    ).toBe(false);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy deep link" }));
+    await waitFor(() =>
+      expect(mocks.copyText).toHaveBeenCalledWith(
+        `${window.location.origin}${sessionDeepLinkPath("s1")}`
+      )
+    );
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith("Deep link copied")
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("offers Open in new tab only when a tab handler is provided", () => {
+    renderCard();
+    openMenu();
+    expect(menuItemTexts()).not.toContain("Open in new tab");
+    cleanup();
+
+    const onOpenInTab = vi.fn();
+    const { onSelect } = renderCard({ onOpenInTab });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in new tab" }));
+    expect(onOpenInTab).toHaveBeenCalledWith("s1");
+    expect(onSelect).not.toHaveBeenCalled();
   });
 
   it("actions are revealed, not laid out", () => {

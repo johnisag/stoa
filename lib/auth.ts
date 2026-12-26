@@ -1,7 +1,9 @@
 /**
  * Auth + origin allowlist for the custom server (server.ts).
  *
- * Model (Jupyter / code-server style): a single shared token gates access.
+ * Model (Jupyter / code-server style): a single shared local Stoa token gates
+ * access, plus named admin device tokens (hash-only `auth_tokens` rows, resolved
+ * via `lib/tokens.ts` or an injected `resolveScope` for tests).
  * Loopback is trusted by default so local dev is frictionless; remote access
  * (LAN / Tailscale) needs the token. The browser carries it as a same-origin
  * HttpOnly cookie, so once a `?token=` URL is opened every fetch AND WebSocket
@@ -18,6 +20,7 @@ import { randomBytes, timingSafeEqual } from "crypto";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "fs";
 import path from "path";
 import { stoaHomeDir } from "./platform";
+import { resolveTokenScope } from "./tokens";
 
 export const COOKIE_NAME = "stoa_token";
 
@@ -26,7 +29,7 @@ const TOKEN_PATH = path.join(stoaHomeDir(), "token");
 let cachedToken: string | null | undefined; // undefined = not loaded, null = auth off
 
 /**
- * The server's auth token, or null when auth is disabled (STOA_AUTH=off).
+ * The server's local auth token, or null when auth is disabled (STOA_AUTH=off).
  * Resolution: STOA_AUTH=off → null; STOA_TOKEN env → that; else load (or
  * generate + persist to $STOA_HOME/token, 0600). Cached for the process.
  */
@@ -98,35 +101,12 @@ export function trustTailscale(): boolean {
   return process.env.STOA_TRUST_TAILSCALE === "1";
 }
 
-/** Extra allowed WS origins (reverse-proxy domains), from STOA_ALLOWED_ORIGINS. */
+/** Extra allowed HTTP/WS origins (reverse-proxy domains), from STOA_ALLOWED_ORIGINS. */
 export function configuredAllowedOrigins(): string[] {
   return (process.env.STOA_ALLOWED_ORIGINS || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-/**
- * Tunnel origins registered at runtime by `stoa share` — one per line in
- * $STOA_HOME/shared-origins. Read LIVE on each WS upgrade (unioned with the env
- * allowlist) so a share started AFTER the server is allow-listed without a
- * restart. Absent/unreadable → [] (fail-safe: an unknown origin is denied). Only a
- * process that can write STOA_HOME (which also holds the token) can add entries, so
- * this opens no new trust boundary; a malformed line is skipped by isOriginAllowed.
- */
-export const SHARED_ORIGINS_PATH = path.join(stoaHomeDir(), "shared-origins");
-
-export function readSharedOrigins(
-  filePath: string = SHARED_ORIGINS_PATH
-): string[] {
-  try {
-    return readFileSync(filePath, "utf-8")
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-  } catch {
-    return [];
-  }
 }
 
 /** Set-Cookie value for the auth cookie (HttpOnly, SameSite=Lax, 1y). */
@@ -235,10 +215,10 @@ function bearer(authHeader: string | undefined | null): string | null {
 }
 
 /**
- * Is a WebSocket Origin allowed for this Host? No Origin (non-browser client)
- * is allowed — the token still gates those. A browser Origin must be same-host
- * as the server, or explicitly allow-listed. Anything else is a cross-site
- * attempt and is rejected (CSWSH defense).
+ * Is a WebSocket / HTTP Origin allowed for this Host? No Origin (non-browser
+ * client) is allowed — the token still gates those. A browser Origin must be
+ * same-host as the server, or explicitly allow-listed via STOA_ALLOWED_ORIGINS.
+ * Anything else is a cross-site attempt and is rejected (CSWSH defense).
  */
 export function isOriginAllowed(
   origin: string | undefined | null,
@@ -264,13 +244,12 @@ export function isOriginAllowed(
   return false;
 }
 
-/** Access scope of a resolved credential. `observer` is a read-only spectator
- * (#46/#49); `admin` is full control. The legacy master token, a trusted address,
- * and auth-disabled all resolve to `admin`. */
-export type AuthScope = "admin" | "observer";
+/** Request/credential access scope. All local Stoa credentials are admin. */
+export type AuthScope = "admin";
 
-/** Resolve a DB-backed token to its scope, or null if it matches none. Injected
- * (server.ts supplies lib/tokens.ts's resolveTokenScope) so auth.ts stays pure. */
+/** Resolve a device token secret to its admin scope ("admin") or null if
+ * invalid/revoked. Defaults to lib/tokens.ts's hash-only `auth_tokens` lookup so
+ * minted device tokens authenticate out of the box; injectable for tests. */
 export type ScopeResolver = (token: string) => AuthScope | null;
 
 export type HttpAuthDecision =
@@ -279,20 +258,21 @@ export type HttpAuthDecision =
   | { type: "bootstrap"; token: string; scope: AuthScope }
   | { type: "deny" };
 
-/** The master token → admin (timing-safe); else a DB token → its scope. Returns
- * null when the presented value matches neither. */
+/** The server token or a valid admin device token resolves to admin
+ * (timing-safe for the server token); otherwise null. */
 function scopeOfToken(
   tok: string,
   serverToken: string,
-  resolveScope?: ScopeResolver
+  resolveScope: ScopeResolver
 ): AuthScope | null {
   if (safeEqual(tok, serverToken)) return "admin";
-  return resolveScope?.(tok) ?? null;
+  const resolved = resolveScope(tok);
+  return resolved === "admin" ? "admin" : null;
 }
 
-/** Decide HTTP access + the caller's SCOPE. Loopback/tailscale-trusted and
- * auth-disabled → admin; else a Bearer/cookie/query token resolves to admin (the
- * master token) or its DB scope. The CALLER enforces what a scope may reach. */
+/** Decide HTTP access. Loopback/tailscale-trusted and auth-disabled → admin;
+ * else a Bearer/cookie/query token must match the server token or a live admin
+ * device token. */
 export function decideHttpAuth(opts: {
   serverToken: string | null;
   remoteAddr?: string | null;
@@ -304,24 +284,25 @@ export function decideHttpAuth(opts: {
   resolveScope?: ScopeResolver;
 }): HttpAuthDecision {
   const { serverToken } = opts;
+  const resolveScope = opts.resolveScope ?? resolveTokenScope;
   if (serverToken === null) return { type: "allow", scope: "admin" }; // auth off
   if (isTrustedAddress(opts.remoteAddr, opts))
     return { type: "allow", scope: "admin" };
 
   const b = bearer(opts.authHeader);
   if (b) {
-    const s = scopeOfToken(b, serverToken, opts.resolveScope);
+    const s = scopeOfToken(b, serverToken, resolveScope);
     if (s) return { type: "allow", scope: s };
   }
 
   const cookieTok = parseCookies(opts.cookieHeader)[COOKIE_NAME];
   if (cookieTok) {
-    const s = scopeOfToken(cookieTok, serverToken, opts.resolveScope);
+    const s = scopeOfToken(cookieTok, serverToken, resolveScope);
     if (s) return { type: "allow", scope: s };
   }
 
   if (opts.queryToken) {
-    const s = scopeOfToken(opts.queryToken, serverToken, opts.resolveScope);
+    const s = scopeOfToken(opts.queryToken, serverToken, resolveScope);
     if (s) return { type: "bootstrap", token: opts.queryToken, scope: s };
   }
 
@@ -332,8 +313,8 @@ export type WsAuthDecision =
   | { type: "allow"; scope: AuthScope }
   | { type: "deny"; reason: "origin" | "token" };
 
-/** Decide WS upgrade: Origin allowlist ALWAYS (CSWSH), then the same scoped token
- * check. The caller gates the WRITE surface (/ws/terminal) on scope === "admin". */
+/** Decide WS upgrade: Origin allowlist ALWAYS (CSWSH), then the same token check
+ * (server token or a live admin device token). */
 export function decideWsAuth(opts: {
   serverToken: string | null;
   origin?: string | null;
@@ -356,20 +337,21 @@ export function decideWsAuth(opts: {
     return { type: "allow", scope: "admin" };
 
   const st = opts.serverToken;
+  const resolveScope = opts.resolveScope ?? resolveTokenScope;
   const b = bearer(opts.authHeader);
   if (b) {
-    const s = scopeOfToken(b, st, opts.resolveScope);
+    const s = scopeOfToken(b, st, resolveScope);
     if (s) return { type: "allow", scope: s };
   }
 
   const cookieTok = parseCookies(opts.cookieHeader)[COOKIE_NAME];
   if (cookieTok) {
-    const s = scopeOfToken(cookieTok, st, opts.resolveScope);
+    const s = scopeOfToken(cookieTok, st, resolveScope);
     if (s) return { type: "allow", scope: s };
   }
 
   if (opts.queryToken) {
-    const s = scopeOfToken(opts.queryToken, st, opts.resolveScope);
+    const s = scopeOfToken(opts.queryToken, st, resolveScope);
     if (s) return { type: "allow", scope: s };
   }
 

@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { fuzzyScore, scoreSession, searchSessions } from "@/lib/session-search";
+import {
+  fuzzyScore,
+  scoreSession,
+  searchSessions,
+  scoreProject,
+  searchProjects,
+  searchTasks,
+} from "@/lib/session-search";
 import type { Session } from "@/lib/db";
 
 function mkSession(over: Partial<Session> = {}): Session {
@@ -11,25 +18,20 @@ function mkSession(over: Partial<Session> = {}): Session {
     updated_at: "2026-01-01T00:00:00Z",
     status: "idle",
     working_directory: "/work/proj",
+    current_directory: null,
+    project_id: null,
+    worktree_id: null,
+    worktree_path: null,
+    branch_name: null,
     parent_session_id: null,
     claude_session_id: null,
     model: "opus",
-    system_prompt: null,
-    group_path: "sessions", // the real schema/migration default (not "")
-    project_id: null,
     agent_type: "claude",
     auto_approve: false,
-    worktree_path: null,
-    branch_name: null,
-    base_branch: null,
-    dev_server_port: null,
-    pr_url: null,
-    pr_number: null,
-    pr_status: null,
-    conductor_session_id: null,
-    worker_task: null,
-    worker_status: null,
-    mcp_launch_args: null,
+    approval_mode: "prompt",
+    settings_file: null,
+    launch_options_json: null,
+    task_occurrence_id: null,
     ...over,
   };
 }
@@ -86,18 +88,18 @@ describe("scoreSession", () => {
     expect(scoreSession("  proj  ", mkSession())).not.toBeNull();
   });
 
-  it("does NOT search the deprecated group_path (its 'sessions' default would match everything)", () => {
-    // group_path defaults to the literal "sessions"; "sin" is a subsequence of
-    // it but appears in none of this session's actually-searched fields.
+  it("does NOT search tmux_name, model, or settings fields outside name/dir/agent/branch", () => {
     const s = mkSession({
       id: "z",
       name: "zebra",
       working_directory: "/code/api",
       agent_type: "codex",
-      group_path: "sessions",
+      model: "gpt-hidden",
+      tmux_name: "claude-hidden",
+      branch_name: null,
     });
-    expect(scoreSession("sin", s)).toBeNull();
-    expect(searchSessions([s], "sin")).toEqual([]);
+    expect(scoreSession("hidden", s)).toBeNull();
+    expect(searchSessions([s], "hidden")).toEqual([]);
   });
 
   it("returns null when nothing matches", () => {
@@ -147,5 +149,34 @@ describe("searchSessions", () => {
     const snapshot = input.map((s) => s.id);
     searchSessions(input, "a");
     expect(input.map((s) => s.id)).toEqual(snapshot);
+  });
+});
+
+describe("clean project and task search + limit", () => {
+  it("searches projects by clean name and directory fields", () => {
+    const p = { id: "p1", name: "Stoa App", directory: "/code/cockpit/stoa" };
+    expect(scoreProject("stoa", p)).not.toBeNull();
+    expect(scoreProject("cockpit", p)).not.toBeNull();
+    expect(searchProjects([p], "stoa")).toEqual([p]);
+    expect(searchProjects([p], "zzz")).toEqual([]);
+  });
+
+  it("searches tasks by name and respects the limit cap", () => {
+    const tasks = [
+      { id: "t1", name: "nightly backup" },
+      { id: "t2", name: "daily backup" },
+    ];
+    const all = searchTasks(tasks, "backup");
+    expect(all).toHaveLength(2);
+    expect(searchTasks(tasks, "backup", 1)).toEqual([all[0]]);
+  });
+
+  it("searchSessions honors a finite limit cap without mutating input", () => {
+    const input = [
+      mkSession({ id: "a", name: "alpha" }),
+      mkSession({ id: "b", name: "alpha two" }),
+    ];
+    expect(searchSessions(input, "alpha", 1).map((s) => s.id)).toEqual(["a"]);
+    expect(input.map((s) => s.id)).toEqual(["a", "b"]);
   });
 });

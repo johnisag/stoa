@@ -1,25 +1,11 @@
 "use client";
 
 import { useRef } from "react";
-import {
-  CalendarClock,
-  Columns3,
-  FolderKanban,
-  FolderOpen,
-  GitBranch,
-  MoreHorizontal,
-  PanelLeftClose,
-  Plus,
-  Search,
-  Trash2,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
+import { FolderOpen, MoreHorizontal, PanelLeftClose, Plus } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -27,6 +13,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  PrimaryNav,
+  type PrimaryNavHandlers,
+} from "@/components/nav/primary-nav";
 import { formatChord, isMacPlatform } from "@/lib/keybindings";
 
 export interface SidebarTopProps {
@@ -34,75 +24,61 @@ export interface SidebarTopProps {
   collapseLabel?: string;
   onQuickSwitch?: () => void;
   onOpenTasks?: () => void;
-  onOpenWorkflows?: () => void;
-  /** The Runs destination (the Fleet Board view). */
-  onOpenRuns?: () => void;
   onOpenProjects?: () => void;
+  onOpenSessions?: () => void;
+  onOpenSearch?: () => void;
+  onOpenFiles?: () => void;
+  onOpenGit?: () => void;
   onNewSession?: () => void;
   onOpenProject: () => void;
-  onCloneFromGithub: () => void;
-  onKillAll: () => void;
 }
 
-// R-ACTION (contract 2.2): one row, 32 px on desktop, 44 px on phones.
-// group-hover: New session keeps its fill while the pointer is on its menu
-// trigger, a sibling; no other row sits in a group.
+// R-ACTION: one row, 32 px on desktop, 44 px on phones.
 const ROW =
   "text-foreground hover:bg-sidebar-accent/60 group-hover:bg-sidebar-accent/60 focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent flex h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset md:h-8";
 
 // Menu item (R-MENU): 28 px on desktop, 44 px on phones.
 const MENU_ITEM = "min-h-11 md:min-h-7 md:py-1";
 
-// The Sessions section header (V3 §3.2): sessions stay grouped by project,
-// below the primary destinations.
+// The Sessions section header: sessions stay grouped by project below the
+// primary destinations.
 const SECTION_LABEL =
   "text-muted-foreground px-2 pt-2 pb-1 text-xs font-medium tracking-wide uppercase";
 
 function ActionRow({
   icon: Icon,
   label,
-  hint,
   onClick,
 }: {
-  icon: LucideIcon;
+  icon: typeof Plus;
   label: string;
-  hint?: string;
   onClick: () => void;
 }) {
   return (
     <button type="button" onClick={onClick} className={ROW}>
       <Icon className="text-muted-foreground h-4 w-4 shrink-0" />
       {label}
-      {hint && (
-        <span
-          aria-hidden="true"
-          className="text-muted-foreground ml-auto hidden text-xs md:inline"
-        >
-          {hint}
-        </span>
-      )}
     </button>
   );
 }
 
 /**
- * The top of the sidebar (V3 §3.2): the wordmark with the collapse button, the
- * primary destinations (Search, Tasks, Workflows, Runs, Projects), then the
- * Sessions section, led by the New session row with its "Projects and
- * sessions" menu. A row whose handler is missing is not rendered.
+ * Top of the session sidebar: wordmark + collapse/close button, the six primary
+ * destinations (shared PrimaryNav component), then the Sessions section led by
+ * the New session chrome action and its "Projects and sessions" menu.
  */
 export function SidebarTop({
   onCollapse,
   collapseLabel = "Collapse sidebar",
   onQuickSwitch,
   onOpenTasks,
-  onOpenWorkflows,
-  onOpenRuns,
   onOpenProjects,
+  onOpenSessions,
+  onOpenSearch,
+  onOpenFiles,
+  onOpenGit,
   onNewSession,
   onOpenProject,
-  onCloneFromGithub,
-  onKillAll,
 }: SidebarTopProps) {
   // R-DEFER: an item only records its action. It runs once the menu has closed,
   // so Radix's late focus return to the trigger cannot pull focus out of the
@@ -111,16 +87,24 @@ export function SidebarTop({
   const defer = (fn: () => void) => () => {
     pending.current = fn;
   };
-  // The views render only after hydration, so reading the platform here is safe.
   const isMac = isMacPlatform();
+
+  // When rendered outside a PrimaryNavProvider, fall back to props (standalone
+  // tests / embedding); DesktopView and MobileView always provide the context.
+  const fallbackHandlers: PrimaryNavHandlers = {
+    onOpenSessions,
+    onOpenProjects,
+    onOpenTasks,
+    onOpenSearch: onOpenSearch ?? onQuickSwitch,
+    onOpenFiles,
+    onOpenGit,
+  };
 
   return (
     <div className="shrink-0">
       {/* R-HEADER */}
       <div className="flex h-11 shrink-0 items-center justify-between border-b pr-1.5 pl-3.5">
         <span className="text-[15px] font-bold tracking-[-0.01em]">Stoa</span>
-        {/* data-sidebar-toggle: DesktopView moves focus between this button
-            and the rail's Expand button (contract 3.6). */}
         {onCollapse && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -144,40 +128,10 @@ export function SidebarTop({
         )}
       </div>
 
-      {/* Primary destinations (V3 §3.1/3.2). */}
-      <div className="flex flex-col gap-px px-1.5 py-1.5">
-        {onQuickSwitch && (
-          <ActionRow
-            icon={Search}
-            label="Search"
-            hint={formatChord("mod+k", isMac)}
-            onClick={onQuickSwitch}
-          />
-        )}
-        {onOpenTasks && (
-          <ActionRow icon={CalendarClock} label="Tasks" onClick={onOpenTasks} />
-        )}
-        {onOpenWorkflows && (
-          <ActionRow
-            icon={Workflow}
-            label="Workflows"
-            onClick={onOpenWorkflows}
-          />
-        )}
-        {onOpenRuns && (
-          <ActionRow icon={Columns3} label="Runs" onClick={onOpenRuns} />
-        )}
-        {onOpenProjects && (
-          <ActionRow
-            icon={FolderKanban}
-            label="Projects"
-            onClick={onOpenProjects}
-          />
-        )}
-      </div>
+      {/* Six primary destinations (Sessions, Projects, Tasks, Search, Files, Git). */}
+      <PrimaryNav fallbackHandlers={fallbackHandlers} />
 
-      {/* Sessions section (V3 §3.2): still grouped by project below, and led
-          by the New session row with its "Projects and sessions" menu. */}
+      {/* Sessions section: grouped by project below, led by New session. */}
       <div>
         <div className={SECTION_LABEL}>Sessions</div>
         <div className="flex flex-col gap-px px-1.5 pb-1.5">
@@ -188,15 +142,9 @@ export function SidebarTop({
                 label="New session"
                 onClick={onNewSession}
               />
-              {/* "Projects and sessions": a sibling of the row button, never
-                  inside it. Revealed on hover and focus without moving the row.
-                  Its title is plain, not a Tooltip: a TooltipTrigger's data-state
-                  would override the menu's and break data-[state=open]. */}
               <DropdownMenu
                 modal={false}
                 onOpenChange={(open) => {
-                  // Reopened during the close animation, the first close never
-                  // runs its action; drop it so a later Escape runs nothing.
                   if (open) pending.current = null;
                 }}
               >
@@ -204,7 +152,7 @@ export function SidebarTop({
                   <button
                     type="button"
                     aria-label="Projects and sessions"
-                    title="Open project, clone, kill all"
+                    title="Open project"
                     className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 absolute top-1/2 right-1 inline-flex h-11 w-11 shrink-0 -translate-y-1/2 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
                   >
                     <MoreHorizontal className="h-3.5 w-3.5" />
@@ -216,7 +164,7 @@ export function SidebarTop({
                   onCloseAutoFocus={() => {
                     const fn = pending.current;
                     pending.current = null;
-                    fn?.(); // runs just before Radix focuses the trigger. Do NOT call preventDefault.
+                    fn?.();
                   }}
                 >
                   <DropdownMenuItem
@@ -225,22 +173,6 @@ export function SidebarTop({
                   >
                     <FolderOpen className="h-4 w-4" />
                     Open project
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={defer(onCloneFromGithub)}
-                  >
-                    <GitBranch className="h-4 w-4" />
-                    Clone from GitHub
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    className={MENU_ITEM}
-                    onSelect={defer(onKillAll)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    Kill all sessions
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>

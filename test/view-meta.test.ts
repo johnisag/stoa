@@ -1,32 +1,41 @@
 import { describe, expect, it } from "vitest";
 import {
-  LayoutGrid,
-  Columns3,
+  Terminal,
   CalendarClock,
   FolderKanban,
+  FolderOpen,
+  GitBranch,
+  Search,
 } from "lucide-react";
 import { viewMeta } from "@/components/views/view-meta";
 import type { ViewKind } from "@/lib/panes";
 
 describe("viewMeta", () => {
-  it("labels a Live Wall tab instead of falling back to 'New Tab'", () => {
-    expect(viewMeta("live-wall")).toEqual({
-      label: "Live Wall",
-      Icon: LayoutGrid,
+  it("labels all six primary view kinds (Sessions uses terminal)", () => {
+    expect(viewMeta("terminal")).toEqual({
+      label: "Sessions",
+      Icon: Terminal,
     });
-  });
-
-  it("labels the V3 primary destinations", () => {
-    expect(viewMeta("fleet-board")).toEqual({ label: "Runs", Icon: Columns3 });
-    expect(viewMeta("tasks")).toEqual({ label: "Tasks", Icon: CalendarClock });
     expect(viewMeta("projects")).toEqual({
       label: "Projects",
       Icon: FolderKanban,
     });
+    expect(viewMeta("tasks")).toEqual({ label: "Tasks", Icon: CalendarClock });
+    expect(viewMeta("search")).toEqual({ label: "Search", Icon: Search });
+    expect(viewMeta("files")).toEqual({ label: "Files", Icon: FolderOpen });
+    expect(viewMeta("git")).toEqual({ label: "Git", Icon: GitBranch });
   });
 
-  it("returns nothing for terminal tabs and legacy tabs without a view", () => {
-    expect(viewMeta("terminal")).toBeUndefined();
+  it("returns nothing for removed view kinds or tabs without a view", () => {
+    for (const retired of [
+      "live-wall",
+      "fleet-board",
+      "workflows",
+      "dispatch",
+      "analytics",
+    ]) {
+      expect(viewMeta(retired as ViewKind)).toBeUndefined();
+    }
     expect(viewMeta(undefined)).toBeUndefined();
   });
 

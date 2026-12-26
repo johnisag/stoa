@@ -16,28 +16,41 @@ import {
 
 export async function POST(request: NextRequest) {
   const parsed = await parseJsonBody<{
-    path?: string;
-    message?: string;
-    branchName?: string;
+    path?: unknown;
+    message?: unknown;
+    branchName?: unknown;
   }>(request);
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.data;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+  }
+
   const { path: rawPath, message, branchName } = body;
 
-  if (!rawPath) {
+  if (typeof rawPath !== "string" || !rawPath || rawPath.includes("\0")) {
     return NextResponse.json({ error: "Path is required" }, { status: 400 });
   }
 
-  if (!message) {
+  if (
+    typeof message !== "string" ||
+    !message.trim() ||
+    message.includes("\0")
+  ) {
     return NextResponse.json(
       { error: "Commit message is required" },
       { status: 400 }
     );
   }
 
-  if (branchName !== undefined && !isValidBranchName(branchName)) {
-    return NextResponse.json({ error: "Invalid branch name" }, { status: 400 });
+  if (branchName !== undefined && branchName !== null) {
+    if (typeof branchName !== "string" || !isValidBranchName(branchName)) {
+      return NextResponse.json(
+        { error: "Invalid branch name" },
+        { status: 400 }
+      );
+    }
   }
 
   const expandedPath = expandPath(rawPath);
@@ -58,7 +71,7 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    // Check if there are staged changes
+    // Check if there are staged changes in THIS checkout
     const status = getGitStatus(expandedPath);
     if (status.staged.length === 0) {
       return NextResponse.json(
@@ -69,19 +82,20 @@ export async function POST(request: NextRequest) {
 
     // Create new branch if on main/master and branch name provided
     let newBranch = false;
-    if (branchName && isMainBranch(expandedPath)) {
-      createBranch(expandedPath, branchName);
+    const requestedBranch = typeof branchName === "string" ? branchName : "";
+    if (requestedBranch && isMainBranch(expandedPath)) {
+      createBranch(expandedPath, requestedBranch);
       newBranch = true;
     }
 
-    // Commit
+    // Commit (execFileSync argv — non-zero exit throws into the 500 catch below)
     const output = commit(expandedPath, message);
 
     return NextResponse.json({
       success: true,
       output,
       newBranch,
-      branchName: newBranch ? branchName : undefined,
+      branchName: newBranch ? requestedBranch : undefined,
     });
   } catch (error) {
     return NextResponse.json(

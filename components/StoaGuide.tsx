@@ -3,43 +3,23 @@
 import {
   Smartphone,
   Columns3,
-  Mic,
   Search,
   FolderOpen,
+  FolderKanban,
   GitBranch,
   GitFork,
-  Server,
-  Network,
-  Workflow,
-  Rocket,
-  Bot,
-  Inbox,
-  GitMerge,
-  Sparkles,
-  ShieldCheck,
   Compass,
-  Navigation,
-  Brain,
-  HeartPulse,
-  ScanSearch,
-  TriangleAlert,
-  BrainCircuit,
-  NotebookPen,
-  MessagesSquare,
-  CalendarClock,
+  ShieldCheck,
   LayoutGrid,
-  Gauge,
-  TerminalSquare,
   Split,
-  LineChart,
-  WifiOff,
-  MousePointerClick,
+  TerminalSquare,
+  CalendarClock,
+  Menu,
+  ClipboardPaste,
   Hand,
-  Command,
+  Copy,
   FolderGit2,
-  BellOff,
-  Settings2,
-  ListCollapse,
+  PanelLeft,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -52,250 +32,125 @@ import {
 
 type Item = { icon: LucideIcon; title: string; blurb: string };
 
-// The cockpit — what you drive by hand.
-const COCKPIT: Item[] = [
+// Exactly the six navigation destinations. Worktrees live inside Sessions and
+// Git below, not in this list.
+const DESTINATIONS: Item[] = [
   {
-    icon: Smartphone,
-    title: "Mobile-first",
+    icon: TerminalSquare,
+    title: "Sessions",
     blurb:
-      "Full control from your phone — not a stripped-down responsive view; the More button in the top bar holds Files, Git, Workers, previous and next session, and Go to every fleet view. Install it and the home-screen icon shows a badge with how many agents need you.",
+      "Run any of the nine AI coding agents or a plain shell in a real terminal. Sessions stay alive across browser disconnects and live in persistent tabs, grouped by project in the sidebar. New session starts in the folder you choose; the … beside it opens an existing project folder. Use a session row's menu to rename, fork, relaunch, move, diff, queue a prompt, or delete it. Deleting a session never deletes its source folder or worktree.",
   },
   {
-    icon: Columns3,
-    title: "Multi-pane",
-    blurb: "Run up to four agent sessions side by side.",
-  },
-  {
-    icon: Mic,
-    title: "Voice-to-text",
-    blurb: "Dictate prompts to a session hands-free.",
-  },
-  {
-    icon: WifiOff,
-    title: "Offline queue",
-    blurb:
-      "Queue a prompt to a session even with no signal — it's stashed on-device and replayed the moment you reconnect, de-duplicated on replay so a flaky reconnect doesn't double-send. Phones drop connections; your send doesn't get lost.",
-  },
-  {
-    icon: Command,
-    title: "Quick Switcher",
-    blurb:
-      "One keystroke to anywhere (Cmd/Ctrl+K, or the Search row at the top of the sidebar; on a phone, the search item atop the session menu): fuzzy-jump to any session (each shown with its live status), run a command — new session, any view, theme, worktrees, sharing — or flip to the Code Search and Output tabs.",
-  },
-  {
-    icon: Settings2,
-    title: "Settings & tools",
-    blurb:
-      "One menu at the bottom of the sidebar holds every destination: the fleet views, notes, commands, sharing, notifications, theme, shortcuts, worktrees and your spend. Everything in it is also a Cmd/Ctrl+K command. The strip above the terminal that lists sessions shows only while a session needs you. Hover or Tab to a session row to show Stop, Rename and More; on a phone, tap the row's More. The … beside New session holds Open project, Clone from GitHub and Kill all sessions. More also lists the row's notices (a triangle on the row marks a warning) and opens its pull request.",
-  },
-  {
-    icon: Bot,
-    title: "Agent updates",
-    blurb:
-      "Settings & tools > Agents lists each installed agent CLI with its version. Update runs the CLI's own updater, then starts the new version once to prove it works. Nothing updates by itself.",
-  },
-  {
-    icon: ListCollapse,
-    title: "Sidebar idle cap",
-    blurb:
-      "Each project lists at most five idle or stopped sessions; running, needs-you and failed sessions, and the one you are viewing, always show. Show N more lists the rest; the cap is off while you multi-select.",
-  },
-  {
-    icon: Search,
-    title: "Code search",
-    blurb: "Fast, syntax-highlighted codebase search (Cmd/Ctrl+K).",
-  },
-  {
-    icon: ScanSearch,
-    title: "Output search",
-    blurb:
-      "Search what your Claude agents actually said across every session — find the one that hit a TypeError (Cmd/Ctrl+K → Output). Claude transcripts today.",
-  },
-  {
-    icon: FolderOpen,
-    title: "File picker",
-    blurb: "Browse and attach files, with direct upload from mobile.",
-  },
-  {
-    icon: GitBranch,
-    title: "Git built in",
-    blurb: "Status, diffs, commits, PRs, and GitHub clone — from the UI.",
-  },
-  {
-    icon: GitFork,
-    title: "Git worktrees",
-    blurb: "Isolated branches with automatic setup per session.",
-  },
-  {
-    icon: FolderGit2,
-    title: "Multi-repo workspace",
-    blurb:
-      "Point a new session at a folder of repos (not itself a repo) and pick the ones to work on — each gets its own worktree as a subfolder of one workspace the agent runs in, all on the same feature branch (one branch/PR per repo). Deleting the session cleans its worktrees up too — commit or push anything you want to keep first.",
-  },
-  {
-    icon: TriangleAlert,
-    title: "Conflict warning",
-    blurb:
-      "Flags when two sessions share a working directory and could clobber each other's edits — isolate one in a worktree.",
-  },
-  {
-    icon: FolderOpen,
+    icon: FolderKanban,
     title: "Projects",
     blurb:
-      "A project is the folder your agent works in. Start a session in an ordinary folder and Stoa registers it, so the next session in that folder files under the same name — there is nothing to create first. Folders Stoa runs from itself are left out. Agent and model are chosen per session in New Session; a project's settings then hold what belongs to the folder: dev servers, verify and startup commands, an initial prompt, and repositories.",
-  },
-  {
-    icon: Server,
-    title: "Dev servers",
-    blurb: "Start and stop Node.js and Docker servers per project.",
-  },
-  {
-    icon: Network,
-    title: "Session orchestration",
-    blurb:
-      "Coordinate conductor/worker agents over MCP SDK v2. Fleet authority stays in the authenticated admin control plane: agents may use explicitly issued, narrowly scoped capabilities for bounded reads or exact one-shot lifecycle actions, or queue an operator request, but they cannot mint approval or merge authority.",
-  },
-  {
-    icon: BrainCircuit,
-    title: "Shared agent memory",
-    blurb:
-      "A fleet-wide key→value scratchpad agents read/write over MCP (and a plain /api/memory route) — to share interface contracts and gotchas across worktrees.",
-  },
-  {
-    icon: NotebookPen,
-    title: "Notes",
-    blurb:
-      "A shared markdown knowledge base — handoffs, contracts, gotchas — that you edit in a dialog and your agents read/write over MCP (the same /api/notes endpoint).",
-  },
-  {
-    icon: MessagesSquare,
-    title: "Inter-agent channels",
-    blurb:
-      'Direct 1:1 messaging between agent sessions over MCP — a sibling worker can say "the column is named X". Pull by default; opt-in to push a message into the recipient\'s terminal at its next turn boundary.',
+      "A project is a folder used for grouping. Open one or jump to its sessions. With New Session's Automatic project choice, Stoa files the session under the deepest containing project or registers the working folder itself. Filing never changes the session's working directory: the agent runs in the folder you chose, or its worktree folder. Home/volume roots, ~/.stoa, shell terminals and existing-worktree attaches are not auto-registered; sessions without a project appear under Unfiled sessions. Removing a project removes only its grouping.",
   },
   {
     icon: CalendarClock,
-    title: "Scheduled tasks",
+    title: "Tasks",
     blurb:
-      "Tasks run work for you on a schedule — a prompt into a session, a new agent session in a project, or a saved workflow: once, every N minutes, daily, or weekly at a time of day in a timezone you choose. Every run is kept in the task's run history; a run missed while Stoa was down is skipped, or caught up once if the task says so; and enabling a task never bypasses action approval. The Stoa server must be running for tasks to fire. Tasks are also created over MCP (and the /api/schedules route); one created by an advanced MCP action request always starts paused.",
+      "Schedules and run history are stored durably on the server, and Run now fires a task by hand. A task has two targets: send a prompt into an existing session, or start a new agent session in a project. Run once at a date and time, every N minutes (5 minutes to 30 days), daily, or weekly at a time of day in a chosen IANA timezone (defaults to this browser's, so daylight-saving shifts are handled). Missed runs skip or catch up once (the latest missed run, under 15 minutes old); a run never queues behind an active one — it skips as overlap. The Stoa server must be running for tasks to fire. Enabling a task never bypasses approval, and Delivered means the prompt was accepted, not that the agent finished.",
   },
   {
-    icon: Split,
-    title: "Fork conversation",
+    icon: Search,
+    title: "Search",
     blurb:
-      "Branch any agent's session into a new one. Claude forks natively (the full branched conversation); every other agent forks by seeding a fresh session with the parent's recent scrollback.",
+      "Search (or Cmd/Ctrl+K) opens the quick switcher for sessions and bounded code search. The Search destination adds file-name, session, project, and task tabs. Content search uses bundled ripgrep inside an approved root, with literal or regex matching and bounded results. Open a match to preview it and jump to that line in Files; binary and unreadable files are reported honestly.",
   },
   {
-    icon: Hand,
-    title: "Touch gestures",
+    icon: FolderOpen,
+    title: "Files",
     blurb:
-      "On a phone: long-press until the haptic pulse, then drag to move the cursor (arrow keys under the hood); double-tap for Tab completion; pinch to resize the font; pull down from the top of the session list to refresh it. Subtle haptic taps confirm send/stop/copy. Plain scrolling and select mode are untouched.",
+      "Browse the folder tree lazily and view or edit text files, either as a destination tab or in a pane's Files drawer. File access is contained to approved project, session, and worktree roots with real-path checks that block symlink escapes. Dependency, VCS, and virtualenv folders stay out of tree walks, while dotfiles and build output remain visible. Binary and oversized files are identified rather than displayed as garbled text.",
   },
   {
-    icon: MousePointerClick,
-    title: "Jump to error",
+    icon: GitBranch,
+    title: "Git",
     blurb:
-      "file:line references in terminal output (lib/foo.ts:12, bar.tsx(3,7)) are clickable — opening the file at that line in the Files view. On mobile a tap inserts the reference into the agent's prompt instead.",
-  },
-  {
-    icon: TerminalSquare,
-    title: "Commands",
-    blurb:
-      "Author a slash command in the UI — Stoa writes it to the agent's native command dir (~/.claude/commands/) so it becomes a real /name its terminal autocompletes. Claude today; more providers as their conventions are wired.",
-  },
-  {
-    icon: LayoutGrid,
-    title: "Live Wall",
-    blurb:
-      "A read-only grid of every agent's live terminal — the control-plane view — streamed over the same WebSockets the panes use (open it from Settings & tools, ⌘K, ⌘⇧M, or More > Go to on a phone). Needs the native pty backend.",
-  },
-  {
-    icon: Gauge,
-    title: "Agent Monitor",
-    blurb:
-      'An "htop for your AI agents" — one row per session with status, model, context-window %, token usage, cost, each session\'s child-process + MCP-server fan-out (hover the "proc" cell for MCP server names), and the listening ports its agents opened (the "port" label turns amber + ⚠ when one is an untracked orphan; hover for the numbers), sorted so whoever needs you is on top. Opens as its own tab (Settings & tools, ⌘K, or More > Go to on a phone). A scriptable JSON snapshot of the whole fleet is at GET /api/monitor?format=json.',
-  },
-  {
-    icon: LineChart,
-    title: "Spend history",
-    blurb:
-      "Estimated token spend, now persisted per day — a durable per-day curve on Insight's Cost tab that survives a session being deleted or its transcript scrolling off (the live estimate can't). Accrues while Stoa is open in a browser, or unattended with STOA_AUTO_COST_SAMPLE=1.",
-  },
-  {
-    icon: BellOff,
-    title: "Quiet hours & mute",
-    blurb:
-      "Tame push fatigue: set quiet hours (a nightly do-not-disturb window that silences closed-tab pushes) and mute a noisy session from its row's More menu. Both apply PER-DEVICE to lock-screen/closed-tab pushes only — an open tab still highlights, so a muted session that needs you is never hidden while you're watching. A session's newer notification replaces its older one instead of stacking.",
-  },
-  {
-    icon: Workflow,
-    title: "Workflows",
-    blurb:
-      "Declarative agent-pipeline DAGs with Build and Runs tabs. Build a step graph on the canvas — agent, model, task, dependencies, exit criteria — or let a designer agent draft one from your Markdown specs (generating never runs anything). Start runs one saved revision after a review: each step spawns a worker in its own worktree, independent steps run in parallel, a failed step skips its dependents, and Runs keeps every run with per-step evidence.",
+      "Focused Git follows the session in the focused pane. Changes and History cover staged, unstaged and untracked files, per-file diffs, stage/unstage, commit, branch creation, push, and useful history. Discarding a file's edits asks first. Every operation is anchored to the session's own checkout or linked worktree, so another checkout's changes never leak into its status or diffs.",
   },
 ];
 
-// The autonomous fleet — what runs itself. Each is opt-in per repo.
-const FLEET: Item[] = [
+const WORKTREES: Item[] = [
   {
-    icon: Network,
-    title: "Fleet Management",
+    icon: GitFork,
+    title: "Create or attach a worktree",
     blurb:
-      "Give Stoa a goal: an isolated planner builds a reviewable task graph, allocates installed agent CLIs, then the durable scheduler launches approved work in safe waves.",
+      "In Sessions → New session for a Git repository, turn on Use a git worktree: create a Stoa-owned branch/worktree or attach an existing registered linked worktree from the same repository. The session starts in that worktree, never silently in the source checkout. Attached external worktrees remain unowned and cannot be removed by Stoa.",
   },
   {
-    icon: Rocket,
-    title: "Dispatch",
+    icon: FolderGit2,
+    title: "Inspect a worktree",
     blurb:
-      "Turns a GitHub issue into a worker in an isolated worktree, opens a PR, and drives the whole ceremony.",
-  },
-  {
-    icon: Bot,
-    title: "3-critic review gate",
-    blurb:
-      "Three independent agents review each PR on a distinct lens; a fixer addresses what they flag.",
-  },
-  {
-    icon: Inbox,
-    title: "Verdict Inbox",
-    blurb:
-      "One fleet-wide review queue with live per-lens findings and merge / retry / dismiss in place.",
-  },
-  {
-    icon: GitMerge,
-    title: "Merge Train",
-    blurb:
-      "A ready-but-conflicting PR rebases, resolves, and re-pushes itself instead of paging you.",
-  },
-  {
-    icon: Sparkles,
-    title: "Conflict-aware decomposition",
-    blurb:
-      "Splits a spec into tasks that own disjoint files, so agents run in parallel without colliding.",
+      "Worktree rows in Sessions and Git show the branch, a dirty badge for uncommitted changes, ahead/behind counts (↑/↓), and whether a live session is using it (with its name) or it is an orphan. Open the session's tab to read its terminal, or use Git's Changes and History tabs and file diffs to check and commit its work.",
   },
   {
     icon: ShieldCheck,
-    title: "Verification harness",
+    title: "Safe worktree removal",
     blurb:
-      "Runs your typecheck/test/build in each worktree and gates the merge on real evidence.",
+      "Removal is available only for Stoa-owned worktrees with no session using them, and requires typing the exact path to confirm. Stoa refuses dirty, untracked, ignored, nested-repository, unmerged, locked, junction/symlink-escaped, or otherwise uncertain content. Removal uses Git's non-forced worktree removal and never deletes a source checkout or arbitrary folder.",
+  },
+];
+
+const PANES_AND_NAVIGATION: Item[] = [
+  {
+    icon: LayoutGrid,
+    title: "Persistent tabs",
+    blurb:
+      "Every session and view lives in a tab inside a pane, and a pane always keeps at least one tab (the last tab has no close button). Open tabs, the active tab per pane and the pane layout are saved in this browser and restored on reload. Hidden tabs stay mounted, so terminals keep running and views keep their state. Opening a view that already has a tab in that pane focuses it instead of adding a duplicate.",
   },
   {
-    icon: Navigation,
-    title: "Auto-steer",
+    icon: Split,
+    title: "1, 2 or 4-pane splits",
     blurb:
-      "Resumes after a rate-limit (with a daily cap + a skip for sessions still working), answers routine prompts, escalates risky ones, and can page you when a session is stuck in an error loop — enabled with server flags.",
+      "On desktop, Split right on the pane bar and Split down in the pane's More (…) menu build 1-, 2- or 4-pane layouts (and nested mixes), capped at 4 panes — split buttons disable once you reach four. Drag the dividers to resize (each pane keeps a sensible minimum width), and Close pane in More merges back toward one. Click a pane to focus it: Files, Git and view toggles act on the focused pane. Phones render a single focused pane with splits disabled.",
   },
   {
-    icon: HeartPulse,
-    title: "Self-healing watchdog",
+    icon: Columns3,
+    title: "Switching & closing tabs",
     blurb:
-      "Keeps an unattended fleet alive: reaps a hung worker that would pin a concurrency slot forever, and pages you when a session wedges (spinner never settles) — enabled with server flags.",
+      "Click a tab to switch, or press Cmd/Ctrl+Shift+Left/Right when focus is outside a text field and terminal. Closing a tab removes it from the pane without deleting the session itself — the session stays listed in Sessions until you stop or delete it.",
   },
   {
-    icon: Brain,
-    title: "Fleet memory",
+    icon: PanelLeft,
+    title: "Collapsible sidebar",
     blurb:
-      "Remembers every blocking review finding and warns the next agent, so the fleet stops repeating mistakes.",
+      "The desktop sidebar holds the six destinations above the project-grouped session list. Its collapse button (or Cmd/Ctrl+B outside the terminal, where tmux's own prefix still works) folds it into a narrow icon rail with Expand, destination icons, per-session status dots (hover names the session and flags needs-you or failed) and settings at the bottom; keyboard focus moves between Collapse and Expand. Drag the sidebar's edge to resize it — the width is remembered on that device.",
+  },
+  {
+    icon: Menu,
+    title: "Mobile drawer",
+    blurb:
+      "On a phone, tap the menu button in the top-left bar or swipe right from the left screen edge to slide in the sidebar drawer. Close it with its close button, a swipe left on the drawer itself, a tap on the dimmed backdrop, or by choosing a destination — picking one closes the drawer for you. The session-name button in the top bar opens a session picker for jumping between sessions.",
+  },
+];
+
+const TERMINAL_BASICS: Item[] = [
+  {
+    icon: Copy,
+    title: "Copy on desktop",
+    blurb:
+      "Highlight text and press Cmd+C (Mac) or Ctrl+C — Ctrl+C copies only when there is a selection, otherwise it still interrupts the running program — and Cmd/Ctrl+A selects all. Full-screen terminal apps capture mouse drags, so click Select text to copy on the tab bar to enter a selection mode, then Copy copies to the clipboard and Add selection to agent inserts the text into the agent's prompt without pressing Enter.",
+  },
+  {
+    icon: ClipboardPaste,
+    title: "Paste cleanly",
+    blurb:
+      "Paste with Ctrl/Cmd+V or the tab bar's More (…) → Paste from clipboard. Multi-line text goes in as one bracketed paste rather than executing line by line, and a clipboard image uploads and inserts its file path. If the browser won't hand over clipboard contents directly, Stoa opens a Paste text box where you can paste manually.",
+  },
+  {
+    icon: Hand,
+    title: "Phone copy, paste & touch",
+    blurb:
+      "Turn on Select mode from the phone terminal toolbar to highlight scrollback (even inside full-screen apps), then tap Copy or Attach. Paste pulls from the clipboard, or opens a box you long-press to paste into when clipboard access is limited. Outside Select mode: long-press until the haptic pulse, then drag to move the cursor; double-tap for Tab completion; pinch to resize the font. Gestures pause during Select mode so text selection works normally.",
+  },
+  {
+    icon: Smartphone,
+    title: "Mobile IME & Compose",
+    blurb:
+      "Stoa turns off soft-keyboard auto-capitalization, autocorrect and spellcheck on the terminal input and normalizes mobile Enter to a carriage return, so typing git status isn't silently rewritten to Git status and Enter submits reliably. Multi-line input-method commits land through bracketed paste. For long prompts or careful editing, tap the Compose (pen) button on the top bar to write in a roomy full-screen editor that sends straight to the session.",
   },
 ];
 
@@ -322,10 +177,10 @@ function Group({ title, items }: { title: string; items: Item[] }) {
 }
 
 /**
- * Guide — a plain-English tour of what Stoa can do, one short sentence per
- * capability, grouped into the hands-on cockpit and the autonomous fleet. The
- * in-app home for "what is all this?" — deeper config-by-config help lives behind
- * the `?` inside each feature's own panel (Dispatch, Workflows, …).
+ * Guide — a plain-English tour of Stoa's six navigation destinations (Sessions,
+ * Projects, Tasks, Search, Files, Git) and the everyday controls around them:
+ * persistent tabs and pane splits, terminal copy/paste and mobile input, and the
+ * sidebar/drawer. Worktrees are explained as part of Sessions and Git.
  */
 export function StoaGuide({
   open,
@@ -342,15 +197,24 @@ export function StoaGuide({
             <Compass className="h-5 w-5" /> What Stoa can do
           </DialogTitle>
           <DialogDescription>
-            A quick tour of every feature. Each special panel has its own{" "}
-            <span className="font-medium">?</span> for the details.
+            A tour of the six destinations and core controls. Panels such as
+            Tasks have their own <span className="font-medium">?</span> button
+            for details, and the keyboard shortcuts dialog lists every chord.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-5 overflow-y-auto py-3">
-          <Group title="The cockpit — you drive" items={COCKPIT} />
+          <Group title="The six destinations" items={DESTINATIONS} />
           <Group
-            title="The autonomous fleet — it runs itself (opt-in)"
-            items={FLEET}
+            title="Worktrees — inside Sessions & Git, not a separate destination"
+            items={WORKTREES}
+          />
+          <Group
+            title="Persistent tabs, splits & getting around"
+            items={PANES_AND_NAVIGATION}
+          />
+          <Group
+            title="Terminal copy/paste & mobile input"
+            items={TERMINAL_BASICS}
           />
         </div>
       </DialogContent>

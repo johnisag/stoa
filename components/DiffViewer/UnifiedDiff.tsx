@@ -64,6 +64,8 @@ export function UnifiedDiff({
       {/* File header */}
       <div className="bg-muted/50 flex items-center">
         <button
+          type="button"
+          aria-expanded={isExpanded}
           onClick={handleToggle}
           className={cn(
             "flex min-w-0 flex-1 items-center gap-2 px-3 py-2.5 text-sm",

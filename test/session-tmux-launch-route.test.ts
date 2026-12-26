@@ -91,8 +91,6 @@ function session(overrides: Record<string, unknown> = {}) {
     approval_mode: "prompt",
     claude_session_id: null,
     parent_session_id: null,
-    mcp_launch_args: null,
-    session_role: "interactive",
     ...overrides,
   };
 }
@@ -131,11 +129,10 @@ describe("server-owned interactive tmux launch", () => {
     state.wrapWithBanner.mockClear();
   });
 
-  it("passes initial prompt and conductor identity through SessionBackend.create", async () => {
+  it("passes initial prompt and model argv through SessionBackend.create", async () => {
     state.session = session({
       agent_type: "codex",
       model: "gpt-5.5",
-      mcp_launch_args: JSON.stringify(["-c", "mcp_servers.stoa.command=node"]),
     });
     state.sessions = [state.session];
 
@@ -159,16 +156,13 @@ describe("server-owned interactive tmux launch", () => {
         cwd: "/repo",
         command: `banner:codex ${wrappedSpawn.args.join(" ")}`,
         binary: "codex",
-        env: { STOA_CONDUCTOR_SESSION_ID: ID },
+        env: {},
       })
     );
     const launch = state.create.mock.calls[0][0];
     expect(launch.args).toContain("do the thing");
-    expect(launch.args).toContain("mcp_servers.stoa.command=node");
-    // Conductor -c wiring precedes the positional prompt on the clean argv.
-    expect(launch.args!.indexOf("-c")).toBeLessThan(
-      launch.args!.indexOf("do the thing")
-    );
+    expect(launch.args).toContain("gpt-5.5");
+    expect(launch.args).not.toContain("mcp_servers.stoa.command=node");
   });
 
   it("falls back to spawnToShellCommand when writing the banner script fails", async () => {
@@ -348,16 +342,10 @@ describe("server-owned interactive tmux launch", () => {
     expect(state.wrapWithBanner).not.toHaveBeenCalled();
   });
 
-  it("rejects pty and internal-session launches before backend side effects", async () => {
+  it("rejects non-tmux backend launches before backend side effects", async () => {
     state.backendType = "pty";
     const ptyResponse = await POST(request() as never, context);
     expect(ptyResponse.status).toBe(409);
-
-    state.backendType = "tmux";
-    state.session = session({ session_role: "fleet_worker" });
-    state.sessions = [state.session];
-    const internalResponse = await POST(request() as never, context);
-    expect(internalResponse.status).toBe(409);
     expect(state.exists).not.toHaveBeenCalled();
     expect(state.create).not.toHaveBeenCalled();
   });

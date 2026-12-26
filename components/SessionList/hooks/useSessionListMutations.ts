@@ -6,19 +6,9 @@ import {
   useDeleteSession,
   useRenameSession,
   useForkSession,
-  useSummarizeSession,
   useMoveSessionToProject,
 } from "@/data/sessions";
-import {
-  useToggleProject,
-  useDeleteProject,
-  useRenameProject,
-} from "@/data/projects";
-import {
-  useStopDevServer,
-  useRestartDevServer,
-  useRemoveDevServer,
-} from "@/data/dev-servers";
+import { useDeleteProject, useRenameProject } from "@/data/projects";
 import { sessionKeys } from "@/data/sessions/keys";
 import {
   removeSessionFromCache,
@@ -45,36 +35,18 @@ export function useSessionListMutations({
   const confirm = useConfirm();
 
   // Destructure the stable `mutateAsync` from each mutation rather than holding
-  // the whole result object. react-query's useMutation returns a fresh
-  // `{ ...result, mutate, mutateAsync }` object on EVERY render, but
-  // `mutateAsync` itself is a single observer-bound method whose identity never
-  // changes. Depending on `mutateAsync` (not the object) keeps the handlers
-  // below referentially stable across the ~5s status poll — which is what lets
-  // SessionCard's React.memo actually skip unchanged cards. (summarize keeps its
-  // full object too, for the isPending/variables it reads below.)
+  // the whole result object. react-query's useMutation returns a fresh object on
+  // EVERY render, while `mutateAsync` keeps its identity — so handlers depending
+  // on `mutateAsync` stay referentially stable across status polls and SessionCard's
+  // React.memo can skip unchanged cards.
   const { mutateAsync: deleteSession } = useDeleteSession();
   const { mutateAsync: renameSession } = useRenameSession();
   const { mutateAsync: forkSession } = useForkSession();
-  const summarizeSessionMutation = useSummarizeSession();
-  const { mutateAsync: summarizeSession } = summarizeSessionMutation;
   const { mutateAsync: moveSessionToProject } = useMoveSessionToProject();
 
-  // Project mutations
-  const { mutateAsync: toggleProject } = useToggleProject();
   const { mutateAsync: deleteProject } = useDeleteProject();
   const { mutateAsync: renameProject } = useRenameProject();
 
-  // Dev server mutations
-  const { mutateAsync: stopDevServer } = useStopDevServer();
-  const { mutateAsync: restartDevServer } = useRestartDevServer();
-  const { mutateAsync: removeDevServer } = useRemoveDevServer();
-
-  // Derived state
-  const summarizingSessionId = summarizeSessionMutation.isPending
-    ? (summarizeSessionMutation.variables as string)
-    : null;
-
-  // Session handlers
   const handleDeleteSession = useCallback(
     async (sessionId: string) => {
       // Double-fire guard: a second delete of the SAME session inside the undo
@@ -86,8 +58,9 @@ export function useSessionListMutations({
         !(await confirm({
           title: "Delete session?",
           description:
-            "This permanently deletes the session and, if it has one, its git " +
-            "worktree (the branch is kept). You get a few seconds to undo.",
+            "This permanently deletes the session and stops its terminal. " +
+            "Source folders and files are not deleted; owned worktree removal " +
+            "is managed separately in Worktrees. You get a few seconds to undo.",
           confirmLabel: "Delete",
         }))
       )
@@ -116,11 +89,7 @@ export function useSessionListMutations({
       // so the pane doesn't render a ghost during the grace window (an Undo
       // simply restores the row; re-selecting it re-attaches).
       if (sessionId === activeSessionId) {
-        // Workers (conductor_session_id) aren't root-level rows — selecting
-        // one would leave the list visually selection-less.
-        const next = cached?.sessions.find(
-          (s) => s.id !== sessionId && !s.conductor_session_id
-        );
+        const next = cached?.sessions.find((s) => s.id !== sessionId);
         if (next) onSelectSession(next.id);
       }
       toast(name ? `Deleted "${name}"` : "Session deleted", {
@@ -152,22 +121,12 @@ export function useSessionListMutations({
     [forkSession, onSelectSession]
   );
 
-  const handleSummarize = useCallback(
-    async (sessionId: string) => {
-      const newSession = await summarizeSession(sessionId);
-      if (newSession) onSelectSession(newSession.id);
-    },
-    [summarizeSession, onSelectSession]
-  );
-
   const handleMoveSessionToProject = useCallback(
-    async (
-      sessionId: string,
-      projectId: string | null,
-      workingDirectory?: string
-    ) => {
+    async (sessionId: string, projectId: string | null) => {
       try {
-        await moveSessionToProject({ sessionId, projectId, workingDirectory });
+        // Filing never changes cwd: pass no workingDirectory so the session
+        // keeps its exact working directory.
+        await moveSessionToProject({ sessionId, projectId });
       } catch {
         toast.error("Failed to move session");
       }
@@ -175,20 +134,14 @@ export function useSessionListMutations({
     [moveSessionToProject]
   );
 
-  // Project handlers
-  const handleToggleProject = useCallback(
-    async (projectId: string, expanded: boolean) => {
-      await toggleProject({ projectId, expanded });
-    },
-    [toggleProject]
-  );
-
   const handleDeleteProject = useCallback(
     async (projectId: string) => {
       if (
         !(await confirm({
           title: "Delete project?",
-          description: "Sessions in this project will become unfiled.",
+          description:
+            "Only the project grouping is removed: its sessions become Unfiled. " +
+            "Source folders, sessions, and worktrees are not deleted.",
           confirmLabel: "Delete",
         }))
       )
@@ -205,45 +158,11 @@ export function useSessionListMutations({
     [renameProject]
   );
 
-  // Dev server handlers
-  const handleStopDevServer = useCallback(
-    async (serverId: string) => {
-      await stopDevServer(serverId);
-    },
-    [stopDevServer]
-  );
-
-  const handleRestartDevServer = useCallback(
-    async (serverId: string) => {
-      await restartDevServer(serverId);
-    },
-    [restartDevServer]
-  );
-
-  const handleRemoveDevServer = useCallback(
-    async (serverId: string) => {
-      await removeDevServer(serverId);
-    },
-    [removeDevServer]
-  );
-
-  // Bulk delete handler
-  const handleBulkDelete = useCallback(
+  const deleteSessionsByIds = useCallback(
     async (sessionIds: string[]) => {
-      const count = sessionIds.length;
-      const hasWorktrees = sessionIds.length > 0; // Assume some might have worktrees
-
-      // Show toast with progress
-      const toastId = toast.loading(
-        hasWorktrees
-          ? `Deleting ${count} session${count > 1 ? "s" : ""}... cleaning up worktrees in background`
-          : `Deleting ${count} session${count > 1 ? "s" : ""}...`
-      );
-
       let succeeded = 0;
       let failed = 0;
 
-      // Delete all sessions in parallel for speed
       await Promise.allSettled(
         sessionIds.map(async (sessionId) => {
           try {
@@ -262,10 +181,22 @@ export function useSessionListMutations({
         })
       );
 
-      // Invalidate cache to refresh UI
       queryClient.invalidateQueries({ queryKey: sessionKeys.list() });
+      return { succeeded, failed };
+    },
+    [queryClient]
+  );
 
-      // Update toast based on results
+  // Bulk delete handler (confirmation lives in SelectionToolbar's dialog).
+  const handleBulkDelete = useCallback(
+    async (sessionIds: string[]) => {
+      const count = sessionIds.length;
+      const toastId = toast.loading(
+        `Deleting ${count} session${count > 1 ? "s" : ""}...`
+      );
+
+      const { succeeded, failed } = await deleteSessionsByIds(sessionIds);
+
       if (failed === 0) {
         toast.success(
           `Deleted ${succeeded} session${succeeded > 1 ? "s" : ""}`,
@@ -274,9 +205,7 @@ export function useSessionListMutations({
       } else if (succeeded === 0) {
         toast.error(
           `Failed to delete ${failed} session${failed > 1 ? "s" : ""}`,
-          {
-            id: toastId,
-          }
+          { id: toastId }
         );
       } else {
         toast.warning(
@@ -285,7 +214,7 @@ export function useSessionListMutations({
         );
       }
     },
-    [queryClient]
+    [deleteSessionsByIds]
   );
 
   // Refresh handler
@@ -294,25 +223,15 @@ export function useSessionListMutations({
   }, [queryClient]);
 
   return {
-    // Derived state
-    summarizingSessionId,
-
     // Session handlers
     handleDeleteSession,
     handleRenameSession,
     handleForkSession,
-    handleSummarize,
     handleMoveSessionToProject,
 
     // Project handlers
-    handleToggleProject,
     handleDeleteProject,
     handleRenameProject,
-
-    // Dev server handlers
-    handleStopDevServer,
-    handleRestartDevServer,
-    handleRemoveDevServer,
 
     // Bulk operations
     handleBulkDelete,

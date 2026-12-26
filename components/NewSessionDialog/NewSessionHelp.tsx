@@ -11,9 +11,8 @@ import { Button } from "@/components/ui/button";
 
 /**
  * Plain-language "New Session" guide. Shown inside the NewSessionDialog
- * (toggled by the header "?"), mirroring DispatchHelp / WorkflowsHelp.
- * Focuses on the concepts most likely to confuse: the Claude Code settings
- * file, FreeHand connections, worktrees, and auto-approve.
+ * (toggled by the header "?"). Focuses on the concepts most likely to confuse:
+ * the Claude Code settings file, FreeHand connections, worktrees, and auto-approve.
  */
 export function NewSessionHelp({ onClose }: { onClose: () => void }) {
   return (
@@ -58,11 +57,7 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
           Whatever else the file says applies too: one that sets{" "}
           <code className="text-foreground">bypassPermissions</code> skips the
           permission prompts even with Auto-approve off. It covers this
-          session&apos;s own Claude Code only: workers it spawns in
-          orchestration mode, Dispatch sessions and the one-off summary that
-          Summarize writes run on the default settings (the fresh session
-          Summarize creates keeps it), and a session that runs in a container
-          can&apos;t see the file.
+          session&apos;s own Claude Code only.
         </p>
         <pre className="bg-muted/50 rounded-md px-3 py-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
           {`{
@@ -104,10 +99,21 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
       <section className="space-y-1.5">
         <h3 className="flex items-center gap-2 text-base font-semibold">
           <Folder className="h-4 w-4" aria-hidden="true" /> Working directory
+          and Project
         </h3>
         <p className="text-muted-foreground">
-          The folder the agent runs in. It reads and edits files relative to
-          this path. If you open a git repo, extra options appear below it.
+          The folder the agent or plain Terminal runs in. It reads and edits
+          files relative to this path. With Project set to{" "}
+          <span className="text-foreground font-medium">
+            Automatic (from working folder)
+          </span>
+          , Stoa files the session under the deepest registered project
+          containing this folder (registering the folder itself if none contains
+          it, for agents) without changing the folder it runs in. Plain shells
+          and attached worktrees with no explicit project stay Unfiled. Picking{" "}
+          <span className="text-foreground font-medium">Terminal</span> opens
+          the system shell with no model, settings file, worktree, or
+          auto-approve flags.
         </p>
       </section>
 
@@ -121,8 +127,9 @@ export function NewSessionHelp({ onClose }: { onClose: () => void }) {
           an isolated checkout of your repo on a fresh branch. The agent works
           there without touching your main working copy — so you can keep coding
           on <code className="text-foreground">main</code> while it experiments
-          on its own branch. When you accept the work you merge the branch; if
-          you discard it the checkout is deleted and nothing lingers.
+          on its own branch. You can also attach an existing unattached Stoa
+          worktree instead of creating a new branch; its files and branch are
+          preserved and its session runs in that worktree folder.
         </p>
         <p className="text-muted-foreground">
           Skip it if you want the agent to edit files in place on the current

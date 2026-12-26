@@ -11,11 +11,10 @@ import {
 } from "@testing-library/react";
 import { ProjectsSection } from "@/components/Projects/ProjectsSection";
 import { selectionActions } from "@/stores/sessionSelection";
-import type { DevServer, DevServerStatus, Session } from "@/lib/db";
-import type { ProjectWithDevServers } from "@/lib/projects";
+import type { Session } from "@/lib/db";
+import type { Project } from "@/lib/projects";
 
 const sessionCard = vi.hoisted(() => ({
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   props: {} as Record<string, any>,
 }));
 
@@ -45,25 +44,6 @@ vi.mock("@/components/SessionCard", async () => {
     },
   };
 });
-vi.mock("@/components/MiniTerminal", async () => {
-  const React = await import("react");
-  return {
-    MiniTerminal: () =>
-      React.createElement("div", { "data-testid": "live-output" }),
-  };
-});
-vi.mock("@/components/DevServers/DevServerCard", async () => {
-  const React = await import("react");
-  return {
-    DevServerCard: () =>
-      React.createElement("div", { "data-testid": "server" }),
-  };
-});
-// The live-output toggle exists only on the pty backend; one test switches to it.
-const backend = vi.hoisted(() => ({ type: "tmux" as "pty" | "tmux" }));
-vi.mock("@/hooks/useBackendType", () => ({
-  useBackendType: () => backend.type,
-}));
 vi.mock("next-themes", () => ({
   useTheme: () => ({ theme: "dark", resolvedTheme: "dark" }),
 }));
@@ -83,34 +63,46 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   selectionActions.clear();
-  backend.type = "tmux";
   sessionCard.props = {};
 });
 
 type Props = Parameters<typeof ProjectsSection>[0];
 type Status = "idle" | "running" | "waiting" | "error" | "dead";
 
-const project = (id: string, expanded = true) =>
-  ({
-    id,
-    name: `Project ${id}`,
-    expanded,
-    is_uncategorized: false,
-    devServers: [],
-    startupCommands: [],
-  }) as unknown as ProjectWithDevServers;
+const project = (id: string): Project => ({
+  id,
+  name: `Project ${id}`,
+  directory: `/projects/${id}`,
+  created_at: "2026-01-01 00:00:00",
+  updated_at: "2026-01-01 00:00:00",
+});
 
-const session = (id: string, extra: Partial<Session> = {}) =>
-  ({
-    id,
-    name: id,
-    project_id: "p1",
-    conductor_session_id: null,
-    tmux_name: `stoa-${id}`,
-    ...extra,
-  }) as unknown as Session;
+const session = (id: string, extra: Partial<Session> = {}): Session => ({
+  id,
+  name: id,
+  tmux_name: `stoa-${id}`,
+  created_at: "2026-01-01 00:00:00",
+  updated_at: "2026-01-01 00:00:00",
+  status: "idle",
+  working_directory: "/projects/p1",
+  current_directory: null,
+  project_id: "p1",
+  worktree_id: null,
+  worktree_path: null,
+  branch_name: null,
+  parent_session_id: null,
+  claude_session_id: null,
+  model: "sonnet",
+  agent_type: "claude",
+  auto_approve: false,
+  approval_mode: "prompt",
+  settings_file: null,
+  launch_options_json: null,
+  task_occurrence_id: null,
+  ...extra,
+});
 
-/** `${prefix}1` … `${prefix}N` in project `projectId`, newest first. */
+/** `${prefix}1` … `${prefix}N` in project `projectId`. */
 const idle = (n: number, prefix = "s", projectId: string | null = "p1") =>
   Array.from({ length: n }, (_, i) =>
     session(`${prefix}${i + 1}`, { project_id: projectId })
@@ -120,9 +112,6 @@ const statuses = (map: Record<string, Status>) =>
   Object.fromEntries(
     Object.entries(map).map(([id, status]) => [id, { sessionName: id, status }])
   );
-
-const server = (id: string, status: DevServerStatus) =>
-  ({ id, project_id: "p1", name: id, status }) as unknown as DevServer;
 
 function renderSection(overrides: Partial<Props> = {}) {
   return render(
@@ -181,54 +170,12 @@ describe("ProjectsSection idle cap", () => {
     expect(screen.getByRole("button", { name: "Show 3 more" })).toBeTruthy();
   });
 
-  it("a conductor with a busy worker always shows", () => {
+  it("a fork child has no special pin of its own: only status, active, and focus pin", () => {
     renderSection({
-      sessions: [...idle(8), session("w1", { conductor_session_id: "s7" })],
-      sessionStatuses: statuses({ w1: "running" }),
+      sessions: [...idle(8), session("fork1", { parent_session_id: "s1" })],
     });
-    expect(screen.getByText("s7")).toBeTruthy();
-    expect(screen.getByText("w1")).toBeTruthy();
-    expect(screen.queryByText("s6")).toBeNull();
-    expect(screen.getByRole("button", { name: "Show 2 more" })).toBeTruthy();
-  });
-
-  it("a conductor whose worker is in view always shows", () => {
-    renderSection({
-      sessions: [...idle(8), session("w1", { conductor_session_id: "s7" })],
-      activeSessionId: "w1",
-    });
-    expect(screen.getByText("s7")).toBeTruthy();
-    expect(screen.getByText("w1")).toBeTruthy();
-  });
-
-  it("a conductor stays while its worker's live output is open", () => {
-    backend.type = "pty";
-    const props: Props = {
-      projects: [project("p1")],
-      sessions: [...idle(8), session("w1", { conductor_session_id: "s7" })],
-      onSelectSession: vi.fn(),
-    };
-    const { rerender } = render(
-      <ProjectsSection
-        {...props}
-        sessionStatuses={statuses({ w1: "running" })}
-      />
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Toggle live worker output" })
-    );
-    expect(screen.getByTestId("live-output")).toBeTruthy();
-    // The worker's turn ends and a poll brings a new list: nothing in the
-    // block is busy any more and the rows shown before are capped again.
-    rerender(
-      <ProjectsSection
-        {...props}
-        sessions={[...props.sessions]}
-        sessionStatuses={statuses({ w1: "idle" })}
-      />
-    );
-    expect(screen.getByText("s7")).toBeTruthy();
-    expect(screen.getByTestId("live-output")).toBeTruthy();
+    expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
+    expect(screen.getByRole("button", { name: "Show 4 more" })).toBeTruthy();
   });
 
   it("a status tick never hides a row; a new list caps again", () => {
@@ -245,7 +192,7 @@ describe("ProjectsSection idle cap", () => {
       />
     );
     expect(rows()).toEqual(["s1", "s2", "s3", "s4", "s5", "a"]);
-    // a's turn ends, same list: its row, and any view open in it, stays.
+    // a's turn ends, same list: its row stays.
     rerender(
       <ProjectsSection {...props} sessionStatuses={statuses({ a: "idle" })} />
     );
@@ -373,7 +320,7 @@ describe("ProjectsSection idle cap", () => {
     const { rerender } = render(<ProjectsSection {...props} />);
     const s5 = screen.getByRole("button", { name: "s5" });
     act(() => s5.focus());
-    // A click on the text of a view open in the row (diff, summary) sends focus to <body>.
+    // A click on the text of a view open in the row (diff) sends focus to <body>.
     act(() => s5.blur());
     rerender(
       <ProjectsSection {...props} sessions={[session("n"), ...idle(5)]} />
@@ -442,15 +389,6 @@ describe("ProjectsSection idle cap", () => {
     expect(screen.queryByText("b8")).toBeNull();
   });
 
-  it("servers fold into one row", () => {
-    renderSection({
-      devServers: [server("d1", "running"), server("d2", "stopped")],
-    });
-    expect(screen.queryAllByTestId("server")).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: /^Servers \(2\)/ }));
-    expect(screen.getAllByTestId("server")).toHaveLength(2);
-  });
-
   it("an empty project offers one New session row", () => {
     const onNewSession = vi.fn();
     renderSection({ sessions: [], onNewSession });
@@ -458,54 +396,48 @@ describe("ProjectsSection idle cap", () => {
     expect(onNewSession).toHaveBeenCalledWith("p1");
   });
 
-  it("the project label is a toggle", () => {
-    const onToggleProject = vi.fn();
-    const handlers = { onToggleProject, onRenameProject: vi.fn() };
-    const { rerender } = renderSection(handlers);
+  it("the project label toggles collapse state internally and shows the count while collapsed", () => {
+    renderSection({ onEditProject: vi.fn() });
     // The actions menu sits beside the toggle, not inside it.
     expect(
       screen.getByRole("button", { name: "Project actions" })
     ).toBeTruthy();
     const label = screen.getByRole("button", { name: "Project p1" });
     expect(label.getAttribute("aria-expanded")).toBe("true");
-    // The name is full contrast; the button around it is muted.
     expect(
       within(label)
         .getByText("Project p1")
         .classList.contains("text-foreground")
     ).toBe(true);
     expect(within(label).queryByText("8")).toBeNull();
-    fireEvent.click(label);
-    expect(onToggleProject).toHaveBeenCalledTimes(1);
-    expect(onToggleProject).toHaveBeenCalledWith("p1", false);
 
-    rerender(
-      <ProjectsSection
-        projects={[project("p1", false)]}
-        sessions={idle(8)}
-        onSelectSession={vi.fn()}
-        {...handlers}
-      />
-    );
+    fireEvent.click(label);
     const collapsed = screen.getByRole("button", { name: "Project p1" });
     expect(collapsed.getAttribute("aria-expanded")).toBe("false");
     expect(within(collapsed).getByText("8")).toBeTruthy();
+
+    fireEvent.click(collapsed);
+    expect(
+      screen
+        .getByRole("button", { name: "Project p1" })
+        .getAttribute("aria-expanded")
+    ).toBe("true");
   });
 
   it("a collapsed project's rows are inert, so Tab skips them", () => {
-    const base: Props = {
-      projects: [project("p1", false)],
-      sessions: idle(8),
-      onSelectSession: vi.fn(),
-    };
-    const { rerender } = render(<ProjectsSection {...base} />);
-    const more = screen.getByRole("button", { name: "Show 3 more" });
-    expect(more.closest("[inert]")).not.toBeNull();
-    // The label that expands it again stays reachable.
+    renderSection();
     const label = screen.getByRole("button", { name: "Project p1" });
-    expect(label.closest("[inert]")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Show 3 more" }).closest("[inert]")
+    ).toBeNull();
 
-    rerender(<ProjectsSection {...base} projects={[project("p1")]} />);
+    fireEvent.click(label);
+    // getByText still finds the row toggle inside the inert container.
+    expect(screen.getByText("Show 3 more").closest("[inert]")).not.toBeNull();
+    expect(label.closest("[inert]")).toBeNull();
+    expect(label.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(label);
     expect(
       screen.getByRole("button", { name: "Show 3 more" }).closest("[inert]")
     ).toBeNull();
@@ -543,16 +475,13 @@ describe("ProjectsSection idle cap", () => {
 });
 
 describe("ProjectsSection unfiled sessions", () => {
-  it("renders a presentational Unfiled sessions section with null-project sessions and their workers, without project chrome", () => {
+  it("renders a presentational Unfiled sessions section with null-project sessions, without project chrome", () => {
     renderSection({
       sessions: [
         session("a1"),
         session("u1", { project_id: null }),
-        session("w1", {
-          project_id: null,
-          conductor_session_id: "u1",
-        }),
         session("u2", { project_id: null }),
+        session("u3", { project_id: null }),
       ],
       onEditProject: vi.fn(),
     });
@@ -566,7 +495,7 @@ describe("ProjectsSection unfiled sessions", () => {
     expect(
       screen.getAllByRole("button", { name: "Project actions" })
     ).toHaveLength(1);
-    expect(rows()).toEqual(["a1", "u1", "w1", "u2"]);
+    expect(rows()).toEqual(["a1", "u1", "u2", "u3"]);
   });
 
   it("omits the Unfiled section when every session has a project", () => {
@@ -597,6 +526,16 @@ describe("ProjectsSection unfiled sessions", () => {
     expect(onDeleteSession).toHaveBeenCalledWith("u1");
     act(() => sessionCard.props.u1.onMoveToProject("u1", "p1"));
     expect(onMoveSession).toHaveBeenCalledWith("u1", "p1");
+  });
+
+  it("busy unfiled sessions pin past the cap just like project sessions", () => {
+    renderSection({
+      sessions: idle(7, "u", null),
+      sessionStatuses: statuses({ u7: "waiting" }),
+    });
+    // u7 is busy so it stays visible in addition to the 5 idle cap.
+    expect(rows()).toEqual(["u1", "u2", "u3", "u4", "u5", "u7"]);
+    expect(screen.getByRole("button", { name: "Show 1 more" })).toBeTruthy();
   });
 
   it("caps idle unfiled sessions, disables the cap in multi-select, and range-selects across project and unfiled rows", async () => {

@@ -49,7 +49,9 @@ coverage/
 stoa.db
 stoa.db-wal
 stoa.db-shm
-# legacy name (pre-Stoa rename); kept ignored so old local DBs don't get committed
+stoa-clean.db
+stoa-clean.db-wal
+stoa-clean.db-shm
 agent-os.db
 agent-os.db-wal
 agent-os.db-shm
@@ -60,12 +62,13 @@ agent-os.db-shm
 # Vercel
 .vercel
 
-# Local docs/plans (allow intentional public setup, API docs, and V3 specs)
+# Local docs/plans (allow intentional public product and operations docs)
 docs/*
 !docs/setup/
 !docs/api.md
-!docs/v3/
-!docs/v3/**
+!docs/product.md
+!docs/architecture.md
+!docs/acceptance.md
 .mcp.json
 .git-evening
 

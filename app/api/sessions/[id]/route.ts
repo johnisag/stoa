@@ -1,42 +1,27 @@
-import path from "path";
 import { existsSync, statSync } from "fs";
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, queries, type Project, type Session } from "@/lib/db";
+import { getDb, queries, type Session } from "@/lib/db";
 import {
   canonicalFolderPath,
   ensureProjectForDirectory,
   getProject,
   isRegistrableFolder,
 } from "@/lib/projects";
-import { isInteractiveSessionRole } from "@/lib/session-role";
-import {
-  deleteWorktree,
-  isStoaWorktree,
-  getMainRepoPath,
-  normalizeWorktreePath,
-} from "@/lib/worktrees";
-import { removeWorkspace } from "@/lib/multi-repo-worktree";
-import { killWorker } from "@/lib/orchestration";
+import { isStoaWorktree } from "@/lib/worktrees";
 import {
   generateBranchName,
   getCurrentBranch,
   remoteBranchExists,
   renameBranch,
 } from "@/lib/git";
-import { runInBackground } from "@/lib/async-operations";
 import { getSessionBackend } from "@/lib/session-backend";
 import { backendKeyForSession } from "@/lib/providers/registry";
-import { removeConductorMarker } from "@/lib/mcp-config";
 import { clearQueue } from "@/lib/prompt-queue";
-import { deleteChannelMessagesForSession } from "@/lib/channels";
-import { deleteSchedulesForSession } from "@/lib/scheduler";
-import { expandHome } from "@/lib/platform";
+import { expandHome, homeDir } from "@/lib/platform";
 import {
   parseJsonBody,
   resolveRealSandboxedPath,
   sanitizeSessionName,
-  sanitizeGroupPath,
-  SYSTEM_PROMPT_MAX_LENGTH,
 } from "@/lib/api-security";
 import {
   assertGenericSessionRouteAccess,
@@ -44,10 +29,10 @@ import {
   genericSessionRouteFailure,
 } from "@/lib/session-route-access";
 import {
-  claimConductorSessionDeletion,
-  commitConductorSessionDeletion,
-  ConductorSessionDeletionRejectedError,
+  claimSessionDeletion,
+  commitSessionDeletion,
   isSessionDeletionBoundaryFenced,
+  SessionDeletionRejectedError,
 } from "@/lib/session-deletion";
 
 class SessionDeletionBackendStopError extends Error {
@@ -91,8 +76,7 @@ async function rollbackRenameOrStop(
     await backend.rename(newKey, oldKey);
     rolledBack = true;
   } catch {
-    // Check the durable fence again before deciding whether only the orphaned
-    // target is safe to stop.
+    // Re-check the fence before deciding whether only the orphan is safe to kill.
   }
 
   if (fenced()) {
@@ -103,14 +87,13 @@ async function rollbackRenameOrStop(
   return false;
 }
 
-// Sanitize a name for use as tmux session name
 function sanitizeTmuxName(name: string): string {
   return name
     .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "-") // Replace non-alphanumeric with dashes
-    .replace(/-+/g, "-") // Collapse multiple dashes
-    .replace(/^-|-$/g, "") // Remove leading/trailing dashes
-    .slice(0, 50); // Limit length
+    .replace(/[^a-z0-9-]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 50);
 }
 
 const ALLOWED_SESSION_STATUS: Set<string> = new Set([
@@ -151,14 +134,12 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
   }
 }
 
-// PATCH /api/sessions/[id] - Update session
+// PATCH /api/sessions/[id] - Update session (name, status, projectId, workingDirectory)
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
   const parsed = await parseJsonBody<{
     name?: string;
     status?: string;
     workingDirectory?: string;
-    systemPrompt?: string;
-    groupPath?: string;
     projectId?: string | null;
   }>(request);
   if (!parsed.ok) return parsed.response;
@@ -186,18 +167,12 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    // Resolve the session's project root for path validation.
     const project = existing.project_id
-      ? getProject(existing.project_id)
+      ? (getProject(existing.project_id) ?? null)
       : null;
-    const projectRoot = project
-      ? expandHome(project.working_directory)
-      : expandHome("~");
-    // Only a real project confines the session to its folder. An unfiled session
-    // admits the home folder alone — narrower than session creation.
+    const projectRoot = project ? expandHome(project.directory) : homeDir();
     const projectBound = Boolean(project);
 
-    // Build update query dynamically based on provided fields
     const updates: string[] = [];
     const values: unknown[] = [];
     let completedBackendRename: {
@@ -206,7 +181,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       backend: ReturnType<typeof getSessionBackend>;
     } | null = null;
 
-    // Handle name change - also rename tmux session and git branch (for worktrees)
     if (body.name !== undefined && body.name !== existing.name) {
       const sanitized = sanitizeSessionName(body.name);
       if (!sanitized) {
@@ -220,9 +194,6 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       const renameDeletionFenced = () =>
         isSessionDeletionBoundaryFenced(db, id, [oldTmuxName, newTmuxName]);
 
-      // Rename only a live backend and persist the new key only after that
-      // rename succeeds. A requested key owned by any other row (especially an
-      // internal session) or orphan live process is globally reserved.
       if (newTmuxName && newTmuxName !== oldTmuxName) {
         if (renameDeletionFenced()) {
           return NextResponse.json(
@@ -272,18 +243,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           }
         } catch (error) {
           console.error("Failed to rename session backend:", error);
-          // The display name may still change, but the durable backend key must
-          // remain untouched after a failed or unverifiable process rename.
+          // Display name may still change; durable tmux_name is left untouched.
         }
       }
 
-      // If this is a worktree session, also rename the git branch
       if (existing.worktree_path && isStoaWorktree(existing.worktree_path)) {
         try {
           const currentBranch = await getCurrentBranch(existing.worktree_path);
           const newBranchName = generateBranchName(body.name);
-          // Only a branch Stoa created and never pushed: renaming a pushed branch
-          // means deleting it on the remote, which closes its pull request.
           if (
             currentBranch !== newBranchName &&
             currentBranch.startsWith("feature/") &&
@@ -299,13 +266,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           }
         } catch (error) {
           console.error("Failed to rename git branch:", error);
-          // Continue with session rename even if branch rename fails
         }
       }
 
       updates.push("name = ?");
       values.push(sanitized);
     }
+
     if (body.status !== undefined) {
       if (!ALLOWED_SESSION_STATUS.has(body.status)) {
         return NextResponse.json(
@@ -316,19 +283,34 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       updates.push("status = ?");
       values.push(body.status);
     }
-    // The folder this request installs, once it has passed its check.
-    let resolvedWorkingDirectory: string | undefined;
-    // Blank/null and the legacy placeholder id explicitly request no project.
-    // Other ids must name a real project; an explicit choice never auto-registers.
+
     const hasProjectUpdate = body.projectId !== undefined;
-    const requestedProjectId =
-      body.projectId === "uncategorized" ? null : body.projectId;
     const unfileRequested =
-      requestedProjectId === null || requestedProjectId === "";
-    const targetProject =
-      typeof requestedProjectId === "string" && requestedProjectId
-        ? (getProject(requestedProjectId) ?? null)
+      body.projectId === "uncategorized" ||
+      body.projectId === null ||
+      body.projectId === "";
+    const requestedProjectId =
+      typeof body.projectId === "string" &&
+      body.projectId !== "" &&
+      body.projectId !== "uncategorized"
+        ? body.projectId
         : null;
+    if (
+      hasProjectUpdate &&
+      !unfileRequested &&
+      (typeof body.projectId !== "string" || !requestedProjectId)
+    ) {
+      return NextResponse.json({ error: "Project not found" }, { status: 400 });
+    }
+    const targetProject = requestedProjectId
+      ? (getProject(requestedProjectId) ?? null)
+      : null;
+    if (hasProjectUpdate && !unfileRequested && !targetProject) {
+      return NextResponse.json({ error: "Project not found" }, { status: 400 });
+    }
+
+    let resolvedWorkingDirectory: string | undefined;
+    let refiledProjectId: string | null = null;
     if (body.workingDirectory !== undefined) {
       if (
         typeof body.workingDirectory !== "string" ||
@@ -340,40 +322,15 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           { status: 400 }
         );
       }
-      // A session that moves to another project in the same request has its
-      // new folder judged by the project it moves to, not the one it leaves.
-      if (hasProjectUpdate && !unfileRequested && !targetProject) {
-        return NextResponse.json(
-          { error: "Project not found" },
-          { status: 400 }
-        );
-      }
       const judgedBy = targetProject
-        ? { root: expandHome(targetProject.working_directory), bound: true }
+        ? { root: expandHome(targetProject.directory), bound: true }
         : hasProjectUpdate && unfileRequested
-          ? { root: expandHome("~"), bound: false }
+          ? { root: homeDir(), bound: false }
           : { root: projectRoot, bound: projectBound };
       let { allowed, resolved } = await resolveRealSandboxedPath(
         body.workingDirectory,
         [judgedBy.root]
       );
-      // Session creation now files a session under the project for its folder
-      // (ensureProjectForDirectory). Without the same rule here, that filing would
-      // strand the session: a project-bound folder edit is confined to the project,
-      // so the very first auto-registration would make every later move a 403.
-      // Re-judge a refused move against the DESTINATION folder's own project, and
-      // only when that is safe:
-      //   • never when the caller named a target project — the explicit move below
-      //     must keep refusing a folder outside the project it names, which is what
-      //     stops a caller satisfying the guard for A and relocating to B;
-      //   • only an interactive session: the launch-profile immutability trigger
-      //     aborts any project_id change on a server-owned row;
-      //   • never a worktree/workspace session, whose stored paths carry their own
-      //     Git-ownership invariants;
-      //   • never a folder that does not exist.
-      let movedProject: Project | null = null;
-      // Canonical first: the stored cwd and the adopted project root must be
-      // spelled identically, or a later project-bound check diverges over a link.
       const target = canonicalFolderPath(expandHome(body.workingDirectory));
       if (existsSync(target) && !statSync(target).isDirectory()) {
         return NextResponse.json(
@@ -382,29 +339,25 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         );
       }
       if (
-        (!allowed || !projectBound) &&
         !hasProjectUpdate &&
-        isInteractiveSessionRole(existing) &&
         existing.agent_type !== "shell" &&
         !existing.worktree_path &&
-        !existing.worktree_paths &&
         existsSync(target) &&
         isRegistrableFolder(target)
       ) {
+        // Re-file under the deepest project for the destination folder while
+        // keeping the exact requested folder as cwd (never rewritten).
         const ensured = ensureProjectForDirectory({ directory: target });
         const candidate = ensured?.project ?? null;
-        // Registration is durable: never roll this row back on later failure.
-        // Authorize the folder the session is MOVING TO against the adopted
-        // project, and keep it as the cwd. The realpath sandbox accepts aliases.
-        const retry = candidate
-          ? await resolveRealSandboxedPath(target, [
-              candidate.working_directory,
-            ])
-          : null;
-        if (candidate && retry?.allowed) {
-          allowed = true;
-          resolved = retry.resolved;
-          movedProject = candidate;
+        if (candidate) {
+          const retry = await resolveRealSandboxedPath(target, [
+            candidate.directory,
+          ]);
+          if (retry.allowed) {
+            allowed = true;
+            resolved = target;
+            refiledProjectId = candidate.id;
+          }
         }
       }
       if (!allowed) {
@@ -420,50 +373,18 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       updates.push("working_directory = ?");
       values.push(resolved);
       resolvedWorkingDirectory = resolved;
-      if (movedProject) {
-        // Re-file with the folder, so the sidebar bucket and dev servers
-        // follow the project that now owns the session.
+      if (refiledProjectId) {
         updates.push("project_id = ?");
-        values.push(movedProject.id);
+        values.push(refiledProjectId);
       }
     }
-    if (body.systemPrompt !== undefined) {
-      if (
-        typeof body.systemPrompt === "string" &&
-        body.systemPrompt.length > SYSTEM_PROMPT_MAX_LENGTH
-      ) {
-        return NextResponse.json(
-          { error: "systemPrompt exceeds maximum length" },
-          { status: 400 }
-        );
-      }
-      updates.push("system_prompt = ?");
-      values.push(body.systemPrompt);
-    }
-    if (body.groupPath !== undefined) {
-      const sanitized = sanitizeGroupPath(body.groupPath);
-      if (!sanitized) {
-        return NextResponse.json(
-          { error: "Invalid groupPath" },
-          { status: 400 }
-        );
-      }
-      updates.push("group_path = ?");
-      values.push(sanitized);
-    }
+
     if (hasProjectUpdate && !unfileRequested) {
-      // Move only to a real, existing project and preserve the path invariant.
-      if (!targetProject) {
-        return NextResponse.json(
-          { error: "Project not found" },
-          { status: 400 }
-        );
-      }
-      const roots = [expandHome(targetProject.working_directory)];
-      const workingDirectory =
-        resolvedWorkingDirectory ?? existing.working_directory;
-      const wdCheck = workingDirectory
-        ? await resolveRealSandboxedPath(workingDirectory, roots)
+      const target = targetProject!;
+      const roots = [expandHome(target.directory)];
+      const wd = resolvedWorkingDirectory ?? existing.working_directory;
+      const wdCheck = wd
+        ? await resolveRealSandboxedPath(wd, roots)
         : { allowed: true };
       const wtCheck = existing.worktree_path
         ? await resolveRealSandboxedPath(existing.worktree_path, roots)
@@ -475,15 +396,13 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
         );
       }
       updates.push("project_id = ?");
-      values.push(requestedProjectId);
+      values.push(target.id);
     } else if (hasProjectUpdate) {
-      // Unfile without a placeholder row. This retains the old Uncategorized
-      // rule: both the working directory and any worktree must be under home.
-      const roots = [expandHome("~")];
-      const workingDirectory =
-        resolvedWorkingDirectory ?? existing.working_directory;
-      const wdCheck = workingDirectory
-        ? await resolveRealSandboxedPath(workingDirectory, roots)
+      // Unfile: cwd and any worktree path must lie under home; cwd is unchanged.
+      const roots = [homeDir()];
+      const wd = resolvedWorkingDirectory ?? existing.working_directory;
+      const wdCheck = wd
+        ? await resolveRealSandboxedPath(wd, roots)
         : { allowed: true };
       const wtCheck = existing.worktree_path
         ? await resolveRealSandboxedPath(existing.worktree_path, roots)
@@ -536,8 +455,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
             throw new SessionRenameDeletionRaceError();
           }
         };
-        if (completedBackendRename) db.transaction(persistUpdates)();
-        else persistUpdates();
+        db.transaction(persistUpdates)();
       } catch (error) {
         if (completedBackendRename) {
           const { backend, oldKey, newKey } = completedBackendRename;
@@ -571,7 +489,9 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
   }
 }
 
-// DELETE /api/sessions/[id] - Delete session
+// DELETE /api/sessions/[id] - Stop the backend and delete the session row only.
+// Never removes a worktree, project, or filesystem folder. Owned worktree
+// removal is explicit through the worktrees routes only.
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
     const { id } = await params;
@@ -587,128 +507,22 @@ export async function DELETE(request: NextRequest, { params }: RouteParams) {
     }
     assertGenericSessionRouteAccess(existing);
 
-    // Claim the complete relationship boundary before killing any process.
-    // Unknown internal roles fail closed; only ordinary orchestration workers
-    // may be deleted and the five known Fleet roles may be detached.
-    const deletionPlan = claimConductorSessionDeletion(db, id);
-    // Re-read after the claim: another Stoa process may have changed a mutable
-    // interactive session between the access check and our IMMEDIATE claim.
-    // The claim trigger freezes every backend/cleanup identity from here on.
-    const claimedSession = queries.getSession(db).get(id) as
-      Session | undefined;
-    if (!claimedSession) {
-      throw new ConductorSessionDeletionRejectedError(
-        "Session disappeared while deletion was being claimed."
-      );
-    }
-    for (const worker of deletionPlan.interactiveWorkers) {
-      try {
-        await killWorker(worker.id, false, "failed", {
-          failOnBackendError: true,
-        }); // false = don't cleanup worktree yet
-      } catch (error) {
-        throw new SessionDeletionBackendStopError(
-          `Failed to stop worker ${worker.id}`,
-          { cause: error }
-        );
-      }
-    }
-
-    // Kill this session's OWN agent process — not just its workers. Without it a
-    // "deleted" agent lingers in the pty-host daemon (Tier-2/Windows default):
-    // holding a CLI/auth seat, blocking idle-shutdown, resurrectable by key, and
-    // leaving the client on a live ghost pane. SessionBackend.kill is idempotent
-    // for a missing process; a rejection keeps the durable claim for a retry.
-    const backendKey = backendKeyForSession(claimedSession);
+    // Tombstone FIRST so an in-flight launch/rename cannot respawn the key.
+    const plan = claimSessionDeletion(db, id);
     try {
-      await getSessionBackend().kill(backendKey);
+      await getSessionBackend().kill(backendKeyForSession(existing));
     } catch (error) {
       throw new SessionDeletionBackendStopError(
-        `Failed to stop session backend ${backendKey}`,
+        `Failed to stop session backend ${plan.backendKey}`,
         { cause: error }
       );
     }
-
-    // Preserve Fleet evidence and delete the ordinary session graph as one DB
-    // commit. A trigger/FK failure rolls the detachment and every row deletion
-    // back together. The helper also revalidates the pre-kill snapshot.
-    commitConductorSessionDeletion(db, deletionPlan);
-
-    for (const worker of deletionPlan.interactiveWorkers) {
-      clearQueue(worker.id);
-      // channel_messages + schedules + session_comments have no session FK cascade.
-      deleteChannelMessagesForSession(worker.id);
-      deleteSchedulesForSession(worker.id);
-      queries.deleteSessionCommentsForSession(db).run(worker.id);
-    }
+    commitSessionDeletion(db, plan);
     clearQueue(id);
-    deleteChannelMessagesForSession(id);
-    deleteSchedulesForSession(id);
-    queries.deleteSessionCommentsForSession(db).run(id);
-
-    // Drop the conductor marker so a future session in this same dir can't
-    // inherit this (now-dead) conductor's id from a stale .stoa-conductor file.
-    if (claimedSession.working_directory) {
-      removeConductorMarker(
-        claimedSession.working_directory,
-        claimedSession.id
-      );
-    }
-
-    // Keep a folder that a remaining session still works in (a "Fresh start", or
-    // a session started there). It stays reclaimable from the Worktrees view.
-    const stillUsed = (dir: string) => {
-      const root = normalizeWorktreePath(dir);
-      return (queries.getAllSessions(db).all() as Session[]).some((s) => {
-        const cwd = normalizeWorktreePath(s.working_directory);
-        return cwd === root || cwd.startsWith(root + path.sep);
-      });
-    };
-
-    // Multi-repo workspace session: tear down EVERY worktree this session created
-    // (one per picked sub-repo), unregistering each from its parent repo, then
-    // remove the workspace dir. Background + best-effort, like the single case.
-    if (claimedSession.worktree_paths) {
-      let childPaths: string[] = [];
-      try {
-        const parsed = JSON.parse(claimedSession.worktree_paths);
-        if (Array.isArray(parsed))
-          childPaths = parsed.filter((p): p is string => typeof p === "string");
-      } catch {
-        /* malformed — nothing to tear down */
-      }
-      // Only reclaim worktrees Stoa created (under ~/.stoa/worktrees).
-      const stoaChildren = childPaths.filter((p) => isStoaWorktree(p));
-      const workspaceDir = claimedSession.working_directory;
-      if (stoaChildren.length > 0 && !stillUsed(workspaceDir)) {
-        runInBackground(
-          () => removeWorkspace(workspaceDir, stoaChildren),
-          `cleanup-workspace-${id}`
-        );
-      }
-    }
-
-    for (const owner of [claimedSession, ...deletionPlan.interactiveWorkers]) {
-      const worktreePath = owner.worktree_path;
-      if (
-        !worktreePath ||
-        !isStoaWorktree(worktreePath) ||
-        stillUsed(worktreePath)
-      )
-        continue;
-      runInBackground(async () => {
-        const mainRepoPath = await getMainRepoPath(worktreePath);
-        await deleteWorktree(
-          worktreePath,
-          mainRepoPath ?? path.dirname(worktreePath),
-          false
-        );
-      }, `cleanup-worktree-${owner.id}`);
-    }
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    if (error instanceof ConductorSessionDeletionRejectedError) {
+    if (error instanceof SessionDeletionRejectedError) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }
     if (error instanceof SessionDeletionBackendStopError) {

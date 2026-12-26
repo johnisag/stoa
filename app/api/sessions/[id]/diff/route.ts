@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, queries, type Session } from "@/lib/db";
+import { getDb, queries, type Session, type Worktree } from "@/lib/db";
 import { getSessionDiff } from "@/lib/session-diff";
 import { requireAdmin } from "@/lib/api-security";
 import {
@@ -28,9 +28,14 @@ export async function GET(
     }
     assertGenericSessionRouteAccess(session);
 
+    const db = getDb();
+    const worktree = session.worktree_id
+      ? (queries.getWorktree(db).get(session.worktree_id) as
+          Worktree | undefined)
+      : undefined;
     const result = await getSessionDiff({
       cwd: session.working_directory,
-      baseBranch: session.base_branch,
+      baseBranch: worktree?.base_branch ?? null,
     });
     return NextResponse.json(result);
   } catch (error) {

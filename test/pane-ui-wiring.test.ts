@@ -28,28 +28,46 @@ describe("pane UI wiring", () => {
     expect(src.split(squash("renderPaneView(tab)")).length - 1).toBe(1);
   });
 
-  it("maps each phone Fleet-menu handler to its own view", () => {
+  it("wires the six primary destinations to their view kinds without excluded Fleet views", () => {
     const page = source("app", "page.tsx");
-    for (const [prop, view] of [
-      ["onDispatchClick", "dispatch"],
-      ["onVerdictInboxClick", "verdict-inbox"],
-      ["onFleetBoardClick", "fleet-board"],
-      ["onTasksClick", "tasks"],
-      ["onProjectsClick", "projects"],
-      ["onFleetManagementClick", "fleet-management"],
-      ["onLiveWallClick", "live-wall"],
-      ["onAgentMonitorClick", "agent-monitor"],
-      ["onInsightClick", "analytics"],
-      ["onActivityClick", "activity"],
-    ]) {
+    for (const [prop, handler, view] of [
+      ["onOpenTasks", "handleOpenTasks", "tasks"],
+      ["onOpenProjects", "handleOpenProjects", "projects"],
+      ["onOpenSessions", "handleOpenSessions", "terminal"],
+      ["onOpenSearch", "handleOpenSearchView", "search"],
+      ["onOpenFiles", "handleOpenFilesView", "files"],
+      ["onOpenGit", "handleOpenGitView", "git"],
+    ] as const) {
       expect(page).toContain(
-        squash(`${prop}={() => addViewTab(paneId, "${view}")}`)
+        squash(
+          `const ${handler} = useCallback(() => handleOpenView("${view}"), [handleOpenView])`
+        )
       );
+      expect(page).toContain(squash(`${prop}: ${handler}`));
     }
-    expect(page).not.toContain(squash('addViewTab(paneId, "ask")'));
+    expect(page).toContain(squash("addViewTab(focusedPaneId, view);"));
     expect(page).toContain(
-      squash("onQuickSwitchClick={() => setShowQuickSwitcher(true)}")
+      squash("onQuickSwitchClick={handleOpenQuickSwitcher}")
     );
+
+    const pane = source("components", "Pane", "index.tsx");
+    for (const view of ["tasks", "projects", "search", "files", "git"]) {
+      expect(pane).toContain(squash(`case "${view}":`));
+    }
+    for (const excluded of [
+      "WorkflowsView",
+      "FleetBoardView",
+      "FleetManagementView",
+      "AnalyticsView",
+      "DispatchView",
+      "VerdictInboxView",
+      "LiveWallView",
+      "AgentMonitorView",
+      "ActivityView",
+      "ConductorPanel",
+    ]) {
+      expect(pane, excluded).not.toContain(excluded);
+    }
   });
 
   it("unregisters every tab's terminal when the pane unmounts", () => {
@@ -99,12 +117,11 @@ describe("pane UI wiring", () => {
     );
   });
 
-  it("attaches a worker through the page's attach (it records the tab's session)", () => {
+  it("excludes worker supervision from the pane and its tab bars", () => {
     const pane = source("components", "Pane", "index.tsx");
-    expect(pane.split(squash("onSelectSession?.(workerId);")).length - 1).toBe(
-      1
-    );
-    expect(pane).not.toContain("handleAttachToWorker");
+    expect(pane).not.toContain("ConductorPanel");
+    expect(pane).not.toContain("workerId");
+    expect(pane).not.toContain('"workers"');
   });
 
   it("switches a detached pty tab to a scratch shell", () => {
@@ -147,9 +164,15 @@ describe("pane UI wiring", () => {
     );
   });
 
-  it("remounts the shell drawer when the working directory changes", () => {
-    expect(source("components", "Pane", "index.tsx")).toContain(
-      squash("<ShellDrawer key={session.working_directory}")
+  it("keys shell drawers per pane and cwd so same-cwd drawers in different panes stay distinct", () => {
+    const pane = source("components", "Pane", "index.tsx");
+    expect(pane).toContain(
+      squash("<ShellDrawer key={`${paneId}:${filesRoot}`}")
+    );
+    expect(pane).toContain(squash("paneId={paneId}"));
+    const drawer = source("components", "ShellDrawer", "index.tsx");
+    expect(drawer).toContain(
+      squash('key: sessionKey({ kind: "shell", id: `${paneId}:${cwd}` })')
     );
   });
 

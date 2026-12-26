@@ -2,11 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createToken, listTokens, TokenValidationError } from "@/lib/tokens";
 import { requireAdmin } from "@/lib/api-security";
 
-// Per-device named revocable tokens (#46/#49). All handlers are ADMIN-ONLY:
-// mutations are already blocked for a read-only observer by the server's coarse
-// method gate, and requireAdmin additionally denies an observer the GET list (a
-// device roster is not for a spectator). Secrets are returned exactly ONCE, on
-// create — the server only ever stores their hash.
+// Named, revocable local device tokens (admin-only). Secrets are returned exactly
+// ONCE, on create — the server only ever stores their SHA-256 hash.
 
 export async function GET(request: NextRequest) {
   const denied = requireAdmin(request);
@@ -26,11 +23,19 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
+  if (
+    body !== null &&
+    typeof body === "object" &&
+    Object.prototype.hasOwnProperty.call(body, "scope")
+  ) {
+    return NextResponse.json(
+      { error: "Device tokens do not take a scope field" },
+      { status: 400 }
+    );
+  }
+  const name = (body as { name?: unknown } | null)?.name;
   try {
-    const { name, scope } = (body ?? {}) as { name?: unknown; scope?: unknown };
-    // Returns { id, token, name, scope } — `token` is the plaintext secret, shown
-    // once. The caller builds the share URL (`?token=<token>`).
-    const created = createToken(name, scope);
+    const created = createToken(name);
     return NextResponse.json(created, { status: 201 });
   } catch (error) {
     if (error instanceof TokenValidationError) {

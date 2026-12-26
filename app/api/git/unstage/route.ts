@@ -11,18 +11,36 @@ import {
   resolveRealSandboxedPath,
 } from "@/lib/api-security";
 
+const MAX_FILES_PER_REQUEST = 2000;
+
 export async function POST(request: NextRequest) {
   const parsed = await parseJsonBody<{
-    path?: string;
-    files?: string[];
+    path?: unknown;
+    files?: unknown;
   }>(request);
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.data;
-  const { path: rawPath, files } = body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+  }
 
-  if (!rawPath) {
+  const rawPath = body.path;
+  const files = body.files;
+
+  if (typeof rawPath !== "string" || !rawPath || rawPath.includes("\0")) {
     return NextResponse.json({ error: "Path is required" }, { status: 400 });
+  }
+
+  if (
+    files !== undefined &&
+    (!Array.isArray(files) ||
+      files.length > MAX_FILES_PER_REQUEST ||
+      files.some(
+        (f) => typeof f !== "string" || f.length === 0 || f.includes("\0")
+      ))
+  ) {
+    return NextResponse.json({ error: "Invalid files list" }, { status: 400 });
   }
 
   const expandedPath = expandPath(rawPath);
@@ -43,9 +61,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    // Unstage specific files or all
-    if (files && files.length > 0) {
-      for (const file of files) {
+    // Unstage specific files or all; a failure throws out of the loop and
+    // surfaces as a structured 500 (never a false success).
+    if (Array.isArray(files) && files.length > 0) {
+      for (const file of files as string[]) {
         unstageFile(expandedPath, file);
       }
     } else {

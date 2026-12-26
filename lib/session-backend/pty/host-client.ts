@@ -22,8 +22,6 @@ import {
   hostAddress,
   encode,
   createDecoder,
-  PTY_HOST_PROTOCOL_VERSION,
-  PTY_HOST_REQUIRED_CAPABILITIES,
   ptyHostCompatibilityError,
   type ClientMessage,
   type HostMessage,
@@ -68,7 +66,7 @@ export function ptyHostFailureAllowsTier1Fallback(error: unknown): boolean {
 
 export class HostClient {
   private socket: net.Socket | null = null;
-  /** The exact socket that completed the version/capability handshake. */
+  /** The exact socket that completed the protocol handshake. */
   private negotiatedSocket: net.Socket | null = null;
   private connecting: Promise<void> | null = null;
   private nextId = 1;
@@ -255,9 +253,9 @@ export class HostClient {
         throw lastErr ?? new Error("could not connect to pty host");
       }
 
-      // Validate both reachability and wire semantics. A daemon can survive a
-      // Stoa upgrade, so a successful connect/ping alone is insufficient: an
-      // older daemon may ignore envMode=replace or Fleet writable-root bounds.
+      // Validate the wire contract version. A daemon can survive a Stoa upgrade,
+      // so a successful TCP/pipe connect alone is insufficient: an older daemon
+      // speaks an obsolete spawn/attach contract and may own live sessions.
       try {
         await this.negotiateRaw();
         this.negotiatedSocket = this.socket;
@@ -317,14 +315,7 @@ export class HostClient {
           reject(e);
         },
       });
-      this.socket.write(
-        encode({
-          t: "ping",
-          id,
-          protocolVersion: PTY_HOST_PROTOCOL_VERSION,
-          requiredCapabilities: [...PTY_HOST_REQUIRED_CAPABILITIES],
-        })
-      );
+      this.socket.write(encode({ t: "ping", id }));
     });
   }
 

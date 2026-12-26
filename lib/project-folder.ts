@@ -3,7 +3,7 @@ import { normalizeCheckout } from "@/lib/worktree-conflict";
 /** The fields the folder lookup reads off a project. */
 export interface ProjectFolderLike {
   id: string;
-  working_directory: string;
+  directory: string;
 }
 
 const isDrivePath = (value: string) => /^[a-zA-Z]:[\\/]/.test(value);
@@ -28,7 +28,7 @@ export function findProjectForDirectory<P extends ProjectFolderLike>(
     caseInsensitive:
       isDrivePath(dir) ||
       isDrivePath(homeDir ?? "") ||
-      projects.some((project) => isDrivePath(project.working_directory)),
+      projects.some((project) => isDrivePath(project.directory)),
   };
   const key = normalizeCheckout(dir, opts);
   // ".." segments are resolved by the server, so a lexical match could bind
@@ -37,7 +37,7 @@ export function findProjectForDirectory<P extends ProjectFolderLike>(
   let match: P | null = null;
   let matchRoot = "";
   for (const project of projects) {
-    const root = normalizeCheckout(project.working_directory, opts);
+    const root = normalizeCheckout(project.directory, opts);
     if (
       root &&
       (key === root || key.startsWith(root + "/")) &&

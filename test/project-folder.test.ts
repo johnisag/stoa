@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { findProjectForDirectory } from "@/lib/project-folder";
 
-const project = (id: string, working_directory: string) => ({
+const project = (id: string, directory: string) => ({
   id,
-  working_directory,
+  directory,
 });
 
 describe("findProjectForDirectory", () => {

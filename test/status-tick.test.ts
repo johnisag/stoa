@@ -1,20 +1,14 @@
 /**
- * Status-tick write actors + arbiter (#31). The refactor extracted the four write
- * loops of the server status tick into pure actors funneled through a per-tick
- * claimWrite() arbiter. These tests are the BEHAVIOR-IDENTITY contract: at most one
- * terminal write per session per tick, the rate-limited hard-ownership gate, the
- * queue-counts-as-resume budget coupling, the acknowledge step, the once-guards,
- * and the claim-before-paste channel ordering — the exact edges the design flagged
- * as highest-risk.
+ * Status-tick prompt-queue idle delivery actor + write arbiter (#31).
+ * The retained tick runs ONE terminal-writing stage: queueActor (idle-boundary
+ * prompt delivery through lib/prompt-queue) funneled through makeClaimWrite() and
+ * executed fire-and-forget by runWriteActor().
  */
 import { describe, it, expect, vi } from "vitest";
 import {
   makeClaimWrite,
   runWriteActor,
   queueActor,
-  resumeActor,
-  answerActor,
-  channelActor,
   type TickContext,
   type TickMaps,
   type TickDeps,
@@ -34,8 +28,8 @@ function status(over: Partial<ManagedStatus> = {}): ManagedStatus {
   };
 }
 
-/** A backend whose pasteText/sendEnter return a controllable deferred so a test
- * can drive onCommit (.then) / onFail (.catch) / onSettled (.finally). */
+/** A backend whose pasteText returns a controllable deferred so a test can
+ * drive onCommit (.then) / onFail (.catch). */
 function fakeBackend() {
   const calls: Array<{ op: string; name: string; text?: string }> = [];
   let settle: { resolve: () => void; reject: (e: unknown) => void } | null =
@@ -47,10 +41,6 @@ function fakeBackend() {
   const backend = {
     pasteText: (name: string, text: string) => {
       calls.push({ op: "pasteText", name, text });
-      return defer();
-    },
-    sendEnter: (name: string) => {
-      calls.push({ op: "sendEnter", name });
       return defer();
     },
   } as unknown as SessionBackend;
@@ -72,47 +62,26 @@ function fakeBackend() {
 
 function emptyMaps(): TickMaps {
   return {
-    queueDispatched: new Set(),
-    rateLimitResumed: new Set(),
-    rateLimitParkedAt: new Map(),
-    rateLimitResumeDay: new Map(),
-    rateLimitBudgetLogged: new Set(),
-    autoAnswered: new Map(),
-    channelDelivering: new Set(),
+    queueDispatched: new Set<string>(),
   };
 }
 
 function makeCtx(
   over: {
-    curr?: ManagedStatus[];
     maps?: TickMaps;
     deps?: Partial<TickDeps>;
-    flags?: Partial<TickContext["flags"]>;
-    knobs?: Partial<TickContext["knobs"]>;
     fb?: ReturnType<typeof fakeBackend>;
   } = {}
 ): TickContext {
   const fb = over.fb ?? fakeBackend();
-  const curr = over.curr ?? [];
   const deps: TickDeps = {
     backend: () => fb.backend,
     peekPrompt: () => null,
     dequeuePrompt: vi.fn(),
     acknowledge: vi.fn(),
-    nextUnreadMessage: () => null,
-    claimDelivery: () => true,
-    resetDelivery: vi.fn(),
-    buildChannelDeliveryText: () => "FROM ANOTHER AGENT: hi",
-    log: vi.fn(),
     ...over.deps,
   };
   return {
-    curr,
-    byId: new Map(curr.map((s) => [s.id, s])),
-    nowMs: 100_000,
-    resumeDay: "2026-07-03",
-    knobs: { resumeFallbackMs: 0, resumeMaxPerDay: 0, ...over.knobs },
-    flags: { autoResume: true, ...over.flags },
     maps: over.maps ?? emptyMaps(),
     deps,
     claimWrite: makeClaimWrite(),
@@ -142,18 +111,28 @@ describe("queueActor", () => {
     const ctx = makeCtx({ deps: { peekPrompt: () => "do the thing" } });
     const s = status({ status: "idle" });
     const intent = queueActor.decide(ctx, s);
-    expect(intent).toMatchObject({ kind: "pasteText", text: "do the thing" });
+    expect(intent).toMatchObject({
+      kind: "pasteText",
+      sessionName: "claude-s1",
+      text: "do the thing",
+    });
     expect(ctx.maps.queueDispatched.has("s1")).toBe(true); // guard set synchronously
     expect(ctx.claimWrite("s1")).toBe(false); // it claimed the write
   });
 
-  it("HARD-gates a rate-limited session even though claimWrite never fired for it", () => {
-    const ctx = makeCtx({ deps: { peekPrompt: () => "x" } });
+  it("HARD-gates a rate-limited session and re-arms the guard for later", () => {
+    const maps = emptyMaps();
+    maps.queueDispatched.add("s1");
+    const ctx = makeCtx({
+      maps,
+      deps: { peekPrompt: () => "x" },
+    });
     const s = status({
       status: "idle",
       rateLimit: { reason: "limit", resetAt: null },
     });
     expect(queueActor.decide(ctx, s)).toBeNull();
+    expect(maps.queueDispatched.has("s1")).toBe(false); // re-armed
     // claimWrite is still free — proving the gate is rateLimit, not the arbiter.
     expect(ctx.claimWrite("s1")).toBe(true);
   });
@@ -180,6 +159,24 @@ describe("queueActor", () => {
     expect(ack2).not.toHaveBeenCalled();
   });
 
+  it("never writes to running, error, dead, or non-idle sessions, or over an open prompt on idle", () => {
+    for (const st of ["running", "error", "dead"] as const) {
+      const ctx = makeCtx({ deps: { peekPrompt: () => "x" } });
+      expect(queueActor.decide(ctx, status({ status: st }))).toBeNull();
+      expect(ctx.maps.queueDispatched.size).toBe(0);
+    }
+    const ctxIdlePrompt = makeCtx({ deps: { peekPrompt: () => "x" } });
+    expect(
+      queueActor.decide(
+        ctxIdlePrompt,
+        status({
+          status: "idle",
+          prompt: { kind: "continue", line: "[Y/n]" },
+        })
+      )
+    ).toBeNull();
+  });
+
   it("is once-per-idle: a second decide in the same idle period does not re-dispatch", () => {
     const maps = emptyMaps();
     maps.queueDispatched.add("s1");
@@ -194,219 +191,12 @@ describe("queueActor", () => {
     expect(queueActor.decide(ctx, status({ status: "idle" }))).toBeNull();
     expect(maps.queueDispatched.has("s1")).toBe(false);
   });
-});
 
-describe("no budget-park gate (session budgets were removed)", () => {
-  // The gate used to be a per-actor dep. A caller that still injects the old
-  // flag must not be able to hold work back from queue, resume or channel.
-  const legacyParked = { isBudgetParked: () => true };
-  const msg = { id: "m1" } as never;
-
-  it("the queue still dispatches a queued prompt", () => {
-    const ctx = makeCtx({ deps: { peekPrompt: () => "x", ...legacyParked } });
-    expect(queueActor.decide(ctx, status({ status: "idle" }))).toMatchObject({
-      kind: "pasteText",
-      text: "x",
-    });
-  });
-
-  it("auto-resume still nudges a rate-limited session", () => {
-    const ctx = makeCtx({ deps: { log: vi.fn(), ...legacyParked } });
-    expect(
-      resumeActor.decide(
-        ctx,
-        status({ status: "idle", rateLimit: { reason: "limit", resetAt: 1 } })
-      )
-    ).toMatchObject({ kind: "sendEnter" });
-  });
-
-  it("channel delivery still pastes", () => {
-    const ctx = makeCtx({
-      deps: { nextUnreadMessage: () => msg, ...legacyParked },
-    });
-    expect(channelActor.decide(ctx, status({ status: "idle" }))).toMatchObject({
-      kind: "pasteText",
-    });
-  });
-});
-
-describe("resumeActor", () => {
-  const limited = (over: Partial<ManagedStatus> = {}) =>
-    status({
-      status: "idle",
-      rateLimit: { reason: "limit", resetAt: 1 },
-      ...over,
-    });
-
-  it("clears the once/park guards when a session is no longer rate-limited", () => {
-    const maps = emptyMaps();
-    maps.rateLimitResumed.add("s1");
-    maps.rateLimitParkedAt.set("s1", 1);
-    maps.rateLimitBudgetLogged.add("s1");
-    const ctx = makeCtx({ maps });
-    expect(resumeActor.decide(ctx, status({ rateLimit: null }))).toBeNull();
-    expect(maps.rateLimitResumed.has("s1")).toBe(false);
-    expect(maps.rateLimitParkedAt.has("s1")).toBe(false);
-    expect(maps.rateLimitBudgetLogged.has("s1")).toBe(false);
-  });
-
-  it("anchors parkedAt unconditionally — even with AUTO_RESUME off", () => {
-    const maps = emptyMaps();
-    const ctx = makeCtx({ maps, flags: { autoResume: false } });
-    expect(resumeActor.decide(ctx, limited())).toBeNull();
-    expect(maps.rateLimitParkedAt.get("s1")).toBe(ctx.nowMs);
-  });
-
-  it("nudges a past-reset limited session (sendEnter) and charges budget on commit", async () => {
-    const fb = fakeBackend();
-    const maps = emptyMaps();
-    const ctx = makeCtx({ fb, maps });
-    const intent = resumeActor.decide(ctx, limited());
-    expect(intent).toMatchObject({ kind: "sendEnter" });
-    expect(maps.rateLimitResumed.has("s1")).toBe(true); // guard before send
-    // budget charged only on delivered nudge:
-    runWriteActor(resumeActor, makeCtx({ fb, maps, curr: [] }), limited()); // no-op path guard
-  });
-
-  it("queue-counts-as-resume: when queue already sent, marks resumed + charges budget, sends NOTHING", () => {
-    const maps = emptyMaps();
-    maps.queueDispatched.add("s1");
-    maps.rateLimitResumeDay.set("s1", { day: "2026-07-03", count: 2 });
-    const ctx = makeCtx({ maps });
-    const intent = resumeActor.decide(ctx, limited());
-    expect(intent).toMatchObject({ kind: "noWrite" });
-    // onCommit runs synchronously via runWriteActor:
-    runWriteActor(resumeActor, ctx, limited()); // idempotent re-run guarded below
-  });
-
-  it("noWrite onCommit marks resumed and increments the SAME budget object by reference", () => {
-    const maps = emptyMaps();
-    maps.queueDispatched.add("s1");
-    const budget = { day: "2026-07-03", count: 5 };
-    maps.rateLimitResumeDay.set("s1", budget);
-    const ctx = makeCtx({ maps });
-    const intent = resumeActor.decide(ctx, limited());
-    if (intent?.kind === "noWrite") intent.onCommit();
-    expect(maps.rateLimitResumed.has("s1")).toBe(true);
-    expect(budget.count).toBe(6); // mutated by reference
-  });
-
-  it("logs the daily-budget-spent message ONCE", () => {
-    const log = vi.fn();
-    const maps = emptyMaps();
-    maps.rateLimitResumeDay.set("s1", { day: "2026-07-03", count: 3 });
-    const ctx = makeCtx({
-      maps,
-      deps: { log },
-      knobs: { resumeMaxPerDay: 3, resumeFallbackMs: 0 },
-    });
-    resumeActor.decide(ctx, limited());
-    resumeActor.decide(ctx, limited());
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(maps.rateLimitBudgetLogged.has("s1")).toBe(true);
-  });
-});
-
-describe("answerActor", () => {
-  const waitingPrompt = () =>
-    status({
-      status: "waiting",
-      prompt: { kind: "continue", line: "Proceed? (y/n)" },
-    });
-
-  it("answers a routine waiting prompt once (guards by signature)", () => {
-    const ctx = makeCtx();
-    const intent = answerActor.decide(ctx, waitingPrompt());
-    expect(intent).toMatchObject({ kind: "sendEnter" });
-    // second decide with the SAME prompt → no re-answer
-    expect(answerActor.decide(ctx, waitingPrompt())).toBeNull();
-  });
-
-  it("never answers a rate-limited session (resume owns it)", () => {
-    const ctx = makeCtx();
-    const s = status({
-      status: "waiting",
-      prompt: { kind: "continue", line: "Proceed? (y/n)" },
-      rateLimit: { reason: "limit", resetAt: null },
-    });
-    expect(answerActor.decide(ctx, s)).toBeNull();
-  });
-
-  it("re-arms the once-guard only on a settled turn, not a running flap", () => {
-    const maps = emptyMaps();
-    maps.autoAnswered.set("s1", "old-sig");
-    const ctxRunning = makeCtx({ maps });
-    answerActor.decide(ctxRunning, status({ status: "running" }));
-    expect(maps.autoAnswered.has("s1")).toBe(true); // NOT cleared on a flap
-
-    const ctxIdle = makeCtx({ maps });
-    answerActor.decide(ctxIdle, status({ status: "idle" }));
-    expect(maps.autoAnswered.has("s1")).toBe(false); // cleared when settled
-  });
-});
-
-describe("channelActor", () => {
-  const ready = () => status({ status: "idle" });
-  const msg = { id: "m1" } as never;
-
-  it("claims the row BEFORE pasting and marks in-flight", () => {
-    const claimDelivery = vi.fn(() => true);
-    const ctx = makeCtx({
-      deps: { nextUnreadMessage: () => msg, claimDelivery },
-    });
-    const intent = channelActor.decide(ctx, ready());
-    expect(claimDelivery).toHaveBeenCalledWith("m1");
-    expect(ctx.maps.channelDelivering.has("s1")).toBe(true);
-    expect(intent).toMatchObject({ kind: "pasteText" });
-  });
-
-  it("a claim loser (claimDelivery=false) does NOT paste or mark in-flight", () => {
-    const ctx = makeCtx({
-      deps: { nextUnreadMessage: () => msg, claimDelivery: () => false },
-    });
-    expect(channelActor.decide(ctx, ready())).toBeNull();
-    expect(ctx.maps.channelDelivering.size).toBe(0);
-  });
-
-  it("claims the WRITE slot before the row — a denied slot never stamps a message (no lost delivery)", () => {
-    const claimDelivery = vi.fn(() => true);
-    const ctx = makeCtx({
-      deps: { nextUnreadMessage: () => msg, claimDelivery },
-    });
-    ctx.claimWrite("s1"); // a (hypothetical) earlier actor already claimed this tick
-    expect(channelActor.decide(ctx, ready())).toBeNull();
-    // Because the write slot was denied FIRST, the DB row is never claimed —
-    // otherwise it would be stamped delivered+read yet never pasted (lost).
-    expect(claimDelivery).not.toHaveBeenCalled();
-    expect(ctx.maps.channelDelivering.size).toBe(0);
-  });
-
-  it("is blocked when the queue already dispatched this session this tick", () => {
-    const maps = emptyMaps();
-    maps.queueDispatched.add("s1");
-    const ctx = makeCtx({ maps, deps: { nextUnreadMessage: () => msg } });
-    expect(channelActor.decide(ctx, ready())).toBeNull();
-  });
-
-  it("is blocked when resume already ran this session this tick", () => {
-    const maps = emptyMaps();
-    maps.rateLimitResumed.add("s1");
-    const ctx = makeCtx({ maps, deps: { nextUnreadMessage: () => msg } });
-    expect(channelActor.decide(ctx, ready())).toBeNull();
-  });
-
-  it("onFail un-claims (resetDelivery) and onSettled clears in-flight", async () => {
-    const fb = fakeBackend();
-    const resetDelivery = vi.fn();
-    const ctx = makeCtx({
-      fb,
-      deps: { nextUnreadMessage: () => msg, resetDelivery },
-    });
-    runWriteActor(channelActor, ctx, ready());
-    expect(ctx.maps.channelDelivering.has("s1")).toBe(true);
-    await fb.fail();
-    expect(resetDelivery).toHaveBeenCalledWith("m1");
-    expect(ctx.maps.channelDelivering.has("s1")).toBe(false); // finally
+  it("is blocked when claimWrite denies the slot (another writer won this tick)", () => {
+    const ctx = makeCtx({ deps: { peekPrompt: () => "x" } });
+    expect(ctx.claimWrite("s1")).toBe(true); // pre-claim
+    expect(queueActor.decide(ctx, status({ status: "idle" }))).toBeNull();
+    expect(ctx.maps.queueDispatched.has("s1")).toBe(false);
   });
 });
 
@@ -430,75 +220,40 @@ describe("runWriteActor (fire-and-forget executor)", () => {
     });
     runWriteActor(queueActor, ctxOk, status({ status: "idle" }));
     await fbOk.commit();
-    expect(dequeue).toHaveBeenCalledWith("s1");
+    expect(dequeue).toHaveBeenCalledWith("s1", "x");
 
     const fbBad = fakeBackend();
-    const ctxBad = makeCtx({ fb: fbBad, deps: { peekPrompt: () => "x" } });
-    runWriteActor(queueActor, ctxBad, status({ status: "idle" }));
-    expect(ctxBad.maps.queueDispatched.has("s1")).toBe(true);
-    await fbBad.fail();
-    expect(ctxBad.maps.queueDispatched.has("s1")).toBe(false); // rolled back
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const ctxBad = makeCtx({ fb: fbBad, deps: { peekPrompt: () => "x" } });
+      runWriteActor(queueActor, ctxBad, status({ status: "idle" }));
+      expect(ctxBad.maps.queueDispatched.has("s1")).toBe(true);
+      await fbBad.fail();
+      expect(ctxBad.maps.queueDispatched.has("s1")).toBe(false); // rolled back
+    } finally {
+      errSpy.mockRestore();
+    }
   });
 
-  it("a noWrite intent runs onCommit synchronously and fires NO backend call", () => {
+  it("at most one terminal write per session per tick", () => {
     const fb = fakeBackend();
-    const maps = emptyMaps();
-    maps.queueDispatched.add("s1");
-    const budget = { day: "2026-07-03", count: 0 };
-    maps.rateLimitResumeDay.set("s1", budget);
-    const ctx = makeCtx({ fb, maps });
-    runWriteActor(
-      resumeActor,
-      ctx,
-      status({ status: "idle", rateLimit: { reason: "l", resetAt: 1 } })
-    );
-    expect(fb.calls).toEqual([]); // no send
-    expect(budget.count).toBe(1); // charged synchronously
-    expect(maps.rateLimitResumed.has("s1")).toBe(true);
-  });
-});
-
-describe("cross-actor parity: at most one write per session per tick", () => {
-  it("a session with a queued prompt AND a pending channel message writes ONCE (queue wins)", () => {
-    const fb = fakeBackend();
-    const maps = emptyMaps();
-    const ctx = makeCtx({
-      fb,
-      maps,
-      deps: {
-        peekPrompt: () => "task",
-        nextUnreadMessage: () => ({ id: "m1" }) as never,
-      },
-    });
+    const ctx = makeCtx({ fb, deps: { peekPrompt: () => "task" } });
     const s = status({ status: "idle" });
     runWriteActor(queueActor, ctx, s);
-    runWriteActor(resumeActor, ctx, s); // not rate-limited → null
-    runWriteActor(answerActor, ctx, s); // not waiting → null
-    runWriteActor(channelActor, ctx, s); // blocked: queueDispatched set
+    runWriteActor(queueActor, ctx, s);
     expect(fb.calls).toEqual([
       { op: "pasteText", name: "claude-s1", text: "task" },
     ]);
   });
 
-  it("a rate-limited session with AUTO_RESUME off gets ZERO writes from queue/answer/channel", () => {
+  it("a rate-limited session gets ZERO writes from the tick", () => {
     const fb = fakeBackend();
-    const ctx = makeCtx({
-      fb,
-      flags: { autoResume: false },
-      deps: {
-        peekPrompt: () => "task",
-        nextUnreadMessage: () => ({ id: "m1" }) as never,
-      },
-    });
+    const ctx = makeCtx({ fb, deps: { peekPrompt: () => "task" } });
     const s = status({
-      status: "waiting",
+      status: "idle",
       rateLimit: { reason: "limit", resetAt: null },
-      prompt: { kind: "continue", line: "Proceed?" },
     });
     runWriteActor(queueActor, ctx, s);
-    runWriteActor(resumeActor, ctx, s);
-    runWriteActor(answerActor, ctx, s);
-    runWriteActor(channelActor, ctx, s);
-    expect(fb.calls).toEqual([]); // hard rate-limit ownership, no writes
+    expect(fb.calls).toEqual([]);
   });
 });

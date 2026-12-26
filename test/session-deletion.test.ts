@@ -1,297 +1,239 @@
+/**
+ * Session-only deletion tombstones and identity fences on clean createSchema.
+ * No conductor graph, no members table, no Fleet roles, no migrations.
+ */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import {
-  claimConductorSessionDeletion,
-  commitConductorSessionDeletion,
-  ConductorSessionDeletionRejectedError,
-  DETACHABLE_FLEET_SESSION_ROLES,
+  claimSessionDeletion,
+  commitSessionDeletion,
   isSessionDeletionBackendKeyFenced,
+  isSessionDeletionBoundaryFenced,
   isSessionDeletionFenced,
+  SessionDeletionRejectedError,
 } from "@/lib/session-deletion";
-import { internalSessionProfile } from "./internal-session-fixture";
 
 let database: InstanceType<typeof Database>;
 
 function addSession(input: {
   id: string;
-  role?: string;
-  conductorId?: string | null;
+  agentType?: string;
+  tmuxName?: string | null;
   parentId?: string | null;
 }): void {
-  const role = input.role ?? "interactive";
-  const profile = role === "interactive" ? null : internalSessionProfile(role);
+  const agentType = input.agentType ?? "claude";
   database
     .prepare(
       `INSERT INTO sessions
-       (id, name, session_role, launch_profile_json, launch_profile_hash,
-        conductor_session_id, parent_session_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+       (id, name, tmux_name, agent_type, model, auto_approve, approval_mode, parent_session_id)
+       VALUES (?, ?, ?, ?, NULL, 0, 'prompt', ?)`
     )
     .run(
       input.id,
       input.id,
-      role,
-      profile?.profileJson ?? null,
-      profile?.profileHash ?? null,
-      input.conductorId ?? null,
+      input.tmuxName === undefined
+        ? `${agentType}-${input.id}`
+        : input.tmuxName,
+      agentType,
       input.parentId ?? null
     );
-}
-
-function sessionRelationships(): Array<{
-  id: string;
-  conductor_session_id: string | null;
-}> {
-  return database
-    .prepare(`SELECT id, conductor_session_id FROM sessions ORDER BY id`)
-    .all() as Array<{ id: string; conductor_session_id: string | null }>;
 }
 
 beforeEach(() => {
   database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
   createSchema(database);
-  runMigrations(database);
 });
 
-afterEach(() => database.close());
+afterEach(() => {
+  database.pragma("foreign_keys = ON");
+  database.close();
+});
 
-describe("atomic conductor session deletion", () => {
-  it("deletes ordinary workers while preserving and detaching all five Fleet roles", () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary-worker", conductorId: "conductor" });
-    for (const role of DETACHABLE_FLEET_SESSION_ROLES) {
-      addSession({ id: role, role, conductorId: "conductor" });
-    }
+describe("session-only deletion claim and commit", () => {
+  it("deletes ONLY the target session row and lets ON DELETE SET NULL unfile fork children", () => {
+    addSession({ id: "parent" });
+    addSession({ id: "fork-child", parentId: "parent" });
+    addSession({ id: "bystander" });
 
-    const plan = claimConductorSessionDeletion(database, "conductor");
-    expect(plan.interactiveWorkers.map((row) => row.id)).toEqual([
-      "ordinary-worker",
+    const plan = claimSessionDeletion(database, "parent");
+    expect(plan.sessionId).toBe("parent");
+    expect(plan.backendKey).toBe("claude-parent");
+    commitSessionDeletion(database, plan);
+
+    const remaining = database
+      .prepare(`SELECT id, parent_session_id FROM sessions ORDER BY id`)
+      .all();
+    expect(remaining).toEqual([
+      { id: "bystander", parent_session_id: null },
+      { id: "fork-child", parent_session_id: null },
     ]);
-    expect(plan.detachableFleetChildren.map((row) => row.session_role)).toEqual(
-      [...DETACHABLE_FLEET_SESSION_ROLES].sort()
-    );
-
-    commitConductorSessionDeletion(database, plan);
-
-    expect(sessionRelationships()).toEqual(
-      [...DETACHABLE_FLEET_SESSION_ROLES]
-        .sort()
-        .map((id) => ({ id, conductor_session_id: null }))
-    );
+    // Tombstones only for the claimed session (children are NOT deleted).
+    expect(
+      database
+        .prepare(`SELECT DISTINCT session_id FROM session_deletion_tombstones`)
+        .all()
+    ).toEqual([{ session_id: "parent" }]);
   });
 
-  it("rolls back Fleet detachment and ordinary deletion when a foreign key rejects the commit", () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary-worker", conductorId: "conductor" });
-    addSession({
-      id: "fleet-reviewer",
-      role: "fleet_task_reviewer",
-      conductorId: "conductor",
-    });
-    database.exec(`
-      CREATE TABLE test_session_delete_blocker (
-        id TEXT PRIMARY KEY,
-        session_id TEXT NOT NULL REFERENCES sessions(id)
-      );
-    `);
-    const before = sessionRelationships();
-    const plan = claimConductorSessionDeletion(database, "conductor");
-    // Simulate an out-of-schema writer creating a new restrictive reference
-    // after the durable claim. The commit must restore the claimed state.
-    database
-      .prepare(
-        `INSERT INTO test_session_delete_blocker (id, session_id)
-         VALUES ('blocker', 'conductor')`
-      )
-      .run();
-
-    database.transaction(() => {
-      expect(() => commitConductorSessionDeletion(database, plan)).toThrow(
-        /foreign key constraint/i
-      );
-      // Catch the nested failure and keep the outer transaction alive: the
-      // helper's own savepoint must already have restored every relationship.
-      expect(sessionRelationships()).toEqual(before);
-    })();
-    expect(sessionRelationships()).toEqual(before);
+  it("rejects a missing session or unclaimed commit without side effects", () => {
+    addSession({ id: "present" });
+    expect(() => claimSessionDeletion(database, "absent")).toThrow(
+      SessionDeletionRejectedError
+    );
     expect(
-      database.prepare(`SELECT state FROM session_deletion_claims`).get()
-    ).toEqual({ state: "claimed" });
-    expect(() =>
-      addSession({ id: "late-worker", conductorId: "conductor" })
-    ).toThrow(/session deletion is in progress/i);
+      database
+        .prepare(`SELECT COUNT(*) n FROM session_deletion_tombstones`)
+        .get()
+    ).toEqual({ n: 0 });
 
-    database
-      .prepare(`DELETE FROM test_session_delete_blocker WHERE id = 'blocker'`)
-      .run();
-    const recovered = claimConductorSessionDeletion(database, "conductor");
-    expect(recovered).toEqual(plan);
-    commitConductorSessionDeletion(database, recovered);
-    expect(sessionRelationships()).toEqual([
-      { id: "fleet-reviewer", conductor_session_id: null },
-    ]);
+    expect(() =>
+      commitSessionDeletion(database, {
+        sessionId: "present",
+        backendKey: "claude-present",
+        backendKeys: ["claude-present"],
+      })
+    ).toThrow(/was not claimed/i);
+    expect(
+      database.prepare(`SELECT id FROM sessions WHERE id = 'present'`).get()
+    ).toEqual({ id: "present" });
   });
 
   it("preflights restrictive foreign-key blockers before publishing a claim", () => {
-    addSession({ id: "conductor" });
+    addSession({ id: "s1" });
     database.exec(`
       CREATE TABLE test_session_delete_blocker (
         id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL REFERENCES sessions(id)
       );
       INSERT INTO test_session_delete_blocker (id, session_id)
-      VALUES ('blocker', 'conductor');
+      VALUES ('blocker', 's1');
     `);
 
-    expect(() => claimConductorSessionDeletion(database, "conductor")).toThrow(
-      /database record still references it/i
-    );
-    expect(
-      database.prepare(`SELECT 1 FROM session_deletion_claims`).get()
-    ).toBeUndefined();
+    try {
+      expect(() => claimSessionDeletion(database, "s1")).toThrow(
+        /database record still references it/i
+      );
+      expect(
+        database
+          .prepare(`SELECT COUNT(*) n FROM session_deletion_tombstones`)
+          .get()
+      ).toEqual({ n: 0 });
+    } finally {
+      database.exec(`DROP TABLE test_session_delete_blocker`);
+    }
   });
 
-  it("rejects unknown internal children and leaves their immutable relationship intact", () => {
-    addSession({ id: "conductor" });
-    addSession({
-      id: "future-child",
-      role: "future_internal_role",
-      conductorId: "conductor",
-    });
+  it("rolls back commit when a restrictive FK blocker appears after the claim, and recovers on retry", () => {
+    addSession({ id: "s1" });
+    const plan = claimSessionDeletion(database, "s1");
 
-    expect(() => claimConductorSessionDeletion(database, "conductor")).toThrow(
-      ConductorSessionDeletionRejectedError
-    );
-    expect(() =>
+    // Simulate an out-of-schema writer adding a NO ACTION reference post-claim.
+    database.exec(`
+      CREATE TABLE test_session_delete_blocker (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id)
+      );
+      INSERT INTO test_session_delete_blocker (id, session_id)
+      VALUES ('blocker', 's1');
+    `);
+
+    try {
+      expect(() => commitSessionDeletion(database, plan)).toThrow(
+        /foreign key constraint/i
+      );
+      expect(
+        database.prepare(`SELECT id FROM sessions WHERE id = 's1'`).get()
+      ).toEqual({ id: "s1" });
+      expect(isSessionDeletionFenced(database, "s1")).toBe(true);
+
       database
-        .prepare(`UPDATE sessions SET conductor_session_id = NULL WHERE id = ?`)
-        .run("future-child")
-    ).toThrow(/immutable/i);
-    expect(sessionRelationships()).toEqual([
-      { id: "conductor", conductor_session_id: null },
-      { id: "future-child", conductor_session_id: "conductor" },
-    ]);
+        .prepare(`DELETE FROM test_session_delete_blocker WHERE id = 'blocker'`)
+        .run();
+      commitSessionDeletion(database, plan);
+      expect(
+        database.prepare(`SELECT id FROM sessions WHERE id = 's1'`).get()
+      ).toBeUndefined();
+    } finally {
+      database.exec(`DROP TABLE test_session_delete_blocker`);
+    }
   });
 
-  it("preflights parent-session blockers before changing any relationship", () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "parent-linked-child", parentId: "conductor" });
-    const before = sessionRelationships();
-
-    expect(() => claimConductorSessionDeletion(database, "conductor")).toThrow(
-      /references it as a parent/i
-    );
-    expect(sessionRelationships()).toEqual(before);
-  });
-
-  it("fails closed on a self-referential conductor row", () => {
-    addSession({ id: "conductor" });
-    database
-      .prepare(`UPDATE sessions SET conductor_session_id = id WHERE id = ?`)
-      .run("conductor");
-
-    expect(() => claimConductorSessionDeletion(database, "conductor")).toThrow(
-      /self-referential/i
-    );
-    expect(sessionRelationships()).toEqual([
-      { id: "conductor", conductor_session_id: "conductor" },
-    ]);
-  });
-
-  it("freezes claimed identities but permits status-only progress writes", () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary-worker", conductorId: "conductor" });
-    claimConductorSessionDeletion(database, "conductor");
+  it("freezes claimed backend identity while permitting status-only progress writes", () => {
+    addSession({ id: "s1" });
+    claimSessionDeletion(database, "s1");
 
     expect(() =>
       database
-        .prepare(`UPDATE sessions SET tmux_name = 'renamed' WHERE id = ?`)
-        .run("conductor")
-    ).toThrow(/session deletion is in progress/i);
-    expect(() =>
-      database
-        .prepare(
-          `INSERT INTO sessions (id, name, parent_session_id)
-           VALUES ('late-child', 'Late child', 'ordinary-worker')`
-        )
+        .prepare(`UPDATE sessions SET tmux_name = 'renamed' WHERE id = 's1'`)
         .run()
     ).toThrow(/session deletion is in progress/i);
     expect(() =>
       database
-        .prepare(`UPDATE sessions SET status = 'dead' WHERE id = ?`)
-        .run("ordinary-worker")
+        .prepare(`UPDATE sessions SET id = 'other-id' WHERE id = 's1'`)
+        .run()
+    ).toThrow(/session deletion is in progress/i);
+    expect(() => addSession({ id: "s1", tmuxName: "other-key" })).toThrow(
+      /session deletion is in progress/i
+    );
+
+    expect(() =>
+      database
+        .prepare(`UPDATE sessions SET status = 'dead' WHERE id = 's1'`)
+        .run()
     ).not.toThrow();
   });
 
-  it("retains compact deleted-id tombstones after the commit", () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary-worker", conductorId: "conductor" });
-    const plan = claimConductorSessionDeletion(database, "conductor");
-    commitConductorSessionDeletion(database, plan);
+  it("retains compact tombstone fences after commit even with foreign_keys OFF", () => {
+    addSession({ id: "s1", tmuxName: "custom-key" });
+    const plan = claimSessionDeletion(database, "s1");
+    commitSessionDeletion(database, plan);
 
-    // Production historically opened some SQLite connections without enabling
-    // FK enforcement. The tombstone itself must still reject a stale writer.
     database.pragma("foreign_keys = OFF");
-    expect(() =>
-      addSession({ id: "late-worker", conductorId: "conductor" })
-    ).toThrow(/session deletion is in progress/i);
-    expect(() => addSession({ id: "conductor" })).toThrow(
+    expect(() => addSession({ id: "s1" })).toThrow(
+      /session deletion is in progress/i
+    );
+    expect(() => addSession({ id: "new", tmuxName: "custom-key" })).toThrow(
       /session deletion is in progress/i
     );
     expect(
       database
-        .prepare(
-          `SELECT session_id, disposition
-           FROM session_deletion_claim_members ORDER BY session_id`
-        )
+        .prepare(`SELECT session_id FROM session_deletion_tombstones`)
         .all()
-    ).toEqual([
-      { session_id: "conductor", disposition: "delete" },
-      { session_id: "ordinary-worker", disposition: "delete" },
-    ]);
+    ).not.toHaveLength(0);
   });
 
-  it("fences claimed and deleted identities by session id and exact backend key", () => {
-    addSession({ id: "conductor" });
-    addSession({ id: "ordinary-worker", conductorId: "conductor" });
-    database
-      .prepare(`UPDATE sessions SET tmux_name = ? WHERE id = ?`)
-      .run("custom-conductor-key", "conductor");
-    database
-      .prepare(`UPDATE sessions SET agent_type = ? WHERE id = ?`)
-      .run("codex", "ordinary-worker");
-
-    const plan = claimConductorSessionDeletion(database, "conductor");
-    expect(isSessionDeletionFenced(database, "conductor")).toBe(true);
-    expect(isSessionDeletionFenced(database, "ordinary-worker")).toBe(true);
-    expect(
-      isSessionDeletionBackendKeyFenced(database, "custom-conductor-key")
-    ).toBe(true);
-    expect(
-      isSessionDeletionBackendKeyFenced(database, "codex-ordinary-worker")
-    ).toBe(true);
+  it("fences claimed and deleted identities by session id and exact backend keys (custom and canonical)", () => {
+    addSession({ id: "s1", agentType: "claude", tmuxName: "custom-tmux-key" });
+    const plan = claimSessionDeletion(database, "s1");
+    expect(plan.backendKeys.sort()).toEqual(
+      ["custom-tmux-key", "claude-s1"].sort()
+    );
+    expect(isSessionDeletionFenced(database, "s1")).toBe(true);
+    expect(isSessionDeletionBackendKeyFenced(database, "custom-tmux-key")).toBe(
+      true
+    );
+    expect(isSessionDeletionBackendKeyFenced(database, "claude-s1")).toBe(true);
     expect(isSessionDeletionBackendKeyFenced(database, "unrelated")).toBe(
       false
     );
-
-    commitConductorSessionDeletion(database, plan);
-
-    expect(isSessionDeletionFenced(database, "conductor")).toBe(true);
+    expect(isSessionDeletionBoundaryFenced(database, "s1", [])).toBe(true);
     expect(
-      isSessionDeletionBackendKeyFenced(database, "custom-conductor-key")
+      isSessionDeletionBoundaryFenced(database, "other-id", ["claude-s1"])
     ).toBe(true);
+
+    commitSessionDeletion(database, plan);
+    expect(isSessionDeletionFenced(database, "s1")).toBe(true);
+    expect(isSessionDeletionBackendKeyFenced(database, "custom-tmux-key")).toBe(
+      true
+    );
   });
 
   it("prevents another session from reusing a completed backend-key tombstone", () => {
-    addSession({ id: "conductor" });
-    database
-      .prepare(`UPDATE sessions SET tmux_name = ? WHERE id = ?`)
-      .run("retired-backend-key", "conductor");
-    const plan = claimConductorSessionDeletion(database, "conductor");
-    commitConductorSessionDeletion(database, plan);
+    addSession({ id: "s1", tmuxName: "retired-backend-key" });
+    const plan = claimSessionDeletion(database, "s1");
+    commitSessionDeletion(database, plan);
 
     expect(() =>
       database
@@ -305,30 +247,10 @@ describe("atomic conductor session deletion", () => {
     addSession({ id: "unrelated" });
     expect(() =>
       database
-        .prepare(`UPDATE sessions SET tmux_name = ? WHERE id = ?`)
-        .run("retired-backend-key", "unrelated")
-    ).toThrow(/session deletion is in progress/i);
-  });
-
-  it("migration 82 repairs a missing deletion-claim trigger", () => {
-    database.exec(`
-      DROP TRIGGER trg_sessions_deletion_claim_attach_guard;
-      DELETE FROM _migrations WHERE id = 82;
-    `);
-
-    runMigrations(database);
-
-    expect(
-      database
         .prepare(
-          `SELECT 1 FROM sqlite_master
-           WHERE type = 'trigger'
-             AND name = 'trg_sessions_deletion_claim_attach_guard'`
+          `UPDATE sessions SET tmux_name = 'retired-backend-key' WHERE id = 'unrelated'`
         )
-        .get()
-    ).toBeTruthy();
-    expect(
-      database.prepare(`SELECT name FROM _migrations WHERE id = 82`).get()
-    ).toEqual({ name: "add_session_deletion_claims" });
+        .run()
+    ).toThrow(/session deletion is in progress/i);
   });
 });

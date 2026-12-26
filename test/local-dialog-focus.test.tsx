@@ -3,7 +3,6 @@ import type { ComponentType } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AgentsDialog } from "@/components/Agents/AgentsDialog";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
 import { ThemeDialog } from "@/components/ThemeDialog";
 import { WorktreesDialog } from "@/components/Worktrees/WorktreesButton";
@@ -37,7 +36,6 @@ type Dialog = ComponentType<{
 describe.each([
   ["ThemeDialog", ThemeDialog as Dialog],
   ["WorktreesDialog", WorktreesDialog as Dialog],
-  ["AgentsDialog", AgentsDialog as Dialog],
 ])("%s", (_name, Dialog) => {
   it("runs onCloseAutoFocus after it closes, when the page is no longer hidden", async () => {
     const hiddenAtCall: number[] = [];

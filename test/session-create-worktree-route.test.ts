@@ -1,3 +1,8 @@
+/**
+ * POST /api/sessions worktree ownership and attach on clean createSchema.
+ * Clean `worktrees` table (`owned` flag, `sessions.worktree_id` link); no
+ * dev_server_port / base_branch session columns, no multi-repo workspaces.
+ */
 import {
   afterEach,
   beforeAll,
@@ -8,11 +13,10 @@ import {
   vi,
 } from "vitest";
 import Database from "better-sqlite3";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "fs";
 import path from "path";
 import type { NextRequest } from "next/server";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import { tmpDir } from "@/lib/platform";
 
 const holder = vi.hoisted(() => ({
@@ -24,7 +28,6 @@ const mocks = vi.hoisted(() => ({
   getMainRepoPath: vi.fn(),
   isStoaWorktree: vi.fn(),
   listWorktrees: vi.fn(),
-  findAvailablePort: vi.fn(),
   runInBackground: vi.fn(),
 }));
 
@@ -49,10 +52,6 @@ vi.mock("@/lib/worktrees", async (importOriginal) => {
     listWorktrees: mocks.listWorktrees,
   };
 });
-
-vi.mock("@/lib/ports", () => ({
-  findAvailablePort: mocks.findAvailablePort,
-}));
 
 vi.mock("@/lib/async-operations", () => ({
   runInBackground: mocks.runInBackground,
@@ -86,12 +85,13 @@ let unregisteredWorktree = "";
 beforeAll(() => {
   const memory = new Database(":memory:");
   createSchema(memory);
-  runMigrations(memory);
   holder.db = memory;
 });
 
 beforeEach(() => {
-  holder.db.exec("DELETE FROM sessions; DELETE FROM projects;");
+  holder.db.exec(
+    "DELETE FROM session_deletion_tombstones; DELETE FROM sessions; DELETE FROM worktrees; DELETE FROM projects;"
+  );
 
   fixtureRoot = mkdtempSync(path.join(tmpDir(), "stoa-session-route-"));
   projectRoot = createDirectory(fixtureRoot, "project");
@@ -104,13 +104,10 @@ beforeEach(() => {
   foreignWorktree = createDirectory(fixtureRoot, "foreign-worktree");
   unregisteredWorktree = createDirectory(fixtureRoot, "unregistered-worktree");
 
-  queries
-    .createProject(holder.db)
-    .run("proj1", "Project", projectRoot, "claude", "sonnet", null, 1);
+  queries.createProject(holder.db).run("proj1", "Project", projectRoot);
 
   vi.clearAllMocks();
   mocks.isStoaWorktree.mockReturnValue(true);
-  mocks.findAvailablePort.mockResolvedValue(43111);
   mocks.runInBackground.mockImplementation(() => undefined);
 });
 
@@ -121,7 +118,7 @@ afterEach(() => {
 });
 
 describe("POST /api/sessions existing-worktree ownership", () => {
-  it("attaches a registered Stoa worktree owned by the selected project", async () => {
+  it("attaches a registered Stoa worktree owned by the selected project and links worktree_id", async () => {
     mocks.getMainRepoPath.mockResolvedValue(projectRoot);
     mocks.listWorktrees.mockResolvedValue([
       {
@@ -135,13 +132,10 @@ describe("POST /api/sessions existing-worktree ownership", () => {
       request({
         name: "Recovered",
         projectId: "proj1",
-        // A recovered session's cwd is the worktree, which deliberately lives
-        // outside the project root; ownership comes from Git registration.
         workingDirectory: ownedWorktree,
         useWorktree: true,
         existingWorktreePath: ownedWorktree,
         existingWorktreeBranch: "feature/client-spoof",
-        useTmux: false,
       })
     );
 
@@ -151,8 +145,14 @@ describe("POST /api/sessions existing-worktree ownership", () => {
       working_directory: ownedWorktree,
       worktree_path: ownedWorktree,
       branch_name: "feature/owned-work",
-      dev_server_port: 43111,
+      project_id: "proj1",
     });
+    expect(body.session.worktree_id).toBeTruthy();
+    // New worktrees row from attach is never owned (owned=0).
+    const wtRow = holder.db
+      .prepare("SELECT owned FROM worktrees WHERE id = ?")
+      .get(body.session.worktree_id) as { owned: number };
+    expect(wtRow.owned).toBe(0);
     expect(mocks.getMainRepoPath).toHaveBeenCalledWith(ownedWorktree);
     expect(mocks.getMainRepoPath).toHaveBeenCalledWith(projectRoot);
     expect(mocks.listWorktrees).toHaveBeenCalledWith(projectRoot);
@@ -177,7 +177,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
         useWorktree: true,
         existingWorktreePath: ownedWorktree,
         existingWorktreeBranch: "feature/client-spoof",
-        useTmux: false,
       })
     );
 
@@ -211,7 +210,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
         useWorktree: true,
         existingWorktreePath: unregisteredWorktree,
         existingWorktreeBranch: "feature/client-spoof",
-        useTmux: false,
       })
     );
 
@@ -234,7 +232,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
       workingDirectory: ownedWorktree,
       useWorktree: true,
       existingWorktreePath: ownedWorktree,
-      useTmux: false,
     };
 
     const first = await POST(request(body));
@@ -262,7 +259,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
       workingDirectory: ownedWorktree,
       useWorktree: true,
       existingWorktreePath: ownedWorktree,
-      useTmux: false,
     };
 
     const responses = await Promise.all([
@@ -317,7 +313,7 @@ describe("POST /api/sessions existing-worktree ownership", () => {
   it("accepts an owned worktree when the project is configured to a repo subdirectory", async () => {
     const projectSubdirectory = createDirectory(projectRoot, "packages/app");
     holder.db
-      .prepare("UPDATE projects SET working_directory = ? WHERE id = ?")
+      .prepare("UPDATE projects SET directory = ? WHERE id = ?")
       .run(projectSubdirectory, "proj1");
     mocks.getMainRepoPath.mockResolvedValue(projectRoot);
     mocks.listWorktrees.mockResolvedValue([
@@ -334,7 +330,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
         workingDirectory: ownedWorktree,
         useWorktree: true,
         existingWorktreePath: ownedWorktree,
-        useTmux: false,
       })
     );
 
@@ -349,7 +344,7 @@ describe("POST /api/sessions existing-worktree ownership", () => {
 
   it("accepts an owned worktree when the project directory is another linked worktree", async () => {
     holder.db
-      .prepare("UPDATE projects SET working_directory = ? WHERE id = ?")
+      .prepare("UPDATE projects SET directory = ? WHERE id = ?")
       .run(configuredLinkedWorktree, "proj1");
     mocks.getMainRepoPath.mockResolvedValue(projectRoot);
     mocks.listWorktrees.mockResolvedValue([
@@ -366,7 +361,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
         workingDirectory: ownedWorktree,
         useWorktree: true,
         existingWorktreePath: ownedWorktree,
-        useTmux: false,
       })
     );
 
@@ -386,7 +380,7 @@ describe("POST /api/sessions existing-worktree ownership", () => {
       process.platform === "win32" ? "junction" : "dir"
     );
     holder.db
-      .prepare("UPDATE projects SET working_directory = ? WHERE id = ?")
+      .prepare("UPDATE projects SET directory = ? WHERE id = ?")
       .run(projectAlias, "proj1");
     mocks.getMainRepoPath.mockImplementation(async (directory: string) =>
       directory === ownedWorktree ? projectRoot : projectAlias
@@ -405,7 +399,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
         workingDirectory: ownedWorktree,
         useWorktree: true,
         existingWorktreePath: ownedWorktree,
-        useTmux: false,
       })
     );
 
@@ -471,7 +464,7 @@ describe("POST /api/sessions existing-worktree ownership", () => {
     expect(queries.getAllSessions(holder.db).all()).toHaveLength(0);
   });
 
-  it("still creates a new feature worktree through the existing flow", async () => {
+  it("creates a new feature worktree and persists worktree association without worktree fallback", async () => {
     const createdWorktree = createDirectory(fixtureRoot, "created-worktree");
     mocks.createWorktree.mockResolvedValue({
       worktreePath: createdWorktree,
@@ -489,7 +482,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
         useWorktree: true,
         featureName: "new work",
         baseBranch: "develop",
-        useTmux: false,
       })
     );
 
@@ -499,14 +491,17 @@ describe("POST /api/sessions existing-worktree ownership", () => {
       working_directory: createdWorktree,
       worktree_path: createdWorktree,
       branch_name: "feature/new-work",
-      base_branch: "develop",
-      dev_server_port: 43111,
+      project_id: "proj1",
     });
-    expect(mocks.createWorktree).toHaveBeenCalledWith({
-      projectPath: projectRoot,
-      featureName: "new work",
-      baseBranch: "develop",
-    });
+    expect(body.session).not.toHaveProperty("dev_server_port");
+    expect(body.session).not.toHaveProperty("base_branch");
+    expect(mocks.createWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectPath: realpathSync(projectRoot),
+        featureName: "new work",
+        baseBranch: "develop",
+      })
+    );
     expect(mocks.getMainRepoPath).not.toHaveBeenCalled();
     expect(mocks.runInBackground).toHaveBeenCalledOnce();
   });
@@ -557,18 +552,15 @@ describe("POST /api/sessions auto-registered project durability", () => {
         workingDirectory: looseRoot,
         useWorktree: true,
         featureName: "feat-a",
-        useTmux: false,
       })
     );
 
-    // A has registered the folder and is inside slow worktree creation.
     await waitForWorktreeCalls(1);
     const project = holder.db
       .prepare("SELECT id FROM projects WHERE id != 'proj1'")
       .get() as { id: string } | undefined;
     expect(project).toBeDefined();
 
-    // Creator B adopts the same project row while it still has zero sessions.
     const pendingB = POST(
       request({
         name: "Creator B",
@@ -576,7 +568,6 @@ describe("POST /api/sessions auto-registered project durability", () => {
         workingDirectory: looseRoot,
         useWorktree: true,
         featureName: "feat-b",
-        useTmux: false,
       })
     );
     await waitForWorktreeCalls(2);
@@ -586,8 +577,6 @@ describe("POST /api/sessions auto-registered project durability", () => {
         .get(project!.id)
     ).toMatchObject({ n: 0 });
 
-    // A fails; B has already adopted effectiveProjectId, so deleting the project
-    // here would FK-fail B's session insert (the old rollback bug).
     rejectA(new Error("git worktree add failed"));
     const responseA = await pendingA;
     expect(responseA.status).toBe(400);

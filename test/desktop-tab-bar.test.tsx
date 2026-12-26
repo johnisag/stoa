@@ -12,16 +12,11 @@ import {
 } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DesktopTabBar } from "@/components/Pane/DesktopTabBar";
-import { ContextMeter } from "@/components/ContextMeter";
 import type { Session } from "@/lib/db";
 
 const state = vi.hoisted(() => ({
-  costs: undefined as unknown,
   copyText: vi.fn(),
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
-}));
-vi.mock("@/hooks/useSessionCosts", () => ({
-  useSessionCosts: () => ({ data: state.costs }),
 }));
 vi.mock("@/lib/clipboard", () => ({ copyText: state.copyText }));
 vi.mock("sonner", () => ({ toast: state.toast }));
@@ -47,7 +42,6 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
-  state.costs = undefined;
   vi.clearAllMocks();
 });
 
@@ -101,8 +95,6 @@ function barProps(overrides: Partial<Props> = {}): Props {
     sessions: s ? [s] : [],
     viewMode: "terminal",
     isFocused: true,
-    isConductor: true,
-    workerCount: 2,
     canSplit: true,
     canClose: true,
     hasAttachedTmux: true,
@@ -322,7 +314,7 @@ describe("DesktopTabBar", () => {
     ).toBeNull();
     cleanup();
 
-    for (const viewMode of ["files", "git", "workers"] as const) {
+    for (const viewMode of ["files", "git"] as const) {
       const props = renderBar({ viewMode });
       fireEvent.click(screen.getByRole("button", { name: "Back to terminal" }));
       expect(props.onViewModeChange, viewMode).toHaveBeenCalledTimes(1);
@@ -418,8 +410,30 @@ describe("DesktopTabBar", () => {
     const view = within(group("View"));
     expect(view.getAllByRole("menuitemcheckbox")).toEqual([
       view.getByRole("menuitemcheckbox", { name: /^Shell drawer/ }),
-      view.getByRole("menuitemcheckbox", { name: "Workers (2)" }),
     ]);
+  });
+
+  it("view tabs show VIEW_META labels while terminal tabs keep session names", () => {
+    renderBar({
+      tabs: [
+        {
+          id: "t1",
+          sessionId: SESSION_ID,
+          attachedTmux: null,
+          view: "terminal",
+        },
+        { id: "t2", sessionId: null, attachedTmux: null, view: "tasks" },
+        { id: "t3", sessionId: null, attachedTmux: null, view: "files" },
+        { id: "t4", sessionId: null, attachedTmux: null, view: "git" },
+      ],
+    });
+    const strip = bar().firstElementChild as HTMLElement;
+    expect(
+      within(strip).getByRole("button", { name: "session a" })
+    ).toBeTruthy();
+    expect(within(strip).getByRole("button", { name: "Tasks" })).toBeTruthy();
+    expect(within(strip).getByRole("button", { name: "Files" })).toBeTruthy();
+    expect(within(strip).getByRole("button", { name: "Git" })).toBeTruthy();
   });
 
   describe("groups and items follow their gates", () => {
@@ -444,8 +458,8 @@ describe("DesktopTabBar", () => {
       ).toEqual(["Snippets", "Select text to copy", "Paste from clipboard"]);
     });
 
-    it("isConductor: false has no Workers item", () => {
-      renderBar({ isConductor: false });
+    it("never offers a Workers item", () => {
+      renderBar();
       openMore();
       expect(within(menu()).queryByText(/Workers/)).toBeNull();
     });
@@ -514,12 +528,6 @@ describe("DesktopTabBar", () => {
         name: /^Shell drawer/,
         handler: "onShellDrawerToggle",
       },
-      {
-        role: "menuitemcheckbox",
-        name: "Workers (2)",
-        handler: "onViewModeChange",
-        args: ["workers"],
-      },
       { role: "button", name: "New tab", handler: "onTabAdd" },
       { role: "button", name: "Files", handler: "onFilesDrawerToggle" },
       { role: "button", name: "Git", handler: "onGitDrawerToggle" },
@@ -541,23 +549,11 @@ describe("DesktopTabBar", () => {
     }
 
     // Snippets opens the library and calls nothing yet.
-    let props = renderBar();
+    const props = renderBar();
     openMore();
     fireEvent.click(screen.getByRole("menuitem", { name: "Snippets" }));
     for (const h of HANDLERS) expect(props[h], h).not.toHaveBeenCalled();
     expect(screen.getByTestId("snippets-modal")).toBeTruthy();
-    cleanup();
-
-    // Workers is a checkbox: unchecking it returns to the terminal.
-    props = renderBar({ viewMode: "workers" });
-    openMore();
-    const workers = screen.getByRole("menuitemcheckbox", {
-      name: "Workers (2)",
-    });
-    expect(workers.getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(workers);
-    expect(props.onViewModeChange).toHaveBeenCalledTimes(1);
-    expect(props.onViewModeChange).toHaveBeenCalledWith("terminal");
   });
 
   it("Shell drawer shows its state", () => {
@@ -656,89 +652,9 @@ describe("DesktopTabBar", () => {
   });
 });
 
-describe("ContextMeter", () => {
-  const renderMeter = (costs: unknown) => {
-    state.costs = costs;
-    return render(
-      <TooltipProvider>
-        <ContextMeter sessionId="a" />
-      </TooltipProvider>
-    );
-  };
-  const reading = (cost: Record<string, unknown>) => ({
-    sessions: { a: cost },
-  });
-
-  it("hidden without a reading", () => {
-    for (const costs of [
-      undefined,
-      { sessions: {} },
-      reading({ supported: false, contextTokens: 500, model: null }),
-      reading({ supported: true, contextTokens: 0, model: null }),
-    ]) {
-      const { container } = renderMeter(costs);
-      expect(container.innerHTML, JSON.stringify(costs)).toBe("");
-      cleanup();
-    }
-  });
-
-  it("quiet below 70%", () => {
-    renderMeter(
-      reading({
-        supported: true,
-        contextTokens: 40000,
-        contextWindow: 100000,
-        model: null,
-      })
-    );
-    const meter = screen.getByLabelText("Context window 40% full");
-    expect(meter.textContent).toBe("40%");
-    expect(has(meter, "text-muted-foreground")).toBe(true);
-    expect(has(meter, "text-[11px]")).toBe(true);
-    expect(has(meter, "rounded-full")).toBe(false);
-    expect(Array.from(meter.classList).some((c) => c.startsWith("bg-"))).toBe(
-      false
-    );
-  });
-
-  it("amber from 70%, red from 90%", () => {
-    const base = { supported: true, contextWindow: 100000, model: null };
-    renderMeter(reading({ ...base, contextTokens: 75000 }));
-    expect(
-      has(
-        screen.getByLabelText("Context window 75% full"),
-        "text-status-waiting"
-      )
-    ).toBe(true);
-    cleanup();
-
-    renderMeter(reading({ ...base, contextTokens: 95000 }));
-    expect(
-      has(screen.getByLabelText("Context window 95% full"), "text-status-error")
-    ).toBe(true);
-  });
-
-  it("untracked is a muted question mark", () => {
-    renderMeter(
-      reading({
-        trackable: true,
-        supported: false,
-        contextTokens: 0,
-        model: null,
-      })
-    );
-    const meter = screen.getByLabelText("Context window tracking unavailable");
-    expect(meter.textContent).toBe("?");
-    expect(has(meter, "text-muted-foreground")).toBe(true);
-  });
-});
-
 describe("pane bar source (contract rule 4)", () => {
   it("no hue or depth at rest", () => {
-    for (const file of [
-      ["components", "Pane", "DesktopTabBar.tsx"],
-      ["components", "ContextMeter.tsx"],
-    ]) {
+    for (const file of [["components", "Pane", "DesktopTabBar.tsx"]]) {
       const src = readFileSync(join(process.cwd(), ...file), "utf8");
       const name = file.join("/");
       expect(src, name).not.toContain("primary");

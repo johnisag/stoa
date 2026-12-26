@@ -1,5 +1,4 @@
-import type { ProjectWithDevServers } from "@/lib/projects";
-import { getProvider } from "@/lib/providers";
+import type { Project } from "@/lib/projects";
 import {
   Select,
   SelectContent,
@@ -13,7 +12,7 @@ import {
 const AUTO_PROJECT_VALUE = "auto";
 
 interface ProjectSelectorProps {
-  projects: ProjectWithDevServers[];
+  projects: Project[];
   projectId: string | null;
   onProjectChange: (projectId: string | null) => void;
   workingDirectory: string;
@@ -58,8 +57,7 @@ export function ProjectSelector({
           dialog's minimum width, which pushed the phone sheet off the screen. */}
       {selectedProject ? (
         <p className="text-muted-foreground text-xs wrap-anywhere">
-          Project folder: {selectedProject.working_directory} · default agent{" "}
-          {getProvider(selectedProject.agent_type).id}
+          Project folder: {selectedProject.directory}
         </p>
       ) : (
         <p className="text-muted-foreground text-xs wrap-anywhere">

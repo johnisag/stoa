@@ -21,28 +21,25 @@ import {
   Terminal as TerminalIcon,
   FolderOpen,
   GitBranch,
-  Users,
   ChevronDown,
   Circle,
   ShieldAlert,
   Search,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { FLEET_NAV } from "@/components/nav/fleet-nav";
-import { useAttentionCount } from "@/data/verdict-inbox/useAttentionCount";
-import { ContextMeter } from "@/components/ContextMeter";
 import { AutoApproveBadge } from "@/components/AutoApproveBadge";
+import { VIEW_META } from "@/components/views/view-meta";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
 import { getActiveBackend } from "@/lib/client/backend";
-import type { Session, Project } from "@/lib/db";
+import type { Session } from "@/lib/db";
+import type { Project } from "@/lib/projects";
 
-type ViewMode = "terminal" | "files" | "git" | "workers";
+type ViewMode = "terminal" | "files" | "git";
 
 const VIEW_MODE_LABEL: Record<ViewMode, string> = {
   terminal: "Terminal",
   files: "Files",
   git: "Git",
-  workers: "Workers",
 };
 
 /** 44 px icon button of the phone bar (contract R-ICON, touch size). */
@@ -58,31 +55,23 @@ interface MobileTabBarProps {
   sessions: Session[];
   projects: Project[];
   viewMode: ViewMode;
-  isConductor: boolean;
-  workerCount: number;
+  /** Label of the active non-terminal view tab (e.g. "Files", "Tasks"). */
+  activeViewLabel?: string;
+  /** Whether a non-terminal view tab is active (offers Back to terminal). */
+  isViewTabActive?: boolean;
+  /** Switch this pane back to one of its terminal tabs (view tab Back button). */
+  onBackToTerminal?: () => void;
   onMenuClick?: () => void;
-  /** Opens Insight (analytics over the audit ledger). */
-  onInsightClick?: () => void;
-  /** Opens the Dispatch control plane (GitHub issues → agent fleet). */
-  onDispatchClick?: () => void;
-  /** Opens the Workflows view (build and run a multi-step agent pipeline). */
-  onWorkflowsClick?: () => void;
-  /** Opens the Verdict Inbox (the fleet review queue). */
-  onVerdictInboxClick?: () => void;
-  /** Opens the Fleet Board (the fleet by lifecycle stage). */
-  onFleetBoardClick?: () => void;
-  /** Opens the Tasks view (scheduled tasks). */
+  /** Opens the Tasks destination. */
   onTasksClick?: () => void;
-  /** Opens the Projects view (repository context and defaults). */
+  /** Opens the Projects destination. */
   onProjectsClick?: () => void;
-  /** Opens Fleet Management (plan and maintain agent fleets). */
-  onFleetManagementClick?: () => void;
-  /** Opens the Live Wall (read-only grid of agent terminals). */
-  onLiveWallClick?: () => void;
-  /** Opens the Agent Monitor (per-session telemetry). */
-  onAgentMonitorClick?: () => void;
-  /** Opens Activity (the raw audit-event timeline). */
-  onActivityClick?: () => void;
+  /** Opens the Search destination view. */
+  onSearchClick?: () => void;
+  /** Opens the Files destination view. */
+  onFilesClick?: () => void;
+  /** Opens the Git destination view. */
+  onGitClick?: () => void;
   /** Opens the Quick switcher (sessions / code / output search) from the top
    * of the session menu — the touch route to Cmd/Ctrl+K. */
   onQuickSwitchClick?: () => void;
@@ -97,20 +86,15 @@ export function MobileTabBar({
   sessions,
   projects,
   viewMode,
-  isConductor,
-  workerCount,
+  activeViewLabel,
+  isViewTabActive,
+  onBackToTerminal,
   onMenuClick,
-  onDispatchClick,
-  onWorkflowsClick,
-  onVerdictInboxClick,
-  onFleetBoardClick,
   onTasksClick,
   onProjectsClick,
-  onFleetManagementClick,
-  onLiveWallClick,
-  onAgentMonitorClick,
-  onInsightClick,
-  onActivityClick,
+  onSearchClick,
+  onFilesClick,
+  onGitClick,
   onQuickSwitchClick,
   onComposeClick,
   onViewModeChange,
@@ -131,34 +115,44 @@ export function MobileTabBar({
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < order.length - 1;
 
-  // More > Go to: the fleet destinations in the shared FLEET_NAV order (same
-  // labels/icons as the other surfaces), each shown only when its callback is wired.
-  const fleetHandlers: Partial<Record<string, () => void>> = {
-    insight: onInsightClick,
-    dispatch: onDispatchClick,
-    workflows: onWorkflowsClick,
-    "verdict-inbox": onVerdictInboxClick,
-    "fleet-board": onFleetBoardClick,
-    tasks: onTasksClick,
-    projects: onProjectsClick,
-    "fleet-management": onFleetManagementClick,
-    "live-wall": onLiveWallClick,
-    "agent-monitor": onAgentMonitorClick,
-    activity: onActivityClick,
-  };
-  const fleetItems = FLEET_NAV.filter((entry) => fleetHandlers[entry.id]);
+  // More > Go to: the surviving primary destinations, each shown only when
+  // its callback is wired.
+  const goToItems = [
+    {
+      id: "tasks",
+      label: VIEW_META.tasks.label,
+      icon: VIEW_META.tasks.Icon,
+      onSelect: onTasksClick,
+    },
+    {
+      id: "projects",
+      label: VIEW_META.projects.label,
+      icon: VIEW_META.projects.Icon,
+      onSelect: onProjectsClick,
+    },
+    {
+      id: "search",
+      label: VIEW_META.search.label,
+      icon: VIEW_META.search.Icon,
+      onSelect: onSearchClick,
+    },
+    {
+      id: "files",
+      label: VIEW_META.files.label,
+      icon: VIEW_META.files.Icon,
+      onSelect: onFilesClick,
+    },
+    {
+      id: "git",
+      label: VIEW_META.git.label,
+      icon: VIEW_META.git.Icon,
+      onSelect: onGitClick,
+    },
+  ].filter((item): item is typeof item & { onSelect: () => void } =>
+    Boolean(item.onSelect)
+  );
 
-  // Any destination wired? Gates More's "Go to" group.
-  const hasFleetNav = fleetItems.length > 0;
-
-  // Reviews (verdict inbox, agent questions, fleet runs) are a different source
-  // from "needs you" (contract D13). They are resolved in Verdict Inbox and
-  // Fleet Board, so the count shows, and polls, only when one of them is wired:
-  // in More's name, as a dot on More, and beside both items in Go to.
-  const hasReviewTarget = Boolean(onVerdictInboxClick || onFleetBoardClick);
-  const attentionCount = useAttentionCount(hasReviewTarget);
-  const reviews = hasReviewTarget ? attentionCount : 0;
-  const moreLabel = reviews > 0 ? `More, ${reviews} to review` : "More";
+  const hasGoTo = goToItems.length > 0;
   // The view switch needs a working directory, as today's toggle did.
   const showView = Boolean(session?.working_directory);
 
@@ -244,8 +238,8 @@ export function MobileTabBar({
             className="hover:bg-sidebar-accent/60 focus-visible:ring-ring/60 flex h-11 min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-2 outline-none focus-visible:ring-2"
           >
             <span className="truncate text-sm font-medium">
-              {session?.name || "No session"}
-              {projectName && (
+              {activeViewLabel ?? session?.name ?? "No session"}
+              {!activeViewLabel && projectName && (
                 <span className="text-muted-foreground font-normal">
                   {" "}
                   [{projectName}]
@@ -317,20 +311,21 @@ export function MobileTabBar({
 
       {/* Danger signal when this session auto-approves all tool calls (icon-only
           here — the bar is cramped; auto_approve is a SQLite 0/1, so coerce). */}
-      {session && Boolean(session.auto_approve) && (
+      {session && !isViewTabActive && Boolean(session.auto_approve) && (
         <AutoApproveBadge label={false} />
       )}
 
       {/* Compose — a roomy full-screen prompt that sends straight to the active
           terminal, far easier than typing a long prompt into the xterm on a phone.
-          Off the terminal view, the same slot is the one-tap way back. */}
-      {viewMode !== "terminal" ? (
+          Off the terminal view or on a view tab, the same slot is the way back. */}
+      {viewMode !== "terminal" || isViewTabActive ? (
         <button
           type="button"
           aria-label="Back to terminal"
           className={BAR_BUTTON}
           onClick={(e) => {
             e.stopPropagation();
+            onBackToTerminal?.();
             onViewModeChange("terminal");
           }}
         >
@@ -352,23 +347,13 @@ export function MobileTabBar({
         )
       )}
 
-      {/* More: views, Previous/Next, the context meter and every fleet
-          destination. Only rendered when it has something to hold. */}
-      {(session || hasFleetNav) && (
+      {/* More: views, Previous/Next, session controls and the surviving
+          primary destinations. Only rendered when it has something to hold. */}
+      {(session || hasGoTo) && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={moreLabel}
-              className={cn(BAR_BUTTON, "relative")}
-            >
+            <button type="button" aria-label="More" className={BAR_BUTTON}>
               <MoreHorizontal className="h-4 w-4" />
-              {reviews > 0 && (
-                <span
-                  aria-hidden="true"
-                  className="bg-status-waiting absolute top-2 right-2 h-1.5 w-1.5 rounded-full"
-                />
-              )}
             </button>
           </DropdownMenuTrigger>
           {/* Items run directly in onSelect: none opens a dialog, so nothing
@@ -381,7 +366,6 @@ export function MobileTabBar({
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
                   value={viewMode}
-                  // The values are the four ViewMode literals written below.
                   onValueChange={(value) => onViewModeChange(value as ViewMode)}
                 >
                   <DropdownMenuRadioItem value="terminal" className={MENU_ITEM}>
@@ -396,15 +380,6 @@ export function MobileTabBar({
                     <GitBranch className="h-4 w-4" />
                     {VIEW_MODE_LABEL.git}
                   </DropdownMenuRadioItem>
-                  {isConductor && (
-                    <DropdownMenuRadioItem
-                      value="workers"
-                      className={MENU_ITEM}
-                    >
-                      <Users className="h-4 w-4" />
-                      {`Workers (${workerCount})`}
-                    </DropdownMenuRadioItem>
-                  )}
                 </DropdownMenuRadioGroup>
               </DropdownMenuGroup>
             )}
@@ -432,41 +407,27 @@ export function MobileTabBar({
                     <ChevronRight className="h-4 w-4" />
                     Next session
                   </DropdownMenuItem>
-                  {/* The context meter as a line. It renders nothing for an
-                      untracked agent; empty:hidden then drops the empty padding. */}
-                  <div className="px-2 py-1.5 empty:hidden">
-                    <ContextMeter sessionId={session.id} />
-                  </div>
                 </DropdownMenuGroup>
               </>
             )}
 
-            {hasFleetNav && (
+            {hasGoTo && (
               <>
-                {session && <DropdownMenuSeparator />}
+                {(session || showView) && <DropdownMenuSeparator />}
                 <DropdownMenuGroup aria-label="Go to">
                   <DropdownMenuLabel className={MENU_LABEL}>
                     Go to
                   </DropdownMenuLabel>
-                  {fleetItems.map((entry) => {
-                    const Icon = entry.icon;
-                    const showsReviews =
-                      reviews > 0 &&
-                      (entry.id === "verdict-inbox" ||
-                        entry.id === "fleet-board");
+                  {goToItems.map((item) => {
+                    const Icon = item.icon;
                     return (
                       <DropdownMenuItem
-                        key={entry.id}
+                        key={item.id}
                         className={MENU_ITEM}
-                        onSelect={() => fleetHandlers[entry.id]?.()}
+                        onSelect={() => item.onSelect()}
                       >
                         <Icon className="h-4 w-4" />
-                        {entry.label}
-                        {showsReviews && (
-                          <span className="text-status-waiting ml-auto text-xs tabular-nums">
-                            {reviews}
-                          </span>
-                        )}
+                        {item.label}
                       </DropdownMenuItem>
                     );
                   })}

@@ -11,37 +11,28 @@ function mk(id: string, over: Partial<Session> = {}): Session {
     updated_at: "2026-01-01T00:00:00Z",
     status: "idle",
     working_directory: "/w",
-    parent_session_id: null,
-    claude_session_id: null,
-    model: "opus",
-    system_prompt: null,
-    group_path: "sessions",
+    current_directory: null,
     project_id: null,
-    agent_type: "claude",
-    auto_approve: false,
+    worktree_id: null,
     worktree_path: null,
     branch_name: null,
-    base_branch: null,
-    dev_server_port: null,
-    pr_url: null,
-    pr_number: null,
-    pr_status: null,
-    conductor_session_id: null,
-    worker_task: null,
-    worker_status: null,
-    mcp_launch_args: null,
+    agent_type: "claude",
+    model: "opus",
+    auto_approve: false,
+    approval_mode: "prompt",
+    settings_file: null,
+    launch_options_json: null,
+    parent_session_id: null,
+    claude_session_id: null,
+    task_occurrence_id: null,
     ...over,
   };
 }
 
 describe("getSwitchableSessionOrder", () => {
-  it("excludes conductor workers", () => {
-    const sessions = [
-      mk("a"),
-      mk("w1", { conductor_session_id: "a" }),
-      mk("b"),
-    ];
-    expect(getSwitchableSessionOrder(sessions, [])).toEqual(["a", "b"]);
+  it("keeps fork children and unfiled sessions switchable (no internal roles)", () => {
+    const sessions = [mk("a"), mk("w1", { parent_session_id: "a" }), mk("b")];
+    expect(getSwitchableSessionOrder(sessions, [])).toEqual(["a", "w1", "b"]);
   });
 
   it("orders by project, then session list order (projects view)", () => {
@@ -68,12 +59,8 @@ describe("getSwitchableSessionOrder", () => {
     expect(getSwitchableSessionOrder(sessions, projects)).toEqual(["b", "a"]);
   });
 
-  it("ignores group_path and keeps list order when there are no projects", () => {
-    const sessions = [
-      mk("a", { group_path: "g2" }),
-      mk("b", { group_path: "g1" }),
-      mk("c", { group_path: "g2" }),
-    ];
+  it("keeps list order when there are no projects", () => {
+    const sessions = [mk("a"), mk("b"), mk("c")];
     expect(getSwitchableSessionOrder(sessions, [])).toEqual(["a", "b", "c"]);
   });
 
@@ -89,9 +76,11 @@ describe("getSwitchableSessionOrder", () => {
     ]);
   });
 
-  it("handles empty / workers-only inputs without duplicates", () => {
+  it("handles empty and unfiled inputs without duplicates", () => {
     expect(getSwitchableSessionOrder([], [])).toEqual([]);
-    const onlyWorkers = [mk("w", { conductor_session_id: "x" })];
-    expect(getSwitchableSessionOrder(onlyWorkers, [{ id: "p1" }])).toEqual([]);
+    const onlyUnfiled = [mk("w", { project_id: null })];
+    expect(getSwitchableSessionOrder(onlyUnfiled, [{ id: "p1" }])).toEqual([
+      "w",
+    ]);
   });
 });

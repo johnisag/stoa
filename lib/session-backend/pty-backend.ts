@@ -27,8 +27,6 @@ export class PtyBackend implements SessionBackend {
     binary,
     args,
     env,
-    envMode,
-    fleetWritableRoots,
   }: CreateOptions): Promise<void> {
     // Preferred: spawn the agent binary directly with argv (no bash banner).
     if (binary && binary.length > 0) {
@@ -37,13 +35,11 @@ export class PtyBackend implements SessionBackend {
         args: args ?? [],
         cwd,
         env,
-        envMode,
-        fleetWritableRoots,
       });
       return;
     }
     // Fallback: run the (banner-wrapped) command string through a shell. The
-    // bash banner assumes POSIX; native-Windows orchestration should pass
+    // bash banner assumes POSIX; native Windows callers should pass
     // binary/args above instead.
     if (isWindows) {
       const pwsh = resolveBinary("pwsh");
@@ -55,16 +51,12 @@ export class PtyBackend implements SessionBackend {
               args: ["-NoLogo", "-Command", command],
               cwd,
               env,
-              envMode,
-              fleetWritableRoots,
             }
           : {
               binary: process.env.ComSpec || "cmd.exe",
               args: ["/c", command],
               cwd,
               env,
-              envMode,
-              fleetWritableRoots,
             }
       );
     } else {
@@ -73,8 +65,6 @@ export class PtyBackend implements SessionBackend {
         args: ["-c", command],
         cwd,
         env,
-        envMode,
-        fleetWritableRoots,
       });
     }
   }

@@ -6,7 +6,7 @@
  *   - localhost/origin gating for sensitive routes
  *   - JSON body parsing that returns 400 instead of 500
  *   - numeric clamping / string length guards
- *   - path sandboxing to registered project/repo roots
+ *   - path sandboxing to retained project and interactive-session roots
  *   - simple shell-command tokenization for dev-server argv construction
  */
 
@@ -55,24 +55,18 @@ function connectionIp(request: NextRequest): string | null {
   return ip || null;
 }
 
-// #46/#49 auth scope. server.ts's auth gate injects the resolved scope here,
-// OVERWRITING any client-supplied copy (so it's unspoofable, same as the remote-addr
-// header). The coarse gate already denies an observer any non-GET request; this
-// header lets an admin-only READ route (e.g. the token list) additionally require
-// admin. server.ts sets "admin" explicitly on the auth-off / trusted-loopback /
-// master-token paths, so admin never depends on the default below.
+// Request scope injected by server.ts's auth gate, OVERWRITING any client-supplied
+// copy (so it is unspoofable, same as the remote-addr header). Routes use
+// requireAdmin for admin-only reads and mutations.
 export const SCOPE_HEADER = "x-stoa-scope";
 
-/** The caller's auth scope as injected by the server auth gate. FAIL-CLOSED: only
- * an exact "admin" header grants admin; anything else — including an ABSENT header
- * (a route somehow reached without the gate) — is the least-privilege observer, so
- * the resolver can never fail open on its own. */
-export function requestScope(request: NextRequest): "admin" | "observer" {
-  return request.headers.get(SCOPE_HEADER) === "admin" ? "admin" : "observer";
+/** The caller's request scope as injected by the server auth gate: "admin" for
+ * an exact "admin" header, else null (no credential scope, fail-closed). */
+export function requestScope(request: NextRequest): "admin" | null {
+  return request.headers.get(SCOPE_HEADER) === "admin" ? "admin" : null;
 }
 
-/** 403 if the caller is a read-only observer, else null. For admin-only routes the
- * coarse method gate doesn't already cover (an admin-only GET). */
+/** 403 unless the caller has admin scope, else null. */
 export function requireAdmin(request: NextRequest): NextResponse | null {
   if (requestScope(request) === "admin") return null;
   return NextResponse.json({ error: "admin token required" }, { status: 403 });
@@ -196,9 +190,6 @@ export function parseBoundedInt(
 
 export const SESSION_NAME_MAX_LENGTH = 200;
 export const SYSTEM_PROMPT_MAX_LENGTH = 50_000;
-export const DISPATCH_SPEC_MAX_LENGTH = 10_000;
-export const ISSUE_TITLE_MAX_LENGTH = 256;
-export const ISSUE_BODY_MAX_LENGTH = 65_536;
 export const SEND_KEYS_MAX_LENGTH = 10_000;
 export const UPLOAD_TEMP_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -246,10 +237,46 @@ function isUnderRoot(input: string, root: string): boolean {
   );
 }
 
+/** Exact Stoa DB (and SQLite sidecars) and token storage files that must never
+ * be exposed as file contents even if a custom DB_PATH sits inside a workspace. */
+function isProtectedStoaStorageFile(candidates: string[]): boolean {
+  const stateHome = stoaHomeDir();
+  const dbFiles: string[] = [];
+  const addDbParts = (dbPath: string) => {
+    for (const suffix of ["", "-wal", "-shm", "-journal", ".init-lock"]) {
+      dbFiles.push(dbPath + suffix);
+    }
+  };
+  addDbParts(path.join(stateHome, "stoa-clean.db"));
+  const envDbPath = process.env.DB_PATH?.trim();
+  if (envDbPath) addDbParts(path.resolve(expandHome(envDbPath)));
+  const tokenFile = path.join(stateHome, "token");
+
+  const candidateSet = new Set(candidates);
+  for (const file of [...dbFiles, tokenFile]) {
+    if (candidateSet.has(normalizeForSandbox(file))) return true;
+  }
+
+  // Also match canonical targets (e.g. a symlink to stoa.db outside STOA_HOME).
+  const realTargets = new Set<string>();
+  for (const file of [...dbFiles, tokenFile]) {
+    try {
+      realTargets.add(normalizeForSandbox(fs.realpathSync(file)));
+    } catch {
+      // A non-existent storage file cannot be a symlink's resolved target.
+    }
+  }
+  for (const identity of candidateSet) {
+    if (realTargets.has(identity)) return true;
+  }
+  return false;
+}
+
 /** Generic project/file APIs must never turn Stoa's authority store into a
- * workspace. The source checkout and ordinary worktrees are deliberate safe
- * namespaces under the historical ~/.stoa layout; tokens, databases, Fleet
- * contracts, and every custom STOA_HOME child remain server-owned. */
+ * workspace. The historical source checkout (`repo`) and session worktrees
+ * (`worktrees`) under default ~/.stoa are workspaces, but they remain scoped by
+ * allowed roots; the token, database, and every other STOA_HOME child remain
+ * server-owned. */
 function isProtectedStoaAuthorityPath(input: string): boolean {
   const candidate = normalizeForSandbox(input);
   const candidates = new Set([candidate]);
@@ -262,6 +289,7 @@ function isProtectedStoaAuthorityPath(input: string): boolean {
     // Missing paths retain their lexical identity. Write APIs separately
     // canonicalize the nearest existing parent before authorizing creation.
   }
+  if (isProtectedStoaStorageFile(Array.from(candidates))) return true;
   const defaultHome = normalizeForSandbox(path.join(homeDir(), ".stoa"));
   const configuredHome = normalizeForSandbox(stoaHomeDir());
   const authorities = new Map<string, boolean>();
@@ -315,10 +343,10 @@ function addGenericPathRoot(roots: Set<string>, value: string | null): void {
 }
 
 /**
- * The implicit historical worktree root is trusted only when it is the real
- * `worktrees` child of a non-broad Stoa state directory. Unlike a root that the
- * operator explicitly registered, this implicit root must never be allowed to
- * redirect through a symlink/junction to the home tree or filesystem root.
+ * Validate that the managed worktrees directory is a real `worktrees` child of a
+ * non-broad Stoa state directory (never redirected through a symlink/junction to
+ * the home tree or filesystem root). Used as a pure safety predicate only — the
+ * directory itself is never added as a blanket sandbox root.
  */
 export function isSafeImplicitWorktreesRoot(
   worktreesRoot: string = path.join(homeDir(), ".stoa", "worktrees"),
@@ -364,10 +392,14 @@ export function isSafeImplicitWorktreesRoot(
 }
 
 /**
- * Build the set of filesystem roots that API routes are allowed to touch.
- * Includes registered projects, project repositories, dispatch repos, and the
- * ordinary Stoa worktree directory. The Stoa state root itself is deliberately
- * excluded: it contains the admin token, SQLite authority, and Fleet contracts.
+ * Build the set of filesystem roots that API routes are allowed to touch, sourced
+ * ONLY from:
+ *   - retained projects (`projects.directory`),
+ *   - retained sessions' working directories (`sessions.working_directory`), and
+ *   - retained worktree records (`worktrees.path`).
+ *
+ * The Stoa state/worktrees parent directories are never blanket roots: the state
+ * root holds the token and the `stoa-clean.db` SQLite database.
  */
 export function getAllowedPathRoots(): string[] {
   const roots = new Set<string>();
@@ -375,47 +407,27 @@ export function getAllowedPathRoots(): string[] {
   try {
     const db = getDb();
     const projects = queries.getAllProjects(db).all() as Array<{
-      working_directory: string;
+      directory: string | null;
     }>;
     for (const p of projects) {
-      addGenericPathRoot(roots, p.working_directory);
-    }
-
-    const repos = queries.getAllProjectRepositories(db).all() as Array<{
-      path: string;
-    }>;
-    for (const r of repos) {
-      addGenericPathRoot(roots, r.path);
-    }
-
-    const dispatchRepos = queries.getAllDispatchRepos(db).all() as Array<{
-      repo_path: string;
-    }>;
-    for (const r of dispatchRepos) {
-      addGenericPathRoot(roots, r.repo_path);
+      addGenericPathRoot(roots, p.directory);
     }
 
     const sessions = queries.getAllSessions(db).all() as Array<{
-      working_directory: string;
-      worktree_path: string | null;
-      session_role?: string | null;
+      working_directory: string | null;
     }>;
     for (const s of sessions) {
-      // A server-owned broker may intentionally run in the system temp dir.
-      // Its cwd is an implementation detail, never a generic API sandbox root.
-      if (s.session_role && s.session_role !== "interactive") continue;
       addGenericPathRoot(roots, s.working_directory);
-      addGenericPathRoot(roots, s.worktree_path);
+    }
+
+    const worktrees = queries.getAllWorktrees(db).all() as Array<{
+      path: string | null;
+    }>;
+    for (const w of worktrees) {
+      addGenericPathRoot(roots, w.path);
     }
   } catch {
-    // If the DB isn't ready, fall back to the Stoa-managed dirs only.
-  }
-
-  // Ordinary isolated worktrees are a generic editing surface. Never add their
-  // parent (~/.stoa), which also contains server authority and credentials.
-  const implicitWorktreesRoot = path.join(homeDir(), ".stoa", "worktrees");
-  if (isSafeImplicitWorktreesRoot(implicitWorktreesRoot)) {
-    addGenericPathRoot(roots, implicitWorktreesRoot);
+    // If the DB isn't ready, callers still pass their own explicit roots.
   }
 
   return Array.from(roots);

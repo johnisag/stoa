@@ -924,7 +924,9 @@ describe("stoa uninstall", () => {
   it("refuses a folder that is not a Stoa home", () => {
     expect(reasonOf({ home, exists: () => false })).toMatch(/not a Stoa home/);
     // Either marker is enough: the database, or a Stoa checkout under repo.
-    expect(decide({ home, exists: (p) => p.endsWith("stoa.db") })).toEqual({
+    expect(
+      decide({ home, exists: (p) => p.endsWith("stoa-clean.db") })
+    ).toEqual({
       ok: true,
     });
     expect(
@@ -951,7 +953,7 @@ describe("stoa uninstall", () => {
     function makeHome(): string {
       const dir = join(freshDir(), "stoa-home");
       mkdirSync(join(dir, "repo"), { recursive: true });
-      writeFileSync(join(dir, "stoa.db"), "");
+      writeFileSync(join(dir, "stoa-clean.db"), "");
       writeFileSync(join(dir, "token"), "secret");
       return dir;
     }

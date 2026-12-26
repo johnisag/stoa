@@ -152,12 +152,14 @@ export function isForeignStaticModel(
 }
 
 export function getModelOptions(agentType: AgentType): ModelOption[] {
-  // Free-text agents have no fixed list (empty array signals a text input).
-  if (isFreeTextModelAgent(agentType)) return [];
+  // Plain shell has no model; free-text agents have no fixed list (empty array
+  // signals a text input in the UI).
+  if (agentType === "shell" || isFreeTextModelAgent(agentType)) return [];
   return MODEL_OPTIONS_BY_AGENT[agentType] ?? CLAUDE_MODEL_OPTIONS;
 }
 
 export function getDefaultModelForAgent(agentType: AgentType): string {
+  if (agentType === "shell") return "";
   const configured = DEFAULT_MODEL_BY_AGENT[agentType];
   if (configured) return configured;
   // A free-text agent with no configured default → empty (agent picks its own).
@@ -168,11 +170,9 @@ export function getDefaultModelForAgent(agentType: AgentType): string {
 /**
  * A model id is "shell-safe": only letters, digits, and `. _ - / : [ ]`, with
  * no trailing colon (enough for a provider-qualified name like `anthropic/claude-opus-4.8` and a gateway
- * suffixed id like `glm-5.4[1m]`). The single source of truth for "could this
- * model string break out of the POSIX tmux `-m <model>` launch?" — a FREE-TEXT
- * agent (Hermes, FreeHand) forwards its model verbatim, so anything outside
- * this set (`;`, `|`, `$`, backticks, quotes, spaces…) is rejected at the
- * write boundary as defense-in-depth, on top of the downstream shell-quoting.
+ * suffixed id like `glm-5.4[1m]`). Used at write boundaries for free-text
+ * models — anything outside this set (`;`, `|`, `$`, backticks, quotes, spaces…)
+ * is rejected as defense-in-depth, on top of shell-less argv and shell quoting.
  * Brackets stay OUTSIDE shellQuoteArg's bare-word class, so a bracketed id is
  * double-quoted on the tmux path.
  */
@@ -194,68 +194,12 @@ export function isSupportedModelForAgent(
   return getModelOptions(agentType).some((option) => option.value === model);
 }
 
-export type ExactModelResolution =
-  { ok: true; model: string | null } | { ok: false; error: string };
-
-/**
- * Resolve the exact model contract for a provider without silently changing an
- * explicit value. Static providers accept only their catalog; dynamic
- * providers accept shell-safe non-empty ids except values owned by another
- * provider's static catalog. Missing input selects the provider-owned default
- * (or `null` when that provider intentionally delegates to its own
- * configuration).
- *
- * This is deliberately stricter than `resolveModelForAgent`, whose forgiving
- * fallback remains useful for legacy interactive forms. Durable/executable
- * contracts should use this function so their persisted value is the value
- * that will actually be launched.
- */
-export function resolveExactModelForAgent(
-  agentType: AgentType,
-  model: string | null | undefined
-): ExactModelResolution {
-  if (agentType === "shell") {
-    return { ok: false, error: "shell sessions do not have an agent model" };
-  }
-
-  const normalized =
-    typeof model === "string" && model.trim() ? model.trim() : null;
-  if (!normalized) {
-    return { ok: true, model: getDefaultModelForAgent(agentType) || null };
-  }
-  if (!isSafeModel(normalized)) {
-    return {
-      ok: false,
-      error: `model is not a safe ${agentType} model id`,
-    };
-  }
-  if (
-    isFreeTextModelAgent(agentType) &&
-    isForeignStaticModel(agentType, normalized)
-  ) {
-    return {
-      ok: false,
-      error: `model belongs to a different provider catalog, not ${agentType}`,
-    };
-  }
-  if (
-    !isFreeTextModelAgent(agentType) &&
-    !isSupportedModelForAgent(agentType, normalized)
-  ) {
-    return {
-      ok: false,
-      error: `model is not supported by ${agentType}`,
-    };
-  }
-  return { ok: true, model: normalized };
-}
-
 export function resolveModelForAgent(
   agentType: AgentType,
   model: string | null | undefined
 ): string {
-  // No launch model at all (the agent picks it in-session): record none.
-  if (picksModelInSession(agentType)) return "";
+  // Plain shell has no model; OpenCode picks its model in-session.
+  if (agentType === "shell" || picksModelInSession(agentType)) return "";
 
   const normalizedModel =
     typeof model === "string" && model.trim() ? model.trim() : null;

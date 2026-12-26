@@ -1,575 +1,310 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { AUTO_APPROVE_OFF_NOTE } from "@/lib/schedule-form";
 import {
-  jsonResponse,
-  pressEnter,
+  defaultTaskMockState,
+  installTaskFetchMock,
+  makeTask,
   renderTasksView,
-  stubTaskFetch,
-  type RecordedCall,
+  type TaskMockState,
 } from "./tasks-view-helpers";
-import { browserTimeZone } from "@/lib/schedule-form";
-import type { ScheduleDefinition } from "@/lib/schedule-contract";
 
-// Radix Select relies on pointer-capture APIs jsdom lacks (the freehand-test
-// pattern): render a native <select> so fireEvent.change drives onValueChange.
-vi.mock("@/components/ui/select", () => ({
-  Select: ({
-    value,
-    onValueChange,
-    children,
-    ...rest
-  }: {
-    value: string;
-    onValueChange: (v: string) => void;
-    children: ReactNode;
-  }) => (
-    <select
-      aria-label={(rest as { "aria-label"?: string })["aria-label"]}
-      value={value}
-      onChange={(e) => onValueChange(e.target.value)}
-    >
-      {children}
-    </select>
-  ),
-  SelectTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  SelectValue: () => null,
-  SelectContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  SelectItem: ({
-    value,
-    disabled,
-    children,
-  }: {
-    value: string;
-    disabled?: boolean;
-    children: ReactNode;
-  }) => (
-    <option value={value} disabled={disabled}>
-      {children}
-    </option>
-  ),
-}));
-
-const NOW_ISO = "2026-12-21T12:00:00.000Z";
-
-function makeSchedule(
-  overrides: Partial<ScheduleDefinition> = {}
-): ScheduleDefinition {
-  return {
-    id: "sched-1",
-    name: "Nightly check",
-    enabled: true,
-    version: 3,
-    action: { kind: "send_prompt", sessionId: "sess-1", prompt: "run it" },
-    actionHash: "hash-1",
-    schedule: { kind: "daily", hour: 9, minute: 0 },
-    recurrence: null,
-    timezone: "UTC",
-    missedPolicy: "skip",
-    nextRunAt: "2027-01-05T09:00:00.000Z",
-    lastOccurrenceId: null,
-    lastError: null,
-    actor: "operator",
-    createdAt: "2026-12-01T00:00:00.000Z",
-    updatedAt: "2026-12-01T00:00:00.000Z",
-    ...overrides,
-  };
+function setup(state: TaskMockState) {
+  const calls = installTaskFetchMock(state);
+  const view = renderTasksView();
+  return { ...view, calls };
 }
 
-const EMPTY = { schedules: [], nextOffset: null };
+beforeEach(() => {
+  window.innerWidth = 1024;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 async function openNewTaskDialog() {
-  const newTask = (
-    await screen.findAllByRole("button", { name: "New task" })
-  )[0];
-  newTask.focus();
-  pressEnter(newTask);
-  await screen.findByRole("dialog");
+  fireEvent.click(
+    (await screen.findAllByRole("button", { name: "New task" }))[0]
+  );
+  return screen.findByRole("dialog");
 }
 
-function selectByLabel(label: string): HTMLSelectElement {
-  return screen.getByRole("combobox", { name: label }) as HTMLSelectElement;
-}
+describe("TaskFormDialog: two targets, four schedules, auto-approve OFF", () => {
+  it("offers ONLY queue_prompt and create_session radios and four schedule options, with no auto-approve control", async () => {
+    setup(defaultTaskMockState());
+    const dialog = await openNewTaskDialog();
 
-const CATALOG_ROUTES = (path: string): Response => {
-  if (path === "/api/schedules") return jsonResponse(EMPTY);
-  if (path === "/api/sessions")
-    return jsonResponse({
-      sessions: [
-        { id: "sess-1", name: "api-fixes" },
-        { id: "sess-2", name: "docs" },
-      ],
-      groups: [],
-    });
-  if (path === "/api/projects")
-    return jsonResponse({
-      projects: [{ id: "proj-1", name: "Stoa" }],
-    });
-  if (path === "/api/saved-workflows")
-    return jsonResponse({
-      workflows: [{ id: "wf-1", name: "Nightly suite", revision: 4 }],
-    });
-  return jsonResponse({ error: "not found" }, 404);
-};
+    const radios = within(dialog).getAllByRole("radio");
+    expect(radios.map((r) => (r as HTMLInputElement).value)).toEqual([
+      "queue_prompt",
+      "create_session",
+    ]);
+    expect(radios.map((r) => r.getAttribute("name"))).toEqual([
+      "task-action-kind",
+      "task-action-kind",
+    ]);
 
-function stubFormRouter(
-  overrides: {
-    create?: (body: unknown) => Response;
-    patch?: (body: unknown) => Response;
-  } = {}
-): RecordedCall[] {
-  const calls: RecordedCall[] = [];
-  stubTaskFetch((path, _url, init) => {
-    const method = (init?.method ?? "GET").toUpperCase();
-    if (method === "POST" && path === "/api/schedules") {
-      return (
-        overrides.create?.(init?.body ? JSON.parse(String(init.body)) : null) ??
-        jsonResponse({ schedule: makeSchedule() }, 201)
-      );
-    }
-    if (method === "PATCH" && /^\/api\/schedules\/[^/]+$/.test(path)) {
-      return (
-        overrides.patch?.(init?.body ? JSON.parse(String(init.body)) : null) ??
-        jsonResponse({ schedule: makeSchedule() })
-      );
-    }
-    return CATALOG_ROUTES(path);
-  }, calls);
-  return calls;
-}
+    const repeat = within(dialog).getByLabelText("Repeat") as HTMLSelectElement;
+    expect(Array.from(repeat.options).map((o) => o.value)).toEqual([
+      "once",
+      "interval",
+      "daily",
+      "weekly",
+    ]);
 
-describe("task form (new task and edit)", () => {
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  it("creates a send_prompt task: session, prompt, daily schedule, paused by default", async () => {
-    const calls = stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
-
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Nightly check" },
-    });
-    fireEvent.change(selectByLabel("Session"), {
-      target: { value: "sess-1" },
-    });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "run the checks" },
-    });
-    // The missed-run policy defaults to skip, explained in one sentence.
-    expect(selectByLabel("Missed runs").value).toBe("skip");
+    expect(dialog.textContent).not.toMatch(
+      /workflow|assistant_turn|send_prompt/i
+    );
+    // Auto-approve appears ONLY in the explanatory note when create_session is chosen,
+    // never as a checkbox/select control.
     expect(
-      screen.getByText(
-        "Missed runs are recorded as missed; only the next future run fires."
-      )
-    ).toBeTruthy();
-    // The timezone defaults to the browser zone.
-    const tzField = screen.getByLabelText("Timezone") as HTMLInputElement;
-    expect(tzField.value).toBe(browserTimeZone());
-
-    // Overlap is explained, not configured — there is no concurrency control.
-    expect(screen.getByText(/skipped \(overlap\)/)).toBeTruthy();
-    expect(screen.queryByLabelText(/allow overlapping runs/i)).toBeNull();
-
-    // Save as paused (the explicit choice), then submit.
-    fireEvent.click(screen.getByRole("tab", { name: "Paused" }));
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-
-    await waitFor(() => {
-      const create = calls.find(
-        (c) => c.method === "POST" && c.path === "/api/schedules"
-      );
-      expect(create?.body).toEqual({
-        name: "Nightly check",
-        enabled: false,
-        action: {
-          kind: "send_prompt",
-          sessionId: "sess-1",
-          prompt: "run the checks",
-        },
-        missedPolicy: "skip",
-        schedule: { kind: "daily", hour: 9, minute: 0 },
-        timezone: browserTimeZone(),
-      });
-    });
+      within(dialog)
+        .queryAllByRole("checkbox")
+        .map((el) => el.closest("label")?.textContent)
+    ).toEqual(["Enabled (fire on schedule)"]);
+    expect(dialog.textContent).not.toContain(AUTO_APPROVE_OFF_NOTE);
   });
 
-  it("weekly: toggles weekdays and the time; once: local date and time", async () => {
-    const calls = stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
+  it("blocks invalid submit on the client without calling POST /api/tasks", async () => {
+    const { calls } = setup(defaultTaskMockState());
+    const dialog = await openNewTaskDialog();
 
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Weekly sweep" },
-    });
-    fireEvent.change(selectByLabel("Session"), { target: { value: "sess-2" } });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "sweep" },
-    });
-    fireEvent.change(selectByLabel("Repeats"), { target: { value: "weekly" } });
-    // Mon is preselected; add Fri, then Mon again (toggle off) and back on.
-    fireEvent.click(screen.getByRole("button", { name: "Fri" }));
-    fireEvent.click(screen.getByRole("button", { name: "Mon" }));
-    fireEvent.click(screen.getByRole("button", { name: "Mon" }));
-    fireEvent.change(screen.getByLabelText("Time of day"), {
-      target: { value: "20:30" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create task" })
+    );
     await waitFor(() => {
-      const create = calls.find((c) => c.method === "POST");
-      expect(create?.body).toMatchObject({
-        schedule: { kind: "weekly", weekdays: [1, 5], hour: 20, minute: 30 },
-      });
+      expect(dialog.textContent).toContain("Pick a session");
+      expect(dialog.textContent).toContain("prompt is required");
     });
-
-    // Once in UTC: the local fields convert to a UTC ISO instant.
-    const calls2 = stubFormRouter();
-    cleanup();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "One shot" },
-    });
-    fireEvent.change(selectByLabel("Session"), { target: { value: "sess-1" } });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "go" },
-    });
-    fireEvent.change(selectByLabel("Repeats"), { target: { value: "once" } });
-    fireEvent.change(screen.getByLabelText("Date"), {
-      target: { value: "2027-03-01" },
-    });
-    fireEvent.change(screen.getByLabelText("Time"), {
-      target: { value: "09:00" },
-    });
-    fireEvent.change(screen.getByLabelText("Timezone"), {
-      target: { value: "UTC" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    await waitFor(() => {
-      const create = calls2.find((c) => c.method === "POST");
-      expect(create?.body).toMatchObject({
-        schedule: { kind: "once", runAt: "2027-03-01T09:00:00.000Z" },
-      });
-    });
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
-  it("validation errors name the field and only appear after a submit attempt", async () => {
-    stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
+  it("creates a queue_prompt interval task via POST /api/tasks without autoApprove or recurrence", async () => {
+    const { calls } = setup(defaultTaskMockState());
+    const dialog = await openNewTaskDialog();
 
-    // Before submitting: quiet.
-    expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    expect(await screen.findByText("Name is required")).toBeTruthy();
-    expect(screen.getByText("Pick a session")).toBeTruthy();
-    expect(screen.getByText("Prompt is required")).toBeTruthy();
-
-    // An out-of-bounds interval names the bound (5 to 43200).
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Too fast" },
+    fireEvent.change(within(dialog).getByLabelText("Target session"), {
+      target: { value: "s1" },
     });
-    fireEvent.change(selectByLabel("Session"), { target: { value: "sess-1" } });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "go" },
+    fireEvent.change(within(dialog).getByLabelText(/^Prompt/), {
+      target: { value: "Check build" },
     });
-    fireEvent.change(selectByLabel("Repeats"), {
+    fireEvent.change(within(dialog).getByLabelText("Repeat"), {
       target: { value: "interval" },
     });
-    fireEvent.change(screen.getByLabelText(/Every \(minutes/), {
-      target: { value: "4" },
+    fireEvent.change(within(dialog).getByLabelText(/Every N minutes/), {
+      target: { value: "30" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    expect(
-      await screen.findByText(/whole number from 5 to 43200/)
-    ).toBeTruthy();
-    // Nothing was sent.
-    const all = vi.mocked(window.fetch).mock.calls;
-    expect(
-      all.filter(
-        (c) =>
-          (c[1]?.method ?? "GET") === "POST" &&
-          String(c[0]).startsWith("/api/schedules")
-      ).length
-    ).toBe(0);
-  });
-
-  it("an invalid timezone and a DST-gap once time each name their field", async () => {
-    stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "x" } });
-    fireEvent.change(selectByLabel("Session"), { target: { value: "sess-1" } });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "p" },
-    });
-    fireEvent.change(screen.getByLabelText("Timezone"), {
-      target: { value: "Mars/Olympus" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    expect(await screen.findByText(/valid IANA zone name/)).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText("Timezone"), {
-      target: { value: "America/New_York" },
-    });
-    fireEvent.change(selectByLabel("Repeats"), { target: { value: "once" } });
-    fireEvent.change(screen.getByLabelText("Date"), {
-      target: { value: "2027-03-14" },
-    });
-    fireEvent.change(screen.getByLabelText("Time"), {
-      target: { value: "02:30" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    expect(
-      await screen.findByText(/does not exist in this timezone/)
-    ).toBeTruthy();
-  });
-
-  it("create_session: project, agent, optional model (default stays null), optional name", async () => {
-    const calls = stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Session task" },
-    });
-    fireEvent.change(selectByLabel("What it does"), {
-      target: { value: "create_session" },
-    });
-    fireEvent.change(selectByLabel("Project"), { target: { value: "proj-1" } });
-    fireEvent.change(selectByLabel("Agent"), { target: { value: "claude" } });
-    fireEvent.change(selectByLabel("Model"), { target: { value: "sonnet" } });
-    fireEvent.change(screen.getByLabelText(/Session name/), {
-      target: { value: "  fresh  " },
-    });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "build" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    await waitFor(() => {
-      const create = calls.find((c) => c.method === "POST");
-      expect(create?.body).toMatchObject({
-        action: {
-          kind: "create_session",
-          projectId: "proj-1",
-          agentType: "claude",
-          model: "sonnet",
-          name: "fresh",
-          prompt: "build",
-        },
-      });
-    });
-
-    // A fresh dialog: free-text-agent models are not accepted by the scheduled
-    // create_session boundary, so Codex hides the field and uses its own default.
-    cleanup();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Session task 2" },
-    });
-    fireEvent.change(selectByLabel("What it does"), {
-      target: { value: "create_session" },
-    });
-    fireEvent.change(selectByLabel("Project"), { target: { value: "proj-1" } });
-    fireEvent.change(selectByLabel("Agent"), { target: { value: "codex" } });
-    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
-    expect(
-      screen.getByText(
-        "This agent picks its own model; the model field is hidden."
-      )
-    ).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "build" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    await waitFor(() => {
-      const creates = calls.filter((c) => c.method === "POST");
-      const body = creates[creates.length - 1]?.body as {
-        action: { agentType?: string; model?: string | null };
-      };
-      expect(body.action).toMatchObject({ agentType: "codex", model: null });
-    });
-  });
-
-  it("start_workflow: pinned revision by default, follow latest as the explicit choice", async () => {
-    const calls = stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Workflow task" },
-    });
-    fireEvent.change(selectByLabel("What it does"), {
-      target: { value: "start_workflow" },
-    });
-    fireEvent.change(selectByLabel("Saved workflow"), {
-      target: { value: "wf-1" },
-    });
-    // Pinned by default to the workflow's current revision.
-    expect(selectByLabel("Revision").value).toBe("pinned");
-    expect(screen.getByRole("option", { name: /Pin revision 4/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    await waitFor(() => {
-      const create = calls.find((c) => c.method === "POST");
-      expect(create?.body).toMatchObject({
-        action: {
-          kind: "start_workflow",
-          workflowId: "wf-1",
-          revision: 4,
-        },
-      });
-    });
-
-    // The explicit follow-latest choice, in a fresh dialog.
-    cleanup();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Workflow task 2" },
-    });
-    fireEvent.change(selectByLabel("What it does"), {
-      target: { value: "start_workflow" },
-    });
-    fireEvent.change(selectByLabel("Saved workflow"), {
-      target: { value: "wf-1" },
-    });
-    fireEvent.change(selectByLabel("Revision"), {
-      target: { value: "follow_latest" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    await waitFor(() => {
-      const creates = calls.filter((c) => c.method === "POST");
-      expect(creates[creates.length - 1]?.body).toMatchObject({
-        action: { revision: "follow_latest" },
-      });
-    });
-  });
-
-  it("edit: says saving creates a new version and PATCHes with the revision", async () => {
-    const calls: RecordedCall[] = [];
-    stubTaskFetch((path, _url, init) => {
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "GET" && path === "/api/schedules")
-        return jsonResponse({ schedules: [makeSchedule()], nextOffset: null });
-      if (method === "GET" && /\/runs$/.test(path))
-        return jsonResponse({ runs: [], nextOffset: null });
-      if (method === "GET" && /^\/api\/schedules\/[^/]+$/.test(path))
-        return jsonResponse({ schedule: makeSchedule() });
-      if (method === "PATCH")
-        return jsonResponse({
-          schedule: makeSchedule({ version: 4, name: "Renamed" }),
-        });
-      return CATALOG_ROUTES(path);
-    }, calls);
-    renderTasksView();
     fireEvent.click(
-      await screen.findByRole("button", { name: /Nightly check/ })
-    );
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Edit Nightly check/ })
-    );
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toMatch(/creates a new version/i);
-    // The existing values prefill.
-    expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(
-      "Nightly check"
+      within(dialog).getByRole("button", { name: "Create task" })
     );
 
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Renamed" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => {
-      const patch = calls.find((c) => c.method === "PATCH");
-      expect(patch?.body).toMatchObject({ name: "Renamed", version: 3 });
+      expect(
+        calls.some((c) => c.method === "POST" && c.path === "/api/tasks")
+      ).toBe(true);
+    });
+    const post = calls.find(
+      (c) => c.method === "POST" && c.path === "/api/tasks"
+    )!;
+    const body = post.body as Record<string, unknown>;
+    expect(body.action).toEqual({
+      kind: "queue_prompt",
+      sessionId: "s1",
+      prompt: "Check build",
+    });
+    expect(body.schedule).toMatchObject({ kind: "interval", everyMinutes: 30 });
+    expect(body.timezone).toBeTruthy();
+    expect(body).not.toHaveProperty("autoApprove");
+    expect(body).not.toHaveProperty("recurrence");
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(document.querySelector('[role="status"]')?.textContent).toContain(
+        "Task created"
+      );
     });
   });
 
-  it("a server 422 surfaces its message", async () => {
-    stubTaskFetch((path, url, init) => {
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "POST" && path === "/api/schedules") {
-        return jsonResponse(
-          {
-            error: "everyMinutes must be an integer from 5 to 43200",
-            code: "INVALID_SCHEDULE",
-          },
-          422
-        );
-      }
-      return CATALOG_ROUTES(path);
-    });
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Server refuse" },
-    });
-    fireEvent.change(selectByLabel("Session"), { target: { value: "sess-1" } });
-    fireEvent.change(screen.getByLabelText("Prompt"), {
-      target: { value: "p" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create task" }));
-    expect(
-      await screen.findByText(/everyMinutes must be an integer/)
-    ).toBeTruthy();
-  });
+  it("create_session target shows project/agent/model fields, auto-approve-off note, and posts safe action", async () => {
+    const { calls } = setup(defaultTaskMockState());
+    const dialog = await openNewTaskDialog();
 
-  it("a 409 revision conflict tells the user to reopen from the current version", async () => {
-    stubTaskFetch((path, url, init) => {
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "PATCH") {
-        return jsonResponse(
-          {
-            error: "stale revision",
-            code: "REVISION_CONFLICT",
-            current: { version: 4, updatedAt: "2026-12-21T12:00:00.000Z" },
-          },
-          409
-        );
-      }
-      if (method === "GET" && path === "/api/schedules")
-        return jsonResponse({ schedules: [makeSchedule()], nextOffset: null });
-      if (method === "GET" && /\/runs$/.test(path))
-        return jsonResponse({ runs: [], nextOffset: null });
-      if (method === "GET" && /^\/api\/schedules\/[^/]+$/.test(path))
-        return jsonResponse({ schedule: makeSchedule() });
-      return CATALOG_ROUTES(path);
-    });
-    renderTasksView();
     fireEvent.click(
-      await screen.findByRole("button", { name: /Nightly check/ })
+      within(dialog).getByRole("radio", {
+        name: "Create a new agent session",
+      })
     );
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Edit Nightly check/ })
-    );
-    await screen.findByRole("dialog");
-    fireEvent.change(screen.getByLabelText("Name"), {
-      target: { value: "Renamed elsewhere too" },
+    expect(dialog.textContent).toContain(AUTO_APPROVE_OFF_NOTE);
+
+    fireEvent.change(within(dialog).getByLabelText(/^Project/), {
+      target: { value: "p1" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    expect(
-      await screen.findByText(
-        /changed elsewhere\. Close this editor and reopen/
-      )
-    ).toBeTruthy();
+    const agentSelect = within(dialog).getByLabelText(
+      /^Agent/
+    ) as HTMLSelectElement;
+    expect(agentSelect.tagName).toBe("SELECT");
+    expect(agentSelect.options).toHaveLength(9);
+    expect(Array.from(agentSelect.options).map((o) => o.value)).not.toContain(
+      "shell"
+    );
+    fireEvent.change(agentSelect, { target: { value: "codex" } });
+    fireEvent.change(within(dialog).getByLabelText(/^Session name/), {
+      target: { value: "Codex helper" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Initial prompt/), {
+      target: { value: "Fix the failing test" },
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create task" })
+    );
+    await waitFor(() => {
+      expect(
+        calls.some((c) => c.method === "POST" && c.path === "/api/tasks")
+      ).toBe(true);
+    });
+    const body = calls.find((c) => c.method === "POST")!.body as Record<
+      string,
+      Record<string, unknown> | string
+    >;
+    expect(body.action).toMatchObject({
+      kind: "create_session",
+      projectId: "p1",
+      agentType: "codex",
+      name: "Codex helper",
+      prompt: "Fix the failing test",
+    });
+    expect(body.action).not.toHaveProperty("autoApprove");
+    expect(body.action).not.toHaveProperty("auto_approve");
   });
 
-  it("the dialog's Cancel button closes without a request", async () => {
-    const calls = stubFormRouter();
-    renderTasksView();
-    await openNewTaskDialog();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(calls.find((c) => c.method === "POST")).toBeUndefined();
+  it("validates once future date in the dialog, then creates a daily rule, and round-trips weekly via Edit/PATCH", async () => {
+    const weekly = makeTask({
+      id: "task-weekly",
+      name: "Weekly report",
+      schedule: { kind: "weekly", weekdays: [1, 3], hour: 8, minute: 0 },
+      timezone: "UTC",
+      version: 3,
+    });
+    const { calls } = setup(defaultTaskMockState({ tasks: [weekly] }));
+    const dialog = await openNewTaskDialog();
+
+    // Past once date rejected client-side.
+    fireEvent.change(within(dialog).getByLabelText("Repeat"), {
+      target: { value: "once" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Date"), {
+      target: { value: "2020-01-01" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Time"), {
+      target: { value: "09:00" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Target session"), {
+      target: { value: "s1" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Prompt/), {
+      target: { value: "later" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create task" })
+    );
+    await waitFor(() => {
+      expect(dialog.textContent).toContain("Pick a future date and time");
+    });
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    // Switch to daily and save.
+    fireEvent.change(within(dialog).getByLabelText("Repeat"), {
+      target: { value: "daily" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Time of day"), {
+      target: { value: "10:15" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create task" })
+    );
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "POST")).toBe(true);
+    });
+    const dailyPost = calls.find((c) => c.method === "POST")!;
+    expect((dailyPost.body as { schedule: unknown }).schedule).toEqual({
+      kind: "daily",
+      hour: 10,
+      minute: 15,
+    });
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Edit the weekly task -> PATCH with version and weekly schedule.
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Weekly report/ })
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const editDialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(
+        (within(editDialog).getByLabelText("Repeat") as HTMLSelectElement).value
+      ).toBe("weekly");
+    });
+    expect(
+      (within(editDialog).getByLabelText("Mon") as HTMLInputElement).checked
+    ).toBe(true);
+    expect(
+      (within(editDialog).getByLabelText("Wed") as HTMLInputElement).checked
+    ).toBe(true);
+    fireEvent.click(within(editDialog).getByLabelText("Tue"));
+    fireEvent.click(
+      within(editDialog).getByRole("button", { name: "Save changes" })
+    );
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) => c.method === "PATCH" && c.path === "/api/tasks/task-weekly"
+        )
+      ).toBe(true);
+    });
+    const patch = calls.find((c) => c.method === "PATCH")!;
+    expect(patch.body).toMatchObject({
+      version: 3,
+      schedule: { kind: "weekly", weekdays: [1, 2, 3], hour: 8, minute: 0 },
+    });
+  });
+
+  it("surfaces server 422 refusals in role=alert without closing the dialog", async () => {
+    const state = defaultTaskMockState({
+      failCreateWith: {
+        status: 422,
+        body: { error: "Target session is unavailable" },
+      },
+    });
+    setup(state);
+    const dialog = await openNewTaskDialog();
+
+    fireEvent.change(within(dialog).getByLabelText("Target session"), {
+      target: { value: "s1" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Prompt/), {
+      target: { value: "do it" },
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create task" })
+    );
+
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Target session is unavailable"
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });

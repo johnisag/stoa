@@ -110,6 +110,7 @@ export function SelectionToolbar({
               <Button
                 variant="ghost"
                 size="icon-sm"
+                aria-label="Delete selected"
                 className="text-destructive hover:text-destructive hover:bg-destructive/10 h-6 w-6"
                 onClick={() => setShowDeleteDialog(true)}
               >
@@ -123,6 +124,7 @@ export function SelectionToolbar({
               <Button
                 variant="ghost"
                 size="icon-sm"
+                aria-label="Clear selection"
                 className="h-6 w-6"
                 onClick={selectionActions.clear}
               >
@@ -141,9 +143,10 @@ export function SelectionToolbar({
               Delete {selectedCount} session{selectedCount > 1 ? "s" : ""}?
             </DialogTitle>
             <DialogDescription>
-              This will permanently delete the selected sessions, their
-              terminals, and any git worktrees they created (branches are kept).
-              This action cannot be undone.
+              This permanently deletes the selected sessions and stops their
+              terminals. Source folders and files are not deleted; owned
+              worktree removal is managed separately in Worktrees. This action
+              cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

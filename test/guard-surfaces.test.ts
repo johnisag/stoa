@@ -31,7 +31,6 @@ import {
   writeFileSync,
   rmSync,
   cpSync,
-  unlinkSync,
   symlinkSync,
   lstatSync,
 } from "fs";
@@ -64,7 +63,7 @@ describe("checkPackageScripts (pin diff)", () => {
         pinned
       ).join()
     ).toMatch(/new script "preinstall"/);
-    const { build, ...minusBuild } = pinned;
+    const { build: _build, ...minusBuild } = pinned;
     expect(checkPackageScripts({ scripts: minusBuild }, pinned).join()).toMatch(
       /script "build" removed/
     );

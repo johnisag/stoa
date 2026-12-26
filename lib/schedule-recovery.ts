@@ -1,48 +1,42 @@
 /**
- * Startup recovery (docs/v3 §7.4, SCH-030…034) — runs BEFORE any new dispatch:
+ * Conservative startup recovery for Durable Tasks.
+ * Runs BEFORE new fires (`startScheduler` awaits the boot promise).
  *
- * 1. Reconcile in-flight occurrences (dispatching / waiting_approval / running)
- *    against exact persisted lease ownership, expire stale leases and resolve
- *    per target kind. send_prompt's queue is transient, so an interrupted
- *    dispatch becomes `interrupted` — never silent delivery, never a blind
- *    duplicate. A side effect that may have happened with no recoverable
- *    identity blocks further occurrences and requests inspection (V3-10 kinds).
- *
- * 2. Apply the missed policy to elapsed-but-unfired instants. `skip` keeps the
- *    one-jump behavior: one `missed` record plus a bounded count of older
- *    instants, then the next FUTURE instant — no backlog replay.
- *    `catchup_once` dispatches only the latest missed instant and only within
- *    15 minutes; older ones coalesce into one record. No automatic retry.
+ *  - `queue_prompt` in-flight -> `interrupted` (never blindly re-sent).
+ *  - `create_session` in-flight -> `delivered` ONLY if exact occurrence
+ *    provenance (`sessions.task_occurrence_id`) proves the session exists;
+ *    otherwise `failed` (`RECOVERY_BLOCKED`) + task paused (`enabled = 0`).
+ *  - Unknown action kind -> failed closed + paused.
+ *  - Downtime `skip` -> one `missed` row + jump to next future instant;
+ *    `catchup_once` -> only latest missed instant <= 15 min old runs once,
+ *    older ones coalesced into one `missed` row. Never an unbounded backlog.
  */
-import { db, queries, type ScheduleRow, type ScheduleRunRow } from "./db";
+import { db } from "./db";
+import { createTaskQueries } from "./db/queries/tasks";
 import {
   CATCHUP_ONCE_MAX_AGE_MINUTES,
-  isScheduleRunTerminal,
+  SCHEDULE_MISSED_PROBE_CAP,
 } from "./schedule-contract";
-import { SCHEDULE_LIST_LIMIT } from "./scheduler";
-import { actionFromRun, elapsedInstants } from "./schedule-definition";
 import {
-  getTargetHandler,
-  type ScheduleDispatchDeps,
-  type ScheduleExecuteResult,
-} from "./schedule-targets";
+  elapsedInstants,
+  scheduleFromTaskRecord,
+  type TaskRecord,
+  type TaskOccurrenceRecord,
+} from "./schedule-definition";
+import type { ScheduleDispatchDeps } from "./schedule-targets";
 import {
-  boundedSummary,
-  dispatchInstant,
-  leaseOwner,
-  parseLease,
-  recordMissedInstant,
-} from "./schedule-tick";
-import { notifyAttention } from "./schedule-progression";
+  applyOccurrenceOutcome,
+  type OccurrenceOutcome,
+} from "./schedule-progression";
+import { dispatchInstant, recordMissedInstant } from "./schedule-tick";
+import { broadcastServerEvent } from "./server-events";
+
+const q = createTaskQueries();
 
 export interface RecoveryResult {
-  /** In-flight occurrences resolved by their kind's recovery. */
   resolved: number;
-  /** Tasks blocked for inspection (ambiguous side effect, no identity). */
   quarantined: number;
-  /** Missed records written (skip policy + catch-up overflow). */
   missed: number;
-  /** catchup_once dispatches that actually ran. */
   caughtUp: number;
 }
 
@@ -50,183 +44,154 @@ function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-type InFlightResolution = "resolved" | "quarantined";
+function settleInFlight(
+  occ: TaskOccurrenceRecord,
+  nowMs: number
+): { applied: boolean; quarantined: boolean } {
+  const task =
+    (q.getTask(db).get(occ.taskId) as TaskRecord | undefined) ?? null;
+  if (!task) return { applied: false, quarantined: false };
 
-/** Resolve one active occurrence through its target's canonical recovery rules. */
-function resolveInFlightRun(
-  run: ScheduleRunRow,
-  nowMs: number,
-  deps: ScheduleDispatchDeps
-): InFlightResolution {
-  const row =
-    (queries.getSchedule(db).get(run.schedule_id) as ScheduleRow | undefined) ??
-    null;
-  const action = row ? actionFromRun(run, row) : null;
-  const handler = action ? getTargetHandler(action.kind) : null;
-  const lease = parseLease(run.dispatch_lease_json);
-  const leaseOwned =
-    lease !== null &&
-    lease.owner === leaseOwner() &&
-    Date.parse(lease.expiresAt) > nowMs;
-  let outcome: ScheduleExecuteResult | null =
-    handler && action ? handler.recover(run, action, leaseOwned, deps) : null;
-  if (!outcome) {
+  let outcome: OccurrenceOutcome;
+  if (task.actionKind === "queue_prompt") {
+    outcome = {
+      status: "interrupted",
+      failureCode: "INTERRUPTED",
+      sessionId: occ.sessionId,
+      errorSummary:
+        "server restarted during dispatch; prompt queue is transient",
+    };
+  } else if (task.actionKind === "create_session") {
+    const proven = q.getSessionByOccurrenceId(db).get(occ.id) as
+      { id: string } | undefined;
+    outcome = proven
+      ? { status: "delivered", sessionId: proven.id }
+      : {
+          status: "failed",
+          failureCode: "RECOVERY_BLOCKED",
+          errorSummary:
+            "a session may have been created; no exact occurrence provenance — blocked for inspection",
+          disableTask: true,
+        };
+  } else {
     outcome = {
       status: "failed",
       failureCode: "RECOVERY_BLOCKED",
-      errorSummary: "no recoverable identity for the launch",
+      errorSummary: "unknown action kind — blocked for inspection",
+      disableTask: true,
     };
   }
-  queries.resolveActiveScheduleRun(db).run(
-    outcome.status,
-    outcome.failureCode ?? null,
-    outcome.errorSummary ? boundedSummary(outcome.errorSummary) : null,
-    outcome.sessionId ?? null,
-    outcome.runId ?? null,
-    outcome.turnId ?? null,
-    // Only a terminal transition ends the occurrence (a turn that came
-    // back `waiting_approval` is still open).
-    isScheduleRunTerminal(outcome.status) ? iso(nowMs) : null,
-    run.id
-  );
-  let resolution: InFlightResolution = "resolved";
-  if (
-    outcome.status === "failed" &&
-    outcome.failureCode === "RECOVERY_BLOCKED"
-  ) {
-    // SCH-033: a side effect may have happened with no exact identity —
-    // block further occurrences of this task and request inspection.
-    queries
-      .disableScheduleWithError(db)
-      .run("recovery ambiguous — blocked for inspection", row!.id);
-    resolution = "quarantined";
-  } else if (outcome.status === "interrupted" && row) {
-    queries
-      .setScheduleLastError(db)
-      .run("interrupted: dispatch did not settle", row.id);
-  }
+
+  const applied = applyOccurrenceOutcome(task.id, occ.id, outcome, nowMs);
+  if (!applied) return { applied: false, quarantined: false };
+  broadcastServerEvent({
+    type: "task_changed",
+    taskId: task.id,
+    occurrenceId: occ.id,
+  });
   console.log(
-    `scheduler-recovery: schedule=${run.schedule_id} occurrence=${run.id} status=${outcome.status}${outcome.failureCode ? ` code=${outcome.failureCode}` : ""}`
+    `scheduler-recovery: task=${task.id} occurrence=${occ.id} status=${outcome.status}${outcome.failureCode ? ` code=${outcome.failureCode}` : ""}`
   );
-  // interrupted / failed are §8 attention statuses; resolved work is quiet.
-  if (outcome.status === "interrupted" || outcome.status === "failed") {
-    void notifyAttention(run.schedule_id, run.id, outcome.status);
-  }
-  return resolution;
+  return {
+    applied: true,
+    quarantined: outcome.failureCode === "RECOVERY_BLOCKED",
+  };
 }
 
-/** Expire a wedged dispatch during uptime, before the next due dispatch. The
- * target's own recovery handler decides whether exact state is recoverable or
- * the task must be quarantined; this pass never blindly retries the launch. */
-export function expireStaleDispatchLeases(
-  nowMs: number,
-  deps: ScheduleDispatchDeps
-): number {
-  let expired = 0;
-  const active = queries.listActiveScheduleRuns(db).all() as ScheduleRunRow[];
-  for (const run of active) {
-    if (run.status !== "dispatching") continue;
-    const lease = parseLease(run.dispatch_lease_json);
-    if (lease && Date.parse(lease.expiresAt) > nowMs) continue;
-    resolveInFlightRun(run, nowMs, deps);
-    expired++;
-  }
-  return expired;
-}
-
-/** Reconcile every in-flight occurrence left by the previous process. */
-function reconcileInFlight(
-  nowMs: number,
-  deps: ScheduleDispatchDeps
-): {
+/** Startup: settle every `dispatching` row left by the previous process. */
+function reconcileInFlight(nowMs: number): {
   resolved: number;
   quarantined: number;
 } {
   let resolved = 0;
   let quarantined = 0;
-  const active = queries.listActiveScheduleRuns(db).all() as ScheduleRunRow[];
-  for (const run of active) {
-    if (resolveInFlightRun(run, nowMs, deps) === "quarantined") quarantined++;
-    else resolved++;
+  const active = q.listActiveOccurrences(db).all() as TaskOccurrenceRecord[];
+  for (const occ of active) {
+    const r = settleInFlight(occ, nowMs);
+    if (r.applied) {
+      if (r.quarantined) quarantined++;
+      else resolved++;
+    }
   }
   return { resolved, quarantined };
 }
 
-/** Apply the missed policy to every enabled task whose next instant has passed. */
 async function applyMissedPolicies(
   deps: ScheduleDispatchDeps,
   nowMs: number
 ): Promise<{ missed: number; caughtUp: number }> {
   let missed = 0;
   let caughtUp = 0;
-  // Bounded to the same list cap as every other schedule surface; anything
-  // beyond simply waits for the next tick.
-  const elapsed = queries
-    .listDueSchedules(db)
-    .all(iso(nowMs), SCHEDULE_LIST_LIMIT) as ScheduleRow[];
-  for (const row of elapsed) {
-    const dueMs = Date.parse(row.next_run_at);
-    if (Number.isNaN(dueMs) || dueMs > nowMs) continue;
-    const { latestMs, older, truncated } = elapsedInstants(row, nowMs);
+  const due = q.listDueTasks(db).all(iso(nowMs), 500) as TaskRecord[];
+  for (const row of due) {
+    if (!row.nextRunAt) continue;
+    const dueMs = Date.parse(row.nextRunAt);
+    if (!Number.isFinite(dueMs) || dueMs > nowMs) continue;
+    const schedule = scheduleFromTaskRecord(row);
+    if (!schedule) {
+      q.disableTaskWithError(db).run(
+        "stored schedule rule is invalid",
+        iso(nowMs),
+        row.id
+      );
+      continue;
+    }
+    const { latestMs, older, truncated } = elapsedInstants(
+      schedule,
+      row.timezone,
+      row.nextRunAt,
+      nowMs,
+      SCHEDULE_MISSED_PROBE_CAP
+    );
     if (latestMs === null) continue;
 
     if (
-      row.missed_policy === "catchup_once" &&
+      row.missedPolicy === "catchup_once" &&
+      !truncated &&
       nowMs - latestMs <= CATCHUP_ONCE_MAX_AGE_MINUTES * 60_000
     ) {
-      // Coalesce the OLDER instants into one record first (no advance — the
-      // dispatch below owns the cadence jump), then dispatch the latest.
       if (older > 0) {
         if (
-          recordMissedInstant(row, dueMs, older, "recovery", nowMs, {
-            advance: false,
-            truncated,
-          }) === "recorded"
+          recordMissedInstant(row, dueMs, older, nowMs, { advance: false }) ===
+          "recorded"
         ) {
           missed++;
         }
       }
-      const outcome = await dispatchInstant(
-        row,
-        latestMs,
-        "recovery",
-        deps,
-        nowMs
-      );
-      if (outcome === "dispatched") caughtUp++;
+      if (
+        (await dispatchInstant(row, latestMs, "recovery", deps, nowMs)) ===
+        "dispatched"
+      ) {
+        caughtUp++;
+      }
       continue;
     }
 
-    // skip policy (and catch-up outside the window): one missed record for the
-    // latest elapsed instant + the bounded coalesced count, then the next
-    // future instant. A spent one-shot is disabled by the advance itself.
-    const outcome = recordMissedInstant(
-      row,
-      latestMs,
-      older,
-      "recovery",
-      nowMs,
-      {
+    if (
+      recordMissedInstant(row, latestMs, older, nowMs, {
         advance: true,
         truncated,
-      }
-    );
-    if (outcome === "recorded") missed++;
+      }) === "recorded"
+    ) {
+      missed++;
+    }
   }
   return { missed, caughtUp };
 }
 
-/** The full startup pass. Awaited by the lifecycle before the first tick. */
+/** Full startup pass. Awaited by the lifecycle before the first tick. */
 export async function recoverSchedulesAtStartup(
   deps: ScheduleDispatchDeps
 ): Promise<RecoveryResult> {
   const nowMs = deps.now?.() ?? Date.now();
-  const { resolved, quarantined } = reconcileInFlight(nowMs, deps);
+  const { resolved, quarantined } = reconcileInFlight(nowMs);
   const { missed, caughtUp } = await applyMissedPolicies(deps, nowMs);
-  if (resolved + quarantined + missed > 0) {
+  if (resolved + quarantined + missed + caughtUp > 0) {
     console.log(
       `scheduler-recovery: resolved=${resolved} quarantined=${quarantined} missed=${missed} caughtUp=${caughtUp}`
     );
   }
   return { resolved, quarantined, missed, caughtUp };
 }
+
+export { recoverSchedulesAtStartup as recoverTasksAtStartup };

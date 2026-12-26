@@ -21,11 +21,13 @@ import {
   closePane,
   attachSessionToTab,
   countPanes,
+  getAllPaneIds,
+  resizeSplitState,
   savePaneState,
   loadPaneState,
+  sanitizeViewKind,
   MAX_PANES,
 } from "@/lib/panes";
-import { clearWorkflowsViewState } from "@/lib/workflows-view-state";
 import { useViewport } from "@/hooks/useViewport";
 
 interface PaneContextValue {
@@ -38,16 +40,17 @@ interface PaneContextValue {
   splitHorizontal: (paneId: string) => void;
   splitVertical: (paneId: string) => void;
   close: (paneId: string) => void;
+  /** Persist a split's divider sizes (path from root, [] = root split). */
+  resizeSplit: (path: number[], sizes: number[]) => void;
   // Tab management
   /** Appends + activates a tab; returns its id (so a caller can wait for
    * exactly that tab's terminal). */
   addTab: (paneId: string, view?: TabData["view"]) => string;
   closeTab: (paneId: string, tabId: string) => void;
   switchTab: (paneId: string, tabId: string) => void;
-  /** Open a fleet VIEW (workflows/fleet-board/…) as a pane tab — focusing the
-   * existing one if this pane already has it, else creating it. */
+  /** Open a view as a pane tab — focusing the existing one if this pane
+   * already has it, else creating it. */
   addViewTab: (paneId: string, view: ViewKind) => void;
-  addWorkflowsTab: (paneId: string) => void;
   // Session management. attachSession records on the given tab (the one whose
   // terminal ran the attach); detachSession operates on the active tab.
   attachSession: (
@@ -65,36 +68,62 @@ interface PaneContextValue {
 
 const PaneContext = createContext<PaneContextValue | null>(null);
 
-// Default pane data for migration from old format
+// Default pane data for an unknown pane lookup
 const defaultPaneData: PaneData = createPaneData();
+
+const ownPane = (
+  panes: Record<string, PaneData>,
+  paneId: string
+): PaneData | undefined =>
+  Object.prototype.hasOwnProperty.call(panes, paneId)
+    ? panes[paneId]
+    : undefined;
 
 export function PaneProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<PaneState>(createInitialPaneState);
   const [hydrated, setHydrated] = useState(false);
   const { isMobile } = useViewport();
 
-  // Load from localStorage after hydration
+  // Load from localStorage after hydration, before rendering any pane child:
+  // a throwaway pre-hydration seed pane would otherwise mount a Terminal that
+  // spawns/attaches a shell and then immediately unmounts.
   useEffect(() => {
     const saved = loadPaneState();
     if (saved) {
-      // Migrate old pane data format if needed
-      const migratedPanes: Record<string, PaneData> = {};
-      for (const [paneId, paneData] of Object.entries(saved.panes)) {
-        if ("tabs" in paneData && Array.isArray(paneData.tabs)) {
-          // New format
-          migratedPanes[paneId] = paneData as PaneData;
+      let migratedPanes: Record<string, PaneData> = {};
+      // Only panes referenced by the layout become part of live state.
+      for (const paneId of getAllPaneIds(saved.layout)) {
+        const paneData = ownPane(saved.panes, paneId);
+        if (!paneData) continue;
+        if (Array.isArray(paneData.tabs) && paneData.tabs.length > 0) {
+          const activeTabId = paneData.tabs.some(
+            (tab) => tab.id === paneData.activeTabId
+          )
+            ? paneData.activeTabId
+            : paneData.tabs[0].id;
+          migratedPanes = {
+            ...migratedPanes,
+            [paneId]: { ...paneData, activeTabId },
+          };
         } else {
-          // Old format - migrate to new
+          // Structural session-only pane record: wrap it in one terminal tab.
           const oldData = paneData as {
-            sessionId?: string | null;
-            attachedTmux?: string | null;
+            sessionId?: unknown;
+            attachedTmux?: unknown;
           };
           const tab = createTab();
-          tab.sessionId = oldData.sessionId || null;
-          tab.attachedTmux = oldData.attachedTmux || null;
-          migratedPanes[paneId] = {
-            tabs: [tab],
-            activeTabId: tab.id,
+          tab.sessionId =
+            typeof oldData.sessionId === "string" ? oldData.sessionId : null;
+          tab.attachedTmux =
+            typeof oldData.attachedTmux === "string"
+              ? oldData.attachedTmux
+              : null;
+          migratedPanes = {
+            ...migratedPanes,
+            [paneId]: {
+              tabs: [tab],
+              activeTabId: tab.id,
+            },
           };
         }
       }
@@ -114,7 +143,9 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     // Bail when already focused — otherwise every click rebuilds the state
     // object and re-renders all PaneContext consumers for no change.
     setState((prev) =>
-      prev.focusedPaneId === paneId ? prev : { ...prev, focusedPaneId: paneId }
+      prev.focusedPaneId === paneId || !ownPane(prev.panes, paneId)
+        ? prev
+        : { ...prev, focusedPaneId: paneId }
     );
   }, []);
 
@@ -139,11 +170,15 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const resizeSplit = useCallback((path: number[], sizes: number[]) => {
+    setState((prev) => resizeSplitState(prev, path, sizes));
+  }, []);
+
   // Tab management
   const addTab = useCallback((paneId: string, view?: TabData["view"]) => {
     const newTab = createTab(view);
     setState((prev) => {
-      const pane = prev.panes[paneId];
+      const pane = ownPane(prev.panes, paneId);
       if (!pane) return prev;
       return {
         ...prev,
@@ -160,15 +195,18 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     return newTab.id;
   }, []);
 
-  // Open a fleet view as a pane tab. At most one tab of a given view per pane:
-  // if it already exists, just focus it; else append + activate a new one. (The
-  // workflows-as-a-tab dedupe, generalized to every view.)
+  // Open a view as a pane tab. At most one tab of a given view per pane:
+  // if it already exists, just focus it; else append + activate a new one.
   const addViewTab = useCallback((paneId: string, view: ViewKind) => {
+    const kind = sanitizeViewKind(view);
     setState((prev) => {
-      const pane = prev.panes[paneId];
+      const pane = ownPane(prev.panes, paneId);
       if (!pane) return prev;
-      const existing = pane.tabs.find((t) => t.view === view);
+      const existing = pane.tabs.find(
+        (tab) => sanitizeViewKind(tab.view) === kind
+      );
       if (existing) {
+        if (pane.activeTabId === existing.id) return prev;
         return {
           ...prev,
           panes: {
@@ -177,7 +215,7 @@ export function PaneProvider({ children }: { children: ReactNode }) {
           },
         };
       }
-      const newTab = createTab(view);
+      const newTab = createTab(kind);
       return {
         ...prev,
         panes: {
@@ -192,25 +230,20 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Back-compat shim: the workflows tab is just a view tab.
-  const addWorkflowsTab = useCallback(
-    (paneId: string) => addViewTab(paneId, "workflows"),
-    [addViewTab]
-  );
-
   const closeTab = useCallback((paneId: string, tabId: string) => {
     setState((prev) => {
-      const pane = prev.panes[paneId];
-      if (!pane || pane.tabs.length <= 1) return prev; // Keep at least one tab
+      const pane = ownPane(prev.panes, paneId);
+      if (
+        !pane ||
+        pane.tabs.length <= 1 ||
+        !pane.tabs.some((tab) => tab.id === tabId)
+      ) {
+        return prev; // Keep at least one tab (and ignore unknown tabs)
+      }
 
-      const newTabs = pane.tabs.filter((t) => t.id !== tabId);
+      const newTabs = pane.tabs.filter((tab) => tab.id !== tabId);
       const newActiveTabId =
         pane.activeTabId === tabId ? newTabs[0].id : pane.activeTabId;
-
-      // The tab is really closing — drop any persisted Workflows view state so
-      // closed tabs don't accumulate stale localStorage keys (no-op for a
-      // terminal tab id; removeItem is idempotent under StrictMode re-invoke).
-      clearWorkflowsViewState(tabId);
 
       return {
         ...prev,
@@ -228,8 +261,14 @@ export function PaneProvider({ children }: { children: ReactNode }) {
 
   const switchTab = useCallback((paneId: string, tabId: string) => {
     setState((prev) => {
-      const pane = prev.panes[paneId];
-      if (!pane) return prev;
+      const pane = ownPane(prev.panes, paneId);
+      if (
+        !pane ||
+        pane.activeTabId === tabId ||
+        !pane.tabs.some((tab) => tab.id === tabId)
+      ) {
+        return prev;
+      }
       return {
         ...prev,
         panes: {
@@ -256,8 +295,10 @@ export function PaneProvider({ children }: { children: ReactNode }) {
   // Detach session from active tab
   const detachSession = useCallback((paneId: string) => {
     setState((prev) => {
-      const pane = prev.panes[paneId];
+      const pane = ownPane(prev.panes, paneId);
       if (!pane) return prev;
+      const active = pane.tabs.find((tab) => tab.id === pane.activeTabId);
+      if (!active || (!active.sessionId && !active.attachedTmux)) return prev;
 
       const newTabs = pane.tabs.map((tab) =>
         tab.id === pane.activeTabId
@@ -282,7 +323,7 @@ export function PaneProvider({ children }: { children: ReactNode }) {
   const reconcileSessions = useCallback((validSessionIds: Set<string>) => {
     setState((prev) => {
       let changed = false;
-      const panes: Record<string, PaneData> = {};
+      let panes: Record<string, PaneData> = {};
       for (const [paneId, pane] of Object.entries(prev.panes)) {
         let paneChanged = false;
         const tabs = pane.tabs.map((tab) => {
@@ -292,7 +333,10 @@ export function PaneProvider({ children }: { children: ReactNode }) {
           }
           return tab;
         });
-        panes[paneId] = paneChanged ? { ...pane, tabs } : pane;
+        panes = {
+          ...panes,
+          [paneId]: paneChanged ? { ...pane, tabs } : pane,
+        };
         if (paneChanged) changed = true;
       }
       return changed ? { ...prev, panes } : prev;
@@ -301,16 +345,16 @@ export function PaneProvider({ children }: { children: ReactNode }) {
 
   const getPaneData = useCallback(
     (paneId: string): PaneData => {
-      return state.panes[paneId] ? state.panes[paneId] : { ...defaultPaneData };
+      return ownPane(state.panes, paneId) ?? { ...defaultPaneData };
     },
     [state.panes]
   );
 
   const getActiveTab = useCallback(
     (paneId: string): TabData | null => {
-      const pane = state.panes[paneId];
+      const pane = ownPane(state.panes, paneId);
       if (!pane) return null;
-      return pane.tabs.find((t) => t.id === pane.activeTabId) || null;
+      return pane.tabs.find((tab) => tab.id === pane.activeTabId) || null;
     },
     [state.panes]
   );
@@ -321,13 +365,7 @@ export function PaneProvider({ children }: { children: ReactNode }) {
 
   // Memoize the context value so a re-render of PaneProvider that ISN'T a pane
   // state change doesn't mint a fresh value and re-render every usePanes()
-  // consumer (panes/terminals). The useViewport resize listener fires one such
-  // render on every resize event, and hydration flips two more at mount — those
-  // are what this absorbs. NOTE: a selection click DOES change `state`, so it
-  // still fans out to consumers; decoupling that needs memoized Terminal/Pane
-  // props (a follow-up), not this memo. Identity changes only when pane state
-  // (or isMobile) changes; the callbacks are useCallback-stable and
-  // getPaneData/getActiveTab track state.panes (covered by the `state` dep).
+  // consumer (panes/terminals).
   const value = useMemo<PaneContextValue>(
     () => ({
       state,
@@ -339,11 +377,11 @@ export function PaneProvider({ children }: { children: ReactNode }) {
       splitHorizontal,
       splitVertical,
       close,
+      resizeSplit,
       addTab,
       closeTab,
       switchTab,
       addViewTab,
-      addWorkflowsTab,
       attachSession,
       detachSession,
       reconcileSessions,
@@ -359,11 +397,11 @@ export function PaneProvider({ children }: { children: ReactNode }) {
       splitHorizontal,
       splitVertical,
       close,
+      resizeSplit,
       addTab,
       closeTab,
       switchTab,
       addViewTab,
-      addWorkflowsTab,
       attachSession,
       detachSession,
       reconcileSessions,
@@ -372,7 +410,11 @@ export function PaneProvider({ children }: { children: ReactNode }) {
     ]
   );
 
-  return <PaneContext.Provider value={value}>{children}</PaneContext.Provider>;
+  return (
+    <PaneContext.Provider value={value}>
+      {hydrated ? children : null}
+    </PaneContext.Provider>
+  );
 }
 
 export function usePanes() {

@@ -57,13 +57,6 @@ vi.mock("@/lib/status-detector", () => ({
     getKimiSessionId: () => null,
   },
 }));
-
-vi.mock("@/lib/codex-usage", () => ({
-  resolveCodexThreadIdForSession: vi.fn(() => null),
-  markCodexThreadVerified: vi.fn(),
-  clearCodexThreadVerification: vi.fn(),
-}));
-
 vi.mock("@/lib/api-security", () => ({
   getAllowedPathRoots: () => [PANE_PATH],
   resolveRealSandboxedPath: async (inputPath: string) => ({

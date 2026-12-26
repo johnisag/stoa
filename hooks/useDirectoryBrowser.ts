@@ -10,11 +10,6 @@ import {
 } from "@/lib/file-utils";
 import { fuzzyScore } from "@/lib/session-search";
 
-interface RootsData {
-  roots: string[];
-  separator: string;
-}
-
 interface UseDirectoryBrowserOptions {
   initialPath?: string;
   /** Filter which files to show (e.g., directories only) */
@@ -86,31 +81,34 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
 
   // Pass a stable placeholder while showing roots so the directory query stays
   // idle and never requests an empty path.
-  const { data, isPending, error } = useDirectoryFilesQuery(
+  const { data, isPending, error, refetch } = useDirectoryFilesQuery(
     showRoots ? "~" : requestedPath,
     browse
   );
 
   // Filesystem roots + OS separator (drive letters on Windows, "/" on POSIX).
-  const { data: rootsData } = useQuery<RootsData>({
+  const { data: rootsData } = useQuery<{
+    roots: string[];
+    separator: string | null;
+  }>({
     queryKey: ["files", "roots"],
     queryFn: async () => {
       const res = await fetch("/api/files/roots");
       const json = await res.json();
       return {
         roots: json.roots || ["/"],
-        separator: json.separator || "/",
+        separator: typeof json.separator === "string" ? json.separator : null,
       };
     },
     staleTime: Infinity,
   });
 
   const roots = useMemo(() => rootsData?.roots || ["/"], [rootsData]);
-  const separator = rootsData?.separator || "/";
-
-  // Resolved path for display/navigation (e.g., "~" → "/Users/you").
-  // While showing roots there is no current directory.
   const currentPath = showRoots ? "" : data?.resolvedPath || requestedPath;
+  // When /api/files/roots is unavailable (e.g. non-admin scope), infer the OS
+  // separator from the resolved listing path (backslashes on Windows).
+  const separator =
+    rootsData?.separator || (currentPath.includes("\\") ? "\\" : "/");
 
   // Filter and sort files from query data. When showing roots we synthesize a
   // directory node per filesystem root (drive letters on Windows).
@@ -127,7 +125,7 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
       ? data.files.filter(filterRef.current)
       : data.files;
     return sortFiles(items);
-  }, [showRoots, roots, data?.files, filter]);
+  }, [showRoots, roots, data?.files]);
 
   // Fuzzy file search across the subtree, opt-in. Only fetch the (bounded)
   // recursive listing while the user is actually searching, so plain browsing
@@ -141,7 +139,10 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
   const recursiveReady = searchActive && !!recursiveQuery.data?.files;
   // Searching the subtree, but the (bounded) recursive listing hasn't landed yet
   // — the picker shows shallow current-dir matches meanwhile and an indicator.
-  const recursiveLoading = searchActive && !recursiveReady;
+  // Keyed on actual fetch state so a failed request never shows a stuck spinner.
+  const recursiveLoading =
+    searchActive && !recursiveReady && recursiveQuery.isFetching;
+  const recursiveError = searchActive && recursiveQuery.isError;
 
   const { items: filteredFiles, total: recursiveMatchCount } = useMemo(() => {
     const q = search.trim();
@@ -254,6 +255,8 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
     searchingRecursively: recursiveReady,
     /** Searching the subtree but the recursive listing hasn't landed yet. */
     recursiveLoading,
+    /** Subtree recursive listing failed (shallow fallback matches are shown). */
+    recursiveError,
     /** Total subtree matches before the display cap (null when not recursive). */
     recursiveMatchCount,
     /** Max matches shown (so the UI can say "top N of M"). */
@@ -262,6 +265,10 @@ export function useDirectoryBrowser(options: UseDirectoryBrowserOptions = {}) {
     navigateTo,
     navigateUp,
     navigateHome,
+    /** Re-fetch the current directory's listing (for error Retry). */
+    retry: () => {
+      if (!showRoots) void refetch();
+    },
     // Cross-platform navigation helpers
     roots,
     separator,

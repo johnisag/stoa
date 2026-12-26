@@ -6,7 +6,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -29,49 +28,53 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
+const PRIMARY_LABELS = [
+  "Sessions",
+  "Projects",
+  "Tasks",
+  "Search",
+  "Files",
+  "Git",
+] as const;
+
 type Handler = Exclude<keyof SidebarTopProps, "collapseLabel">;
 
-// The three "Projects and sessions" items, in menu order, with their props.
-const PROJECT_ITEMS: [string, Handler][] = [
-  ["Open project", "onOpenProject"],
-  ["Clone from GitHub", "onCloneFromGithub"],
-  ["Kill all sessions", "onKillAll"],
-];
+const PROJECT_ITEMS: [string, Handler][] = [["Open project", "onOpenProject"]];
 
-// The destination rows, in the V3 §3.2 order, with their props.
-const ROWS: [string, Handler][] = [
-  ["Search", "onQuickSwitch"],
-  ["Tasks", "onOpenTasks"],
-  ["Workflows", "onOpenWorkflows"],
-  ["Runs", "onOpenRuns"],
-  ["Projects", "onOpenProjects"],
-];
+const PRIMARY_PROPS: Record<(typeof PRIMARY_LABELS)[number], Handler> = {
+  Sessions: "onOpenSessions",
+  Projects: "onOpenProjects",
+  Tasks: "onOpenTasks",
+  Search: "onOpenSearch",
+  Files: "onOpenFiles",
+  Git: "onOpenGit",
+};
 
 const HANDLERS: Handler[] = [
   "onCollapse",
   "onQuickSwitch",
   "onOpenTasks",
-  "onOpenWorkflows",
-  "onOpenRuns",
   "onOpenProjects",
+  "onOpenSessions",
+  "onOpenSearch",
+  "onOpenFiles",
+  "onOpenGit",
   "onNewSession",
   "onOpenProject",
-  "onCloneFromGithub",
-  "onKillAll",
 ];
 
 function renderTop(overrides: Partial<SidebarTopProps> = {}) {
   const props: SidebarTopProps = {
     onCollapse: vi.fn(),
     onQuickSwitch: vi.fn(),
-    onOpenTasks: vi.fn(),
-    onOpenWorkflows: vi.fn(),
-    onOpenRuns: vi.fn(),
+    onOpenSessions: vi.fn(),
     onOpenProjects: vi.fn(),
+    onOpenTasks: vi.fn(),
+    onOpenSearch: vi.fn(),
+    onOpenFiles: vi.fn(),
+    onOpenGit: vi.fn(),
     onNewSession: vi.fn(),
     onOpenProject: vi.fn(),
-    onCloneFromGithub: vi.fn(),
-    onKillAll: vi.fn(),
     ...overrides,
   };
   const view = render(
@@ -127,52 +130,62 @@ describe("SidebarTop", () => {
     ).toBeNull();
   });
 
-  it("five destination rows in the V3 order, one fixed height", () => {
-    renderTop();
-    const rows = ROWS.map(([name]) => screen.getByRole("button", { name }));
-    for (let i = 1; i < rows.length; i++) {
-      expect(
-        rows[i - 1].compareDocumentPosition(rows[i]) &
-          Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy();
-    }
-    for (const row of rows) {
+  it("exactly the six primary destinations in order inside one nav", () => {
+    const { container } = renderTop();
+    const navs = container.querySelectorAll("nav");
+    expect(navs).toHaveLength(1);
+    const buttons = Array.from(navs[0].querySelectorAll("button"));
+    expect(buttons).toHaveLength(PRIMARY_LABELS.length);
+    const byName = PRIMARY_LABELS.map((label) =>
+      screen.getByRole("button", { name: label })
+    );
+    expect(byName).toEqual(buttons);
+    for (const row of buttons) {
       expect(classes(row)).toContain("h-11");
       expect(classes(row)).toContain("md:h-8");
+      expect(classes(row).join(" ")).toContain("focus-visible:ring");
+      expect(row.getAttribute("tabindex")).not.toBe("-1");
     }
   });
 
-  it("each row calls only its handler", () => {
-    for (const [name, prop] of ROWS) {
+  it("each destination row calls only its handler", () => {
+    for (const label of PRIMARY_LABELS) {
       const { props } = renderTop();
-      fireEvent.click(screen.getByRole("button", { name }));
+      const own = PRIMARY_PROPS[label];
+      fireEvent.click(screen.getByRole("button", { name: label }));
       for (const other of HANDLERS) {
-        expect(props[other], `${name} -> ${other}`).toHaveBeenCalledTimes(
-          other === prop ? 1 : 0
+        expect(props[other], `${label} -> ${other}`).toHaveBeenCalledTimes(
+          other === own ? 1 : 0
         );
       }
       cleanup();
     }
   });
 
-  it("a row without a handler is not rendered", () => {
-    renderTop({
-      onCollapse: undefined,
-      onOpenTasks: undefined,
-      onOpenWorkflows: undefined,
-      onOpenRuns: undefined,
-      onOpenProjects: undefined,
-      onNewSession: undefined,
-    });
-    const buttons = screen.getAllByRole("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0].textContent).toContain("Search");
-    expect(
-      screen.queryByRole("button", { name: "Projects and sessions" })
-    ).toBeNull();
+  it("Search falls back to onQuickSwitch when onOpenSearch is absent", () => {
+    const onQuickSwitch = vi.fn();
+    renderTop({ onOpenSearch: undefined, onQuickSwitch });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(onQuickSwitch).toHaveBeenCalledTimes(1);
   });
 
-  it("Search shows the shortcut hint outside its name", () => {
+  it("omits all excluded fleet/workspace destinations", () => {
+    renderTop();
+    for (const label of [
+      "Workflows",
+      "Runs",
+      "Dispatch",
+      "Insight",
+      "Verdict Inbox",
+      "Live Wall",
+      "Notes",
+      "Commands",
+    ]) {
+      expect(screen.queryByRole("button", { name: label })).toBeNull();
+    }
+  });
+
+  it("Search shows the shortcut hint outside its accessible name", () => {
     renderTop();
     const search = screen.getByRole("button", { name: "Search" });
     const hint = search.querySelector('[aria-hidden="true"]:not(svg)');
@@ -182,36 +195,50 @@ describe("SidebarTop", () => {
     expect(classes(hint!)).toContain("md:inline");
   });
 
-  it("the Sessions section starts after the destinations and is led by New session", () => {
+  it("New session is separate chrome after the nav, not inside it, with the Sessions label", () => {
     renderTop();
-    const label = screen.getByText("Sessions");
-    const projectsRow = screen.getByRole("button", { name: "Projects" });
+    const nav = document.querySelector("nav")!;
+    const label = screen
+      .getAllByText("Sessions")
+      .find((el) => el.tagName === "DIV")!;
     const newSession = screen.getByRole("button", { name: "New session" });
+    expect(nav.contains(newSession)).toBe(false);
     expect(
-      projectsRow.compareDocumentPosition(label) &
-        Node.DOCUMENT_POSITION_FOLLOWING
+      nav.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
       label.compareDocumentPosition(newSession) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    // The section header is quiet text, not a heading-sized tile (UI-003).
     expect(classes(label)).toContain("text-xs");
     expect(classes(label)).toContain("uppercase");
+    fireEvent.click(newSession);
   });
 
-  it("the projects menu lists Open project, Clone from GitHub, and Kill all (no New project)", () => {
+  it("New session row calls onNewSession, and no row without onNewSession", () => {
+    const { props, unmount } = renderTop();
+    fireEvent.click(screen.getByRole("button", { name: "New session" }));
+    expect(props.onNewSession).toHaveBeenCalledTimes(1);
+    unmount();
+    renderTop({ onNewSession: undefined });
+    expect(screen.queryByRole("button", { name: "New session" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Projects and sessions" })
+    ).toBeNull();
+    // The six primary destinations remain present.
+    for (const label of PRIMARY_LABELS) {
+      expect(screen.getByRole("button", { name: label })).toBeTruthy();
+    }
+  });
+
+  it("the projects menu lists Open project (no New project, clone, or kill-all)", () => {
     renderTop();
-    const { menu } = openProjectsMenu();
+    openProjectsMenu();
     const items = screen.getAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(
-      PROJECT_ITEMS.map(([label]) => label)
-    );
-    expect(screen.queryByRole("menuitem", { name: /new project/i })).toBeNull();
-    expect(items[items.length - 1].getAttribute("data-variant")).toBe(
-      "destructive"
-    );
-    expect(within(menu).getByRole("separator")).toBeTruthy();
+    expect(items.map((item) => item.textContent)).toEqual(["Open project"]);
+    for (const banned of [/new project/i, /clone/i, /kill all/i]) {
+      expect(screen.queryByRole("menuitem", { name: banned })).toBeNull();
+    }
     for (const item of items) {
       expect(classes(item)).toContain("min-h-11");
       expect(classes(item)).toContain("md:min-h-7");
@@ -227,7 +254,6 @@ describe("SidebarTop", () => {
         .getAllByRole("menuitem")
         .find((el) => el.textContent === label)!;
       fireEvent.click(item);
-      // R-DEFER: the item only records the action; nothing runs on the click.
       expect(props[prop], label).not.toHaveBeenCalled();
       await waitFor(() => expect(props[prop]).toHaveBeenCalledTimes(1));
       for (const [, other] of PROJECT_ITEMS) {
@@ -243,7 +269,6 @@ describe("SidebarTop", () => {
     fireEvent.keyDown(menu, { key: "Escape" });
     await waitFor(() => expect(document.activeElement).toBe(trigger));
     expect(screen.queryByRole("menu")).toBeNull();
-    // Give a deferred action every chance to run: none may.
     await new Promise((resolve) => setTimeout(resolve, 0));
     for (const [, prop] of PROJECT_ITEMS) {
       expect(props[prop], prop).not.toHaveBeenCalled();
@@ -251,9 +276,6 @@ describe("SidebarTop", () => {
   });
 
   it("reopening the menu drops a choice that has not run yet", async () => {
-    // In a browser the menu stays mounted for its exit animation; reopened in
-    // that window, the first close never runs its action. jsdom has no
-    // animation, so reopen before the deferred action's tick instead.
     const { props } = renderTop();
     openProjectsMenu();
     fireEvent.click(
@@ -275,21 +297,14 @@ describe("SidebarTop", () => {
     const trigger = screen.getByRole("button", {
       name: "Projects and sessions",
     });
-    expect(trigger.getAttribute("title")).toBe("Open project, clone, kill all");
+    expect(trigger.getAttribute("title")).toBe("Open project");
   });
 
   it("the New session row keeps its fill while the pointer is on the trigger", () => {
     renderTop();
-    // The trigger is the row's sibling, so the group carries the hover fill.
     const row = screen.getByRole("button", { name: "New session" });
     expect(classes(row)).toContain("group-hover:bg-sidebar-accent/60");
     expect(classes(row.parentElement!)).toContain("group");
-    // The other rows share the class but sit in no group, so it never fires.
-    for (const [name] of ROWS) {
-      expect(screen.getByRole("button", { name }).closest(".group"), name).toBe(
-        null
-      );
-    }
   });
 
   it("the trigger is revealed without moving the row", () => {

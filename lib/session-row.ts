@@ -1,9 +1,9 @@
 /**
  * Pure helpers for the one-line session row in the sidebar
  * (components/SessionCard.tsx). The row shows a status dot, the name and one
- * quiet detail. Everything else a session can report (verify, rate limit,
- * shared checkout, PR, fork, mute) folds into one signal icon whose
- * lines are built here, most severe first; the same lines head the row's menu.
+ * quiet detail. Signals a session can report (rate limit, shared checkout,
+ * fork, mute) fold into one signal icon whose lines are built here, most severe
+ * first; the same lines head the row's menu.
  */
 
 export type RowSignalTone = "danger" | "warn" | "info";
@@ -12,53 +12,22 @@ export interface RowSignal {
   id: string;
   tone: RowSignalTone;
   text: string;
-  /** Shown under the line in the tooltip (the failing verify output). */
   detail?: string;
 }
 
 export interface RowSignalInput {
-  verifyStatus?: string | null;
-  verifyOutput?: string | null;
-  /** Not part of any line: the card adds the time to the verify line itself. */
-  verifyRanAt?: string | null;
   rateLimited?: boolean;
   rateLimitResetAt?: number | null;
   conflictCount?: number;
-  prNumber?: number | null;
-  prStatus?: string | null;
   isFork?: boolean;
   muted?: boolean;
 }
 
 /** Every signal that applies, most severe first (danger, then warn, then info). */
 export function rowSignals(input: RowSignalInput, now: number): RowSignal[] {
-  const {
-    verifyStatus,
-    verifyOutput,
-    rateLimitResetAt,
-    conflictCount,
-    prNumber,
-    prStatus,
-  } = input;
-  const verifyDetail = verifyOutput ? { detail: verifyOutput } : {};
+  const { rateLimitResetAt, conflictCount } = input;
   const signals: RowSignal[] = [];
 
-  if (verifyStatus === "fail") {
-    signals.push({
-      id: "verify",
-      tone: "danger",
-      text: "Verify failed",
-      ...verifyDetail,
-    });
-  }
-  if (verifyStatus === "error") {
-    signals.push({
-      id: "verify",
-      tone: "warn",
-      text: "Verify could not run",
-      ...verifyDetail,
-    });
-  }
   if (input.rateLimited) {
     const minutes =
       rateLimitResetAt != null && rateLimitResetAt > now
@@ -78,22 +47,6 @@ export function rowSignals(input: RowSignalInput, now: number): RowSignal[] {
       id: "shared-checkout",
       tone: "warn",
       text: `${conflictCount} sessions share this working directory; their edits can overwrite each other. Run agents in separate git worktrees to isolate them`,
-    });
-  }
-  if (verifyStatus === "pass") {
-    signals.push({ id: "verify", tone: "info", text: "Verify passed" });
-  }
-  if (verifyStatus === "running") {
-    signals.push({ id: "verify", tone: "info", text: "Verifying" });
-  }
-  if (prStatus) {
-    signals.push({
-      id: "pr",
-      tone: "info",
-      text:
-        prNumber == null
-          ? `Pull request: ${prStatus}`
-          : `Pull request #${prNumber}: ${prStatus}`,
     });
   }
   if (input.isFork) {

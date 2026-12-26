@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ProjectWithDevServers } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 import { ProjectSelector } from "@/components/NewSessionDialog/ProjectSelector";
 
 beforeAll(() => {
@@ -22,14 +22,13 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = vi.fn();
 });
 
-const projects = ["alpha", "beta"].map(
-  (id) =>
-    ({
-      id,
-      name: id,
-      working_directory: "/work/" + id,
-    }) as unknown as ProjectWithDevServers
-);
+const projects: Project[] = ["alpha", "beta"].map((id) => ({
+  id,
+  name: id,
+  directory: "/work/" + id,
+  created_at: "",
+  updated_at: "",
+}));
 
 function renderSelector(projectId: string | null) {
   const onProjectChange = vi.fn();

@@ -1,5 +1,6 @@
 /**
- * Git utilities for worktree management
+ * Git utilities for repository / worktree inspection and branch management.
+ * All git invocations use structured argv via execFile (no shell).
  */
 
 import { execFile } from "child_process";
@@ -9,6 +10,8 @@ import * as fs from "fs";
 import { expandHome, isWindows } from "./platform";
 
 const execFileAsync = promisify(execFile);
+
+const DEFAULT_MAX_BUFFER = 16 * 1024 * 1024;
 
 /**
  * Run a git command via execFile (no shell) with an argument array.
@@ -24,9 +27,10 @@ function git(
   return execFileAsync("git", args, {
     cwd,
     timeout,
+    shell: false,
     // Windows: suppress the per-call conhost.exe console flash. No-op on POSIX.
     windowsHide: isWindows,
-    ...(maxBuffer != null ? { maxBuffer } : {}),
+    maxBuffer: maxBuffer ?? DEFAULT_MAX_BUFFER,
     // Merge onto process.env so extra vars (e.g. GIT_INDEX_FILE for a throwaway
     // index) don't drop PATH/HOME and break the git invocation.
     ...(env ? { env: { ...process.env, ...env } } : {}),
@@ -36,6 +40,15 @@ function git(
 // Shared shell-free git runner for other modules (e.g. lib/worktrees.ts) so all
 // git invocation goes through one execFile seam — no shell quoting/redirects.
 export { git as runGit };
+
+function isUnsafeToken(value: string): boolean {
+  return (
+    !value ||
+    value.startsWith("-") ||
+    value.includes("\0") ||
+    /[\r\n]/.test(value)
+  );
+}
 
 /**
  * Check if a directory is a git repository
@@ -88,7 +101,7 @@ export async function getRepoRoot(dirPath: string): Promise<string | null> {
 }
 
 /**
- * Get the current branch name
+ * Get the current branch name ("HEAD" when detached)
  */
 export async function getCurrentBranch(dirPath: string): Promise<string> {
   const resolvedPath = expandHome(dirPath);
@@ -122,11 +135,19 @@ export async function getDefaultBranch(dirPath: string): Promise<string> {
 
   // Fallback: check if main or master exists
   try {
-    await git(resolvedPath, ["rev-parse", "--verify", "main"], 5000);
+    await git(
+      resolvedPath,
+      ["rev-parse", "--verify", "--quiet", "--end-of-options", "main"],
+      5000
+    );
     return "main";
   } catch {
     try {
-      await git(resolvedPath, ["rev-parse", "--verify", "master"], 5000);
+      await git(
+        resolvedPath,
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", "master"],
+        5000
+      );
       return "master";
     } catch {
       // Return current branch as fallback
@@ -185,21 +206,26 @@ export async function getBranches(dirPath: string): Promise<string[]> {
     5000
   );
   return stdout
-    .trim()
     .split("\n")
+    .map((b) => b.trim())
     .filter((b) => b);
 }
 
 /**
- * Check if a branch exists
+ * Check if a branch/ref exists. Refuses option-shaped refs.
  */
 export async function branchExists(
   dirPath: string,
   branchName: string
 ): Promise<boolean> {
+  if (isUnsafeToken(branchName)) return false;
   const resolvedPath = expandHome(dirPath);
   try {
-    await git(resolvedPath, ["rev-parse", "--verify", branchName], 5000);
+    await git(
+      resolvedPath,
+      ["rev-parse", "--verify", "--quiet", "--end-of-options", branchName],
+      5000
+    );
     return true;
   } catch {
     return false;
@@ -240,6 +266,7 @@ export async function remoteBranchExists(
   dirPath: string,
   branchName: string
 ): Promise<boolean> {
+  if (isUnsafeToken(branchName)) return false;
   const resolvedPath = expandHome(dirPath);
   try {
     const { stdout } = await git(
@@ -254,17 +281,18 @@ export async function remoteBranchExists(
 }
 
 /**
- * Rename a branch locally. Never touches the remote: deleting a pushed branch
- * on origin would close its pull request.
+ * Rename a branch locally. Never touches the remote.
  */
 export async function renameBranch(
   dirPath: string,
   oldBranchName: string,
   newBranchName: string
 ): Promise<void> {
+  if (isUnsafeToken(oldBranchName) || isUnsafeToken(newBranchName)) {
+    throw new Error("Invalid branch name");
+  }
   const resolvedPath = expandHome(dirPath);
 
-  // Rename local branch
   try {
     await git(
       resolvedPath,
@@ -292,7 +320,7 @@ export async function getGitStatus(dirPath: string): Promise<{
   // Get file counts
   const { stdout: statusOutput } = await git(
     resolvedPath,
-    ["status", "--porcelain"],
+    ["status", "--porcelain=v1"],
     5000
   );
 
@@ -325,8 +353,7 @@ export async function getGitStatus(dirPath: string): Promise<{
     ahead = parseInt(a, 10) || 0;
     behind = parseInt(b, 10) || 0;
   } catch {
-    // No upstream, ignore — leaves ahead/behind at 0 (matching the old
-    // `|| echo "0 0"` shell fallback)
+    // No upstream configured — leave ahead/behind at 0.
   }
 
   return { staged, unstaged, untracked, ahead, behind };

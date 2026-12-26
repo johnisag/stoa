@@ -1,5 +1,5 @@
 import type { AgentType } from "@/lib/providers";
-import type { ProjectWithDevServers } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 
 // LocalStorage keys
 export const SKIP_PERMISSIONS_KEY = "stoa:skipPermissions";
@@ -84,25 +84,17 @@ export interface ExistingWorktree {
   attached: boolean;
 }
 
-// A git repo discovered UNDER a non-git root (the multi-repo workspace case).
-export interface SubRepo {
-  path: string;
-  name: string;
-  depth: number;
-}
-
-// Git info from API
+// Git info from /api/git/check
 export interface GitInfo {
   isGitRepo: boolean;
   branches: string[];
   defaultBranch: string | null;
   currentBranch: string | null;
   worktrees?: ExistingWorktree[];
-  /** Sibling git repos found ≤2 levels under a NON-git root — offer a workspace. */
-  subRepos?: SubRepo[];
 }
 
-// Agent type options
+// Agent and plain Terminal options for New Session. Scheduled create_session
+// targets (SESSION_AGENT_IDS) intentionally exclude `shell` and are owned by Tasks.
 export const AGENT_OPTIONS: {
   value: AgentType;
   label: string;
@@ -145,36 +137,18 @@ export const AGENT_OPTIONS: {
     label: "Qwen Code",
     description: "Qwen Code — Alibaba's coding agent CLI",
   },
+  {
+    value: "shell",
+    label: "Terminal",
+    description: "Plain shell terminal (no agent)",
+  },
 ];
 
 // Props for main dialog
 export interface NewSessionDialogProps {
   open: boolean;
-  projects: ProjectWithDevServers[];
+  projects: Project[];
   selectedProjectId?: string;
   onClose: () => void;
   onCreated: (sessionId: string) => void;
-}
-
-// Form state
-export interface NewSessionFormState {
-  name: string;
-  workingDirectory: string;
-  projectId: string | null;
-  agentType: AgentType;
-  skipPermissions: boolean;
-  // Worktree
-  useWorktree: boolean;
-  featureName: string;
-  baseBranch: string;
-  // Git
-  gitInfo: GitInfo | null;
-  checkingGit: boolean;
-  // UI
-  advancedOpen: boolean;
-  // Submission
-  isLoading: boolean;
-  error: string | null;
-  // Recent
-  recentDirs: string[];
 }

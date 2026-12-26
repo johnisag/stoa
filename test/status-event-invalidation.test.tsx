@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// /ws/events carries id-only invalidations for scheduled tasks (V3-10) next
-// to the status deltas. The client stream must mark exactly those queries
-// stale — and nothing for a frame it does not know.
+// /ws/events carries id-only invalidations for Durable Tasks next to the status
+// deltas. The client stream marks `task_changed` queries stale — and nothing for
+// a frame it does not know.
 import { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { scheduleKeys } from "@/data/schedules/keys";
+import { taskKeys } from "@/data/tasks/keys";
 import { statusKeys } from "@/data/sessions/keys";
 import {
   reconnectKeys,
@@ -16,32 +16,27 @@ import {
 import { useStatusEventStream } from "@/data/statuses/useStatusEventStream";
 
 describe("staleKeysFor (pure)", () => {
-  it("a schedule_changed frame marks the list and that task's detail + runs", () => {
-    expect(
-      staleKeysFor({ type: "schedule_changed", scheduleId: "s1" })
-    ).toEqual([
-      scheduleKeys.list(),
-      scheduleKeys.detail("s1"),
-      scheduleKeys.runs("s1"),
+  it("a task_changed frame marks the list and that task's detail + occurrences", () => {
+    expect(staleKeysFor({ type: "task_changed", taskId: "t1" })).toEqual([
+      taskKeys.list(),
+      taskKeys.detail("t1"),
+      taskKeys.occurrences("t1"),
     ]);
-    expect(staleKeysFor({ type: "schedule_changed" })).toEqual([
-      scheduleKeys.list(),
-    ]);
+    expect(staleKeysFor({ type: "task_changed" })).toEqual([taskKeys.list()]);
   });
 
-  it("marks nothing for a status frame, the removed assistant frame, an unknown type, or a non-object", () => {
+  it("marks nothing for legacy schedule_changed, status, terminal, or non-object frames", () => {
     expect(staleKeysFor({ type: "status", deltas: [] })).toBeNull();
-    // The My Stoa assistant is gone: its frame invalidates nothing.
     expect(
-      staleKeysFor({ type: "assistant", conversationIds: ["c1"] })
+      staleKeysFor({ type: "schedule_changed", scheduleId: "s1" })
     ).toBeNull();
     expect(staleKeysFor({ type: "terminal", bytes: "x" })).toBeNull();
     expect(staleKeysFor(null)).toBeNull();
-    expect(staleKeysFor("assistant")).toBeNull();
+    expect(staleKeysFor("task")).toBeNull();
   });
 
-  it("a reconnect refetches the schedule surface, never the status cache", () => {
-    expect(reconnectKeys()).toEqual([scheduleKeys.all]);
+  it("a reconnect refetches the tasks surface, never the status cache", () => {
+    expect(reconnectKeys()).toEqual([taskKeys.all]);
     expect(reconnectKeys()).not.toContainEqual(statusKeys.all);
   });
 });
@@ -102,41 +97,29 @@ describe("useStatusEventStream (hook)", () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 
-  it("an assistant frame (the removed My Stoa) invalidates nothing", () => {
+  it("a task_changed frame invalidates the task's list, detail and occurrences keys", () => {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     render();
-    act(() =>
-      sockets[0].receive({ type: "assistant", conversationIds: ["c1"] })
-    );
-    expect(invalidate).not.toHaveBeenCalled();
-  });
-
-  it("a schedule_changed frame invalidates the task's keys", () => {
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
-    render();
-    act(() =>
-      sockets[0].receive({ type: "schedule_changed", scheduleId: "s9" })
-    );
+    act(() => sockets[0].receive({ type: "task_changed", taskId: "t9" }));
     expect(invalidate.mock.calls.map(([arg]) => arg?.queryKey)).toEqual([
-      scheduleKeys.list(),
-      scheduleKeys.detail("s9"),
-      scheduleKeys.runs("s9"),
+      taskKeys.list(),
+      taskKeys.detail("t9"),
+      taskKeys.occurrences("t9"),
     ]);
   });
 
-  it("the first connect refetches nothing; a reconnect refetches the schedule surface", () => {
+  it("the first connect refetches nothing; a reconnect refetches the tasks surface", () => {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     render();
     act(() => sockets[0].open());
     expect(invalidate).not.toHaveBeenCalled();
 
-    // The socket drops and the backoff reconnects it.
     act(() => sockets[0].onclose?.());
     act(() => vi.advanceTimersByTime(60_000));
     expect(sockets).toHaveLength(2);
     act(() => sockets[1].open());
     expect(invalidate.mock.calls.map(([arg]) => arg?.queryKey)).toEqual([
-      scheduleKeys.all,
+      taskKeys.all,
     ]);
   });
 });

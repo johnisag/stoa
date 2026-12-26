@@ -11,6 +11,9 @@ export interface FileNode {
   children?: FileNode[];
 }
 
+/** Maximum UTF-8 text file size read or written by the file editor (1 MiB). */
+export const MAX_TEXT_FILE_BYTES = 1024 * 1024;
+
 /**
  * Flatten a (possibly nested) file tree to just its FILE nodes, depth-first.
  * Used by the recursive file search in the picker: directories are dropped and
@@ -59,8 +62,12 @@ export function getLanguageFromExtension(ext: string): string {
   const languageMap: Record<string, string> = {
     js: "javascript",
     jsx: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
     ts: "typescript",
     tsx: "typescript",
+    mts: "typescript",
+    cts: "typescript",
     py: "python",
     rb: "ruby",
     go: "go",

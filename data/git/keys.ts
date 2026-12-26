@@ -3,15 +3,6 @@ export const gitKeys = {
   check: (path: string) => [...gitKeys.all, "check", path] as const,
   status: (workingDir: string) =>
     [...gitKeys.all, "status", workingDir] as const,
-  multiStatus: (projectId: string, fallbackPath?: string, paths?: string[]) =>
-    [
-      ...gitKeys.all,
-      "multi-status",
-      projectId,
-      fallbackPath || "",
-      JSON.stringify(paths ?? []),
-    ] as const,
-  pr: (workingDir: string) => [...gitKeys.all, "pr", workingDir] as const,
   repoRoot: (path: string) => [...gitKeys.all, "repo-root", path] as const,
   history: (workingDir: string) =>
     [...gitKeys.all, "history", workingDir] as const,

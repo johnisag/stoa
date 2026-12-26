@@ -72,6 +72,11 @@ beforeEach(() => {
   security.sessions = [];
   security.rawWorktrees = [
     {
+      path: "/registered/repo",
+      branch: "main",
+      head: "rootsha",
+    },
+    {
       path: "/registered/worktree",
       branch: "feature/mobile-fix",
       head: "abc123",
@@ -148,7 +153,7 @@ describe("POST /api/git/check path policy", () => {
     );
   });
 
-  it("hides worktrees and attachment identities owned by internal roles", async () => {
+  it("excludes the main checkout and passes session cwd/worktree paths to attach annotation", async () => {
     security.local.mockReturnValue({ ok: true });
     security.realResolve.mockResolvedValue({
       allowed: true,
@@ -157,18 +162,19 @@ describe("POST /api/git/check path policy", () => {
     security.sessions = [
       {
         working_directory: "/registered/worktree",
-        session_role: "interactive",
+        current_directory: "/registered/worktree/src",
+        worktree_path: "/registered/worktree",
       },
       {
-        working_directory: "/tmp/internal-runtime",
-        worktree_path: "/registered/internal",
-        session_role: "future_internal_role",
+        working_directory: "/tmp/elsewhere",
+        current_directory: null,
+        worktree_path: "/registered/second",
       },
     ];
     security.rawWorktrees.push({
-      path: "/registered/internal",
-      branch: "internal",
-      head: "secret",
+      path: "/registered/second",
+      branch: "feature/second",
+      head: "def456",
     });
 
     const response = await POST(request({ path: "/registered/repo" }));
@@ -176,10 +182,17 @@ describe("POST /api/git/check path policy", () => {
 
     expect(
       body.worktrees.map((worktree: { path: string }) => worktree.path)
-    ).toEqual(["/registered/worktree"]);
+    ).toEqual(["/registered/worktree", "/registered/second"]);
     expect(annotateWorktrees).toHaveBeenCalledWith(
-      [expect.objectContaining({ path: "/registered/worktree" })],
-      ["/registered/worktree"]
+      [
+        expect.objectContaining({ path: "/registered/worktree" }),
+        expect.objectContaining({ path: "/registered/second" }),
+      ],
+      expect.arrayContaining([
+        "/registered/worktree",
+        "/registered/worktree/src",
+        "/registered/second",
+      ])
     );
   });
 

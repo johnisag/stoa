@@ -1,5 +1,6 @@
 "use client";
 
+import { useId, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Trash2, Loader2, AlertTriangle } from "lucide-react";
 import {
@@ -9,7 +10,8 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { useConfirm } from "@/components/ConfirmProvider";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useWorktrees, type StoaWorktree } from "@/data/worktrees/queries";
 import { worktreesKeys } from "@/data/worktrees/keys";
 
@@ -17,66 +19,188 @@ const baseName = (p: string) => p.split(/[/\\]/).filter(Boolean).pop() || p;
 
 function WorktreeRowItem({
   wt,
-  onReclaim,
-  reclaiming,
+  open,
+  onToggle,
+  disabled,
+  children,
 }: {
   wt: StoaWorktree;
-  onReclaim: (wt: StoaWorktree) => void;
-  reclaiming: boolean;
+  open: boolean;
+  onToggle: () => void;
+  disabled: boolean;
+  children?: React.ReactNode;
 }) {
+  const panelId = useId();
+
   return (
-    <div className="border-border flex items-center gap-3 rounded-md border px-3 py-2">
-      <GitBranch className="text-muted-foreground h-4 w-4 flex-shrink-0" />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-medium">{wt.branch}</span>
-          {wt.dirty && (
-            <span
-              className="bg-muted text-status-waiting inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
-              title="Uncommitted changes"
-            >
-              <AlertTriangle className="h-3 w-3" /> dirty
-            </span>
-          )}
-          {(wt.ahead > 0 || wt.behind > 0) && (
-            <span className="text-muted-foreground text-[10px]">
-              {wt.ahead > 0 && `↑${wt.ahead}`}
-              {wt.behind > 0 && ` ↓${wt.behind}`}
-            </span>
-          )}
+    <div className="border-border space-y-2 rounded-md border px-3 py-2">
+      <div className="flex items-center gap-3">
+        <GitBranch className="text-muted-foreground h-4 w-4 flex-shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-sm font-medium">{wt.branch}</span>
+            {wt.dirty && (
+              <span
+                className="bg-muted text-status-waiting inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                title="Uncommitted or untracked changes (removal will be refused)"
+              >
+                <AlertTriangle className="h-3 w-3" /> dirty
+              </span>
+            )}
+            {(wt.ahead > 0 || wt.behind > 0) && (
+              <span className="text-muted-foreground text-[10px]">
+                {wt.ahead > 0 && `↑${wt.ahead}`}
+                {wt.behind > 0 && ` ↓${wt.behind}`}
+              </span>
+            )}
+          </div>
+          <div className="text-muted-foreground truncate text-xs">
+            {baseName(wt.path)}
+            {wt.attached ? (
+              <span className="text-foreground">
+                {" "}
+                · in use: {wt.sessionName}
+              </span>
+            ) : wt.owned === false ? (
+              <span> · not a Stoa-owned worktree (removal unavailable)</span>
+            ) : (
+              <span> · unused by any session</span>
+            )}
+          </div>
         </div>
-        <div className="text-muted-foreground truncate text-xs">
-          {baseName(wt.path)}
-          {wt.attached ? (
-            <span className="text-foreground"> · in use: {wt.sessionName}</span>
-          ) : (
-            <span className="text-status-waiting"> · orphan</span>
-          )}
-        </div>
+        {!wt.attached && wt.owned !== false && (
+          <button
+            type="button"
+            onClick={onToggle}
+            disabled={disabled}
+            aria-expanded={open}
+            aria-controls={panelId}
+            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive flex items-center gap-1 rounded px-2 py-1 text-xs transition-colors disabled:opacity-50"
+            title="Explicitly remove this Stoa worktree (exact path confirmation required; unsafe content refused)"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Remove
+          </button>
+        )}
       </div>
-      {!wt.attached && (
-        <button
+      {open && children && <div id={panelId}>{children}</div>}
+    </div>
+  );
+}
+
+function WorktreeConfirmPanel({
+  wt,
+  removing,
+  onCancel,
+  onConfirm,
+}: {
+  wt: StoaWorktree;
+  removing: boolean;
+  onCancel: () => void;
+  onConfirm: (input: {
+    path: string;
+    confirmation: string;
+    deleteBranch: boolean;
+  }) => void;
+}) {
+  const inputId = useId();
+  const [confirmText, setConfirmText] = useState("");
+  const [deleteBranch, setDeleteBranch] = useState(true);
+  const exactMatch = confirmText === wt.path;
+
+  return (
+    <div
+      role="group"
+      aria-label={`Confirm removal of ${wt.path}`}
+      className="border-destructive/40 bg-destructive/5 space-y-3 rounded-md border p-3"
+    >
+      <div className="space-y-1">
+        <p className="text-sm font-medium">Remove this worktree permanently?</p>
+        <p className="text-muted-foreground text-xs break-all">
+          Exact path: <code>{wt.path}</code>
+        </p>
+        <p className="text-muted-foreground text-xs">
+          Only this single Stoa worktree is removed; source folders and other
+          worktrees are untouched. Git re-checks ownership, registration,
+          cleanliness (including untracked and ignored files), links, and merged
+          state immediately before removal and refuses anything unsafe.
+        </p>
+      </div>
+
+      <div className="space-y-1">
+        <label htmlFor={inputId} className="text-xs font-medium">
+          Type the exact worktree path to confirm
+        </label>
+        <Input
+          id={inputId}
+          value={confirmText}
+          onChange={(e) => setConfirmText(e.target.value)}
+          placeholder={wt.path}
+          autoComplete="off"
+          spellCheck={false}
+          className="font-mono text-xs"
+        />
+      </div>
+
+      <label className="flex cursor-pointer items-start gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={deleteBranch}
+          onChange={(e) => setDeleteBranch(e.target.checked)}
+          className="border-border accent-primary mt-0.5 h-4 w-4 rounded"
+        />
+        <span>
+          Also delete its branch
+          {deleteBranch && (
+            <span className="text-muted-foreground block">
+              Only Stoa-created <code>feature/</code> branches that are fully
+              merged are deleted (non-force git branch -d). Other branches are
+              kept.
+            </span>
+          )}
+        </span>
+      </label>
+
+      <div className="flex items-center justify-end gap-2">
+        <Button
           type="button"
-          onClick={() => onReclaim(wt)}
-          disabled={reclaiming}
-          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive flex items-center gap-1 rounded px-2 py-1 text-xs transition-colors disabled:opacity-50"
-          title="Remove worktree + delete branch"
+          variant="outline"
+          size="sm"
+          onClick={onCancel}
+          disabled={removing}
         >
-          {reclaiming ? (
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          disabled={!exactMatch || removing}
+          onClick={() => {
+            if (!exactMatch) return;
+            onConfirm({
+              path: wt.path,
+              confirmation: confirmText,
+              deleteBranch,
+            });
+          }}
+        >
+          {removing ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
             <Trash2 className="h-3.5 w-3.5" />
           )}
-          Reclaim
-        </button>
-      )}
+          Remove worktree
+        </Button>
+      </div>
     </div>
   );
 }
 
 /**
- * The worktree reclaim panel. Opened from Settings & tools and Ctrl/Cmd+K
- * (components/nav/local-dialogs.tsx); it asks git only while it is open.
+ * The worktrees panel. Removal is explicit-only and fail-closed: exact-path
+ * typed confirmation, and the server refuses dirty, untracked, ignored,
+ * unmerged/ahead, locked, in-use, link-escaped, or unowned worktrees.
  */
 export function WorktreesDialog({
   open,
@@ -87,8 +211,8 @@ export function WorktreesDialog({
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
 }) {
-  const confirm = useConfirm();
   const queryClient = useQueryClient();
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
   const {
     data: worktrees = [],
@@ -98,47 +222,46 @@ export function WorktreesDialog({
     enabled: open,
   });
 
-  const reclaim = useMutation({
-    mutationFn: async (path: string) => {
+  const remove = useMutation({
+    mutationFn: async (input: {
+      path: string;
+      confirmation: string;
+      deleteBranch: boolean;
+    }) => {
       const res = await fetch("/api/worktrees", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path }),
+        body: JSON.stringify({
+          path: input.path,
+          confirm: true,
+          confirmation: input.confirmation,
+          deleteBranch: input.deleteBranch,
+        }),
       });
       const d = await res.json();
-      if (!res.ok) throw new Error(d.error || "Failed to reclaim worktree");
-      return d;
+      if (!res.ok) throw new Error(d.error || "Failed to remove worktree");
+      return d as { branchDeleted: boolean; warning?: string };
     },
     onSuccess: () => {
+      setSelectedPath(null);
+    },
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: worktreesKeys.all });
     },
   });
 
-  const onReclaim = async (wt: StoaWorktree) => {
-    const ok = await confirm({
-      title: `Reclaim ${wt.branch}?`,
-      description: (
-        <>
-          Removes the worktree at <code>{wt.path}</code> and deletes its branch{" "}
-          <code>{wt.branch}</code>.
-          {wt.dirty && (
-            <span className="text-status-waiting mt-1 block font-medium">
-              ⚠ This worktree has uncommitted changes — they will be lost.
-            </span>
-          )}
-          <span className="text-muted-foreground mt-1 block">
-            This can&apos;t be undone.
-          </span>
-        </>
-      ),
-    });
-    if (ok) reclaim.mutate(wt.path);
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setSelectedPath(null);
+      remove.reset();
+    }
+    onOpenChange(next);
   };
 
-  const orphans = worktrees.filter((w) => !w.attached).length;
+  const inUseCount = worktrees.filter((w) => w.attached).length;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
         className="max-h-[80vh] overflow-hidden sm:max-w-lg"
@@ -146,10 +269,11 @@ export function WorktreesDialog({
         <DialogHeader>
           <DialogTitle>Worktrees</DialogTitle>
           <DialogDescription>
-            Git worktrees Stoa created. Orphans (no session) can be reclaimed to
-            free disk + branches.
+            Stoa-managed worktrees. Removal is always an explicit action and
+            only removes a clean, fully merged, unused Stoa-owned worktree —
+            unsafe content is refused, never force-deleted.
             {worktrees.length > 0 &&
-              ` ${worktrees.length} total, ${orphans} orphaned.`}
+              ` ${worktrees.length} total, ${worktrees.length - inUseCount} unused.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -170,19 +294,41 @@ export function WorktreesDialog({
               worktree”.
             </p>
           )}
-          {reclaim.isError && (
-            <p className="text-status-error text-sm">
-              {(reclaim.error as Error)?.message}
+          {remove.isError && (
+            <p role="alert" className="text-status-error text-sm">
+              {(remove.error as Error)?.message}
             </p>
           )}
-          {worktrees.map((wt) => (
-            <WorktreeRowItem
-              key={wt.path}
-              wt={wt}
-              onReclaim={onReclaim}
-              reclaiming={reclaim.isPending && reclaim.variables === wt.path}
-            />
-          ))}
+          {remove.data?.warning && (
+            <p role="status" className="text-status-waiting text-sm">
+              {remove.data.warning}
+            </p>
+          )}
+          {worktrees.map((wt) => {
+            const isOpen =
+              selectedPath === wt.path && !wt.attached && wt.owned !== false;
+            return (
+              <WorktreeRowItem
+                key={wt.path}
+                wt={wt}
+                open={isOpen}
+                disabled={remove.isPending}
+                onToggle={() => {
+                  remove.reset();
+                  setSelectedPath(isOpen ? null : wt.path);
+                }}
+              >
+                {isOpen ? (
+                  <WorktreeConfirmPanel
+                    wt={wt}
+                    removing={remove.isPending}
+                    onCancel={() => setSelectedPath(null)}
+                    onConfirm={(input) => remove.mutate(input)}
+                  />
+                ) : undefined}
+              </WorktreeRowItem>
+            );
+          })}
         </div>
       </DialogContent>
     </Dialog>

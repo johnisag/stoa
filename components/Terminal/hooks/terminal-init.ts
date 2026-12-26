@@ -7,6 +7,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { getTerminalThemeForApp } from "../constants";
 import { loadRenderer } from "./terminal-renderer";
 import { setupMobileEnterKey } from "./mobile-enter";
+import type { MobileCompositionSharedState } from "./mobile-enter";
+import { imageFilesFromClipboard } from "./terminal-image-paste";
 import { extractFileLineLinks } from "@/lib/terminal-links";
 
 export interface TerminalInstance {
@@ -35,6 +37,157 @@ const MOBILE_TEXTAREA_ATTRS = [
 
 /** Live mobile-input teardowns per open terminal (WeakMap: never leaks terms). */
 const mobileInputTeardowns = new WeakMap<XTerm, () => void>();
+
+/** Open-composition state shared with `setupMobileEnterKey` across rotation. */
+type CompositionTrackingState = MobileCompositionSharedState;
+
+const compositionTrackingByTerm = new WeakMap<
+  XTerm,
+  CompositionTrackingState
+>();
+
+function getCompositionTracking(term: XTerm): CompositionTrackingState {
+  let state = compositionTrackingByTerm.get(term);
+  if (!state) {
+    state = { isComposing: false };
+    compositionTrackingByTerm.set(term, state);
+  }
+  return state;
+}
+
+/** Subset of xterm 6's internal CompositionHelper used to reconcile paste races. */
+interface XtermCompositionHelperInternal {
+  isComposing: boolean;
+  _isComposing: boolean;
+  _isSendingComposition: boolean;
+  _compositionPosition: { start: number; end: number };
+  _dataAlreadySent: string;
+  _compositionView?: HTMLElement;
+}
+
+function getCompositionHelper(
+  term: XTerm
+): XtermCompositionHelperInternal | null {
+  const helper = (
+    term as unknown as {
+      _core?: { _compositionHelper?: Partial<XtermCompositionHelperInternal> };
+    }
+  )._core?._compositionHelper;
+  if (
+    !helper ||
+    typeof helper.isComposing !== "boolean" ||
+    typeof helper._isSendingComposition !== "boolean" ||
+    !helper._compositionPosition
+  ) {
+    return null;
+  }
+  return helper as XtermCompositionHelperInternal;
+}
+
+/**
+ * Reconcile xterm + Stoa composition state right before paste (xterm's paste
+ * sends pasted text then clears textarea.value synchronously):
+ * - Open preedit (no compositionend commit): discard it and cancel xterm's
+ *   composition timers so a late compositionend cannot re-send post-paste text.
+ * - Post-compositionend deferred flush still pending: send the committed text
+ *   now (before paste) and cancel xterm's timer so clearing/refilling
+ *   textarea.value neither drops the commit nor pastes twice.
+ */
+function reconcileCompositionBeforePaste(
+  term: XTerm,
+  helper: XtermCompositionHelperInternal,
+  textarea: HTMLTextAreaElement | null,
+  state: CompositionTrackingState
+): void {
+  if (helper.isComposing) {
+    helper._isComposing = false;
+    helper._isSendingComposition = false;
+    helper._compositionView?.classList.remove("active");
+    if (textarea) textarea.value = "";
+  } else if (helper._isSendingComposition) {
+    const start =
+      helper._compositionPosition.start +
+      (helper._dataAlreadySent?.length ?? 0);
+    const committed = textarea ? textarea.value.substring(start) : "";
+    helper._isSendingComposition = false;
+    if (committed) term.input(committed);
+    // Flush deferred Enter CR after the committed text but before the paste.
+    state.flushPendingCommit?.();
+  }
+  helper._compositionPosition = { start: 0, end: 0 };
+  helper._dataAlreadySent = "";
+  state.isComposing = false;
+}
+
+/**
+ * Per-terminal composition/paste bridge attached ONCE on `term.element` capture
+ * (before xterm's target listeners, independent of mobile normalizer rotation).
+ */
+function setupCompositionPasteBridge(
+  term: XTerm,
+  container: HTMLElement,
+  state: CompositionTrackingState
+): () => void {
+  const root = term.element ?? container;
+  const onCompositionStart = () => {
+    state.isComposing = true;
+  };
+  const onCompositionEnd = (event: Event) => {
+    const helper = getCompositionHelper(term);
+    state.isComposing = false;
+    // compositionend on an already-closed xterm composition must not queue a
+    // deferred substring read over whatever was typed afterwards.
+    if (helper && !helper.isComposing) event.stopPropagation();
+  };
+  const onPaste = (event: ClipboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      imageFilesFromClipboard(event.clipboardData?.items).length > 0
+    ) {
+      return;
+    }
+    const helper = getCompositionHelper(term);
+    if (helper) {
+      reconcileCompositionBeforePaste(
+        term,
+        helper,
+        findHelperTextarea(term, container),
+        state
+      );
+    }
+  };
+
+  root.addEventListener("compositionstart", onCompositionStart, true);
+  root.addEventListener("compositionend", onCompositionEnd, true);
+  root.addEventListener("paste", onPaste, true);
+
+  const hadOwnPaste = Object.prototype.hasOwnProperty.call(term, "paste");
+  const originalPaste = term.paste;
+  const wrappedPaste = (text: string) => {
+    const helper = getCompositionHelper(term);
+    if (helper) {
+      reconcileCompositionBeforePaste(
+        term,
+        helper,
+        findHelperTextarea(term, container),
+        state
+      );
+    }
+    originalPaste.call(term, text);
+  };
+  term.paste = wrappedPaste;
+
+  return () => {
+    root.removeEventListener("compositionstart", onCompositionStart, true);
+    root.removeEventListener("compositionend", onCompositionEnd, true);
+    root.removeEventListener("paste", onPaste, true);
+    if (term.paste === wrappedPaste) {
+      if (hadOwnPaste) term.paste = originalPaste;
+      else delete (term as unknown as { paste?: unknown }).paste;
+    }
+    state.isComposing = false;
+  };
+}
 
 function findHelperTextarea(
   term: XTerm,
@@ -80,10 +233,17 @@ function syncMobileInput(
 
     // term.input sends data straight to the pty; term.paste applies xterm's
     // bracketed-paste/newline semantics for multi-line IME commits.
+    // Seed from xterm's own CompositionHelper so composition events that ended
+    // while the normalizer was detached on the desktop side of a rotation are
+    // not resurrected into a stale `true` (or missed) shared flag.
+    const tracking = getCompositionTracking(term);
+    tracking.isComposing =
+      getCompositionHelper(term)?.isComposing ?? tracking.isComposing;
     const cleanupEnter = setupMobileEnterKey(
       textarea,
       (data) => term.input(data),
-      (text) => term.paste(text)
+      (text) => term.paste(text),
+      tracking
     );
     let tornDown = false;
     const teardown = () => {
@@ -168,6 +328,14 @@ export function createTerminal(
     });
   }
 
+  // Bridge composition state with native paste and term.paste for the lifetime
+  // of this xterm instance (attached once, removed on cleanup).
+  const cleanupCompositionBridge = setupCompositionPasteBridge(
+    term,
+    container,
+    getCompositionTracking(term)
+  );
+
   // On mobile, the soft keyboard auto-capitalizes/corrects/spellchecks the
   // hidden xterm input by default, silently corrupting shell commands
   // (`git status` → `Git status`), and its Enter key often arrives as
@@ -233,6 +401,8 @@ export function createTerminal(
 
   const cleanup = () => {
     mobileInputTeardowns.get(term)?.();
+    cleanupCompositionBridge();
+    compositionTrackingByTerm.delete(term);
     document.removeEventListener("keydown", handleKeyDown, true);
     fileLinkDisposable?.dispose();
   };

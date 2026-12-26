@@ -49,12 +49,19 @@ describe("parseDeepLink", () => {
     expect(parseDeepLink(`?session=${long}`)).toBeNull();
   });
 
-  it("falls back to parseAppAction when no ?session= is present", () => {
-    expect(parseDeepLink("?action=board")).toEqual({ action: "board" });
-    // The retired My Stoa ask action no longer parses.
+  it("falls back to retained app actions only and drops retired fleet actions", () => {
+    // Retired fleet actions no longer parse.
+    expect(parseDeepLink("?action=board")).toBeNull();
+    expect(parseDeepLink("?action=live-wall")).toBeNull();
+    expect(parseDeepLink("?action=dispatch")).toBeNull();
     expect(parseDeepLink("?action=ask")).toBeNull();
     expect(parseDeepLink("?action=new-session&prompt=hi")).toEqual({
       action: "new-session",
+    });
+    expect(parseDeepLink("?action=tasks&schedule=s1&run=r1")).toEqual({
+      action: "tasks",
+      scheduleId: "s1",
+      occurrenceId: "r1",
     });
   });
 

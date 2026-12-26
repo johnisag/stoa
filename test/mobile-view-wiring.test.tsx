@@ -1,18 +1,25 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 import { MobileView } from "@/components/views/MobileView";
-import type { ViewProps } from "@/components/views/types";
+
+type Props = ComponentProps<typeof MobileView>;
+type PropKey = keyof Props;
 
 // Capture the props MobileView hands to its children; render nothing.
-// vi.hoisted: vi.mock factories are hoisted above ordinary top-level code.
-const { captured, capture } = vi.hoisted(() => {
+const { captured, capture, resetCaptured } = vi.hoisted(() => {
   const captured: Record<string, Record<string, unknown>> = {};
-  const capture = (name: string) => (props: Record<string, unknown>) => {
-    captured[name] = props;
-    return null;
+  return {
+    captured,
+    capture: (name: string) => (props: Record<string, unknown>) => {
+      captured[name] = props;
+      return null;
+    },
+    resetCaptured: () => {
+      for (const key of Object.keys(captured)) delete captured[key];
+    },
   };
-  return { captured, capture };
 });
 
 vi.mock("@/components/SessionList", () => ({
@@ -20,12 +27,6 @@ vi.mock("@/components/SessionList", () => ({
 }));
 vi.mock("@/components/NewSessionDialog", () => ({
   NewSessionDialog: capture("NewSessionDialog"),
-}));
-vi.mock("@/components/DevServers/StartServerDialog", () => ({
-  StartServerDialog: () => null,
-}));
-vi.mock("@/components/NotificationSettings", () => ({
-  NotificationSettings: () => null,
 }));
 vi.mock("@/components/PaneLayout", () => ({ PaneLayout: () => null }));
 vi.mock("@/components/FleetBar/FleetBar", () => ({ FleetBar: () => null }));
@@ -49,9 +50,10 @@ vi.mock("@/stores/fileOpen", () => ({
   fileOpenActions: { requestOpen: vi.fn() },
 }));
 
+beforeEach(resetCaptured);
 afterEach(cleanup);
 
-function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
+function viewProps(overrides: Partial<Props> = {}): Props {
   return {
     sessions: [],
     projects: [],
@@ -63,80 +65,44 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     showNewSessionDialog: false,
     setShowNewSessionDialog: vi.fn(),
     newSessionProjectId: null,
-    showNotificationSettings: false,
-    setShowNotificationSettings: vi.fn(),
     showQuickSwitcher: false,
     setShowQuickSwitcher: vi.fn(),
-    onOpenDispatch: vi.fn(),
-    onOpenAnalytics: vi.fn(),
-    onOpenWorkflows: vi.fn(),
-    onOpenVerdictInbox: vi.fn(),
-    onOpenFleetBoard: vi.fn(),
-    onOpenFleetManagement: vi.fn(),
-    onOpenLiveWall: vi.fn(),
-    onOpenAgentMonitor: vi.fn(),
-    onOpenActivity: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenProjects: vi.fn(),
+    onOpenSessions: vi.fn(),
+    onOpenSearch: vi.fn(),
+    onOpenFiles: vi.fn(),
+    onOpenGit: vi.fn(),
     onShowShortcuts: vi.fn(),
     onShowGuide: vi.fn(),
-    onShowNotes: vi.fn(),
-    onShowCommands: vi.fn(),
-    onShowSharing: vi.fn(),
-    notificationSettings: {} as ViewProps["notificationSettings"],
-    permissionGranted: false,
-    updateSettings: vi.fn(),
-    requestPermission: vi.fn(async () => false),
     attachToSession: vi.fn(),
     openSessionInNewTab: vi.fn(),
     handleNewSessionInProject: vi.fn(),
     handleOpenTerminal: vi.fn(),
     handleSessionCreated: vi.fn(async () => {}),
-    handleStartDevServer: vi.fn(),
-    handleCreateDevServer: vi.fn(async () => {}),
-    startDevServerProject: null,
-    setStartDevServerProjectId: vi.fn(),
     renderPane: () => null,
     ...overrides,
   };
 }
 
-// The 18 nav keys and the view prop each one opens (contract 3.4).
+// The 5 retained footer/palette nav keys and the view prop each one calls.
 const NAV_SOURCE = {
-  onShowAnalytics: "onOpenAnalytics",
-  onShowDispatch: "onOpenDispatch",
-  onShowWorkflows: "onOpenWorkflows",
-  onShowVerdictInbox: "onOpenVerdictInbox",
-  onShowFleetBoard: "onOpenFleetBoard",
-  onShowFleetManagement: "onOpenFleetManagement",
-  onShowLiveWall: "onOpenLiveWall",
-  onShowAgentMonitor: "onOpenAgentMonitor",
-  onShowActivity: "onOpenActivity",
   onShowTasks: "onOpenTasks",
   onShowProjects: "onOpenProjects",
-  onShowNotes: "onShowNotes",
-  onShowCommands: "onShowCommands",
-  onShowSharing: "onShowSharing",
-  onShowNotifications: "setShowNotificationSettings",
   onShowShortcuts: "onShowShortcuts",
   onShowGuide: "onShowGuide",
   onQuickSwitch: "setShowQuickSwitcher",
-} as const satisfies Record<string, keyof ViewProps>;
+} as const satisfies Record<string, PropKey>;
 const NAV_ENTRIES = Object.entries(NAV_SOURCE) as [
   keyof typeof NAV_SOURCE,
-  keyof ViewProps,
+  PropKey,
 ][];
-// The two members that take an argument: both open their panel with `true`.
-const SETTERS = new Set<keyof ViewProps>([
-  "setShowNotificationSettings",
-  "setShowQuickSwitcher",
-]);
 
 describe("MobileView wiring", () => {
   it("gives the touch QuickSwitcher live session statuses, like desktop", () => {
     const sessionStatuses = {
       s1: { status: "waiting" },
-    } as unknown as ViewProps["sessionStatuses"];
+    } as unknown as Props["sessionStatuses"];
     render(<MobileView {...viewProps({ sessionStatuses })} />);
     expect(captured.QuickSwitcher?.sessionStatuses).toBe(sessionStatuses);
   });
@@ -147,6 +113,15 @@ describe("MobileView wiring", () => {
     expect(captured.NewSessionDialog).not.toHaveProperty("onCreateProject");
   });
 
+  it("mounts no push-notification or dev-server dialogs/props", () => {
+    render(<MobileView {...viewProps()} />);
+    expect(captured).not.toHaveProperty("NotificationSettings");
+    expect(captured).not.toHaveProperty("StartServerDialog");
+    const list = captured.SessionList ?? {};
+    expect(list).not.toHaveProperty("onStartDevServer");
+    expect(list).not.toHaveProperty("onCreateDevServer");
+  });
+
   it("closes the drawer after opening Keyboard shortcuts, like every other footer entry", () => {
     const props = viewProps();
     render(<MobileView {...props} />);
@@ -155,7 +130,7 @@ describe("MobileView wiring", () => {
     expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
   });
 
-  it("every footer handler runs its action and closes the drawer", () => {
+  it("every footer handler runs its action, closes the drawer, and shares the palette handlers", () => {
     const props = viewProps();
     render(<MobileView {...props} />);
     expect(Object.keys(captured.SidebarFooter ?? {}).sort()).toEqual(
@@ -165,7 +140,7 @@ describe("MobileView wiring", () => {
       vi.clearAllMocks();
       (captured.SidebarFooter?.[key] as () => void)();
       expect(props[member], key).toHaveBeenCalledTimes(1);
-      if (SETTERS.has(member)) {
+      if (member === "setShowQuickSwitcher") {
         expect(props[member], key).toHaveBeenCalledWith(true);
       }
       expect(props.setSidebarOpen, key).toHaveBeenCalledTimes(1);
@@ -176,12 +151,14 @@ describe("MobileView wiring", () => {
     }
   });
 
-  it("the sidebar top closes the drawer", () => {
+  it("drawer session-list actions close the drawer and carry no excluded destinations", () => {
     const props = viewProps();
     render(<MobileView {...props} />);
     const list = captured.SessionList as Record<string, unknown>;
     const call = (name: string) => (list[name] as () => void)();
     expect(list.collapseLabel).toBe("Close sidebar");
+    expect(list).not.toHaveProperty("onOpenWorkflows");
+    expect(list).not.toHaveProperty("onOpenRuns");
 
     vi.clearAllMocks();
     call("onCollapse");
@@ -196,22 +173,27 @@ describe("MobileView wiring", () => {
       vi.mocked(props.setShowNewSessionDialog).mock.invocationCallOrder[0]
     ).toBeLessThan(vi.mocked(props.setSidebarOpen).mock.invocationCallOrder[0]);
 
-    const actions: [string, keyof ViewProps][] = [
+    // Primary handlers wire to the shared registry callbacks in MobileView.
+    const expectedCalls: [string, PropKey][] = [
       ["onQuickSwitch", "setShowQuickSwitcher"],
       ["onOpenTasks", "onOpenTasks"],
-      ["onOpenWorkflows", "onOpenWorkflows"],
-      ["onOpenRuns", "onOpenFleetBoard"],
       ["onOpenProjects", "onOpenProjects"],
+      ["onOpenSessions", "onOpenSessions"],
+      ["onOpenFiles", "onOpenFiles"],
+      ["onOpenGit", "onOpenGit"],
     ];
-    for (const [prop, member] of actions) {
+    for (const [prop, member] of expectedCalls) {
       vi.clearAllMocks();
       call(prop);
       expect(props[member], prop).toHaveBeenCalledTimes(1);
-      if (SETTERS.has(member)) {
-        expect(props[member], prop).toHaveBeenCalledWith(true);
-      }
       expect(props.setSidebarOpen, prop).toHaveBeenCalledTimes(1);
       expect(props.setSidebarOpen, prop).toHaveBeenCalledWith(false);
     }
+
+    // The drawer's Search row opens the QuickSwitcher palette.
+    vi.clearAllMocks();
+    call("onOpenSearch");
+    expect(props.setShowQuickSwitcher).toHaveBeenCalledWith(true);
+    expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
   });
 });

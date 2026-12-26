@@ -40,10 +40,6 @@ vi.mock("@/lib/client/backend", () => ({
 
 // Keep the render hermetic: stub the heavier children so we don't drag in
 // react-query / server-touching modules.
-vi.mock("@/data/verdict-inbox/useAttentionCount", () => ({
-  useAttentionCount: () => 0,
-}));
-vi.mock("@/components/ContextMeter", () => ({ ContextMeter: () => null }));
 vi.mock("@/components/AutoApproveBadge", () => ({
   AutoApproveBadge: () => null,
 }));
@@ -99,8 +95,6 @@ describe("MobileTabBar — B016 unmount clears the pending navigation timer", ()
         sessions,
         projects,
         viewMode: "terminal" as const,
-        isConductor: false,
-        workerCount: 0,
         onViewModeChange: () => {},
         onSelectSession: () => {},
       })
