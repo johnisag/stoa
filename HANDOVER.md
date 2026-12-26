@@ -59,8 +59,8 @@ Excluded orchestration/admin products were removed end to end: workflows/runs/DA
 - Full unit suite: **245 test files passed; 2,817 tests passed; 3 skipped; 0 failed**.
 - Serialized real PTY suite: **7 test files passed; 53 tests passed; 0 failed**.
 - TypeScript: `npm run typecheck` passed; pre-commit typechecks also passed for every commit.
-- ESLint was clean with zero errors and zero warnings on the integrated rewrite before the small follow-up fixes. Changed follow-up files were linted by their owning agents; rerun the full lint gate before final completion.
-- Production `npm run build` passed on the initial integrated checkpoint. Turbopack emitted 10 dynamic-filesystem tracing warnings; these were warnings, not build failures. Rerun the build on the final tree.
+- ESLint: `npm run lint` passed on the handover tree with zero errors and zero warnings.
+- Production `npm run build` passed on the handover tree. Turbopack emitted 10 dynamic-filesystem tracing warnings; these were warnings, not build failures.
 - Playwright harness agent reported **22 passed, 22 intentionally skipped, 0 failed** across desktop Chromium and Android-sized Chromium emulation. This covered navigation, sidebar, panes, terminal IO, Android IME emulation, containment, Git, and worktrees.
 - Surface pins were regenerated for legitimate script changes; `node scripts/guard-surfaces.mjs` passed during the subsequent commits.
 - The pre-commit hooks ran normally; no hooks were skipped.
@@ -68,7 +68,7 @@ Excluded orchestration/admin products were removed end to end: workflows/runs/DA
 ### Important limits
 
 - Unit and serialized PTY projects were run separately and both passed. Before final completion, rerun the combined `npm test` gate after any remaining code changes.
-- The Playwright result is the browser agent's verified report, not a fresh central rerun after every follow-up commit.
+- The browser agent earlier reported **22 passed, 22 intentionally skipped, 0 failed** across desktop Chromium and Android-sized Chromium emulation. A central rerun at this handover did **not** reproduce that green result: early API containment/Git checks passed, but the Files UI, Git UI, worktree cwd/UI, and dirty-worktree dialog scenarios each hit 1.1-minute timeouts. The rerun was stopped after five minutes rather than waiting through further timeouts, so there is no complete central pass/fail count. Investigate this discrepancy before claiming browser acceptance; the partial log is `%TEMP%\stoa-handover-e2e.log`.
 - Android-sized Chromium is emulation, not physical Android/Gboard/Samsung IME verification.
 - No final local deployment has been performed yet. There is no acceptance URL to hand over.
 - No independent final read-only review has been completed.
@@ -118,6 +118,16 @@ This needs direct reproduction and the smallest correct fix, with a regression t
 - Worktree tests require real temporary Git repositories and must preserve canary files on every refused deletion.
 - Do not clean temporary directories with broad prefix sweeps. Remove only exact paths owned by the test/run.
 
+## Documentation status and remaining corrections
+
+The documentation pass updated `README.md`, `AGENTS.md`, `SECURITY.md`, `.env.example`, `docs/product.md`, `docs/architecture.md`, `docs/api.md`, `docs/setup/README.md`, and `components/StoaGuide.tsx`. These edits reconcile the clean database, scope-less admin tokens, retained routes, task queue behavior, session creation/spawn boundaries, external worktree attach, fail-closed removal, and six-destination navigation with current source.
+
+Documentation is **not fully complete**:
+
+- `docs/acceptance.md` was not edited and still needs a detailed source-accuracy pass. Keep its boxes unchecked and do not add pass claims until the corresponding gates actually pass. Known stale examples include `session_deletions` vs `session_deletion_tombstones`, token scope remnants, task occurrence columns, session POST vs later spawn, external `owned=0` attach behavior, task pause wire-vs-database `nextRunAt`, discard restoring from the index, Files error codes, Worktrees under Settings & tools, and accessible-name/inert drawer browser selectors.
+- One optional `docs/setup/README.md` development note was not added: local `npm test` retries the whole PTY project up to three times unconditionally, `npm run test:pty` runs once, and CI retries only recognized native-crash signatures. Docs-only CI skip patterns do not include `SECURITY.md` or `.env.example`.
+- The documentation agent did not run gates. Central typecheck/lint/unit/PTY/build results in this file predate only the final documentation/text edits; the pre-commit typecheck was rerun when those edits were committed.
+
 ## Residual audit findings
 
 The read-only residual audit completed. It made no edits. Its actionable findings remain for the next session:
@@ -160,4 +170,4 @@ The audit found no other live excluded orchestration product behavior. Keep `com
 
 The code/test handover checkpoint is `ca0bd83f`, followed by the documentation and handover commits recorded in `git log`. The full unit suite is green. The residual audit findings above are intentionally left unapplied so this session can pause at a clean, committed boundary rather than beginning another deletion sweep.
 
-No local deployment, final browser rerun, independent final review, or claim of overall completion is implied by this handover.
+No local deployment, successful final central browser run, independent final review, or claim of overall completion is implied by this handover.

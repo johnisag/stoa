@@ -32,8 +32,8 @@ import {
 
 type Item = { icon: LucideIcon; title: string; blurb: string };
 
-// Exactly the six navigation destinations. Worktrees live inside Sessions and
-// Git below, not in this list.
+// Exactly the six navigation destinations. Worktrees are created/attached in
+// New session and inspected/removed from Settings & tools → Worktrees, not here.
 const DESTINATIONS: Item[] = [
   {
     icon: TerminalSquare,
@@ -51,13 +51,13 @@ const DESTINATIONS: Item[] = [
     icon: CalendarClock,
     title: "Tasks",
     blurb:
-      "Schedules and run history are stored durably on the server, and Run now fires a task by hand. A task has two targets: send a prompt into an existing session, or start a new agent session in a project. Run once at a date and time, every N minutes (5 minutes to 30 days), daily, or weekly at a time of day in a chosen IANA timezone (defaults to this browser's, so daylight-saving shifts are handled). Missed runs skip or catch up once (the latest missed run, under 15 minutes old); a run never queues behind an active one — it skips as overlap. The Stoa server must be running for tasks to fire. Enabling a task never bypasses approval, and Delivered means the prompt was accepted, not that the agent finished.",
+      "Schedules and run history are stored durably on the server, and Run now fires a task by hand. A task has two targets: queue a prompt into an existing session, or persist a new non-shell agent session in a project (always with approval prompts on) and queue its prompt once into that session's idle prompt queue — never as a launch flag. Run once at a date and time, every N minutes (5 minutes to 30 days), daily, or weekly at a time of day in a chosen IANA timezone (defaults to this browser's, so daylight-saving shifts are handled). Missed runs skip or catch up once (the latest missed run, at most 15 minutes old and within the probe limit); a run never stacks behind an active one — timer overlaps skip as overlap. The Stoa server must be running for tasks to fire. Enabling a task never bypasses approval, and Delivered means the prompt was accepted into the queue (or the session and prompt queue were created), not that the agent finished.",
   },
   {
     icon: Search,
     title: "Search",
     blurb:
-      "Search (or Cmd/Ctrl+K) opens the quick switcher for sessions and bounded code search. The Search destination adds file-name, session, project, and task tabs. Content search uses bundled ripgrep inside an approved root, with literal or regex matching and bounded results. Open a match to preview it and jump to that line in Files; binary and unreadable files are reported honestly.",
+      "The Search destination has Content, File names, Sessions, Projects, and Tasks tabs. Content search uses bundled ripgrep inside an approved root, with literal (default) or regex matching and bounded results; clicking a match previews it and asks to open that line in Files (subject to realpath containment). Cmd/Ctrl+K separately opens the quick switcher for jumping to sessions plus bounded code and Claude session-output search modes where available. Binary and oversized files are reported honestly.",
   },
   {
     icon: FolderOpen,
@@ -78,19 +78,19 @@ const WORKTREES: Item[] = [
     icon: GitFork,
     title: "Create or attach a worktree",
     blurb:
-      "In Sessions → New session for a Git repository, turn on Use a git worktree: create a Stoa-owned branch/worktree or attach an existing registered linked worktree from the same repository. The session starts in that worktree, never silently in the source checkout. Attached external worktrees remain unowned and cannot be removed by Stoa.",
+      "In Sessions → New session for a Git repository, turn on Use a git worktree: create a Stoa-owned feature/<slug> branch/worktree under ~/.stoa/worktrees or attach an existing registered linked worktree from the same repository (external checkouts anywhere on disk attach as unowned). Creating or attaching never starts the process until launch/attach, and never falls back to your source checkout. Attached external worktrees (owned = 0) remain unowned and cannot be removed by Stoa.",
   },
   {
     icon: FolderGit2,
     title: "Inspect a worktree",
     blurb:
-      "Worktree rows in Sessions and Git show the branch, a dirty badge for uncommitted changes, ahead/behind counts (↑/↓), and whether a live session is using it (with its name) or it is an orphan. Open the session's tab to read its terminal, or use Git's Changes and History tabs and file diffs to check and commit its work.",
+      "Open Settings & tools → Worktrees for the worktree list under ~/.stoa/worktrees: each row shows branch, a dirty badge, ↑/↓ ahead/behind counts, folder name, and whether a session is using it (by name), it is unused, or it is not Stoa-owned. Worktrees outside that folder are not listed here. In Git, Changes and History and per-file diffs operate on the focused session's own checkout or linked worktree and show base-checkout drift as context only.",
   },
   {
     icon: ShieldCheck,
     title: "Safe worktree removal",
     blurb:
-      "Removal is available only for Stoa-owned worktrees with no session using them, and requires typing the exact path to confirm. Stoa refuses dirty, untracked, ignored, nested-repository, unmerged, locked, junction/symlink-escaped, or otherwise uncertain content. Removal uses Git's non-forced worktree removal and never deletes a source checkout or arbitrary folder.",
+      "Removal is available only for Stoa-owned (owned = 1) worktrees inside ~/.stoa/worktrees with no session referencing them, and requires ticking Remove on the row, typing the exact path, and confirming (branch deletion is optional, on by default for feature/ branches). Stoa refuses dirty, untracked, ignored-only, nested-repository, ahead/unmerged, locked/prunable, symlink/junction-escaped, or otherwise uncertain content — and removal is never triggered by deleting a session or project. Removal uses Git's non-forced worktree remove and never deletes a source checkout or arbitrary folder.",
   },
 ];
 
@@ -99,13 +99,13 @@ const PANES_AND_NAVIGATION: Item[] = [
     icon: LayoutGrid,
     title: "Persistent tabs",
     blurb:
-      "Every session and view lives in a tab inside a pane, and a pane always keeps at least one tab (the last tab has no close button). Open tabs, the active tab per pane and the pane layout are saved in this browser and restored on reload. Hidden tabs stay mounted, so terminals keep running and views keep their state. Opening a view that already has a tab in that pane focuses it instead of adding a duplicate.",
+      "Every session and view lives in a tab inside a pane, and a pane always keeps at least one tab (the last tab has no close button). Open tabs, the active tab per pane and the pane layout are saved in this browser and restored on reload. Non-terminal view tabs stay mounted while hidden so they keep their state; inactive terminal tabs unmount their terminal view (the session process keeps running) and repaint from a coherent snapshot when you return. Opening a view that already has a tab in that pane focuses it instead of adding a duplicate.",
   },
   {
     icon: Split,
-    title: "1, 2 or 4-pane splits",
+    title: "1 to 4 pane splits",
     blurb:
-      "On desktop, Split right on the pane bar and Split down in the pane's More (…) menu build 1-, 2- or 4-pane layouts (and nested mixes), capped at 4 panes — split buttons disable once you reach four. Drag the dividers to resize (each pane keeps a sensible minimum width), and Close pane in More merges back toward one. Click a pane to focus it: Files, Git and view toggles act on the focused pane. Phones render a single focused pane with splits disabled.",
+      "On desktop, Split right on the pane bar and Split down in the pane's Pane actions (…) menu build 1- to 4-pane layouts (including 3-pane splits), capped at 4 panes — split buttons disable once you reach four. Drag the dividers to resize (each pane keeps a sensible minimum width), and Close pane in Pane actions merges back toward one. Click a pane to focus it: Files, Git and view toggles act on the focused pane. Phones render a single focused pane with splits disabled.",
   },
   {
     icon: Columns3,
@@ -132,13 +132,13 @@ const TERMINAL_BASICS: Item[] = [
     icon: Copy,
     title: "Copy on desktop",
     blurb:
-      "Highlight text and press Cmd+C (Mac) or Ctrl+C — Ctrl+C copies only when there is a selection, otherwise it still interrupts the running program — and Cmd/Ctrl+A selects all. Full-screen terminal apps capture mouse drags, so click Select text to copy on the tab bar to enter a selection mode, then Copy copies to the clipboard and Add selection to agent inserts the text into the agent's prompt without pressing Enter.",
+      "Highlight text and press Cmd+C (Mac) or Ctrl+C — Ctrl+C copies only when there is a selection, otherwise it still interrupts the running program — and Cmd/Ctrl+A selects all. Full-screen terminal apps capture mouse drags, so click Select text to copy in Pane actions (…) to enter selection mode: Copy copies to the clipboard, Add to agent (menu item Add selection to agent) inserts the text into the agent's prompt without pressing Enter, and Done exits.",
   },
   {
     icon: ClipboardPaste,
     title: "Paste cleanly",
     blurb:
-      "Paste with Ctrl/Cmd+V or the tab bar's More (…) → Paste from clipboard. Multi-line text goes in as one bracketed paste rather than executing line by line, and a clipboard image uploads and inserts its file path. If the browser won't hand over clipboard contents directly, Stoa opens a Paste text box where you can paste manually.",
+      "Paste with Ctrl/Cmd+V or Pane actions (…) → Paste from clipboard. Multi-line text goes in as one bracketed paste rather than executing line by line, and a clipboard image uploads and inserts its file path. If the browser won't hand over clipboard contents directly, Stoa opens a Paste text box where you can paste manually.",
   },
   {
     icon: Hand,
@@ -150,7 +150,7 @@ const TERMINAL_BASICS: Item[] = [
     icon: Smartphone,
     title: "Mobile IME & Compose",
     blurb:
-      "Stoa turns off soft-keyboard auto-capitalization, autocorrect and spellcheck on the terminal input and normalizes mobile Enter to a carriage return, so typing git status isn't silently rewritten to Git status and Enter submits reliably. Multi-line input-method commits land through bracketed paste. For long prompts or careful editing, tap the Compose (pen) button on the top bar to write in a roomy full-screen editor that sends straight to the session.",
+      "Stoa turns off soft-keyboard auto-capitalization, autocorrect and spellcheck on the terminal input and normalizes mobile Enter to a carriage return, so typing git status isn't silently rewritten to Git status and Enter submits reliably. Multi-line input-method commits land through bracketed paste. For long prompts or careful editing, tap the Compose prompt button on the tab bar to write in a roomy full-screen editor that sends straight to the session.",
   },
 ];
 
@@ -180,7 +180,8 @@ function Group({ title, items }: { title: string; items: Item[] }) {
  * Guide — a plain-English tour of Stoa's six navigation destinations (Sessions,
  * Projects, Tasks, Search, Files, Git) and the everyday controls around them:
  * persistent tabs and pane splits, terminal copy/paste and mobile input, and the
- * sidebar/drawer. Worktrees are explained as part of Sessions and Git.
+ * sidebar/drawer. Worktrees are explained as worktree-backed Sessions plus the
+ * Settings & tools → Worktrees dialog, not as a seventh navigation destination.
  */
 export function StoaGuide({
   open,
@@ -205,7 +206,7 @@ export function StoaGuide({
         <div className="flex flex-col gap-5 overflow-y-auto py-3">
           <Group title="The six destinations" items={DESTINATIONS} />
           <Group
-            title="Worktrees — inside Sessions & Git, not a separate destination"
+            title="Worktrees — created in Sessions, managed in Settings & tools (not a nav tab)"
             items={WORKTREES}
           />
           <Group

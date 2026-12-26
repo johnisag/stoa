@@ -8,26 +8,30 @@ machines or private tailnets — do not expose Stoa to a public network.
 ## Authentication and scopes
 
 Token auth is on by default. The server token comes from `STOA_TOKEN` or the
-auto-generated `$STOA_HOME/token` file (default `~/.stoa/token`, mode `0600`).
-`STOA_AUTH=off` disables token checks; never use it on a network.
+auto-generated `$STOA_HOME/token` file (default `~/.stoa/token`, mode `0600` on
+POSIX). `STOA_AUTH=off` disables token checks; never use it on a network.
 
 - **Trust policy:** loopback connections are trusted without a token unless
   `STOA_REQUIRE_AUTH=1`. `STOA_TRUST_TAILSCALE=1` opts into trusting Tailscale
-  IPv4 CGNAT (`100.64.0.0/10`) and IPv6 ULA (`fd7a:115c:a1e0::/48`) peers.
-- **Presenting a token:** any one of:
+  IPv4 CGNAT (`100.64.0.0/10`, including `::ffff:` mapped form) and IPv6 ULA
+  (`fd7a:115c:a1e0::/48`) peers. Trusted peers bypass token checks even if they
+  send an invalid token.
+- **Presenting a token:** any one of (checked Bearer, then cookie, then query):
   - `Authorization: Bearer <token>` (master token or admin device token);
-  - Cookie `stoa_token` (same value);
-  - `?token=<token>` in the URL query. On HTTP, a valid `?token=` sets the
-    `HttpOnly` cookie and returns `302` to the same local path without `token`
-    in the query (so the secret leaves browser history). On WebSocket upgrades
-    it authenticates the upgrade directly.
-- **Cookie:** `stoa_token=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`
+  - Cookie `stoa_token` (same value, URI-encoded in the cookie);
+  - `?token=<token>` in the URL query (first value only). On HTTP, a valid
+    `?token=` sets the `HttpOnly` cookie and returns `302` to a safe local path
+    without `token` in the query (remaining query params preserved). On
+    WebSocket upgrades it authenticates the upgrade directly with no redirect.
+- **Cookie:** `stoa_token=<encodeURIComponent(token)>; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`
   (plus `Secure` when `X-Forwarded-Proto` is `https`).
 - **Scope:** every authenticated credential and every trusted connection
-  resolves to the single `admin` scope. There are no read-only tokens.
-  Handlers guarded by `requireAdmin` verify the server-set admin scope and
-  return `403 { "error": "admin token required" }` otherwise. Failed HTTP or
-  WebSocket token auth returns `401`.
+  resolves to the single `admin` scope (`auth_tokens` has no `scope` column).
+  `server.ts` deletes any client `x-stoa-scope` header and sets it to `"admin"`
+  on every admitted HTTP request; handlers guarded by `requireAdmin` check that
+  header and return `403 { "error": "admin token required" }` when it is not
+  `"admin"`. Failed HTTP or WebSocket token auth returns `401`. Routes that do
+  not call `requireAdmin` in-route are still gated by `server.ts`'s auth check.
 - **WebSocket Origin check:** upgrades allow either no `Origin` header
   (non-browser clients) or an `Origin` matching the request `Host` or an entry
   in `STOA_ALLOWED_ORIGINS` (comma-separated). Disallowed origins get `401` even
@@ -70,9 +74,12 @@ fields. Malformed JSON bodies fail with `400`.
 | `503`  | Session backend unavailable or could not stop a process cleanly                                    |
 
 Task routes use machine-readable `code` values where applicable:
-`INVALID_SCHEDULE` (`422`), `TARGET_UNAVAILABLE` (`404`),
-`REVISION_CONFLICT` (`409`, with `current: { version, updatedAt }`), and
-`OVERLAP_CONFLICT` (`409`, with `activeOccurrenceId`).
+`INVALID_SCHEDULE` (`422` from service `fieldError`, though default-constructed
+`ScheduleValidationError` without a code omits `code`), `TARGET_UNAVAILABLE`
+(`404`), `REVISION_CONFLICT` (`409`, with `current: { version, updatedAt }`), and
+`OVERLAP_CONFLICT` (`409`, with `activeOccurrenceId`). Some task action-kind or
+field errors surface `404` with no `code` (e.g. `GET /api/tasks/[id]` unknown id
+returns `404 { "error": "not found" }`).
 
 ### Structured argv and command failures
 
@@ -106,10 +113,14 @@ values, and recorded worktree paths (`worktrees.path`).
 ### Destructive confirmation
 
 - **Worktree removal** (`DELETE /api/worktrees`) requires `confirm: true` and
-  `confirmation` exactly equal to the `path` string, refuses attached worktrees,
-  and never force-deletes or removes a source checkout.
-- **Git discard** (`POST /api/git/discard`) is a single-file operation only and
-  refuses `confirm: false`. Discarding unstaged/untracked work cannot be undone.
+  `confirmation` exactly equal to the sent `path` string, an `owned = 1` row, and
+  zero referencing sessions, and never force-deletes or removes a source
+  checkout. Optional branch deletion (`deleteBranch` defaults to `true` on this
+  route) only tries non-force `git branch -d` on merged `feature/` branches.
+- **Git discard** (`POST /api/git/discard`) is a single-file operation only:
+  `confirm` must be omitted or literal `true` (any other value, including
+  `false` or `"true"`, is `400`). Discarding unstaged work cannot be undone
+  (tracked files are restored from the index via `git checkout -- <file>`).
 - **Task deletion** (`DELETE /api/tasks/[id]`) permanently deletes the task and
   all of its occurrence history. Pause a task instead to stop future runs while
   keeping the task and history.
@@ -156,39 +167,78 @@ Creating a fresh worktree or attaching to an existing one happens through
 
 - **Create:** `useWorktree: true` with required non-blank `featureName` (`400`
   if missing) and optional `baseBranch` (default `"main"`, must not start with
-  `-` or contain NUL). The session runs with cwd set to the created worktree and
-  a `worktrees` row with `owned = 1` (Stoa-owned).
-- **Attach:** `existingWorktreePath` names a canonically registered linked
-  worktree belonging to the repository named by `projectId` (or
-  `workingDirectory`). External worktrees are allowed; the main checkout is
-  rejected. It must be live in `git worktree list` and not already attached to
-  another session (`409`). Client branch metadata is ignored; Git's registered
-  branch is authoritative. The `worktrees` row is recorded with `owned = 0` so
-  it is never removed by `DELETE /api/worktrees`. Attach never auto-registers a
-  project and never falls back to the source directory.
+  `-` or contain NUL). Stoa creates a worktree on a `feature/<slug>` branch under
+  `~/.stoa/worktrees` (anchored to OS home, not custom `STOA_HOME`), records a
+  `worktrees` row with `owned = 1`, and sets session cwd to that worktree path.
+  `createWorktree` removes partial worktree state via non-force
+  `git worktree remove` if its own `git worktree add` or `worktrees` row insert
+  fails; any worktree failure fails `POST /api/sessions` with `400`/`403` and
+  never falls back to the source checkout.
+- **Attach:** `existingWorktreePath` (also sets `useWorktree`) names a canonically
+  registered linked worktree belonging to the same main repository as the
+  project named by `projectId` (or `workingDirectory` if `projectId` omitted).
+  External worktrees are allowed **anywhere on disk** (not restricted to Stoa's
+  worktrees root); the main checkout is rejected (`400`). Path must exist on
+  disk, be live in `git worktree list --porcelain`, and share the repository's
+  `getMainRepoPath` (`403` on wrong repo or unregistered path). Client branch
+  metadata is ignored; Git's registered branch is authoritative. The `worktrees`
+  row is upserted with `owned = 0` on new rows (`MAX(owned)` never downgrades an
+  existing `owned = 1` row) and must not already be referenced by any session
+  (`worktree_id` or normalized `worktree_path`/`working_directory` → `409`).
+  Attach never auto-registers a project and never falls back to the source
+  directory. Note `POST /api/sessions` never starts a process itself: process
+  launch happens later via tmux `/launch` or PTY WebSocket `attach` with `spawn`.
 
 ### `/api/worktrees`
 
-- **`GET /api/worktrees`** → `{ worktrees }`. Each row is a Stoa-managed worktree:
-  `{ path, branch, projectId, projectName, attached, sessionId, sessionName, dirty, ahead, behind }`
-  (`projectId`/`projectName` identify the main repository path and basename;
-  `attached` is true when any session references the worktree). Sorted orphans
-  (`attached: false`) first, then by repository name and branch.
+- **`GET /api/worktrees`** → `{ worktrees }`. Scans directory entries directly
+  inside Stoa's managed worktrees directory (`~/.stoa/worktrees`) and returns
+  enriched rows:
+  `{ path, branch, projectId, projectName, attached, sessionId, sessionName, dirty, ahead, behind, owned }`.
+  `projectId`/`projectName` here identify the main repository root path (or `""`)
+  and its basename; `owned` is a boolean (`true` only when backed by an
+  `owned = 1` DB row); `attached` is true when any session references the
+  worktree by `worktree_id`, `worktree_path`, `working_directory`, or
+  `current_directory` (including subdirectories). `dirty` is an advisory
+  staged/unstaged/untracked count check (removal separately checks ignored
+  files). Sorted orphans (`attached: false`) first, then by project name and
+  branch. An attached external worktree outside `~/.stoa/worktrees` has a
+  `worktrees` DB row but is not listed here (it does appear in
+  `POST /api/git/check`'s `worktrees` list).
 - **`DELETE /api/worktrees`** — explicit removal of one Stoa-owned, unreferenced
   worktree. Body:
   `{ path, confirm: true, confirmation, deleteBranch? }`.
   - `path`: absolute path (required, no NUL); `confirm` must be literal `true`;
-    `confirmation` must be a non-empty string exactly equal to `path` (`400`
-    otherwise). `deleteBranch` is an optional boolean (default `true`).
-  - Requires a Stoa-owned (`owned = 1`) `worktrees` record — unknown paths or
-    externally attached (`owned = 0`) worktrees fail with `409`. Paths outside
-    Stoa's managed worktree directory fail with `400`.
-  - Refuses any worktree still referenced by a session (`worktree_id`,
-    `worktree_path`, `working_directory`, or `current_directory`, including
-    subdirectories) with `409`, and fails closed on dirty/untracked/ignored/
-    nested-repo/link/unmerged-commit safety checks (`400`/`409` from
-    verification). Never force-deletes.
-  - Response: `200 { success: true }`.
+    `confirmation` must be a non-empty string strictly equal to the sent `path`
+    string (`400` otherwise). `deleteBranch` is an optional boolean (`400` for
+    non-boolean), default `true` on this route.
+  - Requires a Stoa-owned (`owned = 1`) `worktrees` record (`409` for unknown or
+    `owned = 0` rows) and a Stoa-worktrees-root path (`isStoaWorktree` → `400`
+    outside it). Refuses any worktree referenced by any session (`worktree_id`,
+    `worktree_path`, `working_directory`, or `current_directory` including
+    subdirectories) with `409`.
+  - Revalidates fail-closed before removal: real (non-symlink) root and target
+    strictly inside `~/.stoa/worktrees` with exact canonical mapping; `.git`
+    gitfile and linked-worktree gitdir/common-dir checks; DB `repository_path`
+    common-dir match (`409` mismatch); single current non-bare, non-prunable,
+    non-locked `git worktree list` entry (`409`), not main checkout, server cwd
+    not inside target; `git status --porcelain=v1 -z --untracked-files=all --ignored`
+    empty (`409` on dirty/untracked/ignored or status failure); no nested `.git`
+    (other than root gitfile), broken/escaping/self-pointing symlinks, special
+    non-file/non-dir entries, or >100,000 walk entries; non-detached branch HEAD
+    on safe branch name with `rev-parse` SHA and at least one resolvable base
+    commit (`main`/`master`/default branch refs and `origin/` refs) and HEAD
+    proven ancestor of a base via `merge-base --is-ancestor` (exit 0; any exit
+    code other than 1 refuses `409`). Refusals return `400` or `409`; unexpected
+    errors return `500`.
+  - Runs non-force `git worktree remove -- <canonicalPath>` (`409` and keeps
+    worktree on failure), refuses if directory remains (`409`), runs best-effort
+    `git worktree prune`, and deletes the DB `worktrees` row. If `deleteBranch`
+    and branch starts with `feature/`, runs non-force `git branch -d -- <branch>`.
+  - Response: `200 { success: true, branchDeleted, warning? }` — if branch
+    deletion fails after the worktree was removed, worktree removal still stands
+    and response has `branchDeleted: false` plus `warning` (and the UI shows the
+    warning). Session deletion never calls this endpoint.
 
 ## Sessions
 
@@ -211,34 +261,47 @@ and only applies to providers with a verified bypass flag.
   all session rows; `homeDir` and `isWindows` give clients platform path
   context).
 - **`POST /api/sessions`** → `201 { session, initialPrompt? }` (creation
-  semantics in `lib/session-service.ts`).
-  - Fields: `name?`, `workingDirectory?` (defaults to the explicit project's
+  semantics in `lib/session-service.ts`; persists DB row and optional Git
+  worktree, **does not spawn a process** — process start happens via tmux
+  `/launch` or PTY WebSocket `attach` with `spawn`).
+  - Removed legacy fields `budgetUsd` or `playbookId` fail first with
+    `400 { error, code: "REMOVED_FIELD", field }`.
+  - Fields: `name?` (control-stripped, ≤200 chars, else default `Session N` or
+    `featureName`), `workingDirectory?` (defaults to the explicit project's
     `directory` when `projectId` is given, else `"~"`), `projectId?` (see
     [folder rules](#projects-and-working-directory-invariants)), `agentType?`
-    (default `"claude"`; unknown value → `400`), `model?`, `autoApprove?`
-    (default `false`), `initialPrompt?` (string ≤100,000 chars; `400` on a
-    `shell` session or over cap), `settingsFile?` (a settings file _name_ in the
-    Claude config directory, e.g. `settings-kimi.json`, never an arbitrary
-    path; `claude` only), and worktree options (see [Worktrees](#worktrees)).
-  - `model`: non-blank values must pass `isSafeModel` and not start with `-`
-    (`400` otherwise); blank/omitted or foreign static-catalog tokens on
-    free-text agents resolve through `resolveModelForAgent` to the provider
-    default. Providers with no launch model flag (such as `shell`) reject a
-    non-blank `model` with `400` and store `null`.
-  - `autoApprove`: only honored when the provider supports a full bypass
+    (default `"claude"`; unknown/non-string value → `400`), `model?`,
+    `autoApprove?` (default `false`), `initialPrompt?` (string ≤100,000 chars;
+    `400` on non-string, non-blank `shell` prompt, or over cap), `settingsFile?`
+    (a settings file _name_ in the Claude config directory, e.g.
+    `settings-kimi.json`, never an arbitrary path; `claude` only — non-Claude
+    non-default `settingsFile` is `400`; empty/default name stores `null`, stored
+    value on `session.settings_file` is the resolved file path), and worktree
+    options (see [Worktrees](#worktrees)).
+  - `model`: non-blank values must not start with `-` and must pass `isSafeModel`
+    (`400` otherwise) and are resolved via `resolveModelForAgent` (static
+    catalogs fall back to safe default for foreign tokens; free-text models pass
+    through). Blank/omitted resolves to provider default (`null` if none).
+    Providers with no launch model flag (`shell`, `opencode`) reject a non-blank
+    `model` with `400` and store `null`.
+  - `autoApprove`: only honored when the provider has a bypass flag
     (`approval_mode` becomes `"full-bypass"`); for `shell` or providers without
-    a bypass flag it is stored as `false` (`approval_mode: "prompt"`), never an
-    error.
-  - **Initial prompt delivery:** for providers with a launch prompt flag, the
-    composed prompt is returned as `initialPrompt` in the response for first
-    launch; for providers without one, Stoa enqueues it server-side into the
-    prompt queue (idempotency key = session id) and omits `initialPrompt` so it
-    is never delivered twice.
+    a bypass flag it is stored as `auto_approve: 0`, `approval_mode: "prompt"`,
+    never an error.
+  - **Initial prompt delivery (interactive):** non-blank `initialPrompt` is
+    composed (with worktree cwd guardrails for worktree sessions). For
+    providers with `initialPromptFlag !== undefined` (`claude` positional,
+    `codex` positional, `opencode --prompt`, `qwen --prompt-interactive`), the
+    composed prompt is returned as `initialPrompt` in the `201` response for
+    first launch only (reconnects omit it); for providers without one
+    (`hermes`, `kilo`, `kimi`, `prime`, `freehand`), Stoa enqueues it immediately
+    server-side via `enqueuePromptIdempotent(session.id, composed, session.id)`
+    and omits `initialPrompt` so it is never delivered twice by this path.
   - An unfiled (`project_id: null`) non-worktree session's cwd must be an
-    existing directory (`400` otherwise) and resolve by realpath under home
-    or a registered project root (`403` outside them). Worktree failures
-    return an error (`400`/`403`) instead of running in the source checkout;
-    an already-attached worktree attach fails with `409`.
+    existing directory (`400` otherwise) and resolve by realpath under home or
+    a registered project root (`403` outside them). Worktree failures return an
+    error (`400`/`403`) instead of running in the source checkout; an
+    already-referenced worktree attach fails with `409`.
 - **`GET /api/sessions/[id]`** → `{ session }`; `404` unknown.
 - **`PATCH /api/sessions/[id]`** — optional `name`, `status`, `workingDirectory`,
   `projectId` → `{ session }`.
@@ -246,24 +309,32 @@ and only applies to providers with a verified bypass flag.
     `feature/` branch where applicable; conflicts on reserved backend names
     return `409`. Invalid name or `status` → `400` (`status` one of `"idle" |
 "running" | "waiting" | "error" | "dead"`).
-  - `projectId: null` (or `""`) unfiles the session (cwd and any worktree path
-    must lie under home, else `403`); a non-empty `projectId` moves it to an
-    existing project whose root contains the session's cwd and worktree path
-    (`400` unknown project, `403` outside it), without auto-registering.
+  - `projectId: null`, `""`, or `"uncategorized"` unfiles the session (cwd and
+    any worktree path must lie under home, else `403`); a non-empty
+    `projectId` moves it to an existing project whose root contains the
+    session's cwd and worktree path (`400` unknown/non-string project, `403`
+    outside it), without auto-registering.
   - `workingDirectory` must exist as a directory (`400`) and is realpath-contained
     against the target project root (or home when unfiled/unfiling → `403`
     outside). Changing only `workingDirectory` on a non-worktree agent session
     (not `shell`) can re-file it to the destination folder's project while
     keeping the requested folder as cwd. `404` unknown session, `409` while a
     deletion is in progress.
-- **`DELETE /api/sessions/[id]`** → `{ success: true }`. Writes durable deletion
-  tombstones for the session id and backend keys first, stops the session's
-  backend process, deletes only that session row (child fork links become
-  unlinked via `ON DELETE SET NULL`), and clears its prompt queue. Never deletes
-  worktrees, folders, projects, or other sessions on disk — reclaim an orphaned
-  Stoa-owned worktree explicitly with `DELETE /api/worktrees`. Errors: `404`
-  unknown, `409` deletion rejected or restricting dependents, `503` backend
-  process could not be stopped (tombstones stay committed so retry is safe).
+- **`DELETE /api/sessions/[id]`** → `{ success: true }`. Claims deletion by
+  committing `session_deletion_tombstones` rows (covering primary and canonical
+  backend keys, enforced by insert/update fence triggers on `sessions`) in an
+  immediate transaction first, stops the session's backend process
+  (`getSessionBackend().kill(backendKeyForSession(session))`), deletes only
+  that session row (child fork links and `project_id` become `NULL` via
+  `ON DELETE SET NULL`), and clears its in-memory prompt queue. Tombstones stay
+  permanently. Never deletes worktrees, folders, projects, other sessions, or
+  `queue_prompt` task rows (those tasks disable themselves with target-gone
+  `lastError` on their next timer fire or fail `404 TARGET_UNAVAILABLE` on
+  manual `run`); reclaim an orphaned Stoa-owned worktree explicitly with
+  `DELETE /api/worktrees`. Errors: `404` unknown session, `409` deletion
+  rejected (tombstone claim failure or restricting external FK reference),
+  `503` backend process could not be stopped (tombstones stay committed so a
+  retry resumes safely).
 
 ### Launch, read, status, send-keys, fork, queue, diff
 
@@ -304,10 +375,12 @@ and only applies to providers with a verified bypass flag.
   `201 { session, forkMode, seeded }`:
   - `forkMode: "native"` (providers with native fork support): branches the
     parent conversation on first attach via resume + fork flags (`seeded: false`).
-  - `forkMode: "scrollback"` (other agents): launches fresh and enqueues a
-    bounded seed from the parent's recent rendered scrollback into the new
-    session's idle-boundary prompt queue; `seeded` reports whether a non-empty
-    seed was queued (a dead/unreadable parent degrades to an unseeded session).
+  - `forkMode: "scrollback"` (the eight non-native-fork agents): launches fresh
+    and enqueues a bounded seed into the new session's idle prompt queue from
+    up to 200 rendered parent scrollback lines (control-stripped transcript tail
+    capped at 16,000 code points plus fixed header/footer wrapper text);
+    `seeded` is true only when a non-empty seed was queued (capture failure or
+    blank parent degrades to an unseeded fresh session).
   - `forkMode: null` for `shell`: fresh plain shell in the same directory, no
     prompt seed (`seeded: false`).
 
@@ -324,9 +397,12 @@ and only applies to providers with a verified bypass flag.
   - `GET` → pending prompts; `404` unknown session.
   - `POST` body `{ text, clientId? }` → updated `{ queue }`. `text` must be a
     non-blank string up to 100,000 characters (`400` empty, `413` too long).
-    `clientId` (optional string ≤200 chars) makes replays idempotent.
+    `clientId` (optional string ≤200 chars) makes replays idempotent via
+    `enqueuePromptIdempotent` (longer or non-string values are ignored without
+    error; seen-key cache holds at most 1,000 keys FIFO per process).
   - `PATCH` body `{ action: "remove" | "up" | "down", index, text? }` → updated
-    `{ queue }`. `index` must be a non-negative integer (`400`). When `text` is
+    `{ queue }`. `index` must be a non-negative integer (`400`); unknown `action`
+    is `400` (malformed JSON body is treated as `{}` → `400`). When `text` is
     supplied, the operation is a no-op if that item is no longer at `index`
     (protects against racing an idle dispatch).
   - `DELETE` → `{ queue: [] }` (clears pending items; does not kill the session
@@ -353,35 +429,54 @@ Exactly two kinds are accepted; unknown kinds or extra fields (such as
 `422 INVALID_SCHEDULE`.
 
 - **`queue_prompt`** — `{ kind: "queue_prompt", sessionId, prompt }`.
-  Queues `prompt` for an existing session, delivered through the idle-boundary
-  prompt queue (never pasted over an open prompt). `sessionId` must name a live
-  session (`status !== "dead"`), and `prompt` is non-empty after stripping
-  control characters (max 20,000 characters).
+  Queues `prompt` for a target session whose DB `status !== "dead"` (row must
+  exist at write/preflight; process liveness is checked at terminal delivery),
+  delivered through the idle-boundary prompt queue (never pasted over an open
+  prompt or rate-limit notice). `sessionId` is a non-blank string; `prompt` is a
+  trimmed non-blank string with `prompt.length` at most 20,000 characters
+  (interior control characters are not stripped by `validateTaskPrompt` — only
+  `trim()` is applied).
 - **`create_session`** — `{ kind: "create_session", projectId, agentType, model, name, prompt }`
-  (`projectId` is required; `agentType` defaults to `"claude"` and must be one
-  of the nine agent ids — `shell` is rejected; `model` defaults to `null`;
-  `name` defaults to `""` and is capped at 80 characters). `prompt` is required,
-  non-empty after control-character stripping and at most 20,000 characters.
-  Creates a session in a **registered project** (`project.directory` as cwd,
-  never auto-registering a project) and delivers `prompt` **exactly once**
-  through the idle-boundary prompt queue (idempotency key = occurrence id, never
-  also in launch argv). `model` must be null or pass `isSafeModel` (models
-  outside a static catalog fall back to `null`).
+  (`projectId` required non-blank string; `agentType` defaults to `"claude"` and
+  must be one of the nine agent ids — `shell` or unknown ids rejected `422`;
+  `model` defaults to `null`; `name` optional string, control-stripped and
+  capped at 80 chars, default `""`; `prompt` required trimmed non-blank string
+  at most 20,000 characters). Target project must exist in `projects` at write
+  (`404 TARGET_UNAVAILABLE`) and still exist at execution (`project.directory`
+  used as cwd, never auto-registering a project). `createTaskSession` names the
+  session row `` `Task ${agentType}` `` — `action.name` is validated and hashed
+  on the task definition but not passed into session naming today. Prompt is
+  delivered **exactly once** to the new session via
+  `enqueuePromptIdempotent(session.id, prompt, occurrenceId)` into the
+  idle-boundary prompt queue (dedupe key `occurrenceId` per session in the
+  1,000-key FIFO set; **never also in launch argv or a launch prompt flag**),
+  and `occurrence.sessionId` records the session. `delivered` means session
+  row provenance plus queue acceptance — not that the prompt was pasted into a
+  running process or that the agent finished. Model must be `null`/blank or pass
+  `isSafeModel` (≤200 chars; non-catalog models on static-catalog agents fall
+  back to `null` at write; execution re-resolves via `resolveStoredModel`, which
+  rejects leading `-` or unsupported `modelFlag` with a `SessionCreateError`
+  that settles the occurrence `failed` `EXECUTOR_FAILED`).
   **Auto-approve is hard-wired off on the server** (`auto_approve = 0`,
-  `approval_mode = "prompt"`, also enforced by SQLite triggers on task-linked
-  rows) — client flags, models, or settings cannot turn permission bypass on.
+  `approval_mode = "prompt"`, also enforced by SQLite `BEFORE INSERT` and
+  `BEFORE UPDATE` triggers `trg_sessions_task_approval_insert` /
+  `trg_sessions_task_approval_update` on any row with non-null
+  `task_occurrence_id` — not by a table `CHECK`) — client flags, models,
+  profiles, or settings cannot turn permission bypass on. `createTaskSession`
+  persists the row and prompt in/adjacent to one immediate transaction and
+  starts no process itself.
 
 ### Schedule rules (`schedule`)
 
 Four rule kinds, computed with pure rule helpers (`lib/schedule-rules.ts`),
 never host-local ad-hoc offsets. Unknown fields inside `schedule` are rejected.
 
-| Kind       | Fields                       | Constraints                                                                                         |
-| ---------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
-| `once`     | `runAt`                      | Future UTC ISO instant with explicit `Z` or offset                                                  |
-| `interval` | `everyMinutes`, `anchorAt`   | Integer 5–43,200 minutes; `anchorAt` a UTC ISO instant                                              |
-| `daily`    | `hour`, `minute`             | `hour` 0–23, `minute` 0–59; requires `timezone`                                                     |
-| `weekly`   | `weekdays`, `hour`, `minute` | Non-empty `weekdays` of ISO weekdays 1 (Mon)–7 (Sun); `hour`/`minute` as above; requires `timezone` |
+| Kind       | Fields                       | Constraints                                                                                                       |
+| ---------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `once`     | `runAt`                      | ISO instant with explicit `Z` or `±HH:MM` offset (or `YYYY-MM-DD`), future at write; normalized to UTC ISO `...Z` |
+| `interval` | `everyMinutes`, `anchorAt`   | Integer 5–43,200 minutes; `anchorAt` UTC ISO instant (`Z`/offset or `YYYY-MM-DD`), normalized to UTC ISO          |
+| `daily`    | `hour`, `minute`             | `hour` 0–23, `minute` 0–59; requires `timezone`                                                                   |
+| `weekly`   | `weekdays`, `hour`, `minute` | Non-empty `weekdays` of ISO weekdays 1 (Mon)–7 (Sun); `hour`/`minute` as above; requires `timezone`               |
 
 - `timezone` must be a valid IANA zone name (e.g. `"Europe/Athens"`) for `daily`
   and `weekly` wall-clock rules, and may be omitted or `null` for `once` and
@@ -396,36 +491,51 @@ never host-local ad-hoc offsets. Unknown fields inside `schedule` are rejected.
 - Tasks fire **only while the Stoa server process is running**, and at most one
   active occurrence per task runs at a time. Overlapping timer instants are
   recorded as `skipped_overlap` rather than stacked.
-- **Pause** stops future timer fires and never kills a session, kills an
-  in-flight turn, or cancels a running `dispatching` occurrence.
-- **Resume** re-arms the next future instant from now without replaying missed
-  backlog. A spent `once` rule re-arms only if a future instant exists (otherwise
-  the task stays disabled with `nextRunAt: null`).
+- **Pause** stops future timer fires (`enabled = false`) and never kills a
+  session, an in-flight turn, or an active `dispatching` occurrence. On the wire
+  `task.nextRunAt` is `null` whenever `enabled` is false (`wireTask` maps
+  disabled rows to `nextRunAt: null`), while the stored `next_run_at` column is
+  left as-is until resume or cadence advance.
+- **Resume** preflights target availability (`404 TARGET_UNAVAILABLE` if gone)
+  and re-arms the next future instant from now without replaying missed
+  backlog. A spent `once` rule has no future instant and stays disabled
+  (`enabled: false`, `nextRunAt: null`).
 - **Run now** creates a manual occurrence at the current version without
-  changing `enabled` or the cadence. It refuses overlap with an active
-  (`dispatching`) occurrence of the same task (`409 OVERLAP_CONFLICT` with
-  `activeOccurrenceId`).
-- **Missing timer target:** if a due timer fire finds its target session
-  deleted/`dead` or its target project removed, the task is disabled
-  (`enabled: false`, bounded `lastError`) rather than failing on every fire.
-  A manual `run` on an unavailable target returns `404 TARGET_UNAVAILABLE`
-  without disabling the task.
+  changing `enabled` or the cadence (`next_run_at` column unchanged; works while
+  paused). It refuses overlap with an active (`dispatching`) occurrence of the
+  same task (`409 OVERLAP_CONFLICT` with `activeOccurrenceId`).
+- **Missing timer target:** a due timer fire whose target session is missing or
+  `dead` or whose target project is gone disables the task (`enabled: false`,
+  bounded `lastError`, `lastError` also written via `disableTaskWithError`)
+  without writing a `dispatching` occurrence row. An invalid stored action
+  disables the task with `INVALID_ACTION` on the occurrence; an `actionHash`
+  mismatch records a `failed` occurrence with `failureCode: "ACTION_HASH_MISMATCH"`
+  and sets `lastError` without disabling the task. A manual `run` on an
+  unavailable target returns `404 TARGET_UNAVAILABLE` without disabling the
+  task.
 - **Versioning:** `version` starts at 1 and increments on material edits
-  (`action`, `schedule`, or `timezone`); `name`, `enabled`, and `missedPolicy`
-  edits do not bump it. Passing `version` to `PATCH`, `pause`, `resume`, or
-  `run` enforces optimistic concurrency — a stale version fails with
-  `409 REVISION_CONFLICT` (`current: { version, updatedAt }`). Before each
-  dispatch the server re-checks the stored action against `actionHash` and
-  fails closed on mismatch (`ACTION_HASH_MISMATCH`).
+  (`action` changed, or `schedule`/`timezone` changed); `name`, `enabled`, and
+  `missedPolicy` edits do not bump it. Passing `version` to `PATCH`, `pause`,
+  `resume`, or `run` enforces optimistic concurrency — non-integer `version`
+  fails `422` and stale `version` fails `409 REVISION_CONFLICT` (`current:
+{ version, updatedAt }`). Before each dispatch the server re-validates the
+  stored action and re-checks `computeActionHash` against `actionHash` and fails
+  closed on mismatch (`ACTION_HASH_MISMATCH`).
 
 ### Occurrence history and statuses
 
-Each fire or skip writes an immutable occurrence row (wire type `TaskOccurrence`):
+Each fire, manual run, or recorded skip writes an occurrence row (wire type
+`TaskOccurrence`), initially `dispatching` and settled once to a terminal
+status by CAS (`status`/`session_id`/`failure_code`/`error_summary`/`ended_at`
+only update while `status = 'dispatching'`; explicit task `DELETE` removes the
+history):
 
 `{ id, taskId, version, kind, scheduledFor, status, actor, sessionId, failureCode, errorSummary, createdAt, startedAt, endedAt }`
 
-- `kind` is `queue_prompt` or `create_session`. `scheduledFor` is the due UTC
-  ISO instant (or a manual run instant).
+- `kind` is `queue_prompt` or `create_session` (read by joining `tasks` and
+  projecting `tasks.target_kind`, since `task_occurrences` stores no `kind`
+  column). `scheduledFor` is the due UTC ISO instant (or a manual run instant
+  strictly increasing past the task's max `scheduledFor` if clock collisions).
 - `status` is one of `dispatching` (the only active status; its side effect may
   be in flight or done), `delivered`, `failed`,
   `interrupted`, `missed`, `skipped_overlap`, or `canceled` (all terminal).
@@ -440,12 +550,16 @@ Each fire or skip writes an immutable occurrence row (wire type `TaskOccurrence`
 Recovery runs at scheduler startup before new timer fires and never blindly
 replays effects or auto-retries failed/interrupted occurrences:
 
-- **Unfinished `queue_prompt`** whose idle-queue delivery cannot be proven
-  becomes `interrupted` — it is never blindly re-sent.
-- **Ambiguous `create_session`** whose created session identity cannot be
-  established becomes `failed` with `RECOVERY_BLOCKED` **and pauses the task**
-  (`enabled: false`) for human inspection. If the session identity is proven,
-  the occurrence is reconciled to that session rather than duplicated.
+- **Unfinished `queue_prompt`** from a prior process becomes `interrupted`
+  (`failureCode: "INTERRUPTED"`, summary noting the transient queue) — it is
+  never blindly re-sent or auto-retried.
+- **Ambiguous `create_session`** whose created session cannot be proven by
+  exact `sessions.task_occurrence_id = occurrence.id` provenance becomes
+  `failed` with `RECOVERY_BLOCKED` **and pauses the task** (`enabled: false`,
+  bounded `lastError`) for human inspection. If provenance exists, the
+  occurrence is reconciled to that `sessionId` with status `delivered` without
+  creating a session or enqueuing a prompt again. Unknown task action kinds
+  left `dispatching` become `failed` `RECOVERY_BLOCKED` and pause the task.
 - **Missed downtime instants:**
   - `skip` (default): writes one bounded `missed` record and advances the cursor
     to the next future instant (no backlog replay).
@@ -469,7 +583,7 @@ List endpoints accept `?limit=&offset=` (default limit 50, max 100) and return
 | `GET /api/tasks/[id]`                            | —                                                                                                                                    | `200 { task }`; `404 { error: "not found" }`                                                                          |
 | `PATCH /api/tasks/[id]`                          | Any of `{ name?, enabled?, action?, schedule?, timezone?, missedPolicy?, version? }` (merged over current definition; no other keys) | `200 { task }`; `404` unknown                                                                                         |
 | `DELETE /api/tasks/[id]`                         | —                                                                                                                                    | `200 { removed: true }` — permanently deletes task and cascades its occurrence history; `404` unknown                 |
-| `POST /api/tasks/[id]/pause`                     | Optional `{ version? }`                                                                                                              | `200 { task }` — `enabled: false`, future timer fires stop; running work is untouched                                 |
+| `POST /api/tasks/[id]/pause`                     | Optional `{ version? }`                                                                                                              | `200 { task }` — `enabled: false`, wire `nextRunAt: null`, future timer fires stop; running work is untouched         |
 | `POST /api/tasks/[id]/resume`                    | Optional `{ version? }`                                                                                                              | `200 { task }` — re-arms next future instant from now; `404 TARGET_UNAVAILABLE` if target session/project is gone     |
 | `POST /api/tasks/[id]/run`                       | Optional `{ idempotencyKey?, version? }`                                                                                             | `201 { occurrence, created: true }`; `200 { occurrence, created: false }` on replay                                   |
 | `GET /api/tasks/[id]/occurrences?limit=&offset=` | —                                                                                                                                    | `200 { occurrences: TaskOccurrence[], nextOffset: number \| null }` — newest `scheduledFor` first; `404` unknown task |
@@ -477,12 +591,18 @@ List endpoints accept `?limit=&offset=` (default limit 50, max 100) and return
 Route specifics:
 
 - **`POST` / `PATCH`:** only the listed keys are accepted (`recurrence`,
-  `autoApprove`, etc. fail `422`). `action` and `schedule` are validated and
-  normalized together (`timezone` must be IANA for `daily`/`weekly`). Creating
-  or enabling a task preflights its target (`404 TARGET_UNAVAILABLE` if the
-  session is missing/dead or the project is missing); a `queue_prompt` target
-  can have at most 100 enabled tasks (`422` above cap). Disabled (`enabled: false`)
-  tasks do not preflight the target.
+  `autoApprove`, etc. fail `422` with `INVALID_SCHEDULE`). `POST`/`PATCH` bodies
+  must be valid JSON (`400` on malformed JSON; non-object bodies fail `422`).
+  `action` and `schedule` are validated and normalized together (`timezone`
+  must be IANA for `daily`/`weekly`; `once` `runAt` must be future at write).
+  `POST /api/tasks` preflights target availability **regardless of `enabled`**
+  (`404 TARGET_UNAVAILABLE` if session is missing/`dead` or project missing),
+  while the 100-enabled-`queue_prompt`-tasks-per-target-session cap (`422` above
+  cap) applies only when `enabled: true`. `PATCH` preflights target when enabling
+  or changing action on an enabled task (`next.enabled && (row.enabled !== 1 ||
+next.actionChanged)`) and applies the cap on enable or target-session change.
+  Note `pause`/`resume`/`run` ignore unknown extra keys in their optional body
+  (they read only `version` and, for `run`, `idempotencyKey`).
 - **`pause` / `resume` / `run`:** `version` in the body is optional (`422` if
   non-integer; `409 REVISION_CONFLICT` on mismatch). `run` uses
   `idempotencyKey` (1–128 characters after trim, or a generated `manual-<uuid>`):
@@ -512,20 +632,30 @@ path check and still refuses Stoa authority files). `FileNode` is
   - `recursive=true` and `depth` (integer 1–8, default 2): bounded recursion
     for filename/path search; recursion never follows directory symlinks or
     junctions and is entry-capped.
-  - `browse=true` (admin): shallow folder-picker listing mode that relaxes the
-    workspace-root check to navigate to a new project folder; never returns
-    file contents.
-- **`GET /api/files/content?path=...`** (admin) — read a UTF-8 text file inside
+  - `browse=true` (admin `requireAdmin`): shallow folder-picker listing mode
+    (`recursive` forced false even if `recursive=true` is sent) that relaxes the
+    workspace-root check to navigate to a new project folder using lexical
+    `resolveSandboxedPath` (protected Stoa authority files still refused);
+    returns directory listings only — never file contents. Root `ENOENT`
+    returns `{ files: [], path }` after realpath checks; root permission/read
+    errors surface `500` rather than a fake empty `200` (except browse paths
+    where `listDirectory` ENOENT yields `[]`).
+- **`GET /api/files/content?path=...`** (admin `requireAdmin`) — read a UTF-8 text file inside
   allowed roots (1 MiB cap). Response `{ content, isBinary, size, path }`:
   binary files return `isBinary: true` and a short placeholder notice, and
-  files above 1 MiB return a size-limit notice instead of file bytes. Errors:
-  `400` missing/NUL `path`, `403` outside allowed roots.
+  files above 1 MiB return a size-limit notice with `isBinary: false` and no
+  partial file bytes. Errors: `400` missing/NUL `path`, `403` outside allowed
+  roots or protected state, `500` missing file/directory/non-regular file read.
 - **`POST /api/files/content`** — write or create a UTF-8 text file (the only
   workspace file mutation; no rename, delete, or mkdir endpoints). Body
-  `{ path, content }` (`content` string, max 1 MiB UTF-8). New targets are
+  `{ path, content }` (`content` string, max 1 MiB UTF-8 bytes). New targets are
   checked via `resolveRealSandboxedWritePath` (nearest existing realpath
-  ancestor). Response `{ success, size, path }`. Errors: `400` invalid input,
-  `403` outside allowed roots.
+  ancestor). Response `{ success: true, size, path }`. Errors: `400` missing/NUL
+  `path` or non-string `content`, `403` outside allowed roots/protected state,
+  `500` oversized (`>1 MiB`) content or write failure — size is checked before
+  `writeFileSync`, so oversized writes never touch the target file and missing
+  parent directories are never created. (Server auth gate applies; this handler
+  relies on server auth rather than an in-route `requireAdmin` call.)
 - **`GET /api/files/roots`** (admin) → `{ roots, separator }`: filesystem roots
   for the folder picker (existing drive letters like `C:\` on Windows, `["/"]`
   on POSIX) and the OS path separator.
@@ -536,13 +666,20 @@ path check and still refuses Stoa authority files). `FileNode` is
 
 ### Code search (`/api/code-search`)
 
-- **`GET /api/code-search`** (admin) — deterministic content search over a
-  root using the bundled `@vscode/ripgrep` binary with `--` before the query.
-  Results are filtered to matches inside the searched root and relative to it.
+- **`GET /api/code-search`** (admin `requireAdmin`) — deterministic content search over a
+  root using the bundled `@vscode/ripgrep` binary with `--` before the query
+  (no `--follow`, so symlinks are not traversed; timeout 10s and 16 MiB buffer).
+  Results are filtered by lexical containment (`path.resolve`/`path.relative`)
+  inside the realpath-verified searched root and returned relative to it.
   Response:
   `{ results: [{ file, line, column, matchText, lineText }], query, path, count, maxResults }`
-  (`line` is 1-based; `column` is 0-based). Errors: `400` missing/invalid params,
-  `403` `path` outside allowed roots. Query parameters:
+  (`line` is 1-based; `column` is a 0-based character index in the cleaned
+  `lineText` window; `lineText`/`matchText` are control-stripped and windowed to
+  ≤600 chars). Errors: `400` missing/blank query, query >500 chars, `filePattern`
+  > 200 chars, or NUL in params; `403` `path` outside allowed roots; `500`
+  > missing ripgrep binary, search timeout/output-limit kill, or other search
+  > failure (never disguised as `count: 0`). Ripgrep non-match (exit 1) or regex
+  > error (exit 2) returns `200` with `count: 0` and `results: []`. Query parameters:
   - `query` (required, non-blank, ≤500 chars, no NUL), `path` (required root);
   - `maxResults` (1–1000, default 100), `contextLines` (0–10, default 2);
   - `caseSensitive=true`, `fixedStrings=true` (literal string instead of regex);
@@ -555,14 +692,18 @@ path check and still refuses Stoa authority files). `FileNode` is
 
 ### Retained output search (`/api/output-search`)
 
-- **`GET /api/output-search?q=...`** — case-insensitive substring search across
-  on-disk Claude session transcripts (other providers are skipped). `q` is
+- **`GET /api/output-search?q=...`** — case-insensitive pure-JS substring search
+  across on-disk Claude transcripts for session rows with `agent_type === "claude"`,
+  a captured `claude_session_id`, and `working_directory` (other sessions are
+  skipped; unreadable transcripts are skipped without failing the search). `q` is
   trimmed and clamped to 200 characters; queries under 2 characters return
   `{ results: [], query, count: 0 }`. Returns:
   `{ results: [{ id, name, agentType, total, hits: [{ role: "user" | "assistant", snippet }] }], query, count }`.
-  Each session has at most 5 control-stripped, windowed snippets (`total` is the
-  full per-session match count). `results` is sorted by match count and capped
-  at 50 sessions; `count` is the total number of matching sessions found.
+  Each session has at most 5 control-stripped, windowed snippets (≤200 chars each;
+  `total` is the full per-session matching line count). `results` is sorted by
+  `total` descending and capped at 50 sessions; `count` is the uncapped total
+  number of matching sessions found. Reads run in batches of 12 with early bail
+  on request abort.
 
 ## Focused Git (`/api/git`)
 
@@ -598,12 +739,26 @@ pathspecs and containment checks on per-file paths.
   `{ success: true, branch }`. Creates and switches with `git checkout -b` (never
   resets an existing branch); invalid branch name → `400`.
 - **`POST /api/git/stage`** and **`POST /api/git/unstage`** body `{ path, files? }`
-  → `{ success: true }`. `files` may list up to 2,000 relative file paths
-  (NUL-free, non-empty); an omitted or empty `files` stages/unstages all. Any
-  file failure aborts with an error rather than partial success.
+  → `{ success: true }`. `files` may list up to 2,000 strings (non-empty,
+  NUL-free; `400` on non-array, >2,000 entries, or empty/NUL-containing item).
+  Omitted or empty `files` stages all (`git add -A`) or unstages all
+  (`git reset HEAD`). Non-empty `files` runs per-file `git add -- <file>` or
+  `git reset HEAD -- <file>` sequentially; a failing git command aborts the
+  loop and returns a non-200 error (`500 { error }`, `success` never `true`) —
+  earlier per-file operations in the same loop are not rolled back.
 - **`POST /api/git/discard`** body `{ path, file, confirm? }` → `{ success: true }`.
-  Explicit destructive single-file discard. `file` is required and contained to
-  one literal path inside the checkout; `confirm: false` is refused with `400`.
+  Explicit destructive single-file discard. `confirm` must be omitted or literal
+  `true` (`400` otherwise). `file` is required and validated in `discardChanges`
+  as one literal file strictly inside the checkout (rejects NUL, trailing slash,
+  globs `*?[`, pathspec magic `:(`/`!:`, `.`/checkout root, directories on disk,
+  and outside paths) before any command or unlink runs. Tracked files restore
+  working-tree bytes **from the index** via `git checkout -- <file>` (staged
+  content is kept; deleted-on-disk tracked files also follow this path);
+  untracked files check that `realpath(dirname(target))` is inside
+  `realpath(checkout)` and `unlinkSync` the single file. Nonexistent file or
+  failing git step returns `500 { error }` (never `success: true`), outside
+  checkout roots return `403`, non-git `path` returns `400`. No files outside the
+  target file are modified by a contained call.
 - **`POST /api/git/commit`** body `{ path, message, branchName? }` →
   `{ success: true, output, newBranch, branchName? }`. Commits staged changes in
   this checkout only (`400` if none are staged or `message` is blank/NUL-bearing).
@@ -653,12 +808,12 @@ Terminal attach and I/O. All frames are JSON text.
 
 **Client → server messages**
 
-| Message   | Fields                                                     | Behavior                                                                                                                                                                                                                                                                                                                                                     |
-| --------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `attach`  | `{ type: "attach", key, spawn?, observer?, cols?, rows? }` | `pty` backend: attach this socket to session backend key `key` (must map to exactly one stored session). `spawn` (`{ binary?, args?, cwd?, env? }`) optionally spawns/respawns the process if not already running. `cols`/`rows` positive integers set initial size. `observer: true` attaches read-only: `input` and `resize` from that socket are ignored. |
-| `input`   | `{ type: "input", data: string }`                          | Raw terminal input bytes. Ignored on observer attachments and on exited PTYs until a fresh `attach` spawns a process.                                                                                                                                                                                                                                        |
-| `command` | `{ type: "command", data: string }`                        | Writes `data` followed by carriage return (`\r`). On `tmux` backend clients attach with `command` (e.g. `tmux attach -t <name>`).                                                                                                                                                                                                                            |
-| `resize`  | `{ type: "resize", cols, rows }`                           | Resize with positive integer dimensions. Unchanged sizes are deduped; `pty` mode sizes for all non-observer viewers; observer resize is a no-op.                                                                                                                                                                                                             |
+| Message   | Fields                                                     | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `attach`  | `{ type: "attach", key, spawn?, observer?, cols?, rows? }` | `pty` backend: attach this socket to backend key `key` (must be a string and must NOT map to more than one stored session — unowned keys are allowed; deletion-fenced keys refused). `spawn` (`{ binary?, args?, cwd?, env? }`) is passed through to the transport to spawn/respawn the process if not already running. `cols`/`rows` positive integers set initial size. `observer: true` attaches read-only: `input` and `resize` from that socket are ignored. |
+| `input`   | `{ type: "input", data: string }`                          | Raw terminal input bytes. Ignored on observer attachments and on exited PTYs until a fresh `attach` spawns a process.                                                                                                                                                                                                                                                                                                                                             |
+| `command` | `{ type: "command", data: string }`                        | Writes `data` followed by carriage return (`\r`). On `tmux` backend clients attach with `command` (e.g. `tmux attach -t <name>`).                                                                                                                                                                                                                                                                                                                                 |
+| `resize`  | `{ type: "resize", cols, rows }`                           | Resize with positive integer dimensions. Unchanged sizes are deduped; `pty` mode sizes for all non-observer viewers; observer resize is a no-op.                                                                                                                                                                                                                                                                                                                  |
 
 **Server → client messages**
 
@@ -669,9 +824,10 @@ Terminal attach and I/O. All frames are JSON text.
   detach the loser.
 - `{ type: "exit", code }` — process exited (delivered once; socket closes on
   tmux mode). Input after exit is ignored until a new `attach` with `spawn`.
-- `{ type: "error", message }` — attach/spawn/access failure (e.g. unowned or
-  ambiguous `key`, invalid key type, missing working directory, or backend
-  disconnect). Deletion-fenced or foreign keys are refused.
+- `{ type: "error", message }` — attach/spawn/access failure (e.g. ambiguous
+  `key` owned by >1 stored row, invalid key type, attach transport error, or
+  deletion fence). Tombstoned keys are refused with a deletion-in-progress
+  message (checked before and after `attachStream`).
 
 Disconnecting or closing a socket detaches only that viewer; live `pty` sessions
 keep running (in-process Tier 1 or out-of-process pty-host Tier 2), and tmux

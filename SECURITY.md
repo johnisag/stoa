@@ -34,9 +34,12 @@ to remote shell access to your account.
   auto-generated and written with mode `0600` on POSIX) gates non-trusted clients.
   Comparison is length-guarded `timingSafeEqual`. Anyone holding the token has
   full control of Stoa and its terminals — there are no per-project or limited-scope
-  tokens. Keep `$STOA_HOME/token` private and never paste it into screenshots,
-  logs, or issue reports. Rotating `STOA_TOKEN` or the token file requires a server
-  restart (the token is cached at startup).
+  tokens. Device tokens persisted in the `auth_tokens` table store only a unique
+  token hash (`token_hash`) and have **no `scope` column**: every non-revoked token
+  resolves to admin (`resolveTokenScope` returns `"admin"`). Keep `$STOA_HOME/token`
+  private and never paste it into screenshots, logs, or issue reports. Rotating
+  `STOA_TOKEN` or the token file requires a server restart (the token is cached at
+  startup).
 - **Loopback trust and `STOA_REQUIRE_AUTH`:** requests originating from loopback
   (`127.0.0.0/8`, `::1`) bypass the token by default. `STOA_REQUIRE_AUTH=1`
   requires the token even on loopback — turn it on on multi-user machines or
@@ -75,9 +78,15 @@ folders, session working directories, and individually recorded worktree paths.
 The worktrees parent directory is not a blanket approved root.
 
 - **Protected state paths:** `$STOA_HOME/token`, `$STOA_HOME/stoa-clean.db`, an
-  explicit `DB_PATH`, and their SQLite sidecars are refused even when a broader
+  explicit `DB_PATH`, their SQLite sidecars (`-wal`, `-shm`, `-journal`), and the
+  `<DB_PATH>.init-lock` initialization lock file are refused even when a broader
   approved root contains them. `isProtectedStoaAuthorityPath` checks both lexical
-  and canonical path identities.
+  and canonical path identities. Under the default `~/.stoa` state home only,
+  first-level `~/.stoa/repo` and `~/.stoa/worktrees` entries are exempt from the
+  blanket `$STOA_HOME` state-directory block (a custom `STOA_HOME` gets no such
+  exemption). Fresh databases default to `$STOA_HOME/stoa-clean.db` (`user_version =
+1`, exactly seven tables including `session_deletion_tombstones`) and never
+  import or open historical `stoa.db` files.
 - **Symlink and traversal resistance:** existing-path listings, file reads,
   searches, and Git paths resolve `realpath` and must land inside a canonical
   allowed root (`resolveRealSandboxedPath`); writes also canonicalize the nearest
@@ -93,15 +102,20 @@ The worktrees parent directory is not a blanket approved root.
   than raw/garbled bytes, and oversized writes fail before touching the file.
   Content search runs bundled `@vscode/ripgrep` with `shell: false` and `--`
   before the query (so flag-shaped queries are literal patterns, never ripgrep
-  flags), without `--follow`, and re-verifies every returned result path inside
-  the canonical root.
+  flags), without `--follow`. The requested root itself must pass realpath
+  containment; returned file paths are filtered by lexical containment
+  (`path.resolve(root, file)` inside the resolved root spelling), not per-result
+  realpath resolution, and ripgrep is bounded by a 10 s timeout, a 16 MiB output
+  buffer, a per-file `--max-count` bound (`ceil(maxResults / 10)`), and a 1000-result
+  cap. Timeout/spawn failure returns an error (`500`), never a fabricated empty
+  success. Opening a match in Files re-checks canonical realpath containment.
 - **Folder picker browse mode:** `GET /api/files?browse=true` intentionally relaxes
   the root check for navigation so you can pick a new project folder. It requires
-  full-access admin authorization (`requireAdmin`), is always shallow (never
-  recursive), and returns directory entry names and paths only — **never file
-  contents**. File content reads, writes, and code search never relax their root
-  or auth checks for `browse=true`. Do not treat directory names exposed by browse
-  mode as secret.
+  full-access admin authorization (`requireAdmin`), is always shallow (recursive
+  forced off, protected Stoa state still refused), and returns a shallow listing of
+  entry names, paths, and types only — **never file contents**. File content reads,
+  writes, and code search never relax their root or auth checks for `browse=true`.
+  Do not treat directory names exposed by browse mode as secret.
 
 **Boundary limit:** approved roots protect Stoa's HTTP file/search/git APIs, **not**
 what runs inside a terminal. Agent CLIs and shells launched in sessions run as
@@ -112,52 +126,94 @@ container, or VM) — not Stoa's file API sandbox — confines those commands.
 ## Worktree, Git, and launch safety
 
 - **Fail-closed worktree creation and attach:** worktree-backed sessions run in
-  their own verified worktree as cwd. If creation, base/branch resolution,
-  ownership validation, or post-creation binding fails, session creation fails
-  and cleans up partial owned state where safe — it never falls back to launching
-  in your source checkout or persists a session row pointing at a different
-  directory. Attaching an existing worktree verifies via Git that it is a live
-  registered linked worktree of the expected repository, rejects the main checkout,
-  and derives the branch from Git. External worktrees are attached as `owned = 0`.
-- **Worktree reclaim and session-deletion guards:** worktree reclaim requires
-  explicit confirmation (`confirm: true` plus `confirmation`) and refuses
-  non-Stoa paths, sibling-prefix paths, the worktrees root itself, traversal,
-  home/drive roots, symlink/junction escapes (at the target or an ancestor), lost
-  `.git` linkage, plain non-worktree directories, and cross-repository ownership
-  mismatches. It **refuses dirty worktrees of every kind** — staged or unstaged
-  edits, untracked files, ignored-only files (`.env`, `node_modules`), and nested
-  git repositories — so cleanup never force-discards user data. It also refuses
-  whenever any remaining session references the worktree (via `worktree_path`,
-  cwd inside it, or cwd in a subdirectory of it). Clean removal deletes only the
-  confirmed target worktree and its git worktree registration. Session deletion
-  never removes another session's worktree, a worktree shared with a remaining
-  session, a source folder named by `working_directory`, or the main checkout even
-  if row metadata is spoofed.
+  their own verified worktree as cwd when their process is launched/attached
+  (`POST /api/sessions` validates and persists the session row in one immediate
+  transaction — it does not spawn a process itself). If worktree creation,
+  base/branch resolution, or ownership validation fails, session creation fails
+  and `createWorktree` cleans up partial worktree state from `git worktree add` or
+  `worktrees`-row failures with non-force `git worktree remove` — it never falls
+  back to launching in your source checkout or persists a session row pointing at
+  a different directory. Attaching an existing worktree verifies via Git that it is
+  a live registered linked worktree of the same repository (matching canonical
+  Git common directory, present in `git worktree list`), rejects the main checkout,
+  refuses paths already referenced by any session (`409`), and derives the branch
+  from Git. External linked worktrees anywhere on disk (outside the Stoa worktrees
+  root too) attach as `owned = 0`, and attaching an `owned = 1` worktree never
+  downgrades it (`MAX(owned)` upsert). Session deletion and project deletion never
+  delete worktrees; a `queue_prompt` task targeting a deleted session is not
+  cascade-deleted (manual run then returns `404 TARGET_UNAVAILABLE`).
+- **Worktree reclaim and session-deletion guards:** worktree reclaim
+  (`DELETE /api/worktrees` or Settings & tools → Worktrees) requires
+  `owned = 1` on a non-symlink record inside the server worktrees root
+  (`~/.stoa/worktrees`, anchored to the OS home directory), a `.git` regular file
+  whose gitdir/common-dir layout matches the recorded repository, explicit
+  confirmation (`confirm: true` plus `confirmation` strictly equal to `path`, and
+  `deleteBranch` boolean when given), and refuses non-Stoa paths (`400`), unowned
+  or unknown `worktrees` records (`409`), sibling-prefix paths, the worktrees root
+  itself, traversal, home/drive roots, symlink/junction escapes (at the target or
+  inside its tree), lost `.git` linkage, plain non-worktree directories, and
+  cross-repository ownership mismatches. It **refuses dirty worktrees of every
+  kind** — staged, unstaged, untracked, or ignored-only changes (`git status
+--porcelain=v1 -z --untracked-files=all --ignored` must be empty), nested git
+  repositories, walk-size overflow (>100,000 entries), ahead/unmerged `HEAD` not an
+  ancestor of a known base branch ref (`origin/<default>`, `main`, `master`; any
+  merge-base error other than exit 1 also refuses), locked/prunable/missing-main
+  worktrees, or running inside the target. It also refuses (`409`) whenever any
+  session references the worktree (via `worktree_id`, `worktree_path`,
+  `working_directory`, or `current_directory` equal to or inside it). Clean removal
+  uses non-force `git worktree remove` (no `rm`), prunes registrations, deletes the
+  `worktrees` row, and optionally deletes a `feature/…` branch with non-force
+  `git branch -d` (`deleteBranch` route default `true`); if branch deletion fails
+  after the worktree was removed, it returns `200` with `branchDeleted: false` and
+  a `warning`. Session deletion kills the backend under the canonical backend key
+  and writes a `session_deletion_tombstones` fence (with SQLite insert/update
+  triggers blocking re-creation or key changes onto a tombstoned key) before
+  deleting the row; deletion never removes another session's worktree, a worktree
+  shared with a remaining session, a source folder named by `working_directory`,
+  or the main checkout even if row metadata is spoofed.
 - **Git command construction and checkout scoping:** Git operates on the selected
   checkout's own index, branch, HEAD, and working tree (a linked worktree's
-  operations never leak into or alter the base checkout). Git routes require
-  full-access scope and the approved-root `realpath` sandbox, run `git` via
-  `execFile`/`execFileSync` argv arrays with no shell, and pass `--` before
+  operations never leak into or alter the base checkout). Every Git route enforces
+  the approved-root `realpath` sandbox (`403` outside roots) and `isGitRepo` (`400`
+  when not a repo) behind `server.ts` authentication, which sets `x-stoa-scope:
+admin` on admitted HTTP requests (routes with an in-route `requireAdmin` check
+  that header). Git runs via `execFile`/`execFileSync` argv arrays with no shell
+  and `GIT_TERMINAL_PROMPT: "0"` on the sync status runner, and passes `--` before
   pathspecs. Branch names and refs starting with `-` are rejected and ref
-  resolution passes `--end-of-options` to prevent option injection. Discard
-  requires `path` and `file`, verifies the target file resolves strictly inside
-  the target checkout, and fails honestly (non-200) on nonexistent files or git
-  errors. Discarding tracked (`git checkout -- <file>`) or untracked (`unlinkSync`)
-  changes is irreversible for uncommitted work.
+  resolution passes `--end-of-options` to prevent option injection. Stage/unstage
+  loops process requested files sequentially without cross-file rollback (`git add
+-A` / `git reset HEAD` for all-files), so a mid-list failure returns non-200 after
+  earlier files may already be staged/unstaged. Discard requires `path` and `file`
+  (and `confirm` omitted or literal `true`), verifies the target path is inside the
+  checkout, and fails honestly (non-200) on nonexistent untracked files or git
+  errors. Discarding tracked (`git checkout -- <file>`, which restores from the
+  **index**, not `HEAD`) or untracked (`unlinkSync` after checking the parent
+  realpath is inside the checkout) changes is irreversible for uncommitted work.
 - **Agent argv, models, and secrets:** session launches build clean argv tokens via
   `buildAgentArgs` — spawned without a shell for PTYs or quoted token-by-token
   (`shellQuoteArg`) at the tmux boundary. Non-empty free-text model strings must
   pass `isSafeModel` (character allowlist: letters, digits, and `. _ - / : [ ]`
-  only, with no trailing `:`); static-catalog models are constrained to the
+  only, with no trailing `:`; leading `-` is separately rejected by write boundaries
+  such as `resolveStoredModel`); static-catalog models are constrained to the
   provider catalog. Scheduled `create_session` tasks validate `projectId` and an
-  allowlisted agent id (`shell` is excluded) and hard-wire auto-approve off on the
-  server — client flags, profiles, or settings cannot turn bypass on. Secrets and
-  API keys never go into logs, error summaries, or argv: FreeHand connection
-  arguments pass environment variable **names** (`--api-key-env`), never key
-  values, and keys resolve from FreeHand's own credential store when the
-  environment variable is unset. Scheduled task prompts are delivered at an idle
-  terminal boundary with no open permission/trust prompt — Stoa never pastes over
-  a permission dialog or synthesizes raw Enter to force delivery.
+  allowlisted non-`shell` agent id, require a non-blank `prompt` ≤20,000 chars, and
+  hard-wire `auto_approve = 0` and `approval_mode = 'prompt'` both in
+  `createTaskSession` and via SQLite triggers (`trg_sessions_task_approval_insert`
+  and `trg_sessions_task_approval_update` on rows with non-null
+  `task_occurrence_id`, not a table `CHECK`) — client flags, profiles, settings,
+  or direct SQL writes cannot turn bypass on for task sessions. The task prompt is
+  queued **exactly once to that new session's idle prompt queue** via
+  `enqueuePromptIdempotent` keyed by `occurrenceId`, never in launch argv or a
+  launch prompt flag. Secrets and API keys never go into logs or error summaries
+  (summaries are capped at 200 chars); FreeHand connection arguments pass
+  environment variable **names** (`--api-key-env`), never key values, and keys
+  resolve from FreeHand's own credential store when the environment variable is
+  unset. Idle queue delivery (`queueActor`) skips rate-limited sessions, running/
+  error/dead statuses, and any status with a non-null `prompt` (open permission/
+  trust dialog); it pastes only on explicit `idle` and submits via
+  `pasteText(..., { enter: true })` (bracketed-paste + CR in one PTY write, or tmux
+  buffer paste followed by `Enter`) — Stoa never pastes over a permission dialog
+  or synthesizes bare Enter to force delivery.
 
 ## Threat model — supply-chain / persistence
 
@@ -333,8 +389,9 @@ Two complementary mitigations:
 
 ## Recommended repo settings (one-time, in GitHub UI)
 
-- Branch protection on `main` → **required status checks**: add **`surface-guard`**
-  and **`secret-scan`** alongside `ubuntu-latest` / `windows-latest` / `macos-latest`.
+- Branch protection on `main` → **required status checks**: add **`surface-guard`**,
+  **`secret-scan`**, and **`prettier-check`** alongside `ubuntu-latest` /
+  `windows-latest` / `macos-latest`.
   **This is load-bearing** — the CI guard only _blocks_ a malicious PR once it's a
   required check (a local git hook is bypassable with `git commit --no-verify` or
   can be absent on a fresh clone).
