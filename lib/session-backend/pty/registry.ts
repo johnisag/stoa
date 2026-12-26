@@ -1,7 +1,7 @@
 /**
  * Pty session registry — Stoa's in-process replacement for the tmux server.
  *
- * A module-level Map of live PtySession objects that outlives any single
+ * A process-wide Map of live PtySession objects that outlives any single
  * WebSocket. Shared by:
  *   - PtyBackend (lib/session-backend/pty-backend.ts) for the data/status ops
  *     the API routes and status detector call, and
@@ -23,8 +23,23 @@ import {
 } from "../../platform";
 import { PtySession } from "./pty-session";
 
-/** The process-wide registry. Survives WebSocket lifecycles, dies with the Node process. */
-const sessions = new Map<string, PtySession>();
+/**
+ * The process-wide registry. Survives WebSocket lifecycles, dies with the Node process.
+ *
+ * On globalThis (pattern: lib/prompt-queue.ts): `server.ts` runs through tsx while
+ * Next compiles the API routes into their own module graph, so BOTH sides load a
+ * separate copy of this module. A module-level Map would therefore be two Maps,
+ * and a PTY spawned by the terminal WebSocket attach would be invisible to
+ * `POST /api/sessions/[id]/read`, which answers "Session is not running" for a
+ * session that is very much alive. One Node process gets one registry.
+ *
+ * The Tier 2 pty-host daemon is a separate process, so it keeps its own Map by
+ * construction — correct there, because those sessions are bridged over IPC.
+ */
+const shared = globalThis as typeof globalThis & {
+  __stoaPtySessions?: Map<string, PtySession>;
+};
+const sessions = (shared.__stoaPtySessions ??= new Map<string, PtySession>());
 
 export interface SpawnSpec {
   /** Executable to run (e.g. "claude"); resolved on PATH and .cmd-wrapped on Windows. */
