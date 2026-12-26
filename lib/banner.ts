@@ -11,11 +11,9 @@ import type { AgentSpawn } from "./providers";
  * Generate the bash init script that shows the Stoa banner, configures the tmux
  * status bar, then execs the agent.
  *
- * SINGLE SOURCE OF TRUTH for the session banner. Callers wrap agent spawns
- * with wrapWithBanner — the server tmux launch route
- * (app/api/sessions/[id]/launch), orchestration (lib/orchestration.ts), and
- * dispatch workers/reviewers (lib/dispatch) — so launched tmux sessions all use
- * this art. Keep the art here only.
+ * SINGLE SOURCE OF TRUTH for the session banner. The tmux launch route
+ * (app/api/sessions/[id]/launch) wraps agent spawns with wrapWithBanner, so
+ * launched tmux sessions all use this art. Keep the art here only.
  *
  * `spawn` is clean argv (no shell quoting). Each token is POSIX-escaped with
  * shellEscape (single quotes, embedded single quotes as `'"'"'`), so spaces,

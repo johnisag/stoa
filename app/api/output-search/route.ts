@@ -5,16 +5,16 @@ import { searchTranscript, type OutputHit } from "@/lib/output-search";
 
 // Search agent OUTPUT across every session — "which of my agents mentioned X?".
 // The corpus is each Claude session's on-disk JSONL transcript (the same file
-// cost/summary already read); non-Claude agents have no comparable transcript
-// Stoa reads, so they're skipped (mirrors the Claude-only cost surface). Pure-JS
-// substring scan — no `grep` shell-out, cross-platform by construction.
+// lib/claude-transcript.ts resolves and reads); non-Claude agents have no
+// comparable transcript Stoa reads, so they're skipped. Pure-JS substring scan —
+// no `grep` shell-out, cross-platform by construction.
 
 const MIN_QUERY = 2; // 1-char queries match everything → noise
 const MAX_QUERY = 200;
 const MAX_HITS_PER_SESSION = 5;
 const MAX_SESSIONS = 50; // cap the response; ranked by match count so the top wins
-// Bound concurrent transcript reads so a large fleet can't fan out into hundreds
-// of open fds + a memory spike (same posture as computeSessionCosts).
+// Bound concurrent transcript reads so many sessions can't fan out into hundreds
+// of open fds + a memory spike.
 const READ_CONCURRENCY = 12;
 
 interface SessionOutputResult {
