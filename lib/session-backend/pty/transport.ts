@@ -135,9 +135,14 @@ export class LocalTransport implements PtyTransport {
     }
     if (!session) throw new Error(`session not found: ${req.key}`);
 
-    const snapshot = session.serialize();
-    const offOutput = session.onOutput(req.onOutput);
-    const offExit = session.onExit(({ exitCode }) => req.onExit(exitCode));
+    // Subscribe + flush atomically at the raw fanOut boundary: snapshot contains
+    // everything fanned out before subscription, and early live chunks (which are
+    // NOT in snapshot) are delivered through req.onOutput BEFORE this resolves
+    // (so AttachSession replays them right after reset + snapshot).
+    const { snapshot, unsubscribe } = await session.subscribeWithSnapshot(
+      req.onOutput,
+      (code) => req.onExit(code)
+    );
     // Observers don't register a size (no shrink); everyone else is a sizing client.
     const clientId = req.observer
       ? null
@@ -150,8 +155,7 @@ export class LocalTransport implements PtyTransport {
           ? () => {}
           : (cols, rows) => live.resizeClient(clientId, cols, rows),
       detach: () => {
-        offOutput();
-        offExit();
+        unsubscribe();
         if (clientId !== null) live.removeClient(clientId);
       },
     };

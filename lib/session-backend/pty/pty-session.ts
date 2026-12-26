@@ -198,6 +198,91 @@ export class PtySession {
     }
   }
 
+  /**
+   * Flush queued headless `term.write` chunks and serialize AT THE EXACT SENTINEL
+   * BOUNDARY.
+   *
+   * `term.write` parses asynchronously on the WriteBuffer queue, while raw
+   * `pty.onData` fanOut runs synchronously at arrival. A plain `serialize()` can
+   * therefore miss bytes that were already fanned out to live listeners. Passing
+   * a callback via `term.write("", cb)` drains everything queued before it, and
+   * WriteBuffer invokes `cb()` synchronously BEFORE parsing any chunk queued
+   * after it — so serializing inside `cb()` captures exactly the grid state of
+   * all `term.write` calls made before this method's `term.write("", cb)` call.
+   */
+  serializeFlushed(): Promise<string> {
+    return new Promise<string>((resolve) => {
+      this.term.write("", () => {
+        resolve(this.serialize());
+      });
+    });
+  }
+
+  /**
+   * Subscribe to live output/exit AND capture a snapshot at the exact raw-fanOut
+   * boundary — for callers that create their OWN per-client listener (Tier 1).
+   *
+   * Subscribes a local buffering listener FIRST (so raw fanOut from this moment
+   * onward is captured into `early`), then flushes via `serializeFlushed()`.
+   * Every chunk fanned out before this call is in `snapshot` and NOT in `early`;
+   * every chunk fanned out during/after the flush went into `early` AND had its
+   * `term.write` queued AFTER the sentinel, so it is NOT in `snapshot`. Flushing
+   * `early` in FIFO after snapshot therefore delivers every byte exactly once.
+   */
+  async subscribeWithSnapshot(
+    onOutput: OutputListener,
+    onExit: (exitCode: number) => void
+  ): Promise<{ snapshot: string; unsubscribe: () => void }> {
+    let ready = false;
+    let active = true;
+    const early: Array<
+      { kind: "out"; data: string } | { kind: "exit"; code: number }
+    > = [];
+    const bufferedOnOutput = (data: string) => {
+      if (!active) return;
+      if (ready) onOutput(data);
+      else early.push({ kind: "out", data });
+    };
+    const bufferedOnExit = ({ exitCode }: { exitCode: number }) => {
+      if (!active) return;
+      if (ready) onExit(exitCode);
+      else early.push({ kind: "exit", code: exitCode });
+    };
+    const offOutput = this.onOutput(bufferedOnOutput);
+    const offExit = this.onExit(bufferedOnExit);
+
+    let snapshot: string;
+    try {
+      snapshot = await this.serializeFlushed();
+    } catch (err) {
+      // Flush failed (e.g. headless write watermark exceeded / disposed): remove
+      // both listeners and stop buffering so an unreachable closure cannot
+      // accumulate `early` chunks forever or leak listeners per failed attach.
+      active = false;
+      offOutput();
+      offExit();
+      early.length = 0;
+      throw err;
+    }
+
+    // Microtask continuation runs before the next pty.onData macrotask; `early`
+    // only grows from fanOut, so it cannot grow while we flush it here.
+    ready = true;
+    for (const e of early) {
+      if (e.kind === "out") onOutput(e.data);
+      else onExit(e.code);
+    }
+    early.length = 0;
+
+    return {
+      snapshot,
+      unsubscribe: () => {
+        offOutput();
+        offExit();
+      },
+    };
+  }
+
   /** Write input to the process. */
   write(data: string): void {
     if (this._alive) this.pty.write(data);

@@ -33,7 +33,11 @@ import { isWindows } from "../../platform";
  * during an upgrade, so TypeScript's shared types are not a wire-compatibility
  * guarantee.
  */
-export const PTY_HOST_PROTOCOL_VERSION = 2;
+// v3: attach snapshots are serialized on a flushed headless sentinel behind a
+// per-subscription output+exit gate (FIFO, exact-once boundary). A surviving v2
+// daemon used pre-flush serialize() and streamed raw fanOut during attach, so
+// accepting it here would silently reintroduce lost/duplicated screen bytes.
+export const PTY_HOST_PROTOCOL_VERSION = 3;
 
 export const PTY_HOST_REQUIRED_CAPABILITIES = [
   "spawn.envMode.replace",

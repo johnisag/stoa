@@ -30,13 +30,49 @@ import {
   type HostMessage,
 } from "./protocol";
 
+type GateEvent = { t: "output"; data: string } | { t: "exit"; code: number };
+
+interface AttachGate {
+  events: GateEvent[];
+  bytes: number;
+  /** Resize received WHILE THIS attach gate is armed — the only resizes allowed
+   * to supersede the fresh attach's explicit msg.cols/msg.rows on post-flush
+   * sizing. Pre-attach resizes are applied immediately to an existing clientId
+   * and never carried over to override a newer attach's requested size. */
+  lastResize?: { cols: number; rows: number };
+}
+
+interface AttachedSub {
+  offOutput: () => void;
+  offExit: () => void;
+  clientId: number | null;
+  /** While non-null, live output AND exit events for this key are held in FIFO
+   * instead of written to the socket so the attach snapshot + `res` can be
+   * written atomically first (exit can never overtake final output). */
+  gate: AttachGate | null;
+}
+
+interface PendingLifecycle {
+  /** True when this op can change the existence or key mapping of `key`
+   * (spawn/spawnShell for that key, or rename touching it as old/new key). */
+  affects: (key: string) => boolean;
+}
+
 interface Conn {
   socket: net.Socket;
   /** Keys this connection is attached to: output/exit unsubscribers + sizing-client id. */
-  attached: Map<
-    string,
-    { offOutput: () => void; offExit: () => void; clientId: number | null }
-  >;
+  attached: Map<string, AttachedSub>;
+  /** Per-connection ordered chain for stateful lifecycle/subscription ops.
+   * Deferred input (input that had an earlier spawn/spawnShell/rename blocker
+   * at decode time) is spliced directly onto this chain at its decode-time
+   * position so later lifecycle ops (rename/kill/...) queue behind it. Every
+   * link catches its own errors so the chain never stays rejected. */
+  messageChain: Promise<void>;
+  /** Wire-ordered spawn/spawnShell/rename ops currently queued or running on
+   * messageChain. Input tracks ONLY whether an earlier op affecting its own key
+   * is still pending, so it never overtakes them while still bypassing
+   * unrelated slow attach flushes when it has no such blockers. */
+  pendingLifecycle: Set<PendingLifecycle>;
 }
 
 /** Drop streamed output if a client is this far behind, to bound daemon memory. */
@@ -69,20 +105,165 @@ function send(conn: Conn, msg: HostMessage) {
   }
 }
 
-async function handleMessage(conn: Conn, msg: ClientMessage) {
+/**
+ * Stateless per-key input/resize, handshake ping, and safe read-only queries.
+ * Runs synchronously OUTSIDE the per-connection `messageChain` so an in-flight
+ * async attach snapshot flush never stalls typing or status reads for other
+ * sessions sharing this daemon connection.
+ *
+ * `input` additionally preserves wire FIFO behind any EARLIER queued/running
+ * spawn/spawnShell/rename affecting the SAME key (coalesced `[spawn, input]` or
+ * input sent while spawn/rename is stuck behind an unrelated slow attach):
+ * without blockers it writes immediately and synchronously; with blockers it
+ * splices `writeNow` directly into `messageChain` at decode-time position (so
+ * it runs after the blockers and before any later rename/kill/lifecycle op, and
+ * multiple deferred inputs stay in exact wire order via the chain itself).
+ * Other stateless ops (resize/ping/read-only queries) also bypass `messageChain`,
+ * while stateful subscription/lifecycle ops (attach/detach/spawn/kill/rename)
+ * run inside `handleMessage` on `messageChain`. Returns true when handled.
+ */
+function handleImmediate(conn: Conn, msg: ClientMessage): boolean {
   switch (msg.t) {
     case "ping":
-      // A ping is also the wire handshake. Older daemons reply with no value,
-      // which lets a newly-started server reject them immediately instead of
-      // silently sending security-sensitive spawn fields they do not honor.
       send(conn, {
         t: "res",
         id: msg.id,
         ok: true,
         value: currentPtyHostHandshake(),
       });
-      break;
+      return true;
 
+    case "input": {
+      const writeNow = () => {
+        if (!conn.socket.destroyed) getSession(msg.key)?.write(msg.data);
+      };
+      let hasBlocker = false;
+      for (const op of conn.pendingLifecycle) {
+        if (op.affects(msg.key)) {
+          hasBlocker = true;
+          break;
+        }
+      }
+      if (!hasBlocker) {
+        writeNow();
+      } else {
+        // Splice into messageChain at decode-time position rather than a
+        // free-floating promise after blockers settle: later wire ops (rename,
+        // kill, etc.) are appended AFTER this slot, so they cannot overtake it.
+        // The callback is synchronous and bounded (one pty write), never awaits
+        // other promises, and never rejects messageChain.
+        conn.messageChain = conn.messageChain
+          .then(() => {
+            try {
+              writeNow();
+            } catch {
+              // Drop a failed input write without breaking messageChain.
+            }
+          })
+          .catch(() => {});
+      }
+      return true;
+    }
+
+    case "resize": {
+      const sub = conn.attached.get(msg.key);
+      const session = getSession(msg.key);
+      if (!sub || !session) return true;
+      if (
+        sub.gate &&
+        Number.isInteger(msg.cols) &&
+        msg.cols > 0 &&
+        Number.isInteger(msg.rows) &&
+        msg.rows > 0
+      ) {
+        sub.gate.lastResize = { cols: msg.cols, rows: msg.rows };
+      }
+      if (sub.clientId !== null)
+        session.resizeClient(sub.clientId, msg.cols, msg.rows);
+      return true;
+    }
+
+    case "capture": {
+      const session = getSession(msg.key);
+      send(conn, {
+        t: "res",
+        id: msg.id,
+        ok: true,
+        value: session ? session.capture(msg.lines) : "",
+      });
+      return true;
+    }
+
+    case "exists": {
+      const session = getSession(msg.key);
+      send(conn, {
+        t: "res",
+        id: msg.id,
+        ok: true,
+        value: !!session && session.alive,
+      });
+      return true;
+    }
+
+    case "list":
+      send(conn, {
+        t: "res",
+        id: msg.id,
+        ok: true,
+        value: listSessions()
+          .filter((s) => s.alive)
+          .map((s) => s.key),
+      });
+      return true;
+
+    case "listActivity":
+      send(conn, {
+        t: "res",
+        id: msg.id,
+        ok: true,
+        value: listSessions()
+          .filter((s) => s.alive)
+          .map((s) => ({
+            name: s.key,
+            activity: Math.floor(s.lastActivity / 1000),
+          })),
+      });
+      return true;
+
+    case "panePath": {
+      const session = getSession(msg.key);
+      send(conn, {
+        t: "res",
+        id: msg.id,
+        ok: true,
+        value: session ? session.cwd : null,
+      });
+      return true;
+    }
+
+    case "pid": {
+      const session = getSession(msg.key);
+      const pid = session?.pid;
+      send(conn, {
+        t: "res",
+        id: msg.id,
+        ok: true,
+        value: typeof pid === "number" && pid > 0 ? pid : null,
+      });
+      return true;
+    }
+
+    default:
+      return false;
+  }
+}
+
+async function handleMessage(conn: Conn, msg: ClientMessage) {
+  // messageChain keeps draining items queued before a socket close — never run
+  // lifecycle side effects (especially attach listener/subscription setup) on
+  // an already-dead connection whose close cleanup has run or is about to run.
+  if (conn.socket.destroyed) return;
+  switch (msg.t) {
     case "spawn":
       try {
         spawnSession(msg.key, msg.spec);
@@ -112,74 +293,142 @@ async function handleMessage(conn: Conn, msg: ClientMessage) {
         });
         break;
       }
-      const snapshot = session.serialize();
-      const existing = conn.attached.get(msg.key);
 
       // Same-key multi-viewer (#2): all browser sockets share ONE HostClient → ONE
-      // daemon Conn, which fans the single output stream out to every local tab and
-      // sends exactly one daemon detach when its LAST local listener for the key
-      // drops. So a 2nd attach to the SAME key must REUSE the existing output/exit
-      // subscription — a fresh one would DOUBLE every output frame — rather than
-      // detach-and-recreate. (The old code detached first, which evicted the prior
-      // tab's SIZING slot: a live-wall observer attaching a worker that's also open
-      // full-screen froze that pane's resize.)
-      const offOutput =
-        existing?.offOutput ??
-        session.onOutput((data) =>
-          send(conn, { t: "output", key: msg.key, data })
-        );
-      const offExit =
-        existing?.offExit ??
-        session.onExit(({ exitCode }) =>
-          send(conn, { t: "exit", key: msg.key, code: exitCode })
-        );
-
-      // Sizing (pty -> smallest viewer): only a NON-observer drives it, and an
-      // observer must never evict the real viewer's sizing slot (the #2 bug).
-      // Preserve any existing viewer clientId; register a NEW sizing client only
-      // when a viewer attaches and none exists yet; an already-registered viewer
-      // re-attaching just updates its size. Use the client's initial viewport size
-      // when provided so the first paint isn't clipped.
-      // (Still single-slot per (key, conn): two REAL same-key viewers on one
-      // connection share it — last size wins, not min-of-both. True per-viewer
-      // min-sizing would need per-subscription slots + a sub id in detach; deferred
-      // — it's not the reported failure and this is the locked daemon seam.)
+      // daemon Conn. Reuse the existing output/exit subscription on re-attach so
+      // output never fans out twice; while `sub.gate` is armed, BOTH output and
+      // exit go into its FIFO event list (exit never overtakes final output).
+      const existing = conn.attached.get(msg.key);
       const initialCols = msg.cols ?? session.cols;
       const initialRows = msg.rows ?? session.rows;
-      let clientId = existing?.clientId ?? null;
-      if (!msg.observer) {
-        if (clientId === null) {
-          clientId = session.addClient(initialCols, initialRows);
-        } else if (msg.cols !== undefined && msg.rows !== undefined) {
-          session.resizeClient(clientId, initialCols, initialRows);
-        }
+      const gate: AttachGate = {
+        events: [],
+        bytes: 0,
+      };
+      const sub: AttachedSub = existing ?? {
+        offOutput: () => {},
+        offExit: () => {},
+        clientId: null,
+        gate: null,
+      };
+      sub.gate = gate;
+      let gateTripped = false;
+
+      const tripGateOverflow = () => {
+        gateTripped = true;
+        sub.gate = null;
+        gate.events.length = 0;
+        gate.bytes = 0;
+        // Bounded fail-safe: never buffer unbounded held bytes and never
+        // silently shed them into a partial stream. Detach this sub cleanly and
+        // drop the daemon socket — HostClient reconnects and repaints every
+        // subscription from a fresh snapshot (no silent VT corruption).
+        if (conn.attached.get(msg.key) === sub) detachKey(conn, msg.key);
+        conn.socket.destroy();
+      };
+
+      const pushGateOutput = (data: string) => {
+        const g = sub.gate;
+        if (!g) return false;
+        if (g.bytes > OUTPUT_BACKPRESSURE_CAP) return true;
+        g.events.push({ t: "output", data });
+        g.bytes += data.length;
+        if (g.bytes > OUTPUT_BACKPRESSURE_CAP) tripGateOverflow();
+        return true;
+      };
+
+      if (!existing) {
+        sub.offOutput = session.onOutput((data) => {
+          if (pushGateOutput(data)) return;
+          send(conn, { t: "output", key: msg.key, data });
+        });
+        sub.offExit = session.onExit(({ exitCode }) => {
+          if (sub.gate) sub.gate.events.push({ t: "exit", code: exitCode });
+          else send(conn, { t: "exit", key: msg.key, code: exitCode });
+        });
       }
-      conn.attached.set(msg.key, { offOutput, offExit, clientId });
-      // The snapshot is the response value; the client repaints it first.
-      send(conn, { t: "res", id: msg.id, ok: true, value: { snapshot } });
+      // Register sub BEFORE awaiting so socket-close cleanup detaches it on close.
+      conn.attached.set(msg.key, sub);
+
+      try {
+        // Flush headless writes and serialize at the exact sentinel boundary.
+        const snapshot = await session.serializeFlushed();
+
+        // Gate overflow already detached sub + destroyed socket; also bail if
+        // socket closed/errored (cleanup detached sub) during the flush — never
+        // addClient/resizeClient onto a dead or detached subscription (would
+        // leak a permanent sizing slot on the session).
+        if (
+          gateTripped ||
+          conn.attached.get(msg.key) !== sub ||
+          conn.socket.destroyed
+        ) {
+          sub.gate = null;
+          gate.events.length = 0;
+          gate.bytes = 0;
+          // Clean up listeners + sizing + map entry if sub is still registered
+          // (e.g. socket.destroyed fired before its async close cleanup event).
+          if (conn.attached.get(msg.key) === sub) {
+            detachKey(conn, msg.key);
+          }
+          break;
+        }
+
+        // Sizing (pty -> smallest viewer): observers never own a sizing slot.
+        // Fresh attach cols/rows win over pre-attach resizes; only a resize
+        // received DURING this attach's gate (gate.lastResize) supersedes them.
+        if (!msg.observer) {
+          const size = gate.lastResize ?? {
+            cols: initialCols,
+            rows: initialRows,
+          };
+          if (sub.clientId === null) {
+            sub.clientId = session.addClient(size.cols, size.rows);
+          } else if (
+            gate.lastResize !== undefined ||
+            (msg.cols !== undefined && msg.rows !== undefined)
+          ) {
+            session.resizeClient(sub.clientId, size.cols, size.rows);
+          }
+        }
+
+        // All synchronous below — no fanOut or other socket write can interleave
+        // between `res` and the FIFO `gate.events` flush onto the socket.
+        sub.gate = null;
+        send(conn, { t: "res", id: msg.id, ok: true, value: { snapshot } });
+        for (const ev of gate.events) {
+          if (ev.t === "output") {
+            send(conn, { t: "output", key: msg.key, data: ev.data });
+          } else {
+            send(conn, { t: "exit", key: msg.key, code: ev.code });
+          }
+        }
+        gate.events.length = 0;
+        gate.bytes = 0;
+      } catch (err) {
+        // Release the gate and deliver any held events (send() no-ops on a
+        // destroyed socket) so existing viewers don't lose output, then rethrow.
+        sub.gate = null;
+        for (const ev of gate.events) {
+          if (ev.t === "output") {
+            send(conn, { t: "output", key: msg.key, data: ev.data });
+          } else {
+            send(conn, { t: "exit", key: msg.key, code: ev.code });
+          }
+        }
+        gate.events.length = 0;
+        gate.bytes = 0;
+        if (conn.socket.destroyed && conn.attached.get(msg.key) === sub) {
+          detachKey(conn, msg.key);
+        }
+        throw err;
+      }
       break;
     }
 
     case "detach":
       detachKey(conn, msg.key);
       break;
-
-    case "input":
-      getSession(msg.key)?.write(msg.data);
-      break;
-
-    case "resize": {
-      const sub = conn.attached.get(msg.key);
-      const session = getSession(msg.key);
-      // Ignore resize messages from clients that are not attached on this
-      // connection — otherwise a client that never attached could resize the
-      // shared pty and affect actual viewers.
-      if (!sub || !session) break;
-      // Observers (clientId === null) own no sizing slot — ignore their resizes.
-      if (sub.clientId !== null)
-        session.resizeClient(sub.clientId, msg.cols, msg.rows);
-      break;
-    }
 
     case "kill":
       await killSessionAndWait(msg.key);
@@ -209,76 +458,6 @@ async function handleMessage(conn: Conn, msg: ClientMessage) {
       }
       break;
     }
-
-    case "capture": {
-      const session = getSession(msg.key);
-      send(conn, {
-        t: "res",
-        id: msg.id,
-        ok: true,
-        value: session ? session.capture(msg.lines) : "",
-      });
-      break;
-    }
-
-    case "exists": {
-      const session = getSession(msg.key);
-      send(conn, {
-        t: "res",
-        id: msg.id,
-        ok: true,
-        value: !!session && session.alive,
-      });
-      break;
-    }
-
-    case "list":
-      send(conn, {
-        t: "res",
-        id: msg.id,
-        ok: true,
-        value: listSessions()
-          .filter((s) => s.alive)
-          .map((s) => s.key),
-      });
-      break;
-
-    case "listActivity":
-      send(conn, {
-        t: "res",
-        id: msg.id,
-        ok: true,
-        value: listSessions()
-          .filter((s) => s.alive)
-          .map((s) => ({
-            name: s.key,
-            activity: Math.floor(s.lastActivity / 1000),
-          })),
-      });
-      break;
-
-    case "panePath": {
-      const session = getSession(msg.key);
-      send(conn, {
-        t: "res",
-        id: msg.id,
-        ok: true,
-        value: session ? session.cwd : null,
-      });
-      break;
-    }
-
-    case "pid": {
-      const session = getSession(msg.key);
-      const pid = session?.pid;
-      send(conn, {
-        t: "res",
-        id: msg.id,
-        ok: true,
-        value: typeof pid === "number" && pid > 0 ? pid : null,
-      });
-      break;
-    }
   }
 }
 
@@ -289,6 +468,25 @@ function detachKey(conn: Conn, key: string) {
     sub.offExit();
     if (sub.clientId !== null) getSession(key)?.removeClient(sub.clientId);
     conn.attached.delete(key);
+  }
+}
+
+/** Keys of a lifecycle op whose prior execution input must respect (wire FIFO). */
+function lifecycleAffects(
+  msg: ClientMessage
+): ((key: string) => boolean) | null {
+  switch (msg.t) {
+    case "spawn":
+    case "spawnShell": {
+      const target = msg.key;
+      return (key) => key === target;
+    }
+    case "rename": {
+      const { oldKey, newKey } = msg;
+      return (key) => key === oldKey || key === newKey;
+    }
+    default:
+      return null;
   }
 }
 
@@ -324,24 +522,52 @@ export function startHost(): Promise<boolean> {
   // On POSIX a stale socket file blocks bind; remove it if no one is listening.
   return new Promise((resolve, reject) => {
     const srv = net.createServer((socket) => {
-      const conn: Conn = { socket, attached: new Map() };
+      const conn: Conn = {
+        socket,
+        attached: new Map(),
+        messageChain: Promise.resolve(),
+        pendingLifecycle: new Set(),
+      };
       connections.add(socket);
       lastBusyAt = Date.now();
-      let messageChain = Promise.resolve();
       const decode = createDecoder<ClientMessage>((msg) => {
-        messageChain = messageChain.then(async () => {
-          try {
-            await handleMessage(conn, msg);
-          } catch (err) {
-            if ("id" in msg)
-              send(conn, {
-                t: "res",
-                id: msg.id,
-                ok: false,
-                error: String(err),
-              });
-          }
-        });
+        if (conn.socket.destroyed) return;
+        // Stateless input/resize/ping and read-only queries bypass the chain so
+        // an in-flight attach snapshot flush never blocks them (input splices
+        // onto the chain only when a prior spawn/spawnShell/rename affecting
+        // its own key is still pending).
+        try {
+          if (handleImmediate(conn, msg)) return;
+        } catch (err) {
+          if ("id" in msg)
+            send(conn, { t: "res", id: msg.id, ok: false, error: String(err) });
+          return;
+        }
+        // Register lifecycle ordering BEFORE scheduling on messageChain so a
+        // subsequent input frame in the SAME socket data chunk already sees it.
+        const affects = lifecycleAffects(msg);
+        let entry: PendingLifecycle | null = null;
+        if (affects) {
+          entry = { affects };
+          conn.pendingLifecycle.add(entry);
+        }
+        conn.messageChain = conn.messageChain
+          .then(async () => {
+            try {
+              await handleMessage(conn, msg);
+            } catch (err) {
+              if ("id" in msg)
+                send(conn, {
+                  t: "res",
+                  id: msg.id,
+                  ok: false,
+                  error: String(err),
+                });
+            } finally {
+              if (entry) conn.pendingLifecycle.delete(entry);
+            }
+          })
+          .catch(() => {});
       });
       // No setEncoding: the decoder reads raw Buffers so length-prefixed frames
       // reassemble byte-exact (multi-byte UTF-8 is never split mid-character).
