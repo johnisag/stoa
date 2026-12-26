@@ -51,7 +51,7 @@ const dispatcherArms = linesOf(wrapper)
   }));
 
 /** Commands that live only in the Node CLI; the wrapper hands them over. */
-const NODE_ONLY = ["doctor", "share", "statusline"];
+const NODE_ONLY = ["doctor"];
 
 describe("bash stoa wrapper", () => {
   it("dispatches every command its help lists, and documents the rest", () => {
@@ -60,9 +60,8 @@ describe("bash stoa wrapper", () => {
       expect(dispatched, `the help lists "stoa ${name}"`).toContain(name);
     }
 
-    // `help` also answers to --help and -h; start-foreground and statusline
-    // are unlisted.
-    const unlisted = ["help", "--help", "-h", "start-foreground", "statusline"];
+    // `help` also answers to --help and -h; start-foreground is unlisted.
+    const unlisted = ["help", "--help", "-h", "start-foreground"];
     const documented = new Set(helpCommands.map((command) => command.name));
     for (const name of dispatched) {
       if (unlisted.includes(name)) continue;
@@ -75,7 +74,6 @@ describe("bash stoa wrapper", () => {
       "logs",
       "restart",
       "run",
-      "share",
       "start",
       "status",
       "stop",
@@ -84,7 +82,7 @@ describe("bash stoa wrapper", () => {
     ]);
   });
 
-  it("hands doctor and share to the Node CLI", () => {
+  it("hands doctor to the Node CLI", () => {
     for (const command of NODE_ONLY) {
       const arm = dispatcherArms.find((candidate) =>
         candidate.names.includes(command)
@@ -106,9 +104,9 @@ describe("bash stoa wrapper", () => {
     expect(delegate.slice(0, run).join(LF)).toContain("Stoa is not installed");
   });
 
-  it("describes doctor, share and uninstall exactly as the Node CLI does", () => {
+  it("describes doctor and uninstall exactly as the Node CLI does", () => {
     const nodeHelp = read("scripts", "stoa.js").replace(/ {2,}/g, " ");
-    for (const command of ["doctor", "share", "uninstall"]) {
+    for (const command of ["doctor", "uninstall"]) {
       const description = helpCommands.find(
         (entry) => entry.name === command
       )?.description;
