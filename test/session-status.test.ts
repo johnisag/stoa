@@ -3,12 +3,44 @@
  * status transitions to push. Only changed/new entries go on the wire; the
  * client status poll backstops removals.
  */
-import { describe, it, expect } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import {
+  computeManagedStatuses,
   diffStatuses,
   snapshotStatuses,
   type ManagedStatus,
 } from "@/lib/session-status";
+
+const state = vi.hoisted(() => ({
+  sessions: [] as Array<{
+    id: string;
+    tmux_name: string | null;
+    agent_type: string;
+  }>,
+  dbError: null as Error | null,
+  list: vi.fn<() => Promise<string[]>>(),
+  captureStatus: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  getDb: () => ({}),
+  queries: {
+    getAllSessions: () => ({
+      all: () => {
+        if (state.dbError) throw state.dbError;
+        return state.sessions;
+      },
+    }),
+  },
+}));
+
+vi.mock("@/lib/session-backend", () => ({
+  getSessionBackend: () => ({ list: state.list }),
+}));
+
+vi.mock("@/lib/status-detector", () => ({
+  statusDetector: { getStatusDetail: state.captureStatus },
+}));
 
 const PROMPT: ManagedStatus["prompt"] = { kind: "continue", line: "[Y/n]" };
 
@@ -96,5 +128,78 @@ describe("diffStatuses", () => {
         hasPrompt: false,
       },
     ]);
+  });
+});
+
+describe("computeManagedStatuses", () => {
+  const FIRST_ID = "11111111-1111-4111-8111-111111111111";
+  const SECOND_ID = "22222222-2222-4222-8222-222222222222";
+
+  beforeEach(() => {
+    state.dbError = null;
+    state.sessions = [
+      {
+        id: FIRST_ID,
+        tmux_name: `claude-${FIRST_ID}`,
+        agent_type: "claude",
+      },
+      {
+        id: SECOND_ID,
+        tmux_name: "my-feature",
+        agent_type: "claude",
+      },
+    ];
+    state.list
+      .mockReset()
+      .mockResolvedValue([`claude-${FIRST_ID}`, "my-feature", "notes"]);
+    state.captureStatus
+      .mockReset()
+      .mockImplementation(async (name: string) => ({
+        status: "running",
+        lastLine: `visible:${name}`,
+        rateLimit: null,
+        prompt: null,
+      }));
+  });
+
+  it("captures registered sessions by backend key and ignores unrelated names", async () => {
+    const statuses = await computeManagedStatuses();
+    expect(statuses).toHaveLength(2);
+    expect(statuses).toContainEqual({
+      id: FIRST_ID,
+      name: `claude-${FIRST_ID}`,
+      status: "running",
+      lastLine: `visible:claude-${FIRST_ID}`,
+      rateLimit: null,
+      prompt: null,
+    });
+    expect(statuses).toContainEqual(
+      expect.objectContaining({ id: SECOND_ID, name: "my-feature" })
+    );
+    expect(state.captureStatus).toHaveBeenCalledTimes(2);
+    expect(state.captureStatus).not.toHaveBeenCalledWith("notes");
+  });
+
+  it("skips a session whose capture fails without failing the batch", async () => {
+    state.captureStatus
+      .mockRejectedValueOnce(new Error("terminal vanished"))
+      .mockResolvedValueOnce({
+        status: "waiting",
+        lastLine: "ready",
+        rateLimit: null,
+        prompt: null,
+      });
+
+    const statuses = await computeManagedStatuses();
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]).toMatchObject({ id: SECOND_ID, name: "my-feature" });
+  });
+
+  it("fails closed before enumerating terminals when sessions cannot be read", async () => {
+    state.dbError = new Error("database unavailable");
+
+    await expect(computeManagedStatuses()).resolves.toEqual([]);
+    expect(state.list).not.toHaveBeenCalled();
+    expect(state.captureStatus).not.toHaveBeenCalled();
   });
 });

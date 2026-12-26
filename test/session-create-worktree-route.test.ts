@@ -28,7 +28,6 @@ const mocks = vi.hoisted(() => ({
   getMainRepoPath: vi.fn(),
   isStoaWorktree: vi.fn(),
   listWorktrees: vi.fn(),
-  runInBackground: vi.fn(),
 }));
 
 vi.mock("@/lib/db", async (importOriginal) => {
@@ -52,10 +51,6 @@ vi.mock("@/lib/worktrees", async (importOriginal) => {
     listWorktrees: mocks.listWorktrees,
   };
 });
-
-vi.mock("@/lib/async-operations", () => ({
-  runInBackground: mocks.runInBackground,
-}));
 
 import { queries, type Session } from "@/lib/db";
 import { POST } from "@/app/api/sessions/route";
@@ -108,7 +103,6 @@ beforeEach(() => {
 
   vi.clearAllMocks();
   mocks.isStoaWorktree.mockReturnValue(true);
-  mocks.runInBackground.mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -464,7 +458,7 @@ describe("POST /api/sessions existing-worktree ownership", () => {
     expect(queries.getAllSessions(holder.db).all()).toHaveLength(0);
   });
 
-  it("creates a new feature worktree and persists worktree association without worktree fallback", async () => {
+  it("creates a new feature worktree and persists worktree association", async () => {
     const createdWorktree = createDirectory(fixtureRoot, "created-worktree");
     mocks.createWorktree.mockResolvedValue({
       worktreePath: createdWorktree,
@@ -503,7 +497,6 @@ describe("POST /api/sessions existing-worktree ownership", () => {
       })
     );
     expect(mocks.getMainRepoPath).not.toHaveBeenCalled();
-    expect(mocks.runInBackground).toHaveBeenCalledOnce();
   });
 });
 
