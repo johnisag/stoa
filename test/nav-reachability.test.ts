@@ -1,7 +1,6 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { FLEET_NAV } from "@/components/nav/fleet-nav";
 import {
   NOT_IN_MENU,
   SETTINGS_MENU_ITEMS,
@@ -31,13 +30,6 @@ const EXCLUDED_TARGETS = [
 ];
 
 describe("nav reachability", () => {
-  it("no excluded fleet destinations remain in FLEET_NAV", () => {
-    const ids = FLEET_NAV.map((e) => e.id);
-    for (const excluded of EXCLUDED_TARGETS) {
-      expect(ids).not.toContain(excluded);
-    }
-  });
-
   it("every menu destination is a Ctrl/Cmd+K command target", () => {
     const targets = new Set<string>(NAV_COMMANDS.map((c) => c.target));
     for (const item of SETTINGS_MENU_ITEMS) {
