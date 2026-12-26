@@ -134,7 +134,10 @@ describe("windowsHide coverage guard", () => {
         );
       }
     }
-    expect(sites).toBeGreaterThan(10); // retained call sites exist; 0 means the scan broke
+    // Floor: this guards the SCAN, not a call-site count. The retained count moves
+    // with every module removed, so pinning it higher only creates churn; zero
+    // sites would mean the walk or the regex stopped matching anything.
+    expect(sites).toBeGreaterThan(0);
     expect(
       violations,
       `Console-spawn sites missing windowsHide:\n  ${violations.join("\n  ")}`
