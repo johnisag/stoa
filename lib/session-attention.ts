@@ -74,12 +74,12 @@ export function nextAttentionSessionId(
 }
 
 /**
- * Attention tiers for the fleet bar (#15), most-urgent first: an agent BLOCKED on
- * your input, then one that ERRORED, then one that finished and is IDLE-DONE
- * (awaiting your glance), then the ones happily RUNNING (which don't need you at
- * all), then OTHER (dead/unknown). This deliberately ranks idle-done ABOVE running
- * — the "who needs me now" order, the OPPOSITE of the htop-style "what's active"
- * view in lib/agent-monitor.ts (monitorStatusRank puts running above idle).
+ * Attention tiers for the session-attention bar, most-urgent first: an agent
+ * BLOCKED on your input, then one that ERRORED, then one that finished and is
+ * IDLE-DONE (awaiting your glance), then the ones happily RUNNING (which don't
+ * need you at all), then OTHER (dead/unknown). This deliberately ranks idle-done
+ * ABOVE running — the "who needs me now" order, not a "what's active" activity
+ * monitor order.
  */
 export type AttentionTier =
   "blocked" | "errored" | "idle-done" | "running" | "other";
@@ -125,7 +125,7 @@ export function attentionRank(status: SessionStatusValue | undefined): number {
  * Sessions ordered attention-first (blocked > errored > idle-done > running >
  * other), preserving the input order WITHIN a tier via an index tiebreak — so the
  * result is deterministic regardless of the engine's Array.sort stability. Pure →
- * unit-tested; drives the fleet bar's chip order.
+ * unit-tested; drives the attention bar's chip order.
  */
 export function rankSessionsByAttention(
   sessions: Session[],

@@ -1,6 +1,6 @@
 /**
  * Copy-as-Markdown (#40) — turn captured terminal text into a fenced code block
- * ready to paste into an issue / notes / channel. Pure and browser-safe: it is
+ * ready to paste into an issue, a chat, or a commit message. Pure and browser-safe: it is
  * imported by client components, so no node builtins — path-display.ts is the
  * browser-safe sibling of lib/platform.ts (see AGENTS.md).
  */

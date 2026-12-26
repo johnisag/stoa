@@ -8,12 +8,12 @@ import {
 } from "./platform";
 
 /**
- * Read a Claude Code session's on-disk JSONL transcript (the file Stoa already
- * mines for /summarize and cost accounting), or null when it can't be read.
+ * Read a Claude Code session's on-disk JSONL transcript, or null when it can't be
+ * read.
  *
  * The single place that resolves `~/.claude/projects/<encoded-cwd>/<id>.jsonl`,
- * shared by cost accounting and cross-session output search so the path logic
- * (and its path-traversal guard) lives in exactly one spot.
+ * used by the cross-session output search so the path logic (and its
+ * path-traversal guard) lives in exactly one spot.
  *
  * `claudeSessionId` is interpolated into the path and can originate from a stored
  * or POSTed field, so reject anything that isn't a plain id token before touching
@@ -43,8 +43,7 @@ export async function readClaudeTranscriptRaw(
  * ASCII, not `\w`, so the intent of a security guard can't be misread) — BEFORE
  * building the path (keeps it inside ~/.claude/projects — no `../`/`.`/separator
  * escape). Does a couple of cheap stat/dir lookups to locate the project dir but NO
- * transcript read, so the cost cache (#18) can call it on its hot path to key + stat
- * the file without paying the parse.
+ * transcript read, so a caller can key + stat the file without paying the parse.
  */
 export function resolveClaudeTranscriptPath(
   cwd: string,
