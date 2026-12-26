@@ -11,14 +11,25 @@
 
 type Broadcaster = (event: unknown) => void;
 
-let broadcaster: Broadcaster | null = null;
+/**
+ * On globalThis (pattern: lib/prompt-queue.ts, pty/registry.ts): server.ts runs
+ * through tsx while Next compiles the API routes into their own module graph, so
+ * both sides load a separate copy of this module. With a module-local variable
+ * the routes' copy had no broadcaster, so every API-driven `task_changed`
+ * (create/pause/resume/run/delete) was silently dropped and clients fell back to
+ * polling. One Node process gets one broadcaster.
+ */
+const shared = globalThis as typeof globalThis & {
+  __stoaEventBroadcaster?: Broadcaster | null;
+};
 
 /** Called once by server.ts with its `/ws/events` sender. */
 export function registerEventBroadcaster(fn: Broadcaster | null): void {
-  broadcaster = fn;
+  shared.__stoaEventBroadcaster = fn;
 }
 
 export function broadcastServerEvent(event: unknown): void {
+  const broadcaster = shared.__stoaEventBroadcaster;
   if (!broadcaster) return;
   try {
     broadcaster(event);
