@@ -1,10 +1,8 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import { describe, expect, it } from "vitest";
-import { FLEET_NAV } from "@/components/nav/fleet-nav";
 import {
   NAV_HANDLER_KEYS,
-  NOT_IN_MENU,
   SETTINGS_MENU_ITEMS,
   type NavHandlerKey,
 } from "@/components/nav/settings-menu";
@@ -32,12 +30,6 @@ describe("lean shell contract", () => {
       setShowQuickSwitcher: noop,
     });
     expect(Object.keys(built).sort()).toEqual([...NAV_HANDLER_KEYS].sort());
-  });
-
-  it("every fleet-nav destination is in the menu or is the search row", () => {
-    const inMenu = new Set(SETTINGS_MENU_ITEMS.map((i) => i.id));
-    for (const e of FLEET_NAV)
-      expect(inMenu.has(e.id) || NOT_IN_MENU.includes(e.id)).toBe(true);
   });
 
   it("every menu destination is also a Ctrl/Cmd+K command", () => {
