@@ -15,9 +15,11 @@ vi.mock("@/lib/files", () => ({ listDirectory }));
 
 const resolveSandboxedPath = vi.hoisted(() => vi.fn());
 const resolveRealSandboxedPath = vi.hoisted(() => vi.fn());
+const isProtectedStoaAuthorityPath = vi.hoisted(() => vi.fn(() => false));
 vi.mock("@/lib/api-security", () => ({
   getAllowedPathRoots: () => ["/allowed"],
   requireAdmin: () => null,
+  isProtectedStoaAuthorityPath,
   resolveSandboxedPath,
   resolveRealSandboxedPath,
 }));
@@ -35,6 +37,8 @@ beforeEach(() => {
   listDirectory.mockClear();
   resolveSandboxedPath.mockReset();
   resolveRealSandboxedPath.mockReset();
+  isProtectedStoaAuthorityPath.mockReset();
+  isProtectedStoaAuthorityPath.mockReturnValue(false);
 });
 
 describe("/api/files GET — browse mode (folder picker)", () => {
@@ -90,6 +94,24 @@ describe("/api/files GET — browse mode (folder picker)", () => {
       recursive: false,
       maxDepth: 1,
     });
+  });
+
+  it("refuses to list Stoa's own state directory even with browse=true", async () => {
+    // browse relaxes the workspace-root check only; the token, database and
+    // state files must stay unreachable, not merely un-readable.
+    resolveSandboxedPath.mockReturnValue({
+      allowed: false,
+      resolved: "C:/Users/dev/.stoa",
+    });
+    isProtectedStoaAuthorityPath.mockReturnValue(true);
+
+    const res = await GET(req({ path: "C:/Users/dev/.stoa", browse: "true" }));
+
+    expect(res.status).toBe(403);
+    await expect(res.json()).resolves.toEqual({
+      error: "Path is inside Stoa's own state",
+    });
+    expect(listDirectory).not.toHaveBeenCalled();
   });
 
   it("400s when no path is given", async () => {

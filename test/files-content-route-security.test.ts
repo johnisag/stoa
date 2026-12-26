@@ -68,12 +68,30 @@ describe("/api/files/content filesystem boundary", () => {
     const write = await POST(
       new NextRequest("http://localhost/api/files/content", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-stoa-scope": "admin",
+        },
         body: JSON.stringify({ path: created, content: "safe" }),
       })
     );
     expect(write.status).toBe(200);
     expect(readFileSync(created, "utf8")).toBe("safe");
+  });
+
+  it("refuses a write that carries no admin scope", async () => {
+    // server.ts stamps the scope header, but the write route must not rely on it.
+    const target = join(root, "denied.txt");
+    const response = await POST(
+      new NextRequest("http://localhost/api/files/content", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ path: target, content: "nope" }),
+      })
+    );
+
+    expect(response.status).toBe(403);
+    expect(existsSync(target)).toBe(false);
   });
 
   it("rejects escaping reads even when browse=true is supplied", async () => {

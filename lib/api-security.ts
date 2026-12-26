@@ -277,7 +277,7 @@ function isProtectedStoaStorageFile(candidates: string[]): boolean {
  * (`worktrees`) under default ~/.stoa are workspaces, but they remain scoped by
  * allowed roots; the token, database, and every other STOA_HOME child remain
  * server-owned. */
-function isProtectedStoaAuthorityPath(input: string): boolean {
+export function isProtectedStoaAuthorityPath(input: string): boolean {
   const candidate = normalizeForSandbox(input);
   const candidates = new Set([candidate]);
   try {

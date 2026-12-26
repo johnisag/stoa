@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { listDirectory } from "@/lib/files";
 import {
   getAllowedPathRoots,
+  isProtectedStoaAuthorityPath,
   requireAdmin,
   resolveSandboxedPath,
   resolveRealSandboxedPath,
@@ -51,8 +52,16 @@ export async function GET(request: NextRequest) {
     // registered workspace roots, so a user can navigate the filesystem to pick a new
     // project directory. It returns a directory listing only (entry names + their
     // paths, for navigation) and NEVER file contents (that's /api/files/content, which
-    // stays strict). It rides the same server auth as every route; it only relaxes the
-    // workspace-root check for listing.
+    // stays strict). It rides the same server auth as every route; it relaxes ONLY the
+    // workspace-root check — Stoa's own authority store (token, database, state files)
+    // stays unreachable, because `allowed: false` there is indistinguishable from a
+    // root miss once browse ignores it, so the guard is re-applied here.
+    if (browse && isProtectedStoaAuthorityPath(resolved)) {
+      return NextResponse.json(
+        { error: "Path is inside Stoa's own state" },
+        { status: 403 }
+      );
+    }
     if (!allowed && !browse) {
       return NextResponse.json(
         { error: "Path is outside the allowed workspace" },
