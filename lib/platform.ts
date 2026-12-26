@@ -4,8 +4,6 @@
  * Centralizes every OS-specific assumption so the rest of the codebase can stay
  * platform-neutral. Prefer these over reading process.env.HOME, hardcoding
  * "/tmp", building paths with "/", or shelling out to `which`/`lsof`.
- *
- * Part of the native-Windows migration (see migration-plan.md, Phase 3).
  */
 
 import os from "os";
@@ -127,8 +125,8 @@ export function defaultInteractiveShell(): string {
  * the shim → node → agent descendants, which keep running. `taskkill /T` reaps the
  * whole tree, `/F` forces it (SIGTERM is unreliable for `.cmd` shims). POSIX kills
  * the process group via a plain kill, so it returns null. The SINGLE source for
- * the tree-kill argv — used by lib/ask, claude-oneshot, the pty session, and other
- * server callers so they can't drift. Pure → tested.
+ * the tree-kill argv — used by the pty session and other server callers so they
+ * can't drift. Pure → tested.
  */
 export function killTreeArgs(pid: number, onWindows: boolean): string[] | null {
   return onWindows ? ["taskkill", "/PID", String(pid), "/T", "/F"] : null;

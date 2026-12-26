@@ -258,7 +258,12 @@ export function listTasks(
   };
 }
 
-/** Orphan cleanup for session hard-deletion (used by session routes). */
+/**
+ * Orphan cleanup for a hard-deleted session: deletes its `queue_prompt` tasks and
+ * their occurrences. Exported through the lib/scheduler.ts facade and covered by
+ * tests, but NOT wired into session deletion today — a deleted session's prompt
+ * tasks survive until the next scheduler tick disables them as target-missing.
+ */
 export function deleteTasksForSession(sessionId: string): number {
   return db.transaction(() => {
     const rows = q.listPromptTaskIdsForSession(db).all(sessionId) as Array<{

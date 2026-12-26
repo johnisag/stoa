@@ -7,7 +7,7 @@
  *     the API routes and status detector call, and
  *   - server.ts, which subscribes WebSocket clients to a session's output.
  *
- * Tier 1 (migration-plan.md §1): sessions survive browser disconnects but not an
+ * Tier 1: sessions survive browser disconnects but not an
  * Stoa server restart — the Map lives in the Node process. Tier 2 would move
  * this into a separate long-lived pty-host process.
  */

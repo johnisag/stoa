@@ -57,7 +57,12 @@ export async function GET(request: NextRequest) {
  * Write or create a UTF-8 text file (the single supported workspace file
  * mutation). Confined to allowed roots via realpath write resolution; size is
  * bounded to 1 MiB. No rename, delete, mkdir, or binary upload exists here.
- * Non-GET requests are already admin-gated by server.ts's coarse method gate.
+ *
+ * Admin authority comes from server.ts, which stamps `x-stoa-scope: admin` on
+ * every request that passes its auth decision (there is no per-method gate and
+ * no middleware). Unlike GET, this handler does not re-check the scope itself,
+ * so it relies on that custom server — running the routes under a plain
+ * `next start` would leave this write ungated.
  */
 export async function POST(request: NextRequest) {
   const parsed = await parseJsonBody<{

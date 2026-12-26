@@ -1,5 +1,5 @@
 /**
- * IPC protocol for the pty-host daemon (Tier 2, migration-plan.md §6, Phase 6).
+ * IPC protocol for the pty-host daemon (Tier 2).
  *
  * The host owns the pty registry in a separate long-lived process so agent
  * sessions survive the Stoa web server restarting. Web-server-side clients
