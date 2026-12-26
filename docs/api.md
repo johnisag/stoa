@@ -728,8 +728,8 @@ pathspecs and containment checks on per-file paths.
   Session / Git setup. Local callers may probe under home; remote admin callers
   are confined to allowed roots (`403` otherwise). Response when a repo:
   `{ isGitRepo: true, branches, defaultBranch, currentBranch, worktrees }`.
-  When not a repo: `{ isGitRepo: false, branches: [], defaultBranch: null, currentBranch: null, subRepos }`
-  (`subRepos`: `{ path, name, depth }[]` up to 2 levels deep).
+  When not a repo: `{ isGitRepo: false, branches: [], defaultBranch: null, currentBranch: null }`.
+  There is no multi-repo workspace discovery.
   The `worktrees` list covers live linked worktrees other than `path` itself
   (both Stoa-managed and external ones), each annotated
   `{ path, branch, head, isStoa, attached }`.

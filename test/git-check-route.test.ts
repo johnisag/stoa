@@ -42,16 +42,13 @@ vi.mock("@/lib/worktrees", () => ({
   ),
 }));
 
-vi.mock("@/lib/repo-scan", () => ({
-  findGitReposUnder: vi.fn().mockResolvedValue([]),
-}));
-
 vi.mock("@/lib/db", () => ({
   getDb: () => ({}),
   queries: { getAllSessions: () => ({ all: () => security.sessions }) },
 }));
 
 import { POST } from "@/app/api/git/check/route";
+import { isGitRepo } from "@/lib/git";
 import { annotateWorktrees } from "@/lib/worktrees";
 
 function request(body: unknown, scope?: "admin" | "observer"): NextRequest {
@@ -194,6 +191,26 @@ describe("POST /api/git/check path policy", () => {
         "/registered/second",
       ])
     );
+  });
+
+  it("reports a non-repository path without multi-repo discovery", async () => {
+    security.local.mockReturnValue({ ok: true });
+    security.realResolve.mockResolvedValue({
+      allowed: true,
+      resolved: "/home/user/not-a-repo",
+    });
+    vi.mocked(isGitRepo).mockResolvedValueOnce(false);
+
+    const response = await POST(request({ path: "/home/user/not-a-repo" }));
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      isGitRepo: false,
+      branches: [],
+      defaultBranch: null,
+      currentBranch: null,
+    });
   });
 
   it("returns 400 for valid JSON with a missing or non-string path", async () => {
