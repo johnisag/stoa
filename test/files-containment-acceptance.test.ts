@@ -73,10 +73,18 @@ function readReq(
   });
 }
 
-function writeReq(body: unknown, rawBody?: string): NextRequest {
+function writeReq(
+  body: unknown,
+  rawBody?: string,
+  scope: Scope | null = "admin"
+): NextRequest {
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (scope) headers["x-stoa-scope"] = scope;
   return new NextRequest("http://localhost/api/files/content", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers,
     body: rawBody ?? JSON.stringify(body),
   });
 }

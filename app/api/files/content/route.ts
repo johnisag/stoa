@@ -58,13 +58,14 @@ export async function GET(request: NextRequest) {
  * mutation). Confined to allowed roots via realpath write resolution; size is
  * bounded to 1 MiB. No rename, delete, mkdir, or binary upload exists here.
  *
- * Admin authority comes from server.ts, which stamps `x-stoa-scope: admin` on
- * every request that passes its auth decision (there is no per-method gate and
- * no middleware). Unlike GET, this handler does not re-check the scope itself,
- * so it relies on that custom server — running the routes under a plain
- * `next start` would leave this write ungated.
+ * server.ts stamps `x-stoa-scope: admin` on every request that passes its auth
+ * decision, but this handler checks the scope itself too: a write route must not
+ * depend on the custom server being the only thing in front of it.
  */
 export async function POST(request: NextRequest) {
+  const adminError = requireAdmin(request);
+  if (adminError) return adminError;
+
   const parsed = await parseJsonBody<{
     path?: unknown;
     content?: unknown;
