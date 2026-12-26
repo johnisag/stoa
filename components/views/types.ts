@@ -13,11 +13,6 @@ export interface SessionStatus {
   /** True when an ACTUAL prompt is on screen (vs a finished turn that also reads
    * "waiting") — drives the "needs input" vs "ready" notification, not buttons. */
   hasPrompt?: boolean;
-  /** #19 verify badge: the last turn-boundary verify verdict for this session
-   * (running/pass/fail/error), when it ran, and a short failing-output head. */
-  verifyStatus?: string | null;
-  verifyRanAt?: string | null;
-  verifyOutput?: string | null;
   /**
    * The session's LIVE working directory as reported by the status poll (the
    * backend's pane path, sandbox-checked server-side). Null when unknown or

@@ -34,7 +34,6 @@ function valid(
     featureName: "feature",
     existingWorktreePath: "",
     gitInfo,
-    isWorkspace: false,
     ...overrides,
   });
 }
@@ -68,13 +67,12 @@ describe("new-session worktree selection", () => {
     ).toBe(false);
   });
 
-  it("still requires a feature name for new and workspace worktrees", () => {
+  it("still requires a feature name for a new worktree", () => {
     expect(valid({ featureName: "" })).toBe(false);
-    expect(
-      valid({ useWorktree: false, isWorkspace: true, featureName: "" })
-    ).toBe(false);
-    expect(
-      valid({ useWorktree: false, isWorkspace: true, featureName: "workspace" })
-    ).toBe(true);
+    expect(valid({ featureName: "feature" })).toBe(true);
+  });
+
+  it("skips worktree validation entirely when no worktree is requested", () => {
+    expect(valid({ useWorktree: false, featureName: "" })).toBe(true);
   });
 });
