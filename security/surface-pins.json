@@ -38,10 +38,10 @@
     "scripts/lib/common.sh": "f2fd49e24bbc99347f61e7ebc1636e0fe5495dc8e77021e0bac9ee211af6be08",
     "scripts/lib/prerequisites.sh": "8661ec571d16aac636d1fcc270298e977fca7aa75544c096ab6828c241bee11d",
     "scripts/postinstall.js": "53bb659676007f2c842b753f25436c33471e52581e279057d499b9165cfb8764",
-    "scripts/precommit.js": "2481c0499afe3cbf71244606615c6af2804e57f2ab40fc6ebd3f6fedf45b83d5",
+    "scripts/precommit.js": "6b7636c0b3681b5584933deff5fe7e752fee4a6794866facba647e35559e5801",
     "scripts/pty-host.ts": "fbefb477e3cbc695116715d4d00959352476756736cd17851d6165d675f7e5df",
     "scripts/setup.js": "b4f20dcb36693a891f389bd2240b57b99eac4fdb229e984aabcd6dfd24beeefe",
     "scripts/stoa": "0e254dbbc7d9853f49afd7e53ee1698128752e6d621b8f96ee9fee8660868ec3",
-    "scripts/stoa.js": "4818b4ce5ab6deb35026f45b275c34e689d6c64881f1a58dbd95e571445475fd"
+    "scripts/stoa.js": "8a05e07589af5294fafbd906654b0d363af028bf38f8ebf7776f41442b098881"
   }
 }

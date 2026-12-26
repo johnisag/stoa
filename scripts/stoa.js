@@ -315,7 +315,7 @@ function runSync(cmd, args, { cwd = REPO_DIR, allowFail = false, env } = {}) {
 
 function spawnDetached(cmd, args, options) {
   const spec = commandSpec(cmd, args);
-  return spawn(spec.file, spec.args, options);
+  return spawn(spec.file, spec.args, { windowsHide: true, ...options });
 }
 
 function buildIsComplete(dir = REPO_DIR) {
