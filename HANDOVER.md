@@ -109,6 +109,15 @@ Caution for future runs: never start the harness while another server holds
 `STOA_E2E_PORT`, and treat a run that shows API-pass/UI-timeout as evidence the
 browser is not talking to the tree under test.
 
+Reproduced separately (it does not explain the earlier run, since an occupied
+port fails loudly): **two dev servers for the same project cannot coexist.**
+While a manually started acceptance deployment held the repo's `.next` dev lock,
+`npm run test:e2e` failed with only `Error: Process from config.webServer was not
+able to start. Exit code: 1`, and the server's own reason (`DEBUG=pw:webserver`)
+was `Another next dev server is already running`. Stop any other `tsx server.ts`
+for this project before running the harness — the config swallows the child's
+output, so the real cause is invisible without that debug channel.
+
 ### Local deployment and app test (priority 5)
 
 Deployed with fully isolated state (throwaway runtime root in the system temp
@@ -223,7 +232,9 @@ Pre-commit hooks ran on every commit; none were skipped.
   tests belong to the serialized pty project.
 - Playwright uses isolated temporary state and port 3187 by default
   (`STOA_E2E_PORT` overrides). It must not reuse a developer server or database,
-  and it refuses to start if the port is already occupied.
+  and it refuses to start if the port is already occupied. It also cannot start
+  while any other dev server for this project holds the shared `.next` lock;
+  `DEBUG=pw:webserver` reveals that cause, which the harness otherwise hides.
 - Worktree tests require real temporary Git repositories and must preserve
   canary files on every refused deletion.
 - Do not clean temporary directories with broad prefix sweeps; remove only exact
