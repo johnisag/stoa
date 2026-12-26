@@ -85,8 +85,8 @@ async function detectNewSessionEnvironmentSupport(): Promise<boolean> {
 }
 
 /**
- * A trusted, inert process keeps the initial pane alive while pre-3.2 tmux has
- * its session environment populated. No caller command or environment value is
+ * An inert process keeps the initial pane alive while pre-3.2 tmux has its
+ * session environment populated. No caller command or environment value is
  * embedded here. Node is necessarily available because it is running Stoa.
  */
 function environmentBootstrapCommand(): string {
@@ -98,31 +98,6 @@ function environmentBootstrapCommand(): string {
     shellQuote(process.execPath),
     "-e",
     shellQuote("setInterval(() => {}, 2147483647)"),
-  ].join(" ");
-}
-
-/**
- * tmux itself inherits the server environment. In replacement mode, expose the
- * allowlisted values to the new session with argv-safe `-e` options, then run
- * the trusted binary through `env -i`. The shell command contains only fixed,
- * validated variable names; secret values remain tmux argv data.
- */
-export function replacementEnvironmentCommand(
-  binary: string,
-  args: readonly string[],
-  env: Record<string, string>
-): string {
-  const names = Object.keys(env);
-  assertSafeEnvironmentNames(env);
-  const envBinary = resolveBinary("env") || "env";
-  const assignments = names.map((name) => `${name}="$${name}"`);
-  return [
-    "exec",
-    shellQuote(envBinary),
-    "-i",
-    ...assignments,
-    shellQuote(binary),
-    ...args.map(shellQuote),
   ].join(" ");
 }
 
@@ -141,15 +116,7 @@ export class TmuxBackend implements SessionBackend {
     return this.newSessionEnvironmentSupport;
   }
 
-  async create({
-    name,
-    cwd,
-    command,
-    binary,
-    args,
-    env,
-    envMode = "inherit",
-  }: CreateOptions): Promise<void> {
+  async create({ name, cwd, command, env }: CreateOptions): Promise<void> {
     const resolvedCwd = expandHome(cwd);
     const requestedEnv = env ?? {};
     assertSafeEnvironmentNames(requestedEnv);
@@ -158,15 +125,6 @@ export class TmuxBackend implements SessionBackend {
       "-e",
       `${key}=${value}`,
     ]);
-    if (envMode === "replace" && !binary) {
-      throw new Error(
-        "Replacement-environment tmux sessions require structured binary/args"
-      );
-    }
-    const sessionCommand =
-      envMode === "replace"
-        ? replacementEnvironmentCommand(binary!, args ?? [], requestedEnv)
-        : command;
     await execFileAsync(tmuxBinary, ["set", "-g", "mouse", "on"], {
       windowsHide: true,
     });
@@ -199,7 +157,15 @@ export class TmuxBackend implements SessionBackend {
         }
         await execFileAsync(
           tmuxBinary,
-          ["respawn-pane", "-k", "-t", name, "-c", resolvedCwd, sessionCommand],
+          [
+            "respawn-pane",
+            "-k",
+            "-t",
+            name,
+            "-c",
+            resolvedCwd,
+            ...(command ? [command] : []),
+          ],
           { windowsHide: true }
         );
         return;
@@ -223,7 +189,7 @@ export class TmuxBackend implements SessionBackend {
         "-c",
         resolvedCwd,
         ...envArgs,
-        ...(sessionCommand ? [sessionCommand] : []),
+        ...(command ? [command] : []),
       ],
       { windowsHide: true }
     );

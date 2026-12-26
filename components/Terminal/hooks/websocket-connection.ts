@@ -106,13 +106,6 @@ export function createWebSocketConnection(
   // Note: savedHandlers is populated after handlers are defined below.
   // resetBackoff=true for intentional manual/visibility retries; timer-driven
   // retries pass false so exponential backoff actually backs off.
-  let savedHandlers: {
-    onopen: typeof ws.onopen;
-    onmessage: typeof ws.onmessage;
-    onclose: typeof ws.onclose;
-    onerror: typeof ws.onerror;
-  };
-
   const forceReconnect = (resetBackoff = true) => {
     if (intentionalCloseRef.current || endedRef.current) return;
 
@@ -408,7 +401,7 @@ export function createWebSocketConnection(
   };
 
   // Save handlers now that they're defined (for reconnection)
-  savedHandlers = {
+  const savedHandlers = {
     onopen: ws.onopen,
     onmessage: ws.onmessage,
     onclose: ws.onclose,
@@ -422,6 +415,22 @@ export function createWebSocketConnection(
 
   // Handle Shift+Enter for multi-line input
   term.attachCustomKeyEventHandler((event) => {
+    // Plain Ctrl+V (Windows/Linux paste chord; Cmd+V on macOS is metaKey and
+    // already native): let xterm skip emitting "\x16" (SYN quoted-insert) and
+    // leave defaultPrevented false so the browser's native `paste` event fires.
+    // xterm's own handlePasteEvent then delivers it ONCE through bracketed
+    // paste. We deliberately do NOT also bridge navigator.clipboard here —
+    // native xterm paste is the single delivery path.
+    if (
+      event.type === "keydown" &&
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.key === "v" || event.key === "V" || event.keyCode === 86)
+    ) {
+      return false;
+    }
     if (event.type === "keydown" && event.key === "Enter" && event.shiftKey) {
       // Never overtake an active IME composition (isComposing, or keyCode 229
       // used by Android/IME keyboards): let xterm's CompositionHelper finalize

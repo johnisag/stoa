@@ -1,27 +1,18 @@
 /**
- * lib/session-launch — the SINGLE Session→argv chokepoint (#32).
+ * lib/session-launch — the single Session→argv chokepoint on the clean schema.
  *
- * Every Session-shaped launch path (app/page.tsx's buildSessionCommand tmux+pty,
- * lib/client/backend.ts's buildSpawnForSession re-attach, components/Pane) routes
- * through resolveSessionLaunchOptions / buildAgentArgsForSession. These tests lock:
- *   (a) the STATIC-agent model clamp fires on EVERY path — a foreign / bogus /
- *       injection-shaped model for Claude is dropped to the safe catalog
- *       default before it can reach the CLI. (A FREE-TEXT agent like codex or
- *       hermes forwards its model VERBATIM by design — see the model-is-passed-through
- *       case below; its injection safety is the write-boundary isSafeModel gate
- *       + shell-less argv, NOT this clamp, per the module header.)
- *   (b) for a normal case the produced argv is byte-identical to calling
- *       buildAgentArgs directly with the (clamped) options — this is a refactor.
+ * Locks: static-agent model clamp, free-text model passthrough, shell
+ * short-circuit, native-fork parent id resolution, settings-file model rule,
+ * approval_mode prompt/sandboxed-auto bypass suppression, clean `createSchema`
+ * persistence of `settings_file`, and clean schema-only behavior (no migrations).
  */
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import Database from "better-sqlite3";
 import { createSchema } from "@/lib/db/schema";
-import { runMigrations } from "@/lib/db/migrations";
 import { sessionsQueries } from "@/lib/db/queries/sessions";
 import {
   resolveSessionLaunchOptions,
   buildAgentArgsForSession,
-  sessionLaunchEnv,
   settingsFileDecidesModel,
 } from "@/lib/session-launch";
 import { buildSpawnForSession } from "@/lib/client/backend";
@@ -29,8 +20,6 @@ import { buildAgentArgs } from "@/lib/providers";
 import { resolveModelForAgent } from "@/lib/model-catalog";
 import type { Session } from "@/lib/db";
 
-// Minimal Session — only the fields the launch chokepoint reads matter; the rest
-// satisfy the type. Mirrors the factory in client-backend.test.ts.
 function session(over: Partial<Session> = {}): Session {
   return {
     id: "s1",
@@ -40,47 +29,25 @@ function session(over: Partial<Session> = {}): Session {
     updated_at: "",
     status: "idle",
     working_directory: "/repo",
+    current_directory: null,
     parent_session_id: null,
     claude_session_id: null,
-    model: "",
-    system_prompt: null,
-    group_path: "",
+    model: "sonnet",
     project_id: null,
-    agent_type: "claude",
-    auto_approve: false,
+    worktree_id: null,
     worktree_path: null,
     branch_name: null,
-    base_branch: null,
-    dev_server_port: null,
-    pr_url: null,
-    pr_number: null,
-    pr_status: null,
-    conductor_session_id: null,
-    worker_task: null,
-    worker_status: null,
-    mcp_launch_args: null,
+    agent_type: "claude",
+    auto_approve: false,
+    approval_mode: "prompt",
+    settings_file: null,
+    launch_options_json: null,
+    task_occurrence_id: null,
     ...over,
-  } as Session;
+  };
 }
 
-// An injection-shaped value that would be catastrophic if it rode into the POSIX
-// tmux `-m <model>` launch unescaped.
 const INJECTION = "$(touch /tmp/pwned)";
-
-describe("sessionLaunchEnv", () => {
-  it("adds process identity for argv and empty-array conductor sentinels", () => {
-    expect(
-      sessionLaunchEnv(session({ id: "codex-c", mcp_launch_args: '["-c"]' }))
-    ).toEqual({ STOA_CONDUCTOR_SESSION_ID: "codex-c" });
-    expect(
-      sessionLaunchEnv(session({ id: "file-c", mcp_launch_args: "[]" }))
-    ).toEqual({ STOA_CONDUCTOR_SESSION_ID: "file-c" });
-  });
-
-  it("returns no overlay only for a non-conductor SQL NULL", () => {
-    expect(sessionLaunchEnv(session({ mcp_launch_args: null }))).toEqual({});
-  });
-});
 
 describe("resolveSessionLaunchOptions — the single resolver", () => {
   it("clamps a bogus static-agent model to the safe catalog default", () => {
@@ -88,7 +55,6 @@ describe("resolveSessionLaunchOptions — the single resolver", () => {
       session({ agent_type: "claude", model: INJECTION })
     );
     expect(resolved).not.toBeNull();
-    // Claude is a STATIC-catalog agent: anything not in the catalog → default.
     expect(resolved!.options.model).toBe("sonnet");
     expect(resolved!.options.model).not.toBe(INJECTION);
   });
@@ -101,8 +67,6 @@ describe("resolveSessionLaunchOptions — the single resolver", () => {
   });
 
   it("drops a FOREIGN static model on a free-text agent to its safe default", () => {
-    // A project's Claude default 'opus' must not leak into Hermes (`hermes -m opus`
-    // → 404) — it is dropped to Hermes's configured default.
     const resolved = resolveSessionLaunchOptions(
       session({ agent_type: "hermes", model: "opus" })
     );
@@ -117,9 +81,32 @@ describe("resolveSessionLaunchOptions — the single resolver", () => {
   });
 
   it("returns null for a shell session (the argv short-circuit)", () => {
-    expect(resolveSessionLaunchOptions(session({ agent_type: "shell" }))).toBe(
-      null
-    );
+    expect(
+      resolveSessionLaunchOptions(session({ agent_type: "shell", model: null }))
+    ).toBeNull();
+  });
+
+  it("suppresses bypass when auto_approve is off or approval_mode is prompt/sandboxed-auto", () => {
+    expect(
+      resolveSessionLaunchOptions(
+        session({ auto_approve: true, approval_mode: "full-bypass" })
+      )!.options.autoApprove
+    ).toBe(true);
+    expect(
+      resolveSessionLaunchOptions(
+        session({ auto_approve: true, approval_mode: "prompt" })
+      )!.options.autoApprove
+    ).toBe(false);
+    expect(
+      resolveSessionLaunchOptions(
+        session({ auto_approve: true, approval_mode: "sandboxed-auto" })
+      )!.options.autoApprove
+    ).toBe(false);
+    expect(
+      resolveSessionLaunchOptions(
+        session({ auto_approve: false, approval_mode: "full-bypass" })
+      )!.options.autoApprove
+    ).toBe(false);
   });
 
   it("resolves a not-yet-started native fork's parent id from allSessions", () => {
@@ -164,8 +151,6 @@ describe("settings file — replayed on every launch (fresh, resume, fork)", () 
     ).toBe(PATH);
   });
 
-  // `--model` outranks a settings file's ANTHROPIC_MODEL in Claude Code, so a
-  // custom file launches exactly like `claude --settings <file>`: no model flag.
   it("the file decides the model: no --model rides alongside it", () => {
     expect(
       resolveSessionLaunchOptions(
@@ -206,8 +191,6 @@ describe("settings file — replayed on every launch (fresh, resume, fork)", () 
     );
   });
 
-  // The launch path has no name logic of its own: a config-named file rides as
-  // one argv token and drops --model exactly like a settings-named one.
   it("a config-named file launches the same way: one argv token, no --model", () => {
     const configPath = "/home/johnis/.claude/configs-kimi.json";
     expect(
@@ -233,7 +216,7 @@ describe("settings file — replayed on every launch (fresh, resume, fork)", () 
     ).toEqual(["--model", "gpt-5.5"]);
   });
 
-  it("a row with no settings_file (absent or NULL) launches exactly as before — no flag", () => {
+  it("a row with no settings_file (absent or NULL) launches without --settings", () => {
     const absent = buildAgentArgsForSession(session());
     const explicitNull = buildAgentArgsForSession(
       session({ settings_file: null })
@@ -249,8 +232,6 @@ describe("buildAgentArgsForSession — clamp is NON-BYPASSABLE on the argv path"
       session({ agent_type: "claude", model: INJECTION })
     );
     expect(binary).toBe("claude");
-    // Claude emits `--model <value>` on a fresh launch, so the value MUST be the
-    // clamped-safe default 'sonnet' — the untrusted injection never rides through.
     const i = args.indexOf("--model");
     expect(i).toBeGreaterThanOrEqual(0);
     expect(args[i + 1]).toBe("sonnet");
@@ -259,8 +240,6 @@ describe("buildAgentArgsForSession — clamp is NON-BYPASSABLE on the argv path"
   });
 
   it("drops a foreign static model on codex to its configured default", () => {
-    // 'opus' is Claude's, foreign to codex → omit --model so Codex uses its own
-    // configured default rather than receiving a bogus provider-specific name.
     const { args } = buildAgentArgsForSession(
       session({ agent_type: "codex", model: "opus" })
     );
@@ -268,34 +247,27 @@ describe("buildAgentArgsForSession — clamp is NON-BYPASSABLE on the argv path"
     expect(args).not.toContain("opus");
   });
 
-  it("an injection-shaped free-text model is dropped to the safe default (foreign→default OR verbatim, never the raw injection if it matches no catalog)", () => {
-    // A free-text agent forwards a genuine model verbatim; an injection string
-    // matches no static catalog so resolveModelForAgent returns it as-is HERE —
-    // but the argv path emits it as a SINGLE clean token (no shell), so it can
-    // never break out. Lock that it is exactly one argv entry.
+  it("an injection-shaped free-text model stays one discrete argv token", () => {
     const { args } = buildAgentArgsForSession(
       session({ agent_type: "hermes", model: INJECTION })
     );
     const i = args.indexOf("-m");
     expect(i).toBeGreaterThanOrEqual(0);
-    // One discrete argv token — a direct (shell-less) spawn, so no metacharacter
-    // interpretation is possible.
     expect(args[i + 1]).toBe(INJECTION);
     expect(args).toHaveLength(2);
   });
 
   it("a shell session yields an empty spawn", () => {
-    expect(buildAgentArgsForSession(session({ agent_type: "shell" }))).toEqual({
+    expect(
+      buildAgentArgsForSession(session({ agent_type: "shell", model: null }))
+    ).toEqual({
       binary: "",
       args: [],
     });
   });
 });
 
-describe("byte-identical argv for the normal case (refactor preserves behavior)", () => {
-  // For each caller-shaped input, buildAgentArgsForSession must equal calling
-  // buildAgentArgs directly with the SAME clamped options — proving the chokepoint
-  // only centralizes HOW, not WHAT is produced.
+describe("byte-identical argv for the normal case (matches buildAgentArgs)", () => {
   const cases: Array<{
     name: string;
     s: Session;
@@ -311,28 +283,27 @@ describe("byte-identical argv for the normal case (refactor preserves behavior)"
         agent_type: "claude",
         model: "opus",
         auto_approve: true,
+        approval_mode: "full-bypass",
         claude_session_id: "cid-123",
       }),
     },
     {
-      name: "codex with conductor mcp args",
+      name: "codex with initial prompt",
       s: session({
         agent_type: "codex",
         model: "gpt-5.5",
         auto_approve: true,
-        mcp_launch_args: JSON.stringify([
-          "-c",
-          "mcp_servers.stoa.command=stoa",
-        ]),
+        approval_mode: "full-bypass",
       }),
       opts: { initialPrompt: "do the thing" },
     },
     {
-      name: "hermes free-text model",
+      name: "hermes free-text model with prompt mode",
       s: session({
         agent_type: "hermes",
         model: "anthropic/x",
         auto_approve: true,
+        approval_mode: "prompt",
       }),
     },
     {
@@ -341,6 +312,7 @@ describe("byte-identical argv for the normal case (refactor preserves behavior)"
         agent_type: "claude",
         model: "opus",
         auto_approve: true,
+        approval_mode: "full-bypass",
         claude_session_id: "cid-1",
         settings_file: "/home/johnis/.claude/settings-kimi.json",
       }),
@@ -348,22 +320,22 @@ describe("byte-identical argv for the normal case (refactor preserves behavior)"
   ];
 
   for (const { name, s, opts } of cases) {
-    it(`${name}: matches buildAgentArgs(clampedOptions)`, () => {
+    it(`${name}: matches buildAgentArgs(expectedOptions)`, () => {
       const via = buildAgentArgsForSession(s, opts);
       const direct = buildAgentArgs(s.agent_type || "claude", {
         sessionId: s.claude_session_id,
         parentSessionId: null,
-        autoApprove: s.auto_approve,
+        autoApprove:
+          s.approval_mode === "prompt" || s.approval_mode === "sandboxed-auto"
+            ? false
+            : Boolean(s.auto_approve),
         model: settingsFileDecidesModel(
           s.agent_type || "claude",
           s.settings_file
         )
           ? undefined
           : resolveModelForAgent(s.agent_type || "claude", s.model),
-        settingsFile: s.settings_file,
-        extraArgs: s.mcp_launch_args
-          ? (JSON.parse(s.mcp_launch_args) as string[])
-          : [],
+        settingsFile: s.settings_file ?? null,
         initialPrompt: opts?.initialPrompt,
       });
       expect(via).toEqual(direct);
@@ -392,100 +364,63 @@ describe("buildSpawnForSession delegates to the chokepoint (clamp inherited)", (
   });
 });
 
-// The column the resolver above replays: it must exist on a fresh DB AND on an
-// upgraded one, and round-trip through the query the create/fork routes use.
-describe("sessions.settings_file persistence (migration 87)", () => {
+describe("sessions.settings_file persistence (clean createSchema, no migrations)", () => {
   const PATH = "/home/johnis/.claude/settings-kimi.json";
-  type Db = InstanceType<typeof Database>;
-  const columnDefs = (d: Db) =>
-    d.prepare("PRAGMA table_info(sessions)").all() as {
+
+  it("a fresh createSchema DB carries settings_file TEXT and no _migrations table", () => {
+    const d = new Database(":memory:");
+    createSchema(d);
+    const cols = d.prepare("PRAGMA table_info(sessions)").all() as Array<{
       name: string;
       type: string;
-    }[];
-  const migrationName = (d: Db, id: number) =>
-    (
-      d.prepare("SELECT name FROM _migrations WHERE id = ?").get(id) as
-        { name: string } | undefined
-    )?.name;
-
-  it("a fresh DB carries settings_file as TEXT (schema.ts and the migration agree)", () => {
-    const d = new Database(":memory:");
-    createSchema(d);
-    expect(columnDefs(d).find((c) => c.name === "settings_file")?.type).toBe(
-      "TEXT"
-    );
-    // Mirrors the real init: 87 finds the column already there.
-    runMigrations(d);
-    expect(migrationName(d, 87)).toBe("add_settings_file_to_sessions");
+    }>;
+    expect(cols.find((c) => c.name === "settings_file")?.type).toBe("TEXT");
+    expect(
+      d
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_migrations'"
+        )
+        .get()
+    ).toBeUndefined();
+    d.close();
   });
 
-  it("adds the column on upgrade, and a re-run is a no-op", () => {
+  it("17-param createSession and setSessionSettingsFile round-trip the path and launch replays it", () => {
     const d = new Database(":memory:");
     createSchema(d);
-    runMigrations(d);
-    // Rewind to a pre-87 database: no column, migration not recorded.
-    d.exec("ALTER TABLE sessions DROP COLUMN settings_file");
-    d.prepare("DELETE FROM _migrations WHERE id = ?").run(87);
-    expect(columnDefs(d).some((c) => c.name === "settings_file")).toBe(false);
-
-    runMigrations(d);
-    expect(columnDefs(d).some((c) => c.name === "settings_file")).toBe(true);
-    expect(migrationName(d, 87)).toBe("add_settings_file_to_sessions");
-
-    // Already applied → skipped entirely.
-    runMigrations(d);
-    expect(
-      columnDefs(d).filter((c) => c.name === "settings_file")
-    ).toHaveLength(1);
-
-    // An UNRECORDED re-run reaches the migration body: its hasColumn guard must
-    // keep the ALTER from firing. (The runner would otherwise mask a "duplicate
-    // column" error as "schema already present", so watch what it logged.)
-    d.prepare("DELETE FROM _migrations WHERE id = ?").run(87);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    let lines: string[] = [];
-    try {
-      runMigrations(d);
-      lines = log.mock.calls.map((call) => String(call[0]));
-    } finally {
-      log.mockRestore();
-    }
-    expect(lines).toContain(
-      "Migration 87: add_settings_file_to_sessions applied"
-    );
-    expect(lines.join("\n")).not.toContain("schema already present");
-    expect(
-      columnDefs(d).filter((c) => c.name === "settings_file")
-    ).toHaveLength(1);
-  });
-
-  it("setSessionSettingsFile round-trips the path and the launch replays it", () => {
-    const d = new Database(":memory:");
-    createSchema(d);
-    runMigrations(d);
     const insert = sessionsQueries.createSession(d);
-    for (const id of ["s-plain", "s-kimi"]) {
+    for (const [id, settingsFile] of [
+      ["s-plain", null],
+      ["s-kimi", PATH],
+    ] as const) {
       insert.run(
         id,
         "S",
         `claude-${id}`,
         "/repo",
-        null,
-        "sonnet",
-        null,
-        "sessions",
         "claude",
+        "sonnet",
         0,
+        "prompt",
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        settingsFile,
+        null,
         null
       );
     }
-    sessionsQueries.setSessionSettingsFile(d).run(PATH, "s-kimi");
+    // Round-trip through setSessionSettingsFile as well (NULL -> PATH update).
+    sessionsQueries.setSessionSettingsFile(d).run(null, "s-plain");
 
     const get = sessionsQueries.getSession(d);
     const stored = get.get("s-kimi") as Session;
     expect(stored.settings_file).toBe(PATH);
     expect((get.get("s-plain") as Session).settings_file).toBeNull();
-    // The file decides the model, so no --model rides along.
     expect(buildAgentArgsForSession(stored).args).toEqual(["--settings", PATH]);
+    d.close();
   });
 });

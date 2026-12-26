@@ -1,35 +1,26 @@
 /**
- * Single chokepoint for turning a persisted `Session` row into agent launch argv
- * (#32). Historically several Session-shaped callers assembled the launch options
- * independently — the shell short-circuit, the injection-defense model clamp, the
- * MCP-arg parse, and the native-fork parent resolution — and any one of them could
- * drift or forget a step. This module funnels ALL of that into ONE resolver so the
- * pieces can't diverge and, crucially, so the model clamp is NON-BYPASSABLE.
+ * Single chokepoint for turning a persisted `Session` row into agent launch
+ * options/argv. Historically several Session-shaped callers assembled launch
+ * options independently — the shell short-circuit, the injection-defense model
+ * clamp, and native-fork parent resolution — and any one could drift.
  *
  * SECURITY: the model clamp here is ONE layer of a LAYERED defense — it is not
  * the sole guarantee, so don't rely on it alone.
  *   - STATIC agents (Claude): `resolveModelForAgent` drops a legacy /
- *     foreign / injection-shaped model to the STATIC-catalog value (or the
+ *     foreign / injection-shaped model to the static-catalog value (or the
  *     agent's default) HERE, so it can never reach `--model`.
- *   - FREE-TEXT agents (Codex/Hermes/Kilo/Kimi and others): a legitimate model is forwarded
- *     VERBATIM (the whole point of a free-text agent), so this clamp does NOT
- *     neutralize it. What keeps THAT safe lives at the BOUNDARIES: the session
- *     create route rejects a non-`isSafeModel` model and the model is immutable
- *     afterward, and every launch uses a shell-less pty argv (one discrete
- *     token) or shell-quoted tmux flags — so a metacharacter can't inject.
- * Routing every Session→argv path through here is what keeps the static-agent
- * clamp and the MCP/fork resolution from DRIFTING; the free-text injection
- * defense is the write-boundary gate + shell-less argv, not this function alone.
+ *   - FREE-TEXT agents (Codex/Hermes/Kilo/Kimi and others): a legitimate model
+ *     is forwarded VERBATIM (the point of a free-text agent), so the write
+ *     boundary rejects non-`isSafeModel` values and every launch uses a
+ *     shell-less pty argv (one discrete token) or shell-quoted tmux flags.
  *
- * Pure (no I/O) so it can be unit-tested and shared by the client (pty re-attach in
- * lib/client/backend.ts + components/Pane) and the first-launch path (app/page.tsx).
- * Depends only on other pure modules — never on a server-only value import — so it
- * stays safe to pull into a "use client" component.
+ * Pure (no I/O) so it is unit-testable and shared by the client (pty re-attach in
+ * lib/client/backend.ts + components/Pane) and the server tmux launch route.
+ * Depends only on other pure modules — never on a server-only value import.
  */
 
 import {
   buildAgentArgs,
-  parseMcpLaunchArgs,
   getProvider,
   type BuildFlagsOptions,
   type AgentSpawn,
@@ -38,41 +29,7 @@ import {
 import { resolveModelForAgent } from "./model-catalog";
 import { getProviderDefinition } from "./providers/registry";
 import { resolveNativeForkParentId } from "./fork";
-import { coerceApprovalMode } from "./sandbox/types";
 import type { Session } from "./db";
-import { isInteractiveSessionRole } from "./session-role";
-
-/** Process-local identity consumed by the orchestration MCP server. */
-export const STOA_CONDUCTOR_SESSION_ENV = "STOA_CONDUCTOR_SESSION_ID";
-
-export function isGenericSessionLaunchAllowed(session: Session): boolean {
-  return isInteractiveSessionRole(session);
-}
-
-/** Server-owned launch profiles are intentionally not reproducible from the
- * generic Session fields: doing so would silently restore tools/MCP/authority. */
-export function assertGenericSessionLaunchAllowed(session: Session): void {
-  if (!isGenericSessionLaunchAllowed(session)) {
-    throw new Error(
-      `Session ${session.id} has an internal launch profile and cannot be recreated, resumed, or forked generically`
-    );
-  }
-}
-
-/**
- * Environment attached to a persisted session launch.
- *
- * `mcp_launch_args` is the durable conductor discriminator. Providers whose MCP
- * configuration lives in a file (and Hermes, whose registration is global) use
- * an intentionally empty JSON array as their conductor sentinel, so checking
- * truthiness here would silently drop their identity. Only SQL NULL means the
- * session is not a conductor.
- */
-export function sessionLaunchEnv(session: Session): Record<string, string> {
-  return session.mcp_launch_args !== null
-    ? { [STOA_CONDUCTOR_SESSION_ENV]: session.id }
-    : {};
-}
 
 /** Per-call overrides layered on top of what the Session row itself dictates. */
 export interface SessionLaunchOptions {
@@ -104,23 +61,11 @@ export function settingsFileDecidesModel(
   );
 }
 
-/**
- * The single Session→options resolver. Applies, in ONE place and always:
- *   - the shell short-circuit (returns `null` — a plain shell has no agent argv),
- *   - the injection-defense model clamp (`resolveModelForAgent`),
- *   - the conductor MCP-arg parse (`parseMcpLaunchArgs`),
- *   - the native-fork parent resolution (`resolveNativeForkParentId`).
- *
- * Returns the resolved agent type alongside the `BuildFlagsOptions` so every
- * launch path goes through `buildAgentArgs` with the SAME clamped options.
- * Returns `null` for a shell session so callers emit an empty spawn without
- * duplicating the short-circuit.
- */
-export function resolveSessionLaunchOptions(
+function resolveLaunchOptions(
   session: Session,
-  opts?: SessionLaunchOptions
+  opts: SessionLaunchOptions | undefined,
+  forceAutoApproveOff: boolean
 ): { agentType: AgentType; options: BuildFlagsOptions } | null {
-  assertGenericSessionLaunchAllowed(session);
   const agentType: AgentType = session.agent_type || "claude";
   if (getProvider(agentType).id === "shell") return null;
 
@@ -131,35 +76,27 @@ export function resolveSessionLaunchOptions(
         ? resolveNativeForkParentId(session, opts.allSessions)
         : null;
 
+  const forceNoBypass =
+    forceAutoApproveOff ||
+    session.approval_mode === "prompt" ||
+    // Interactive launches never apply an OS sandbox wrap, so a persisted
+    // "sandboxed-auto" tier must fail closed to prompt rather than run an
+    // unconfined permission bypass.
+    session.approval_mode === "sandboxed-auto";
+
   const options: BuildFlagsOptions = {
     sessionId: session.claude_session_id,
     parentSessionId,
-    autoApprove: session.auto_approve,
-    // #27 tri-state tier. NULL (pre-migration-53 row) derives from auto_approve
-    // so behavior is unchanged; coerce fails closed to "prompt" on anything odd.
-    // sandboxActive is left unset here (the OS-sandbox wrap + its detection are
-    // computed on the server spawn path), so a "sandboxed-auto" reaching this
-    // client-shared resolver fails closed to a no-bypass "prompt" launch.
-    approvalMode: coerceApprovalMode(
-      session.approval_mode ?? (session.auto_approve ? "full-bypass" : "prompt")
-    ),
+    autoApprove: !forceNoBypass && Boolean(session.auto_approve),
     // Static-agent clamp: a legacy/foreign model is dropped to the safe catalog
-    // value here. A free-text agent (codex/hermes/kilo/kimi) forwards its model
-    // VERBATIM — kept safe not by this clamp but by the write-boundary
-    // isSafeModel gate (model immutable after create) + shell-less argv / tmux
-    // quoting (see the module header).
+    // value here. Free-text models pass through verbatim (guarded at the write
+    // boundary by isSafeModel + shell-less argv / shell-quoted tmux tokens).
     model: settingsFileDecidesModel(agentType, session.settings_file)
       ? undefined
       : resolveModelForAgent(agentType, session.model),
     // The session's settings file rides along on EVERY launch (fresh, resume,
-    // fork): one that started on another backend via `--settings` must resume
-    // on that same backend, not the provider's default.
-    settingsFile: session.settings_file,
-    // Replay the conductor's persisted MCP wiring (e.g. Codex's
-    // `-c mcp_servers.stoa.*`). Parsed via the shared helper so no launch path
-    // drifts — the bug that lost a conductor's MCP wiring on re-attach was exactly
-    // two spawn sites parsing this differently.
-    extraArgs: parseMcpLaunchArgs(session.mcp_launch_args),
+    // fork) so it resumes on the same backend it started on.
+    settingsFile: session.settings_file ?? null,
     initialPrompt: opts?.initialPrompt,
   };
 
@@ -167,16 +104,52 @@ export function resolveSessionLaunchOptions(
 }
 
 /**
- * Build the pty spawn argv for a Session, routed through the single resolver so the
- * model clamp always fires. Returns an empty spawn for a shell session. This is the
- * argv-array (shell-less) path; the tmux path in app/page.tsx consumes the SAME
- * resolved options via `resolveSessionLaunchOptions`.
+ * The ordinary interactive Session→options resolver. Applies the shell
+ * short-circuit (`null`), the model clamp, and native-fork parent resolution in
+ * one place so every launch path builds from identical options.
+ */
+export function resolveSessionLaunchOptions(
+  session: Session,
+  opts?: SessionLaunchOptions
+): { agentType: AgentType; options: BuildFlagsOptions } | null {
+  return resolveLaunchOptions(session, opts, false);
+}
+
+/**
+ * Scheduled `create_session` launch options: the exact same interactive
+ * resolver with auto-approve forced OFF regardless of the row's toggle. It is
+ * not a separate launch target or profile — just an ordinary session spawn that
+ * can never emit a permission-bypass flag.
+ */
+export function resolveScheduledSessionLaunchOptions(
+  session: Session,
+  opts?: SessionLaunchOptions
+): { agentType: AgentType; options: BuildFlagsOptions } | null {
+  return resolveLaunchOptions(session, opts, true);
+}
+
+/**
+ * Build the clean pty spawn argv for a Session through the single resolver.
+ * Returns an empty spawn for a plain shell session.
  */
 export function buildAgentArgsForSession(
   session: Session,
   opts?: SessionLaunchOptions
 ): AgentSpawn {
   const resolved = resolveSessionLaunchOptions(session, opts);
+  if (!resolved) return { binary: "", args: [] };
+  return buildAgentArgs(resolved.agentType, resolved.options);
+}
+
+/**
+ * Build clean spawn argv for a scheduled `create_session` through the ordinary
+ * interactive resolver with auto-approve forced off.
+ */
+export function buildScheduledAgentArgsForSession(
+  session: Session,
+  opts?: SessionLaunchOptions
+): AgentSpawn {
+  const resolved = resolveScheduledSessionLaunchOptions(session, opts);
   if (!resolved) return { binary: "", args: [] };
   return buildAgentArgs(resolved.agentType, resolved.options);
 }

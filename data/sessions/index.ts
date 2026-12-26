@@ -5,8 +5,6 @@ export {
   useDeleteSession,
   useRenameSession,
   useForkSession,
-  useSummarizeSession,
-  useSessionDigest,
   useMoveSessionToProject,
 } from "./queries";
 export type { CreateSessionInput } from "./queries";

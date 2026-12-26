@@ -216,8 +216,6 @@ describe("pty-host upgrade compatibility", () => {
         args: [],
         cwd: process.cwd(),
         env: { ONLY: "this" },
-        envMode: "replace",
-        fleetWritableRoots: [process.cwd()],
       })
     ).rejects.toThrow(/incompatible pty-host daemon/);
     client.close();

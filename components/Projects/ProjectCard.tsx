@@ -7,7 +7,6 @@ import {
   MoreHorizontal,
   Settings,
   Plus,
-  Server,
   Trash2,
   Pencil,
   Terminal,
@@ -26,30 +25,28 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import type { Project, DevServer } from "@/lib/db";
+import type { Project } from "@/lib/projects";
 
 interface ProjectCardProps {
   project: Project;
+  expanded?: boolean;
   sessionCount: number;
-  runningDevServers?: DevServer[];
   onToggleExpanded?: (expanded: boolean) => void;
   onEdit?: () => void;
   onNewSession?: () => void;
   onOpenTerminal?: () => void;
-  onStartDevServer?: () => void;
   onDelete?: () => void;
   onRename?: (newName: string) => void;
 }
 
 export function ProjectCard({
   project,
+  expanded = true,
   sessionCount,
-  runningDevServers = [],
   onToggleExpanded,
   onEdit,
   onNewSession,
   onOpenTerminal,
-  onStartDevServer,
   onDelete,
   onRename,
 }: ProjectCardProps) {
@@ -58,20 +55,9 @@ export function ProjectCard({
   const inputRef = useRef<HTMLInputElement>(null);
   const justStartedEditingRef = useRef(false);
 
-  // The label's hover text and accessible description. It also carries the
-  // running dev servers, which used to be a green icon on the row.
-  const runningCount = runningDevServers.length;
-  let summary = `${project.name} · ${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}`;
-  if (runningCount > 0) {
-    summary += ` · ${runningCount} dev server${runningCount > 1 ? "s" : ""} running`;
-  }
+  const summary = `${project.name} · ${sessionCount} ${sessionCount === 1 ? "session" : "sessions"}`;
   const hasActions =
-    onEdit ||
-    onNewSession ||
-    onOpenTerminal ||
-    onStartDevServer ||
-    onDelete ||
-    onRename;
+    onEdit || onNewSession || onOpenTerminal || onDelete || onRename;
 
   useEffect(() => {
     if (isEditing && inputRef.current) {
@@ -108,7 +94,7 @@ export function ProjectCard({
 
   const handleClick = () => {
     if (isEditing) return;
-    onToggleExpanded?.(!project.expanded);
+    onToggleExpanded?.(!expanded);
   };
 
   const renderMenuItems = (isContextMenu: boolean) => {
@@ -142,15 +128,6 @@ export function ProjectCard({
             <Pencil className="mr-2 h-3 w-3" />
             Rename
           </MenuItem>
-        )}
-        {onStartDevServer && (
-          <>
-            <MenuSeparator />
-            <MenuItem onClick={() => onStartDevServer()}>
-              <Server className="mr-2 h-3 w-3" />
-              Start dev server
-            </MenuItem>
-          </>
         )}
         {onDelete && (
           <>
@@ -194,14 +171,14 @@ export function ProjectCard({
         <button
           type="button"
           onClick={handleClick}
-          aria-expanded={project.expanded}
+          aria-expanded={expanded}
           title={summary}
           className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full min-w-0 flex-1 items-center gap-1 rounded-md text-left text-xs transition-colors outline-none focus-visible:ring-2"
         >
           <ChevronRight
             className={cn(
               "h-3 w-3 shrink-0 transition-[transform,opacity] duration-200",
-              project.expanded
+              expanded
                 ? "rotate-90 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 pointer-coarse:opacity-100"
                 : "opacity-100"
             )}
@@ -211,7 +188,7 @@ export function ProjectCard({
             {project.name}
           </span>
           {/* The count shows only while collapsed; the title reads it out. */}
-          {!project.expanded && (
+          {!expanded && (
             <span aria-hidden="true" className="shrink-0 tabular-nums">
               {sessionCount}
             </span>

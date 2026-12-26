@@ -6,7 +6,7 @@ interface RouteParams {
   params: Promise<{ id: string }>;
 }
 
-// Revoke a token by id (#46/#49). Admin-only; a revoked token fails auth on its
+// Revoke a device token by id. Admin-only; a revoked token fails auth on its
 // very next request (resolution requires revoked_at IS NULL). Idempotent.
 export async function DELETE(request: NextRequest, { params }: RouteParams) {
   const denied = requireAdmin(request);

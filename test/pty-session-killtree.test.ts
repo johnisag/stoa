@@ -51,7 +51,7 @@ function fakePty(pid: number) {
 
 function makeSession(pid: number) {
   const pty = fakePty(pid);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+
   const session = new PtySession({
     key: "codex-1",
     cwd: ".",

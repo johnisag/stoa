@@ -12,6 +12,7 @@
     "test:pty": "vitest run --project pty",
     "test:changed": "vitest run --project unit --changed",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
     "setup": "node scripts/setup.js",
     "postinstall": "node scripts/postinstall.js",
     "prepare": "husky"
@@ -29,19 +30,18 @@
     ".husky/pre-commit": "042eaf5386ffbfccd14639db8112e12d297a7d4d2caf25c36a4b10edcb822fc2",
     ".prettierignore": "68bccda51097c4cbabf08ded7b5ea47028710ad318e7bbe82b75b9a518d1c031",
     ".prettierrc": "91a7d7e8c41f0fead73e66589dfc16d2b4a8784c4fd1ad134cf8a9510debe317",
-    "scripts/claude-statusline-hook.js": "ceaa102289a1c91894dac45b1829cd56adaeae182e2ff7e4f06b428cfdb165f9",
-    "scripts/guard-surfaces.mjs": "e0a6d022e74e065e7c6a6a81c0da2e39f7bca67a9e52f156fbc6ba9818d174b4",
+    "scripts/guard-surfaces.mjs": "c79f25a7d783eb9df78e4c33732061d68397ec608adcb804344b4fbf4cad74f2",
     "scripts/install.ps1": "23b36b86349d106fe3c0f8794cd2ae1d5ac3f51ad5f5805bd288c60971895d0c",
     "scripts/install.sh": "32caad34f76aac6dbc9b14fa4e6383f85f587fd599540c2d3f6d5a2af4b48118",
     "scripts/lib/ai-clis.sh": "cbdb7af7d8a9c60027e5788ffc2ee174d0c3d5b7c74ad0e70e17b48207467a6e",
-    "scripts/lib/commands.sh": "2c47a5cfbac5d15547be61ca4862f0088642c593fc6ba7ed5eeb425ba87e0dc3",
+    "scripts/lib/commands.sh": "1116e8cbbef3df4c89aeafafab9f8c45163a3af3ad0198d225223a608c243d1f",
     "scripts/lib/common.sh": "f2fd49e24bbc99347f61e7ebc1636e0fe5495dc8e77021e0bac9ee211af6be08",
     "scripts/lib/prerequisites.sh": "8661ec571d16aac636d1fcc270298e977fca7aa75544c096ab6828c241bee11d",
     "scripts/postinstall.js": "53bb659676007f2c842b753f25436c33471e52581e279057d499b9165cfb8764",
     "scripts/precommit.js": "2481c0499afe3cbf71244606615c6af2804e57f2ab40fc6ebd3f6fedf45b83d5",
     "scripts/pty-host.ts": "fbefb477e3cbc695116715d4d00959352476756736cd17851d6165d675f7e5df",
     "scripts/setup.js": "b4f20dcb36693a891f389bd2240b57b99eac4fdb229e984aabcd6dfd24beeefe",
-    "scripts/stoa": "16db6c506709d0a2fca5e5108c583d9c96b3236a5555271f385a537fe556a213",
-    "scripts/stoa.js": "92d222317db28dab024c565e2da1e28399c97bc851c3b98d52d32f2eb9e65f80"
+    "scripts/stoa": "0e254dbbc7d9853f49afd7e53ee1698128752e6d621b8f96ee9fee8660868ec3",
+    "scripts/stoa.js": "4818b4ce5ab6deb35026f45b275c34e689d6c64881f1a58dbd95e571445475fd"
   }
 }

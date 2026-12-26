@@ -1,164 +1,402 @@
 # AGENTS.md — working principles for Stoa
 
-Guidance for any AI agent (or human) working in this repo. Read before changing
-code. Keep changes surgical and match surrounding style.
+Guidance for AI agents and humans changing this repository. Read it before
+editing code. Keep changes surgical, typed, and cross-platform.
 
-Stoa is a mobile-first web UI for running AI coding agents (Claude Code, Codex,
-Hermes, Kilo Code, Kimi Code, Prime Agent, OpenCode, FreeHand, Qwen Code) in
-real terminals. It runs **natively on Windows,
-macOS, and Linux** — preserving that is a hard requirement, not a nice-to-have.
+Stoa is a self-hosted, mobile-friendly cockpit for AI coding agents and plain
+shell terminals. It runs **natively on Windows, macOS, and Linux** and its product
+surface is deliberately small: **Sessions, Projects, Tasks, Search, Files, Git**,
+a split-pane/tab terminal workspace, and worktree-backed sessions.
 
-## Workflow & verification gate
+## Product scope and clean-slate rules
 
-- Package manager: `npm`. Dev: `npm run dev` (port 3011). Build: `npm run build`.
-- **Before every commit, all three must be green:** `npx tsc --noEmit`, `npm test`,
-  `npm run build`. The pre-commit hook runs prettier + typecheck. During
-  iteration use `npm run test:changed` or `npm run test:unit -- <file>`; these
-  shortcuts never replace the full gate.
-- Changes under `scripts/`, `.github/`, `.husky/`, `package.json` scripts, or
-  other pinned execution surfaces must re-pin `security/surface-pins.json` with
-  `node scripts/guard-surfaces.mjs --update` in the same commit.
-- CI runs the test matrix on **ubuntu + macos + windows** (`.github/workflows/test.yml`)
-  plus a `prettier-check` job (`npx prettier --check .`) — the pre-commit hook only
-  formats STAGED files, so a prettier version bump must land together with its
-  repo-wide `--write` pass. A change isn't done until that matrix is green.
-  Documentation-only changes (`docs/**`, `README.md`, `AGENTS.md`, `CLAUDE.md`) keep
-  the required OS check names but skip their dependency install, typecheck, tests, and
-  build; prettier, secret-scan, and surface-guard still run. Any other changed path,
-  including the workflow itself, selects the full matrix. For code changes, unit,
-  integration, and PTY tests run on every OS, while typecheck and the production build
-  run once on Linux. PTY retries are reserved for native worker crashes;
-  deterministic failures stop immediately. Superseded pull-request runs cancel
-  automatically.
-- **Review before merge — one agent.** Every change (any size — feature, fix,
-  refactor, or docs) gets a local review of the PR diff by ONE independent,
-  read-only agent. Its brief covers four lenses:
+- Primary navigation is **Sessions**, **Projects**, **Tasks**, **Search**,
+  **Files**, and **Git** (plus the session list and New session action). Keep the
+  sidebar collapsible, resizable on desktop, usable as a phone drawer, and fully
+  accessible: accessible names on icon controls, `aria-expanded`/`aria-controls`
+  on disclosures, visible focus, logical tab order, and focus return after a
+  drawer or dialog closes. Global shortcuts must not hijack terminal input.
+- Preserve all nine agent harnesses — Claude Code, Codex, Hermes Agent, Kilo Code,
+  Kimi Code, Prime Agent, OpenCode, FreeHand, and Qwen Code — and plain **Terminal**
+  sessions (`shell`) on all three OSes.
+- Keep the product focused on the destinations above. Do not add background
+  multi-agent supervision, graph-based runtimes, issue-to-PR automation, extra
+  telemetry dashboards, or public network exposure features.
+- **No legacy compatibility.** Do not add compatibility shims, importers, route or
+  action aliases, or dual readers for retired schemas and field names. Change the
+  schema, contracts, server routes, UI, and tests together and delete dead code.
+  Keep living docs and any surviving in-app help accurate in the same commit;
+  completed plans and resolved issue write-ups do not belong in `docs/`.
+
+## Verification and review gate
+
+- Package manager: **`npm`**. `npm run dev` runs `tsx server.ts` in the foreground
+  on port `3011` (`STOA_PORT` overrides). `npm run build` builds production
+  assets; `npm start` runs the foreground production server.
+- **Before every commit, all three full gates must be green:**
+  `npm run typecheck` (`npx tsc --noEmit`), `npm test` (full unit and PTY projects),
+  and `npm run build`. Also keep `npm run lint` and `npx prettier --check .` clean.
+  During iteration `npm run test:changed` or `npm run test:unit -- <file>` are
+  shortcuts only and never replace the full gate.
+- The pre-commit hook runs the supply-chain surface guard and formats/typechecks
+  staged files; it is not a substitute for the full test suite or build.
+- CI runs the unit and PTY suites on **ubuntu, macOS, and Windows**, typecheck and
+  production build on Linux, plus `surface-guard`, `prettier-check`, and
+  `secret-scan`. Documentation-only diffs (`docs/**`, `README.md`, `AGENTS.md`,
+  `CLAUDE.md`) keep required OS check names without running install, typecheck,
+  tests, or build. PTY retries in CI happen only on native process crash
+  signatures; deterministic failures fail immediately.
+- Never claim a check or test passed unless you ran it on the final diff and saw
+  it pass. State plainly what you did and did not run.
+- **One independent read-only review per change.** Every change (any size,
+  including docs) gets reviewed by ONE independent agent that must not edit
+  files. Review the complete diff through four lenses:
   1. **correctness/security**,
   2. **conventions/cross-platform**,
   3. **simplicity/UX**, and
-  4. **adversarial** — try to BREAK the change: edge cases, races,
-     malformed/hostile inputs, failure modes, unbounded growth, and any risk path
-     the tests don't exercise.
+  4. **adversarial** — try to break it: edge cases, races, malformed or hostile
+     input, failure modes, unbounded growth, and paths tests do not exercise.
 
-  Fix the blocker/major findings; this gate carries equal weight to green CI.
-  Re-run the review until a round is clean. (Merging itself still follows "don't
-  push or open PRs unless asked".)
+  Fix blocker and major findings and repeat the review until a round is clean.
+  This gate carries the same weight as green CI.
 
-- Conventional commits; end the message with the project's `Co-Authored-By` trailer.
-- Don't push or open PRs unless asked.
+- Conventional commits; end commit messages with the project's `Co-Authored-By`
+  trailer. Do not push, open PRs, or merge unless explicitly asked. Never use
+  `--no-verify` to bypass hooks.
 
-## Documentation gate
+## Cross-platform and structured-argv rules
 
-- Keep living docs limited to current behavior and clearly labelled proposals.
-  Completed campaign plans and resolved issue write-ups do not stay in `docs/` as
-  if they were current guidance.
-- Update behavior-affected docs and in-app help in the same PR as the change.
-- Before declaring a feature campaign (including V3) complete, a final
-  documentation-reconciliation PR MUST review and update `README.md` and every
-  surviving file under `docs/` against the final code, fix links, and remove stale
-  material. The campaign is not done while any surviving doc describes unshipped
-  behavior as shipped or shipped behavior as a plan.
+Cross-platform regressions are the #1 source of bugs.
 
-## Cross-platform (the #1 source of regressions)
-
-- **Never assume POSIX.** Use the helpers in `lib/platform.ts`: `isWindows`,
-  `homeDir()`, `expandHome()`, `tmpDir()`, `resolveBinary()`, `isPortInUse()`,
+- Never assume POSIX. Use `lib/platform.ts` helpers: `isWindows`, `homeDir()`,
+  `stoaHomeDir()`, `tmpDir()`, `expandHome()`, `resolveBinary()`, `isPortInUse()`,
   `defaultInteractiveShell()`, `baseName()`, `claudeProjectDirName()`.
-- Never read `process.env.HOME` (unset on Windows), hardcode `/tmp` or `/bin`,
-  or `split("/")` a path. No `lsof`/`which`/`sed`/`head`/`grep`/`rm -rf`.
-- **No shell-string `exec` with pipes/redirects.** Use `execFile`/`execFileSync`
-  with an argv array and do parsing in JS. Resolve binaries with `resolveBinary`
-  (npm CLIs are `.cmd` shims on Windows; a bare name ENOENTs under `execFile`).
-- **Client components must not import server-only modules.** `lib/platform.ts`
-  pulls in node builtins — for path display in the browser use `lib/path-display.ts`.
+- Never read `process.env.HOME` (unset on Windows), hardcode `/tmp`, `/bin`, or
+  `/bin/bash`, or split paths on `"/"`. Use `node:path` and `node:os`.
+- Do not shell out to `lsof`, `which`, `sed`, `head`, `grep`, `rm -rf`, or similar
+  POSIX tools. Use Node APIs or cross-platform helpers (`killTreeArgs()` for
+  process-tree termination via `killTreeArgs()`, which returns `taskkill` argv on
+  Windows and `null` where POSIX callers signal the process group).
+- **No shell-string `exec` with pipes or redirections.** Run external programs
+  with `execFile`/`execFileSync` or `spawn` and an **argv array**, `shell: false`,
+  bounded timeouts and output buffers, and `windowsHide` for short-lived Windows
+  child processes. Resolve binaries with `resolveBinary()` — npm CLIs are `.cmd`
+  shims on Windows and bare names fail under `execFile`. Do parsing in JS.
+- Treat user strings as data, never flags or shell syntax. Put `--` option
+  terminators before user-controlled pathspecs, queries, and revisions where the
+  tool supports them, reject option-shaped refs (leading `-`) that cannot be
+  disambiguated, and reject NUL bytes in paths and arguments. Return structured
+  errors on non-zero exits; never report success when a child command failed.
+- `buildAgentArgs` returns clean, unquoted argv tokens for direct shell-less
+  spawn. Never shell-quote those tokens in callers; the tmux backend quotes clean
+  tokens at its own boundary. `SessionBackend` callers pass RAW input strings and
+  never pre-escape them.
+- **Client components must not import server-only modules.** `lib/platform.ts`,
+  Git runners, `fs`, `child_process`, and `better-sqlite3` belong on the server.
+  Browser path display uses `lib/path-display.ts`. Shared wire contracts imported
+  by client code must be pure TypeScript with no Node builtins.
 
-## Session / terminal architecture
+## Session, terminal, and PTY architecture
 
-- **All session & terminal operations go through `getSessionBackend()`** (the
-  `SessionBackend` interface). Do not call `tmux` or `node-pty` directly elsewhere.
-- Backend selection (`lib/session-backend/index.ts`): **tmux on macOS/Linux, pty on
-  Windows**; `STOA_BACKEND=tmux|pty` overrides. The tmux path must stay
-  behavior-identical on POSIX — it's locked by `test/tmux-backend.test.ts`.
-- **`PtyTransport`** is the seam for _where_ the pty lives: `LocalTransport`
-  (in-process registry, Tier 1) vs `HostTransport` (out-of-process daemon, Tier 2).
-  To add a remote pty (e.g. SSH), write a transport — don't add a backend or a
-  second WS handler.
-- **Status detection reads the RENDERED screen** (`capture()` off the headless VT
-  emulator), never the raw byte stream. A spinner overwrites its line in place;
-  raw bytes would break the heuristics.
-- Tier 2 (pty-host daemon) is **default-on for Windows**; `server.ts` probes it once
-  before listening and falls back to Tier 1 if unreachable (no split brain — the
-  whole process agrees on one backend).
+- **All session and terminal operations go through `getSessionBackend()`** (the
+  `SessionBackend` interface in `lib/session-backend/types.ts`, factory in
+  `lib/session-backend/index.ts`). Never invoke `tmux` or `node-pty` directly in
+  routes, components, or other libraries.
+- Backend selection: **tmux on macOS/Linux, native `pty` on Windows**; explicit
+  `STOA_BACKEND=tmux|pty` wins. Never require WSL or tmux on Windows. Keep the
+  tmux path behavior-locked by `test/tmux-backend.test.ts`.
+- **`PtyTransport` is the seam for where a PTY lives**:
+  `LocalTransport` (Tier 1, in-process registry) and `HostTransport` (Tier 2,
+  out-of-process PTY host daemon over IPC). `getPtyTransport()` must be shared by
+  `PtyBackend` and the `server.ts` WebSocket handler so both attach to the same
+  transport — no split brain and no duplicate socket handlers.
+- Tier 2 is default-on for the `pty` backend (`STOA_PTY_HOST=0|false|off` opts out
+  to Tier 1). `server.ts` probes the daemon once before listening and falls back
+  for the whole process to Tier 1 if unreachable. Adding a new remote PTY means
+  writing a `PtyTransport`, not a second backend or WebSocket protocol.
+- **Status detection reads the RENDERED screen** (`capture()` from the headless
+  VT emulator on the PTY path, or `tmux capture-pane` on tmux), never the raw
+  output byte stream. Spinners and status lines overwrite cells in place.
+- `queue_prompt` and provider launches that cannot take a prompt flag deliver
+  prompts through the process-wide prompt queue at an **idle terminal boundary
+  with no open permission/trust prompt**. Do not paste over open prompts or
+  synthesize raw Enter keystrokes to force delivery.
+- **Attach streaming is coherent and gap-free:** an attach sends the reset/snapshot
+  and buffered bytes followed by live output exactly once, overlapping attaches
+  elect one winner and detach the loser's handle, and socket disconnect detaches
+  viewers without killing a live session. Size with multi-viewer minimum-size
+  policy and dedupe unchanged/invalid resize frames before sending SIGWINCH. Backlog
+  buffers stay bounded (4 MiB cap): overflow closes that client socket fail-closed
+  (no partial tail or fabricated exit) and recovers via a fresh snapshot attach.
+  Deliver process exit once and block input to an exited PTY until a fresh spawn.
 
-## Current product boundaries
+### Split panes and tabs invariants
 
-- **A project is a folder**, not a prerequisite creation ceremony. With New
-  Session's Automatic project choice, `ensureProjectForDirectory` files under
-  the deepest containing project or registers the working folder itself.
-  Filing never changes the session's cwd. Home/volume roots, `~/.stoa`, shell
-  terminals, and existing-worktree attaches are not auto-registered; sessions
-  without a project appear under **Unfiled sessions**.
-- **Workflow generation and execution are separate.** Generate returns an
-  editable draft and spawns nothing. Start creates a durable, server-owned run
-  with workflow-worker sessions; no interactive conductor session owns it.
-- My Stoa and the Command Stoa propose/preview/execute chatbox are removed.
-  Interactive MCP orchestration still uses conductor naming; do not confuse it
-  with server-owned workflow runs.
+- Layout is a binary split tree capped at `MAX_PANES` (4). Each leaf pane has its
+  own `tabs`, `activeTabId`, and focused session — splitting, closing an inactive
+  tab, or switching focus in one pane must never clobber another pane's tabs.
+- Never close the last pane or a pane's last tab: both `closePane` on the last
+  pane and `closeTab` on a pane's only tab are refused and leave state unchanged.
+  Closing a pane redistributes sizes and collapses nested one-child splits
+  deterministically. `canSplit`/`canClose` are false on phone viewports even
+  if a desktop multi-pane layout is persisted.
+- Detaching a deleted session or reconciling dead session ids clears only the
+  matching tab's `sessionId`/`attachedTmux` binding — it does not delete neighbor
+  tabs. Keep persisted pane/tab parsing strict against malformed trees, duplicate
+  pane/tab ids, or out-of-range active tab ids (normalize to a valid state without
+  crashing or dropping live session bindings).
+
+### Terminal input, copy/paste, and Android IME invariants
+
+These are hard product requirements with regression and acceptance tests:
+
+- Preserve selection copy (`Ctrl/Cmd+C` copy behavior where configured and
+  toolbar copy), clipboard paste with a manual modal fallback when the Clipboard
+  API is unavailable, and **xterm bracketed paste** (`term.paste`) for multi-line
+  or external text so TUI apps receive one paste block rather than typed lines.
+- Native paste events and simulated browser paste insertions must not both fire
+  for one user paste; toolbar paste routes once through bracketed paste. Never
+  let an image paste also emit its text payload a second time.
+- Preserve the Android soft-keyboard normalizer
+  (`components/Terminal/hooks/mobile-enter.ts`) on xterm's helper textarea:
+  - Never commit preedit text or send `\r` mid-composition.
+  - IME Enter during composition defers until commit and produces committed
+    text followed by exactly one CR (`\r`), never LF; Enter after composition
+    produces an immediate CR. Two genuine Enter presses are two CRs — never
+    deduplicate Enters by a wall-clock cooldown.
+  - Never fight xterm's deferred composition flush timer or send a synchronous
+    CR that races it. Strip only the IME's trailing newline from a commit and
+    route multi-line commits through bracketed paste.
+  - Handle non-cancelable `beforeinput` events without double-sending paired
+    `input` events, and reconcile implicit composition termination (blur,
+    external paste, keydown without `compositionend`).
+- Crossing the mobile breakpoint (768px) or toggling mobile input settings must
+  reuse one xterm instance and one WebSocket with no stacked `beforeinput` or
+  composition listeners. Preserve touch scrolling and reconnect snapshots.
+
+## Product invariants
+
+### Projects and the cwd invariant
+
+- **A project is a folder** used for grouping and containment, not a prerequisite
+  creation ceremony. With Automatic project choice, `ensureProjectForDirectory`
+  files a session under the **deepest containing registered project** (by path
+  segment boundaries, never string-prefix match — `site` is not a parent of
+  `site-admin`) or registers the requested existing folder itself. Folder keys
+  fold separators and drive-letter case on Windows while keeping POSIX case
+  significant.
+- **Filing never changes cwd.** A session's `working_directory` is the exact
+  canonical directory the caller asked for (or its explicitly created/attached
+  worktree path), never silently rewritten to a project root or ancestor. For a
+  project-bound non-worktree session the directory must be inside the project's
+  canonical root.
+- Automatic registration is narrow: only an unscoped agent create in an existing,
+  registrable folder. Never auto-register plain shell terminals, nonexistent
+  paths or regular files, home-directory roots, volume/drive/UNC roots, Stoa's
+  own state/worktree tree (`STOA_HOME` / `~/.stoa`), or existing-worktree
+  attaches. Project-less sessions stay honestly unfiled (`project_id IS NULL`,
+  shown under **Unfiled sessions**) — never a placeholder project row or sentinel
+  project id.
+- Containment is decided with canonical realpath checks (resolving symlinks and
+  Windows junctions), never raw string-prefix comparison. A requested cwd must
+  exist and be a directory; traversal or link escapes are refused.
+- Removing a project removes grouping only: its sessions and source folders stay
+  on disk/in the database, sessions become Unfiled, and worktrees are not deleted
+  as a side effect of removing the grouping.
+
+### Worktree-backed sessions (fail-closed)
+
+- Worktree-backed sessions run on their own branch in their own Git worktree and
+  the session spawns with that worktree as its cwd. Attach mode validates through
+  Git that the path is a live registered worktree belonging to the expected
+  repository. Attached external worktrees are not Stoa-owned; removal is limited
+  to owned worktrees.
+- **Fail closed, never fall back.** If a worktree is requested or required and
+  creation, branch/base resolution, ownership validation, or post-creation
+  binding fails, session creation fails with a clear error and cleans up partial
+  owned state where safe. **Never fall back to running in the source checkout or
+  an unverified directory.** Do not persist a runnable session row pointing at a
+  different directory than the worktree it claims.
+- Reclaim worktrees only when Stoa owns them and no remaining session references
+  them. Never delete a source checkout, arbitrary external worktree, or another
+  session's worktree.
+
+### Focused Git, Search, and lazy Files
+
+- **Git** is worktree-aware and scoped to the selected session/repository path.
+  A linked worktree has its own index, working tree, branch, and HEAD: status,
+  diffs, stage/unstage, discard, commit, and history operate on that checkout
+  only and never leak main-checkout changes into it. Surface base-checkout drift
+  as information without mixing its files into the worktree's lists. Run Git
+  through the structured `execFile` seam (`runGit` / `lib/git-status.ts`), parse
+  porcelain output safely (including spaces/non-ASCII/newlines in paths), reject
+  option-shaped refs, and require authorized scopes and sandboxed roots on
+  routes. Destructive operations such as discard must be explicit.
+- **Search** is deterministic filename/path and content search scoped to an
+  authorized root — never a model chat. Content search uses bundled
+  `@vscode/ripgrep` with bounded results and `buildSearchArgs` (which places `--`
+  before the query). Validate that requested roots and opened results stay inside
+  the caller's allowed roots after realpath resolution, including symlink/junction
+  targets and `workspace` vs `workspace-sibling` prefix traps.
+- **Files** loads the tree **lazily**: default directory reads return direct
+  children only with no preloaded `children` arrays; expanding a directory
+  fetches that level. Keep exclusions minimal (dependency/VCS mega-directories
+  such as `node_modules`, `.git`, and virtualenv dirs) so dotfiles, `.env` files,
+  and build artifacts remain visible. File reads report binary or oversized
+  content honestly instead of returning garbled or unbounded data. Reads and
+  text writes/creates enforce auth scopes and canonical realpath containment for
+  both existing files and new-file write targets.
+
+### Durable Tasks
+
+- Tasks have **exactly two action kinds**:
+  - `queue_prompt`: queue a prompt for an **existing session** (delivered through
+    the prompt queue at an idle boundary); and
+  - `create_session`: create a session in a registered project with provider,
+    model, name, and optional seed prompt. **Auto-approve is hard-wired off on the
+    server** — never accept or infer a client flag, profile, or settings value
+    that turns bypass on for a task-created session.
+
+  Do not add other action kinds or aliases.
+
+- Schedules have **exactly four rule kinds**: `once`, `interval`, `daily`, and
+  `weekly`, with IANA timezones for wall-clock daily/weekly rules. Compute next
+  instants with the pure rule helpers (`lib/schedule-rules.ts`), never host-local
+  ad-hoc offsets.
+- Lifecycle controls are **pause, resume, run now, and delete**, plus immutable
+  **occurrence history**. Pause stops future timer fires and never kills a
+  running session or in-flight turn. Resume re-arms future cadence without
+  replaying a backlog. Run now creates a manual occurrence without changing
+  `enabled` or the cadence and refuses overlap with an active occurrence of the
+  same task. Delete removes the task and its occurrence history permanently.
+- Tasks fire only while the Stoa server process is running. At most one active
+  occurrence per task runs at a time; overlapping timer instants are recorded as
+  skipped rather than stacked. Each occurrence records its kind/version, status,
+  timestamps, resulting session id (when any), and a bounded safe error summary
+  (never a full prompt body or secrets).
+- **Conservative recovery runs at startup before new fires.** Reconcile in-flight
+  occurrences by target kind: an unfinished `queue_prompt` whose queue delivery
+  delivery cannot be proven becomes `interrupted` (never blindly re-sent), and an
+  ambiguous `create_session` whose session identity cannot be established is
+  marked `failed` (`RECOVERY_BLOCKED`) **and pauses the task for human inspection**.
+  Failed and interrupted occurrences are never auto-retried. Missed downtime
+  instants follow `skip` (default: one bounded `missed` record, jump to the next
+  future instant) or bounded `catchup_once` (latest missed instant only, at most
+  15 minutes old, older ones coalesced into one `missed` record) — never an
+  unbounded backlog replay.
+
+## Security and auth boundaries
+
+- Token auth is enabled by default. Loopback callers are trusted unless
+  `STOA_REQUIRE_AUTH=1`; non-loopback callers must present a valid token (or
+  explicit Tailscale trust configuration). `STOA_AUTH=off` must never be used on
+  a LAN. Keep `HttpOnly` cookie session establishment, WebSocket Origin/CSWSH
+  checks, and admin authentication on every API and socket surface. Do not expose the
+  server to public networks.
+- Secrets and API keys never go into logs, error summaries, or argv. FreeHand
+  connection args pass environment variable NAMES (`--api-key-env`), never key
+  values; Stoa does not read or store those key values.
+- Opening a hostile repository with an agent can execute repo-local hooks or
+  agent configuration. Treat untrusted checkouts as hostile and keep worktrees
+  isolated.
+
+## Supply-chain security surface pins
+
+- `scripts/guard-surfaces.mjs` pins EOL-normalized SHA-256 hashes in
+  `security/surface-pins.json` of every `package.json` script command and every
+  file under `scripts/`, `.husky/`, `.github/`, `.claude/`, `.cursor/`, `.gemini/`,
+  `.codex/`, `.agents/`, `security/`, and root rule files. It also scans hook and
+  server-config files, rejects `.vscode/tasks.json`, oversized/obfuscated blobs,
+  and symlinked surface directories, and runs alongside gitleaks `secret-scan`.
+- **Re-pin in the same commit whenever a pinned surface changes:**
+  `node scripts/guard-surfaces.mjs --update`. Review the pin diff — a trojan plus
+  a re-pin passes byte equality, so human CODEOWNERS review of `security/` and
+  `scripts/` is the trust root. CI deliberately executes the guard code from the
+  base branch so a PR cannot weaken the guard logic and pass its own check.
+- `security/guard.config.json` is fail-closed: it must be tracked and can only
+  widen coverage or tighten limits (`skipDirs` and `oversizeAllowlist` are not
+  user-widenable). Never disarm the guard to land a change.
+- Hook entries or non-allowlisted server entries in agent configuration files
+  hard-fail even when untracked or gitignored — do not create local hook configs
+  to work around them.
 
 ## Adding an agent provider
 
-1. **Discover the CLI with `<cli> --help`** — do not guess flags.
-2. Wire it in two places: `lib/providers/registry.ts` (`PROVIDER_IDS` + `PROVIDERS`,
-   which also drives `getProvider` and `buildAgentArgs` in `lib/providers.ts`)
-   and `components/NewSessionDialog/NewSessionDialog.types.ts` (`AGENT_OPTIONS`).
-   A FREE-TEXT / dynamic-model provider ALSO needs `lib/model-catalog.ts`
-   (`FREE_TEXT_MODEL_AGENTS`). Every provider also gets a row in
-   `lib/agent-updates.ts` (`AGENT_UPDATERS`): the CLI's own updater argv, read
-   from its `--help`, or `null` when it has none.
-3. Add the provider id to `lib/command/actions.ts` (`SESSION_AGENT_IDS`) for
-   scheduled `create_session` targets. Also review agent-specific allowlists
-   such as `ASK_PROVIDERS` in `lib/ask-provider.ts`, workflow execution profiles,
-   Fleet eligibility, and summarize-fork model clamping.
-4. argv comes from `buildAgentArgs` — **clean tokens, no shell quoting** (it runs
-   through a direct spawn). Only wire a flag you've verified.
-5. **Don't impose a static model list** if the agent's models are dynamic. A
-   free-text / dynamic-model provider DOES set `modelFlag` (so its typed model is
-   passed) and additionally joins `FREE_TEXT_MODEL_AGENTS` — that makes the UI
-   show a free-text model field and drops any foreign static model so it can't
-   leak in. This is what Hermes (live-fetches `/v1/models`), Kilo Code, and Kimi
-   Code do; an empty model leaves the agent on its own configured default. The
-   exception is a CLI with NO launch model flag (OpenCode's main TUI, which
-   switches with `/models`): leave `modelFlag` unset and `picksModelInSession()`
-   hides Stoa's model fields and records no model (Fleet then excludes it).
-6. Add coverage in `test/providers.test.ts` (the integrity sweep already guards
-   that every id has a registry definition and picker entry).
+Keep every existing provider and plain shell working when adding or changing one.
 
-## Testing principles
+1. **Discover the CLI from `<cli> --help`** — never guess flags. Verify whether a
+   flag belongs to the interactive bare TUI or only to a one-shot subcommand, and
+   whether a positional argument is a directory rather than a prompt. Confirm
+   the exact binary name on every OS (`prime-agent`, not `prime`).
+2. Wire it in `lib/providers/registry.ts` (`PROVIDER_IDS` and `PROVIDERS`, which
+   also drive `getProvider` and `buildAgentArgs` in `lib/providers.ts`) and in
+   `components/NewSessionDialog/NewSessionDialog.types.ts` (`AGENT_OPTIONS`).
+   Plain shells stay on `shell` with `defaultInteractiveShell()` and no model,
+   auto-approve, or prompt flags.
+3. Add the agent id to the scheduled-task **`create_session` agent allowlist**
+   (`SESSION_AGENT_IDS` or the focused task-target validator that owns it).
+   Keep `shell` out of agent-target lists unless task creation of plain shells
+   is explicitly implemented and auto-approve semantics are defined for it.
+   Verify how its seed prompt is delivered: launch prompt flag
+   (`initialPromptFlag`) when supported, otherwise idle-boundary prompt queue.
+4. **Models and argv:**
+   - `buildAgentArgs` emits clean tokens with no shell quoting. Wire only flags
+     verified on the interactive command, and set `autoApproveFlag` only when the
+     CLI genuinely has a full permission-bypass flag for that TUI (otherwise
+     leave it unset so the UI disables Auto-approve).
+   - Static-catalog agents constrain model values through `lib/model-catalog.ts`
+     and `isSafeModel`. Free-text/dynamic-model providers set `modelFlag`, join
+     `FREE_TEXT_MODEL_AGENTS` in `lib/model-catalog.ts`, and drop foreign static
+     models; a blank model passes no flag so the CLI uses its own default.
+     Validate non-empty free-text models with `isSafeModel` at write boundaries.
+   - A CLI with **no launch model flag** (OpenCode's main TUI switches with
+     `/models`) leaves `modelFlag` unset and `picksModelInSession()` hides Stoa's
+     model field and records no model.
+   - If `--resume` restores the CLI's own model (`restoresModelOnResume`), omit
+     `--model` on resume so Stoa does not override the session's real model.
+5. **Test coverage:** add/extend `test/providers.test.ts` (its integrity sweep
+   checks registry and picker completeness), `buildAgentArgs` unit tests for
+   model/resume/auto-approve/prompt token shapes, and `isSafeModel`/catalog tests
+   for the model behavior. Never pass secrets or raw user shell strings into
+   argv.
 
-- **New functionality ships with tests.** Any new logic — backends, transports,
-  providers, the IPC protocol, platform helpers, parsing/argv construction —
-  must come with unit tests in `test/`, and a bug fix should add a regression
-  test that fails before the fix. (Purely presentational UI is exempt where a
-  unit test adds no real signal.) The verification gate above is not met until
-  the new tests are green on the CI matrix.
-- Keep pure/mock tests in the parallel `unit` project. Only real-node-pty files
-  belong in `PTY_TESTS` (`vitest.config.ts`), whose files stay serialized to
-  avoid ConPTY crashes. Use `npm run test:unit -- <file>` or `npm run test:pty --
-<file>` for targeted runs.
-- `test/setup.ts` pins a unique temp `DB_PATH` per worker; never point tests at
-  a live Stoa DB. Close every better-sqlite3 handle, share schema setup only
-  with explicit per-test table cleanup, and keep real migration coverage for
-  migration-specific tests.
-- Tests must pass on **all three OSes** — no real `tmux` or agent binaries.
-  - Command construction: mock `child_process.exec` (see `tmux-backend.test.ts`).
-  - pty round-trips: spawn `node` with an inline script (see `pty-backend.test.ts`).
-  - ports: use a real `net` server (see `platform.test.ts`).
-- Daemon tests must isolate their socket via `STOA_PTY_HOST_NAME` so parallel
-  test files don't collide on the global pipe/socket.
-- Lock anything easy to silently regress: command strings, argv, the tmux path.
+## Testing conventions
 
-## Don't
-
-- Don't break the macOS/Linux experience — it's the untouched tmux path.
-- Don't reintroduce POSIX-only shell calls or `process.env.HOME`.
-- Don't add session/terminal logic outside the `SessionBackend`/`PtyTransport` seams.
+- **New functionality ships with tests, and bug fixes add a regression test**
+  that fails before the fix. This includes backends, transports, providers,
+  prompt queueing, schedules and recovery, Git/argv builders, worktrees, sandbox
+  containment, platform helpers, and terminal input handling. Purely visual
+  styling is exempt where a unit test adds no signal.
+- Keep pure, mocked, and jsdom tests in the parallel **`unit`** Vitest project.
+  Put ONLY real-`node-pty` integration files in `PTY_TESTS`
+  (`vitest.config.ts`), which runs in the `pty` project with
+  `fileParallelism: false` so ConPTY never runs two files concurrently. Targeted
+  runs: `npm run test:unit -- <file>` and `npm run test:pty -- <file>` (or
+  `npx vitest run --project unit <file>`).
+- `test/setup.ts` pins a unique temporary `DB_PATH` per test process. **Never
+  point tests at a live Stoa database** (including `./stoa-clean.db` in the repo root).
+  Close every `better-sqlite3` handle, share schema setup only with explicit
+  per-test table cleanup, and close file handles before recursive cleanup on
+  Windows. Remove temp directories in `afterEach`/`afterAll` with bounded retries
+  for Windows handle release lag.
+- Tests must pass on **Windows, macOS, and Linux without real `tmux` or agent
+  binaries**:
+  - Command and argv construction: unit-test pure builders or mock
+    `child_process` (e.g. `test/tmux-backend.test.ts`). For Git containment and
+    per-worktree behavior, prefer real `git` in fresh temp repos with an isolated
+    `core.hooksPath` pointing at an empty directory so host hooks never run.
+  - PTY round trips: spawn `node` with an inline script
+    (see `test/pty-backend.test.ts`), never an installed agent CLI.
+  - Ports: bind a real `node:net` server on an ephemeral port.
+  - Android IME and terminal paste tests: use real xterm via `createTerminal`
+    (with renderer loading stubbed and a fake WebSocket) rather than re-implementing
+    xterm's composition timers by hand.
+- Daemon tests must isolate their IPC endpoint with a unique
+  `STOA_PTY_HOST_NAME` (and isolated temp state dirs) so parallel test files and
+  a developer's running Stoa instance never share a pipe/socket.
+- Pin exact contracts that silently regress: provider and Git argv arrays, `--`
+  placement, option-shaped ref rejection, rendered-screen status parsing, tmux
+  command strings, cwd preservation after project grouping, fail-closed
+  worktree errors (asserting zero source-checkout spawns), task action kind and
+  auto-approve-off enforcement, recovery statuses/pause behavior, and accessible
+  names/`aria-expanded`/keyboard focus behavior in nav and split-pane controls.

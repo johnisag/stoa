@@ -21,6 +21,9 @@ interface FileEditorProps {
   content: string;
   language: string;
   isBinary: boolean;
+  /** True when the file exceeds the 1 MiB text limit (`content` holds the
+   *  size explanation, never partial file bytes). Never editable/saveable. */
+  oversized?: boolean;
   readOnly?: boolean;
   onChange: (content: string) => void;
   onSave?: () => void;
@@ -170,6 +173,7 @@ export function FileEditor({
   content,
   language,
   isBinary,
+  oversized = false,
   readOnly = false,
   onChange,
   onSave,
@@ -237,14 +241,21 @@ export function FileEditor({
   }, [language]);
 
   useEffect(() => {
-    if (!hasPreview) setPreviewMode(false);
-  }, [hasPreview]);
+    if (!hasPreview || oversized) setPreviewMode(false);
+  }, [hasPreview, oversized]);
 
-  if (isBinary) {
+  if (isBinary || oversized) {
     return (
       <div className="text-muted-foreground flex h-full flex-col items-center justify-center p-8">
         <FileCode className="mb-4 h-12 w-12 opacity-50" />
-        <p className="text-center text-sm">Binary file cannot be displayed</p>
+        <p className="text-center text-sm font-medium">
+          {isBinary ? "Binary file cannot be displayed" : content}
+        </p>
+        <p className="text-muted-foreground mt-2 text-center text-xs">
+          {isBinary
+            ? "Binary content cannot be previewed or edited as text."
+            : "This file exceeds the 1 MB editing limit and cannot be modified here."}
+        </p>
       </div>
     );
   }
@@ -258,6 +269,8 @@ export function FileEditor({
             size="icon-sm"
             onClick={() => setPreviewMode(!previewMode)}
             title={previewMode ? "Show source" : "Preview"}
+            aria-label={previewMode ? "Show source" : "Preview"}
+            aria-pressed={previewMode}
           >
             {previewMode ? (
               <Code2 className="h-4 w-4" />

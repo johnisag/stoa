@@ -12,6 +12,8 @@ export interface StoaWorktree {
   dirty: boolean;
   ahead: number;
   behind: number;
+  /** True only when backed by an owned=1 worktrees row (removable candidate). */
+  owned?: boolean;
 }
 
 async function fetchWorktrees(): Promise<StoaWorktree[]> {

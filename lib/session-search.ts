@@ -53,9 +53,6 @@ function searchableFields(session: Session): string[] {
     dir,
     session.agent_type || "",
     session.branch_name || "",
-    // NOT group_path: it's deprecated and defaults to the literal "sessions" for
-    // ~every row, so as a fuzzy subsequence it would match almost any short query
-    // (s, ss, sin, ses, ...) and defeat filtering entirely.
   ].filter((f) => f.length > 0);
 }
 
@@ -79,9 +76,20 @@ export function scoreSession(query: string, session: Session): number | null {
  * unchanged (the switcher's default list); otherwise matches sorted by score
  * desc, breaking ties by most-recently-updated.
  */
-export function searchSessions(sessions: Session[], query: string): Session[] {
+export function searchSessions(
+  sessions: Session[],
+  query: string,
+  limit?: number
+): Session[] {
   const q = query.trim();
-  if (!q) return [...sessions];
+  const cap =
+    typeof limit === "number" && Number.isFinite(limit)
+      ? Math.max(0, Math.floor(limit))
+      : undefined;
+  if (!q) {
+    const copy = [...sessions];
+    return cap != null ? copy.slice(0, cap) : copy;
+  }
 
   const scored: { session: Session; score: number }[] = [];
   for (const session of sessions) {
@@ -94,5 +102,77 @@ export function searchSessions(sessions: Session[], query: string): Session[] {
       b.score - a.score ||
       (b.session.updated_at || "").localeCompare(a.session.updated_at || "")
   );
-  return scored.map((x) => x.session);
+  const ranked = scored.map((x) => x.session);
+  return cap != null ? ranked.slice(0, cap) : ranked;
+}
+
+/** Minimal structural shape for searching projects (matches DB Project rows). */
+export interface SearchableProject {
+  id: string;
+  name: string;
+  directory: string;
+}
+
+export function scoreProject(
+  query: string,
+  project: SearchableProject
+): number | null {
+  const q = query.trim();
+  if (!q) return 0;
+  const dir = project.directory || "";
+  let best: number | null = null;
+  for (const field of [project.name || "", dir ? baseName(dir) : "", dir]) {
+    if (!field) continue;
+    const s = fuzzyScore(q, field);
+    if (s != null && (best == null || s > best)) best = s;
+  }
+  return best;
+}
+
+/** Filter + fuzzy-rank projects, capped at `limit` (default 50). */
+export function searchProjects<T extends SearchableProject>(
+  projects: T[],
+  query: string,
+  limit = 50
+): T[] {
+  const cap = Math.max(0, Math.floor(limit));
+  const q = query.trim();
+  if (!q) return projects.slice(0, cap);
+  const scored: { item: T; score: number; index: number }[] = [];
+  projects.forEach((item, index) => {
+    const score = scoreProject(q, item);
+    if (score != null) scored.push({ item, score, index });
+  });
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.slice(0, cap).map((x) => x.item);
+}
+
+/** Minimal structural shape for searching tasks (matches TaskDefinition). */
+export interface SearchableTask {
+  id: string;
+  name: string;
+}
+
+export function scoreTask(query: string, task: SearchableTask): number | null {
+  const q = query.trim();
+  if (!q) return 0;
+  return fuzzyScore(q, task.name || "");
+}
+
+/** Filter + fuzzy-rank tasks by name, capped at `limit` (default 50). */
+export function searchTasks<T extends SearchableTask>(
+  tasks: T[],
+  query: string,
+  limit = 50
+): T[] {
+  const cap = Math.max(0, Math.floor(limit));
+  const q = query.trim();
+  if (!q) return tasks.slice(0, cap);
+  const scored: { item: T; score: number; index: number }[] = [];
+  tasks.forEach((item, index) => {
+    const score = scoreTask(q, item);
+    if (score != null) scored.push({ item, score, index });
+  });
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.slice(0, cap).map((x) => x.item);
 }

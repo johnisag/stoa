@@ -120,8 +120,6 @@ case "${1:-}" in
     update)           shift; cmd_update "$@" ;;
     uninstall)        shift; cmd_uninstall "$@" ;;
     doctor)           shift; cmd_node_cli doctor "$@" ;;
-    share)            shift; cmd_node_cli share "$@" ;;
-    statusline)       shift; cmd_node_cli statusline "$@" ;;
     start-foreground) cmd_start_foreground ;;
     help|--help|-h)   cmd_help ;;
     *)

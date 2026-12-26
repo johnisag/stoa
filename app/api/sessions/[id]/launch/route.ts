@@ -4,11 +4,7 @@ import { getDb, queries, type Session } from "@/lib/db";
 import { getBackendType, getSessionBackend } from "@/lib/session-backend";
 import { buildAgentArgs, spawnToShellCommand } from "@/lib/providers";
 import { backendKeyForSession } from "@/lib/providers/registry";
-import {
-  isGenericSessionLaunchAllowed,
-  resolveSessionLaunchOptions,
-  sessionLaunchEnv,
-} from "@/lib/session-launch";
+import { resolveSessionLaunchOptions } from "@/lib/session-launch";
 import {
   backendKeyOwners,
   genericSessionRouteFailure,
@@ -139,9 +135,7 @@ export async function POST(
         : undefined;
     const resolved = resolveSessionLaunchOptions(session!, {
       initialPrompt: prompt,
-      // Match the browser's ordinary-session list: a corrupt parent pointer must
-      // never let a generic launch inherit an internal session's provider state.
-      allSessions: sessions.filter(isGenericSessionLaunchAllowed),
+      allSessions: sessions,
     });
 
     let command = "";
@@ -169,7 +163,7 @@ export async function POST(
       command,
       binary,
       args,
-      env: sessionLaunchEnv(session!),
+      env: {},
     });
 
     // The delete route publishes its durable fence before stopping a process.

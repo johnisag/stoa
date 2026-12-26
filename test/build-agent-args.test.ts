@@ -152,26 +152,6 @@ describe("buildAgentArgs", () => {
     expect(binary).toBe("");
     expect(args).toEqual([]);
   });
-
-  it("codex: conductor extraArgs pass through as clean tokens", () => {
-    const extra = ["-c", "mcp_servers.stoa.command='npx'"];
-    const { args } = buildAgentArgs("codex", {
-      autoApprove: true,
-      extraArgs: extra,
-    });
-    expect(args).toEqual([
-      "--dangerously-bypass-approvals-and-sandbox",
-      ...extra,
-    ]);
-  });
-
-  it("codex: extraArgs come BEFORE the positional prompt", () => {
-    const { args } = buildAgentArgs("codex", {
-      extraArgs: ["-c", "x=1"],
-      initialPrompt: "do the thing",
-    });
-    expect(args).toEqual(["-c", "x=1", "do the thing"]);
-  });
 });
 
 describe("buildAgentArgs — per-session settings file (claude --settings, pty path)", () => {

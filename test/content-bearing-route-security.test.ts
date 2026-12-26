@@ -85,25 +85,7 @@ vi.mock("@/lib/session-diff", () => ({
 vi.mock("@/lib/snapshots", () => ({
   getSnapshotDiff: mocks.getSnapshotDiff,
 }));
-vi.mock("@/lib/dev-servers", () => ({
-  getServerLogs: mocks.getServerLogs,
-}));
-vi.mock("@/lib/skills", () => {
-  class SkillValidationError extends Error {}
-  return {
-    supportedSkillProviders: () => ["claude"],
-    listSkills: () => [{ name: "review", description: "Review code" }],
-    getSkill: () => ({ name: "review", body: "Inspect the diff" }),
-    writeSkill: vi.fn(),
-    deleteSkill: vi.fn(),
-    SkillValidationError,
-  };
-});
 vi.mock("@/lib/files", () => ({ listDirectory: mocks.listDirectory }));
-vi.mock("@/lib/dispatch/discover", () => ({
-  defaultScanRoots: () => ["/workspace"],
-  discoverGitRepos: mocks.discoverGitRepos,
-}));
 vi.mock("@/lib/git", () => ({
   isGitRepo: mocks.isGitRepo,
   getRepoSlug: mocks.getRepoSlug,
@@ -114,9 +96,6 @@ vi.mock("@/lib/projects", () => ({
   getProjectRepositories: () => [
     { id: "repo-1", name: "repo", path: "/workspace/repo" },
   ],
-}));
-vi.mock("@/lib/multi-repo-git", () => ({
-  getMultiRepoGitStatus: mocks.getMultiRepoGitStatus,
 }));
 vi.mock("@/lib/workspace-session", () => ({
   parseWorktreePaths: () => ["/workspace/repo"],
@@ -129,15 +108,8 @@ import { GET as getGitStatusRoute } from "@/app/api/git/status/route";
 import { GET as getCommitDiff } from "@/app/api/git/history/[hash]/diff/route";
 import { GET as getCommitDetail } from "@/app/api/git/history/[hash]/route";
 import { GET as getSessionDiffRoute } from "@/app/api/sessions/[id]/diff/route";
-import { GET as getSnapshotDiffRoute } from "@/app/api/sessions/[id]/snapshots/[seq]/diff/route";
-import { GET as getDevServerLogs } from "@/app/api/dev-servers/[id]/logs/route";
-import { GET as getSkills } from "@/app/api/skills/route";
 import { GET as getFiles } from "@/app/api/files/route";
 import { GET as getFileRoots } from "@/app/api/files/roots/route";
-import { GET as discoverDispatchRepos } from "@/app/api/dispatch/discover/route";
-import { GET as resolveDispatchRepo } from "@/app/api/dispatch/resolve/route";
-import { GET as getMultiStatus } from "@/app/api/git/multi-status/route";
-
 type Scope = "admin" | "observer";
 
 function request(path: string, scope: Scope): NextRequest {
@@ -224,7 +196,7 @@ describe("content-bearing GET observer boundaries", () => {
     ).toBe(200);
   });
 
-  it("protects session and snapshot diffs", async () => {
+  it("protects session diffs", async () => {
     await expectAdminRequired(
       await getSessionDiffRoute(
         request("/api/sessions/session-1/diff", "observer"),
@@ -233,14 +205,7 @@ describe("content-bearing GET observer boundaries", () => {
         }
       )
     );
-    await expectAdminRequired(
-      await getSnapshotDiffRoute(
-        request("/api/sessions/session-1/snapshots/1/diff", "observer"),
-        { params: Promise.resolve({ id: "session-1", seq: "1" }) }
-      )
-    );
     expect(mocks.getSessionDiff).not.toHaveBeenCalled();
-    expect(mocks.getSnapshotDiff).not.toHaveBeenCalled();
 
     expect(
       (
@@ -252,54 +217,7 @@ describe("content-bearing GET observer boundaries", () => {
         )
       ).status
     ).toBe(200);
-    expect(
-      (
-        await getSnapshotDiffRoute(
-          request("/api/sessions/session-1/snapshots/1/diff", "admin"),
-          { params: Promise.resolve({ id: "session-1", seq: "1" }) }
-        )
-      ).status
-    ).toBe(200);
   });
-
-  it("protects dev-server logs", async () => {
-    await expectAdminRequired(
-      await getDevServerLogs(
-        request("/api/dev-servers/server-1/logs", "observer"),
-        {
-          params: Promise.resolve({ id: "server-1" }),
-        }
-      )
-    );
-    expect(mocks.getServerLogs).not.toHaveBeenCalled();
-
-    expect(
-      (
-        await getDevServerLogs(
-          request("/api/dev-servers/server-1/logs", "admin"),
-          {
-            params: Promise.resolve({ id: "server-1" }),
-          }
-        )
-      ).status
-    ).toBe(200);
-  });
-
-  it("keeps the skill-provider catalog visible but protects provider files", async () => {
-    expect((await getSkills(request("/api/skills", "observer"))).status).toBe(
-      200
-    );
-    await expectAdminRequired(
-      await getSkills(request("/api/skills?provider=claude", "observer"))
-    );
-    await expectAdminRequired(
-      await getSkills(request("/api/skills?provider=", "observer"))
-    );
-    expect(
-      (await getSkills(request("/api/skills?provider=claude", "admin"))).status
-    ).toBe(200);
-  });
-
   it("protects host browsing and filesystem roots but not sandboxed listings", async () => {
     expect(
       (await getFiles(request("/api/files?path=/workspace/repo", "observer")))
@@ -321,66 +239,5 @@ describe("content-bearing GET observer boundaries", () => {
     expect(
       (await getFileRoots(request("/api/files/roots", "admin"))).status
     ).toBe(200);
-  });
-
-  it("protects dispatch discovery and path resolution", async () => {
-    await expectAdminRequired(
-      await discoverDispatchRepos(request("/api/dispatch/discover", "observer"))
-    );
-    await expectAdminRequired(
-      await resolveDispatchRepo(
-        request("/api/dispatch/resolve?path=/workspace/repo", "observer")
-      )
-    );
-    expect(mocks.discoverGitRepos).not.toHaveBeenCalled();
-    expect(mocks.isGitRepo).not.toHaveBeenCalled();
-
-    expect(
-      (await discoverDispatchRepos(request("/api/dispatch/discover", "admin")))
-        .status
-    ).toBe(200);
-    expect(
-      (
-        await resolveDispatchRepo(
-          request("/api/dispatch/resolve?path=/workspace/repo", "admin")
-        )
-      ).status
-    ).toBe(200);
-  });
-
-  it("allows project metadata status but protects caller-supplied paths", async () => {
-    expect(
-      (
-        await getMultiStatus(
-          request("/api/git/multi-status?projectId=project-1", "observer")
-        )
-      ).status
-    ).toBe(200);
-
-    for (const query of [
-      "paths=%5B%22%2Fworkspace%2Frepo%22%5D",
-      "fallbackPath=/workspace/repo",
-    ]) {
-      await expectAdminRequired(
-        await getMultiStatus(
-          request(`/api/git/multi-status?${query}`, "observer")
-        )
-      );
-      expect(
-        (
-          await getMultiStatus(
-            request(`/api/git/multi-status?${query}`, "admin")
-          )
-        ).status
-      ).toBe(200);
-    }
-
-    for (const query of ["paths=", "fallbackPath="]) {
-      await expectAdminRequired(
-        await getMultiStatus(
-          request(`/api/git/multi-status?${query}`, "observer")
-        )
-      );
-    }
   });
 });

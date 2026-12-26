@@ -134,15 +134,25 @@ function isNewlineOnlyData(value: string | null): boolean {
  * `sendInput` receives text or `"\r"` (CR) per Enter press; `pasteInput` (optional,
  * defaults to `sendInput`) receives multi-line text so callers can route it
  * through `term.paste(...)` (xterm bracketed-paste semantics, which preserve
- * separators). Returns a cleanup function that removes every listener and timer.
+ * separators). `sharedComposition` (optional) carries open-composition tracking
+ * across normalizer detach/reattach cycles (e.g. rotating across the 768px
+ * breakpoint mid-composition) while a composition itself stays open. Returns a
+ * cleanup function that removes every listener and timer.
  */
+export interface MobileCompositionSharedState {
+  isComposing: boolean;
+  /** Flush any pending post-composition actions (e.g. deferred Enter CR) now. */
+  flushPendingCommit?: () => void;
+}
+
 export function setupMobileEnterKey(
   textarea: HTMLTextAreaElement,
   sendInput: (data: string) => void,
-  pasteInput: (text: string) => void = sendInput
+  pasteInput: (text: string) => void = sendInput,
+  sharedComposition?: MobileCompositionSharedState
 ): () => void {
   let disposed = false;
-  let isComposing = false;
+  let isComposing = sharedComposition?.isComposing ?? false;
 
   // Per-composition-commit tracking.
   let compositionCommitNewline = false;
@@ -216,7 +226,10 @@ export function setupMobileEnterKey(
   };
 
   const runPostFlush = () => {
-    postFlushTimer = null;
+    if (postFlushTimer !== null) {
+      clearTimeout(postFlushTimer);
+      postFlushTimer = null;
+    }
     compositionEndFlushPending = false;
     stripNewlineUntilFlush = false;
     compositionEnterHandled = false;
@@ -225,6 +238,13 @@ export function setupMobileEnterKey(
     const actions = postFlushActions.splice(0, postFlushActions.length);
     for (const run of actions) run();
   };
+
+  const flushPendingCommit = () => {
+    if (!disposed && compositionEndFlushPending) runPostFlush();
+  };
+  if (sharedComposition) {
+    sharedComposition.flushPendingCommit = flushPendingCommit;
+  }
 
   const schedulePostFlush = () => {
     // Registered as a bubble listener on textarea AFTER term.open() attached
@@ -298,6 +318,7 @@ export function setupMobileEnterKey(
 
   const onCompositionStart = () => {
     isComposing = true;
+    if (sharedComposition) sharedComposition.isComposing = true;
     compositionCommitNewline = false;
     pendingComposingEnter = false;
     compositionEnterHandled = false;
@@ -311,6 +332,7 @@ export function setupMobileEnterKey(
    * intentionally discarded) the text and any CR.
    */
   const reconcileImplicitCompositionEnd = () => {
+    if (sharedComposition) sharedComposition.isComposing = false;
     if (!isComposing) return;
     isComposing = false;
     compositionCommitNewline = false;
@@ -360,6 +382,7 @@ export function setupMobileEnterKey(
     if (disposed) return;
     const ev = event as CompositionEvent;
     isComposing = false;
+    if (sharedComposition) sharedComposition.isComposing = false;
 
     const commitHasEnter =
       compositionCommitNewline ||
@@ -628,6 +651,12 @@ export function setupMobileEnterKey(
     if (postFlushTimer !== null) {
       clearTimeout(postFlushTimer);
       postFlushTimer = null;
+    }
+    if (
+      sharedComposition &&
+      sharedComposition.flushPendingCommit === flushPendingCommit
+    ) {
+      sharedComposition.flushPendingCommit = undefined;
     }
     clearSuppression();
     postFlushActions.length = 0;

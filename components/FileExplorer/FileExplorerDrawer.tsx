@@ -241,6 +241,8 @@ export function FileExplorerDrawer({
                 content={activeFile.currentContent}
                 language={activeFile.language}
                 isBinary={activeFile.isBinary}
+                oversized={activeFile.oversized}
+                readOnly={activeFile.isBinary || activeFile.oversized}
                 onChange={(content) => updateContent(activeFile.path, content)}
                 onSave={() => handleSave(activeFile.path)}
               />

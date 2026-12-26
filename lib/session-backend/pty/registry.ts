@@ -37,10 +37,6 @@ export interface SpawnSpec {
   rows?: number;
   /** Extra environment overlaid on the inherited env. */
   env?: Record<string, string>;
-  /** Replace the inherited environment instead of overlaying it. */
-  envMode?: "inherit" | "replace";
-  /** Exact server-validated Fleet attempt directories for container binds. */
-  fleetWritableRoots?: string[];
 }
 
 const DEFAULT_COLS = 80;
@@ -150,12 +146,8 @@ export function resolveSpawnCommand(
   return { file: resolved, args };
 }
 
-/** Build the child environment, preserving the historical overlay by default. */
-function buildEnv(
-  extra?: Record<string, string>,
-  mode: "inherit" | "replace" = "inherit"
-): Record<string, string> {
-  if (mode === "replace") return { ...(extra ?? {}) };
+/** Build the child environment, overlaying extra variables on the parent env. */
+function buildEnv(extra?: Record<string, string>): Record<string, string> {
   const base: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v != null) base[k] = v;
@@ -214,7 +206,7 @@ export function spawnSession(key: string, spec: SpawnSpec): PtySession {
     cols,
     rows,
     cwd,
-    env: buildEnv(spec.env, spec.envMode),
+    env: buildEnv(spec.env),
     ...windowsConptyOptions(),
   });
 

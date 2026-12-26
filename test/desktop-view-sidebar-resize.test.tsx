@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createElement } from "react";
+import { createElement, type ComponentProps } from "react";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -10,7 +9,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { DesktopView } from "@/components/views/DesktopView";
-import type { ViewProps } from "@/components/views/types";
+
+type Props = ComponentProps<typeof DesktopView>;
 
 // Capture the props DesktopView hands to its children; render nothing.
 // vi.hoisted: vi.mock factories are hoisted above ordinary top-level code.
@@ -59,7 +59,7 @@ vi.mock("@/stores/fileOpen", () => ({
 
 const STORAGE_KEY = "stoa:desktop-sidebar-width";
 
-function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
+function viewProps(overrides: Partial<Props> = {}): Props {
   return {
     sessions: [],
     projects: [],
@@ -71,39 +71,21 @@ function viewProps(overrides: Partial<ViewProps> = {}): ViewProps {
     showNewSessionDialog: false,
     setShowNewSessionDialog: vi.fn(),
     newSessionProjectId: null,
-    showNotificationSettings: false,
-    setShowNotificationSettings: vi.fn(),
     showQuickSwitcher: false,
     setShowQuickSwitcher: vi.fn(),
-    onOpenDispatch: vi.fn(),
-    onOpenAnalytics: vi.fn(),
-    onOpenWorkflows: vi.fn(),
-    onOpenVerdictInbox: vi.fn(),
-    onOpenFleetBoard: vi.fn(),
-    onOpenFleetManagement: vi.fn(),
-    onOpenLiveWall: vi.fn(),
-    onOpenAgentMonitor: vi.fn(),
-    onOpenActivity: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenProjects: vi.fn(),
+    onOpenSessions: vi.fn(),
+    onOpenSearch: vi.fn(),
+    onOpenFiles: vi.fn(),
+    onOpenGit: vi.fn(),
     onShowShortcuts: vi.fn(),
     onShowGuide: vi.fn(),
-    onShowNotes: vi.fn(),
-    onShowCommands: vi.fn(),
-    onShowSharing: vi.fn(),
-    notificationSettings: {} as ViewProps["notificationSettings"],
-    permissionGranted: false,
-    updateSettings: vi.fn(),
-    requestPermission: vi.fn(async () => false),
     attachToSession: vi.fn(),
     openSessionInNewTab: vi.fn(),
     handleNewSessionInProject: vi.fn(),
     handleOpenTerminal: vi.fn(),
     handleSessionCreated: vi.fn(async () => {}),
-    handleStartDevServer: vi.fn(),
-    handleCreateDevServer: vi.fn(async () => {}),
-    startDevServerProject: null,
-    setStartDevServerProjectId: vi.fn(),
     renderPane: () => null,
     ...overrides,
   };
@@ -262,33 +244,16 @@ describe("DesktopView sessions sidebar resize", () => {
   });
 });
 
-// The 18 nav keys and the view prop each one opens (contract 3.4).
+// The 5 retained nav keys and the view prop each one calls.
 const NAV_SOURCE = {
-  onShowAnalytics: "onOpenAnalytics",
-  onShowDispatch: "onOpenDispatch",
-  onShowWorkflows: "onOpenWorkflows",
-  onShowVerdictInbox: "onOpenVerdictInbox",
-  onShowFleetBoard: "onOpenFleetBoard",
-  onShowFleetManagement: "onOpenFleetManagement",
-  onShowLiveWall: "onOpenLiveWall",
-  onShowAgentMonitor: "onOpenAgentMonitor",
-  onShowActivity: "onOpenActivity",
   onShowTasks: "onOpenTasks",
   onShowProjects: "onOpenProjects",
-  onShowNotes: "onShowNotes",
-  onShowCommands: "onShowCommands",
-  onShowSharing: "onShowSharing",
-  onShowNotifications: "setShowNotificationSettings",
   onShowShortcuts: "onShowShortcuts",
   onShowGuide: "onShowGuide",
   onQuickSwitch: "setShowQuickSwitcher",
-} as const satisfies Record<string, keyof ViewProps>;
+} as const satisfies Record<string, keyof Props>;
 const NAV_KEYS = Object.keys(NAV_SOURCE) as (keyof typeof NAV_SOURCE)[];
-// The two members that take an argument: both open their panel with `true`.
-const SETTERS = new Set<keyof ViewProps>([
-  "setShowNotificationSettings",
-  "setShowQuickSwitcher",
-]);
+const SETTERS = new Set<keyof Props>(["setShowQuickSwitcher"]);
 
 const handler = (name: string, key: string) =>
   captured[name]?.[key] as () => void;
@@ -337,7 +302,7 @@ describe("DesktopView shell", () => {
     expect(screen.queryByRole("button", { name: /new session/i })).toBeNull();
   });
 
-  it("gives the footer exactly the 18 nav keys, each wired to its action", () => {
+  it("gives the footer exactly the 5 retained nav keys, each wired to its action", () => {
     const props = viewProps();
     render(createElement(DesktopView, props));
     expect(Object.keys(captured.SidebarFooter ?? {}).sort()).toEqual(
@@ -378,26 +343,39 @@ describe("DesktopView shell", () => {
     expect(screen.queryByRole("separator")).toBeNull();
   });
 
-  it("the sidebar top gets its actions", () => {
+  it("the sidebar session list gets the six primary destinations without excluded props", () => {
     const props = viewProps();
     render(createElement(DesktopView, props));
     const list = captured.SessionList ?? {};
     expect(list.collapseLabel).toBeUndefined();
+    expect(list).not.toHaveProperty("onOpenWorkflows");
+    expect(list).not.toHaveProperty("onOpenRuns");
+    expect(list).not.toHaveProperty("onStartDevServer");
+    expect(list).not.toHaveProperty("onCreateDevServer");
+
     handler("SessionList", "onCollapse")();
     expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
     handler("SessionList", "onNewSession")();
     expect(props.setShowNewSessionDialog).toHaveBeenCalledWith(true);
     handler("SessionList", "onQuickSwitch")();
     expect(props.setShowQuickSwitcher).toHaveBeenCalledWith(true);
-    handler("SessionList", "onOpenWorkflows")();
-    expect(props.onOpenWorkflows).toHaveBeenCalledTimes(1);
-    // The V3 primary destinations ride the same nav object.
-    handler("SessionList", "onOpenTasks")();
-    expect(props.onOpenTasks).toHaveBeenCalledTimes(1);
-    handler("SessionList", "onOpenRuns")();
-    expect(props.onOpenFleetBoard).toHaveBeenCalledTimes(1);
-    handler("SessionList", "onOpenProjects")();
-    expect(props.onOpenProjects).toHaveBeenCalledTimes(1);
+
+    // Desktop primary rows keep the sidebar expanded and run their own action.
+    for (const [prop, member] of [
+      ["onOpenTasks", "onOpenTasks"],
+      ["onOpenProjects", "onOpenProjects"],
+      ["onOpenSessions", "onOpenSessions"],
+      ["onOpenFiles", "onOpenFiles"],
+      ["onOpenGit", "onOpenGit"],
+    ] as const) {
+      vi.clearAllMocks();
+      handler("SessionList", prop)();
+      expect(props[member]).toHaveBeenCalledTimes(1);
+      expect(props.setSidebarOpen).not.toHaveBeenCalled();
+    }
+    vi.clearAllMocks();
+    handler("SessionList", "onOpenSearch")();
+    expect(props.setShowQuickSwitcher).toHaveBeenCalledWith(true);
     expect(typeof list.onOpenInTab).toBe("function");
   });
 
@@ -417,29 +395,12 @@ describe("DesktopView shell", () => {
     expect(captured.NewSessionDialog?.selectedProjectId).toBe("p1");
   });
 
-  it("mounts notifications without a trigger, with the needs-you list", () => {
-    const sessions = [
-      { id: "s1", name: "one" },
-      { id: "s2", name: "two" },
-    ] as ViewProps["sessions"];
-    const sessionStatuses: ViewProps["sessionStatuses"] = {
-      s1: { sessionName: "one", status: "waiting" },
-      s2: { sessionName: "two", status: "idle" },
-    };
-    const props = viewProps({ sessions, sessionStatuses });
-    const { rerender } = render(createElement(DesktopView, props));
-    const panel = captured.NotificationSettings ?? {};
-    expect(panel.hideTrigger).toBe(true);
-    expect(panel.open).toBe(false);
-    expect(panel.onOpenChange).toBe(props.setShowNotificationSettings);
-    expect(panel.waitingSessions).toEqual([{ id: "s1", name: "one" }]);
-    (panel.onSelectSession as (id: string) => void)("s1");
-    expect(props.attachToSession).toHaveBeenCalledWith(sessions[0]);
-
-    rerender(
-      createElement(DesktopView, { ...props, showNotificationSettings: true })
-    );
-    expect(captured.NotificationSettings?.open).toBe(true);
+  it("mounts no push-notification or dev-server dialogs", () => {
+    const props = viewProps();
+    render(createElement(DesktopView, props));
+    expect(captured).not.toHaveProperty("NotificationSettings");
+    expect(props).not.toHaveProperty("handleStartDevServer");
+    expect(props).not.toHaveProperty("notificationSettings");
   });
 
   it("the sidebar toggles keep keyboard focus", async () => {

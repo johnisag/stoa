@@ -58,7 +58,7 @@ export function normalizeErrorSig(line: string): string {
   return (
     line
       .toLowerCase()
-      // eslint-disable-next-line no-control-regex
+
       .replace(/\x1b\[[0-9;]*m/g, " ") // ANSI color codes
       .replace(/"[^"]*"|`[^`]*`/g, " ") // double/back-quoted spans (NOT single — a
       // contraction apostrophe ("you're") would mis-pair and eat the message; a

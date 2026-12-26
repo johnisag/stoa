@@ -8,10 +8,7 @@
  * structured spawn params the pty attach protocol needs from a Session.
  */
 
-import {
-  buildAgentArgsForSession,
-  sessionLaunchEnv,
-} from "@/lib/session-launch";
+import { buildAgentArgsForSession } from "@/lib/session-launch";
 import type { Session } from "@/lib/db";
 
 let cached: "pty" | "tmux" | null = null;
@@ -74,7 +71,6 @@ export interface SessionSpawn {
   binary: string;
   args: string[];
   cwd: string;
-  env: Record<string, string>;
 }
 
 /**
@@ -99,9 +95,9 @@ export function buildSpawnForSession(
 ): SessionSpawn {
   const cwd = session.working_directory || "~";
   // Route through the single chokepoint (lib/session-launch): the shell
-  // short-circuit, the injection-defense model clamp, the MCP-arg parse, and the
-  // native-fork parent resolution all live there so no launch path can drift or
-  // skip the clamp. A shell session yields an empty argv.
+  // short-circuit, the injection-defense model clamp, and native-fork parent
+  // resolution all live there so no launch path can drift. A shell session
+  // yields an empty binary and argv.
   const { binary, args } = buildAgentArgsForSession(session, opts);
-  return { binary, args, cwd, env: sessionLaunchEnv(session) };
+  return { binary, args, cwd };
 }

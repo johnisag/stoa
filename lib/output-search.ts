@@ -41,9 +41,9 @@ const SNIPPET_LEAD = 48;
 // space, then squeeze runs — so a transcript line with raw escape bytes renders
 // as clean, single-spaced text and can't smuggle an escape sequence into the UI.
 // Escaped (no raw control bytes in source), mirroring summarize's sanitizer.
-// eslint-disable-next-line no-control-regex
+
 const ANSI_CSI = /\x1b\[[0-9;?]*[\x20-\x2f]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
+
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/g;
 
 function cleanForDisplay(line: string): string {
@@ -95,6 +95,10 @@ export function searchTranscript(
   opts: { maxHits: number }
 ): TranscriptSearchResult {
   const q = cleanForDisplay(query).toLowerCase();
+  const maxHits =
+    typeof opts.maxHits === "number" && Number.isFinite(opts.maxHits)
+      ? Math.max(0, Math.floor(opts.maxHits))
+      : 0;
   const hits: OutputHit[] = [];
   let total = 0;
   if (!q) return { hits, total };
@@ -105,7 +109,7 @@ export function searchTranscript(
       const idx = clean.toLowerCase().indexOf(q);
       if (idx === -1) continue;
       total++;
-      if (hits.length < opts.maxHits) {
+      if (hits.length < maxHits) {
         hits.push({ role: entry.role, snippet: windowSnippet(clean, idx) });
       }
     }

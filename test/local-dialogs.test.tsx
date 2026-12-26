@@ -46,27 +46,6 @@ vi.mock("@/components/Worktrees/WorktreesButton", async () => {
     },
   };
 });
-
-vi.mock("@/components/Agents/AgentsDialog", async () => {
-  const { createElement } = await import("react");
-  return {
-    AgentsDialog: (p: {
-      open: boolean;
-      onOpenChange: (o: boolean) => void;
-      onCloseAutoFocus?: (event: Event) => void;
-    }) => {
-      received.set("agents", p.onCloseAutoFocus);
-      return p.open
-        ? createElement(
-            "button",
-            { type: "button", onClick: () => p.onOpenChange(false) },
-            "close agents"
-          )
-        : null;
-    },
-  };
-});
-
 afterEach(() => {
   cleanup();
   received.clear();
@@ -87,11 +66,6 @@ describe("local dialogs", () => {
     rerender(<LocalDialogHost id="worktrees" onClose={onClose} />);
     expect(shown()).toEqual(["close worktrees"]);
 
-    rerender(<LocalDialogHost id="agents" onClose={onClose} />);
-    expect(shown()).toEqual(["close agents"]);
-    fireEvent.click(screen.getByRole("button", { name: "close agents" }));
-    expect(onClose).toHaveBeenCalledTimes(2);
-
     rerender(<LocalDialogHost id={null} onClose={onClose} />);
     expect(shown()).toEqual([]);
   });
@@ -107,6 +81,5 @@ describe("local dialogs", () => {
     );
     expect(received.get("theme")).toBe(onCloseAutoFocus);
     expect(received.get("worktrees")).toBe(onCloseAutoFocus);
-    expect(received.get("agents")).toBe(onCloseAutoFocus);
   });
 });

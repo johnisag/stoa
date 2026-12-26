@@ -3,28 +3,17 @@
 process.env.STOA_BACKEND = "pty";
 process.env.STOA_AUDIT = "0";
 
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import {
   getPtyTransport,
   getSessionBackend,
   resetSessionBackend,
-  useContainer,
 } from "@/lib/session-backend";
 import { PtyBackend } from "@/lib/session-backend/pty-backend";
 import {
   LocalTransport,
   HostTransport,
 } from "@/lib/session-backend/pty/transport";
-import { ContainerTransport } from "@/lib/session-backend/pty/container-transport";
-
-// Deterministic container detection (never probe the host's PATH for docker).
-vi.mock("@/lib/container/detect", () => ({
-  detectContainerRuntime: vi.fn(() => ({
-    runtime: "docker",
-    path: "/fake/docker",
-  })),
-}));
-
 const ENV_KEYS = [
   "STOA_PTY_HOST",
   "STOA_CONTAINER",
@@ -88,30 +77,5 @@ describe("getPtyTransport singleton", () => {
     expect(localTransport).not.toBe(hostTransport);
     expect(getPtyTransport()).toBe(localTransport);
     expect(backendTransport(getSessionBackend())).toBe(localTransport);
-  });
-
-  it("wraps the Tier-1 transport in ContainerTransport once when container mode is active", () => {
-    process.env.STOA_PTY_HOST = "0";
-    process.env.STOA_CONTAINER = "1";
-    process.env.STOA_CONTAINER_IMAGE = "node:22";
-    resetSessionBackend();
-
-    expect(useContainer()).toBe(true);
-    const transport = getPtyTransport();
-    expect(transport).toBeInstanceOf(ContainerTransport);
-    expect(getPtyTransport()).toBe(transport);
-    expect(backendTransport(getSessionBackend())).toBe(transport);
-  });
-
-  it("never wraps the Tier-2 host transport in ContainerTransport", () => {
-    process.env.STOA_PTY_HOST = "1";
-    process.env.STOA_CONTAINER = "1";
-    process.env.STOA_CONTAINER_IMAGE = "node:22";
-    resetSessionBackend();
-
-    expect(useContainer()).toBe(false);
-    const transport = getPtyTransport();
-    expect(transport).toBeInstanceOf(HostTransport);
-    expect(backendTransport(getSessionBackend())).toBe(transport);
   });
 });

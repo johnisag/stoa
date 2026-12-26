@@ -17,11 +17,27 @@ const DIFF_MAX_BUFFER = 32 * 1024 * 1024;
 // Cap the per-file --no-index work for untracked files.
 const MAX_UNTRACKED = 100;
 
+function isSafeRef(ref: string): boolean {
+  return (
+    ref.length > 0 &&
+    !ref.startsWith("-") &&
+    !ref.includes("\0") &&
+    !/[\r\n]/.test(ref)
+  );
+}
+
 async function refExists(cwd: string, ref: string): Promise<boolean> {
+  if (!isSafeRef(ref)) return false;
   try {
     await runGit(
       cwd,
-      ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
+      [
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "--end-of-options",
+        `${ref}^{commit}`,
+      ],
       5000
     );
     return true;
@@ -63,7 +79,7 @@ export async function getSessionDiff(opts: {
         5000
       );
       const sha = stdout.trim();
-      if (sha) diffTarget = sha;
+      if (sha && !sha.startsWith("-") && !/\s/.test(sha)) diffTarget = sha;
     } catch {
       // No common ancestor (unrelated histories) — diff against the base tip.
     }
@@ -105,8 +121,8 @@ export async function getSessionDiff(opts: {
     );
     const files = stdout
       .split("\n")
-      .map((f) => f.trim())
-      .filter(Boolean)
+      .map((f) => f.replace(/\r$/, ""))
+      .filter((f) => f.length > 0)
       .slice(0, MAX_UNTRACKED);
     for (const file of files) {
       try {

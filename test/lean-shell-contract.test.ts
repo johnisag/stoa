@@ -25,23 +25,10 @@ describe("lean shell contract", () => {
     expect(sameKeys).toBe(true);
     const noop = () => {};
     const built = buildNavHandlers({
-      onOpenAnalytics: noop,
-      onOpenDispatch: noop,
-      onOpenWorkflows: noop,
-      onOpenVerdictInbox: noop,
-      onOpenFleetBoard: noop,
-      onOpenFleetManagement: noop,
-      onOpenLiveWall: noop,
-      onOpenAgentMonitor: noop,
-      onOpenActivity: noop,
       onOpenTasks: noop,
       onOpenProjects: noop,
-      onShowNotes: noop,
-      onShowCommands: noop,
-      onShowSharing: noop,
       onShowShortcuts: noop,
       onShowGuide: noop,
-      setShowNotificationSettings: noop,
       setShowQuickSwitcher: noop,
     });
     expect(Object.keys(built).sort()).toEqual([...NAV_HANDLER_KEYS].sort());

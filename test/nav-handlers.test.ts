@@ -5,24 +5,10 @@ import {
   type NavSource,
 } from "@/components/views/nav-handlers";
 
-// The 18 nav keys and the view prop each one opens (contract 3.4), typed out
-// by hand so a renamed key or a re-pointed handler fails here.
+// The retained nav keys and the view prop each one runs.
 const NAV_SOURCE = {
-  onShowAnalytics: "onOpenAnalytics",
-  onShowDispatch: "onOpenDispatch",
-  onShowWorkflows: "onOpenWorkflows",
-  onShowVerdictInbox: "onOpenVerdictInbox",
-  onShowFleetBoard: "onOpenFleetBoard",
-  onShowFleetManagement: "onOpenFleetManagement",
-  onShowLiveWall: "onOpenLiveWall",
-  onShowAgentMonitor: "onOpenAgentMonitor",
-  onShowActivity: "onOpenActivity",
   onShowTasks: "onOpenTasks",
   onShowProjects: "onOpenProjects",
-  onShowNotes: "onShowNotes",
-  onShowCommands: "onShowCommands",
-  onShowSharing: "onShowSharing",
-  onShowNotifications: "setShowNotificationSettings",
   onShowShortcuts: "onShowShortcuts",
   onShowGuide: "onShowGuide",
   onQuickSwitch: "setShowQuickSwitcher",
@@ -37,34 +23,21 @@ const ENTRIES = Object.entries(NAV_SOURCE) as [
 
 function source(): { [K in keyof NavSource]: Mock } {
   return {
-    onOpenAnalytics: vi.fn(),
-    onOpenDispatch: vi.fn(),
-    onOpenWorkflows: vi.fn(),
-    onOpenVerdictInbox: vi.fn(),
-    onOpenFleetBoard: vi.fn(),
-    onOpenFleetManagement: vi.fn(),
-    onOpenLiveWall: vi.fn(),
-    onOpenAgentMonitor: vi.fn(),
-    onOpenActivity: vi.fn(),
     onOpenTasks: vi.fn(),
     onOpenProjects: vi.fn(),
-    onShowNotes: vi.fn(),
-    onShowCommands: vi.fn(),
-    onShowSharing: vi.fn(),
     onShowShortcuts: vi.fn(),
     onShowGuide: vi.fn(),
-    setShowNotificationSettings: vi.fn(),
     setShowQuickSwitcher: vi.fn(),
   };
 }
 
 describe("buildNavHandlers", () => {
-  it("builds exactly the 18 nav keys", () => {
+  it("builds exactly the 5 retained nav keys", () => {
     const exact: Same<keyof NavHandlers, keyof typeof NAV_SOURCE> = true;
     expect(exact).toBe(true);
     const keys = Object.keys(buildNavHandlers(source())).sort();
     expect(keys).toEqual(Object.keys(NAV_SOURCE).sort());
-    expect(keys).toHaveLength(18);
+    expect(keys).toHaveLength(5);
   });
 
   it("each handler runs only its own source member", () => {
@@ -79,13 +52,12 @@ describe("buildNavHandlers", () => {
     }
   });
 
-  it("Notifications and Search open their panels", () => {
+  it("Search/quick switch opens the palette with true", () => {
     const src = source();
     const nav = buildNavHandlers(src);
-    nav.onShowNotifications();
     nav.onQuickSwitch();
-    expect(src.setShowNotificationSettings).toHaveBeenCalledWith(true);
     expect(src.setShowQuickSwitcher).toHaveBeenCalledWith(true);
+    expect(src.onOpenTasks).not.toHaveBeenCalled();
   });
 
   it("after runs once, after the action", () => {

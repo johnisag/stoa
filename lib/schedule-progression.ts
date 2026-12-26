@@ -1,209 +1,91 @@
 /**
- * Long-running occurrence progression (docs/v3 §6.4/§7.2): workflow runs stay
- * open past their launch, so the tick reconciles every active occurrence of a
- * long-running kind against its canonical state — the workflow run view. A
- * legacy assistant_turn occurrence (the kind is retired with the My Stoa
- * assistant backend) can never complete: the pass settles it canceled with the
- * bounded retired diagnostic. The distinct terminal meanings never collapse:
- * a delivered prompt is not a completed turn, and a workflow is `succeeded`
- * only from its own accepted `succeeded` status.
+ * Occurrence settlement for Durable Tasks: CAS on `id AND status = 'dispatching'`
+ * so a late executor result never overwrites a recovered/interrupted row (or a
+ * deleted task's row). Error summaries stay bounded.
  */
-import { db, queries, type ScheduleRow, type ScheduleRunRow } from "./db";
-import { isScheduleRunTerminal } from "./schedule-contract";
-import { actionFromRun } from "./schedule-definition";
-import {
-  RETIRED_ASSISTANT_TURN_SUMMARY,
-  targetService,
-  type ScheduleDispatchDeps,
-  type ScheduleExecuteResult,
-} from "./schedule-targets";
-import { notifyScheduleOccurrence } from "./schedule-notifications";
+import { db } from "./db";
+import { createTaskQueries } from "./db/queries/tasks";
+import type {
+  TaskFailureCode,
+  TaskOccurrenceStatus,
+} from "./schedule-contract";
 import { broadcastServerEvent } from "./server-events";
 
-function iso(ms: number): string {
-  return new Date(ms).toISOString();
-}
+const q = createTaskQueries();
 
-/** Bounded safe diagnostic: one line, capped — never a prompt body. */
 export function boundedSummary(raw: unknown, max = 200): string {
-  const text = raw instanceof Error ? raw.message : String(raw ?? "");
-  return text.replace(/\s+/g, " ").trim().slice(0, max);
-}
-
-/**
- * The §8 attention push (waiting_approval / failed / interrupted / missed —
- * every other status stays quiet). A push failure must never break a dispatch
- * or a tick.
- */
-export async function notifyAttention(
-  scheduleId: string,
-  occurrenceId: string,
-  status: string
-): Promise<void> {
-  try {
-    const row = queries.getSchedule(db).get(scheduleId) as
-      ScheduleRow | undefined;
-    if (!row) return;
-    await notifyScheduleOccurrence({
-      scheduleId,
-      scheduleName: row.name,
-      occurrenceId,
-      status,
-    });
-  } catch (err) {
-    console.warn(
-      `scheduler: schedule=${scheduleId} occurrence=${occurrenceId} push failed:`,
-      err instanceof Error ? err.message : err
-    );
+  if (raw == null) return "";
+  const text = raw instanceof Error ? raw.message : String(raw);
+  let out = "";
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c === 9 || c === 10 || c === 13) out += " ";
+    else if (c >= 32 && c !== 127) out += ch;
   }
+  return out.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
-/**
- * Persist one executor outcome onto its occurrence: the guarded terminal
- * transition (an already-terminal row — e.g. canceled while we ran — is never
- * rewritten; COALESCE keeps links the executor did not supply), the task-level
- * error/disable mirror, the id-only invalidation, the §8 push, and one bounded
- * log line (ids and status only, never a prompt body).
- */
-export async function applyOccurrenceOutcome(
-  row: ScheduleRow,
+export interface OccurrenceOutcome {
+  status: TaskOccurrenceStatus;
+  sessionId?: string | null;
+  failureCode?: TaskFailureCode | null;
+  errorSummary?: string | null;
+  /** Pause the task (`enabled = 0`) for human inspection. */
+  disableTask?: boolean;
+}
+
+export function applyOccurrenceOutcome(
+  taskId: string,
   occurrenceId: string,
-  outcome: ScheduleExecuteResult,
-  opts: {
-    source?: "scheduler" | "progression" | "operator";
-    durationMs?: number;
-  } = {}
-): Promise<ScheduleExecuteResult> {
+  outcome: OccurrenceOutcome,
+  nowMs: number
+): boolean {
+  const endedAt = new Date(nowMs).toISOString();
+  const failureCode =
+    outcome.status === "delivered" || outcome.status === "skipped_overlap"
+      ? null
+      : (outcome.failureCode ?? null);
   const summary = outcome.errorSummary
     ? boundedSummary(outcome.errorSummary)
     : null;
-  queries.resolveActiveScheduleRun(db).run(
-    outcome.status,
-    outcome.failureCode ?? null,
-    summary,
-    outcome.sessionId ?? null,
-    outcome.runId ?? null,
-    outcome.turnId ?? null,
-    // An occurrence still in flight (launched, awaiting approval) has not
-    // ended — the end time belongs to its terminal transition only.
-    isScheduleRunTerminal(outcome.status) ? iso(Date.now()) : null,
-    occurrenceId
-  );
-  if (outcome.disableTaskWithError) {
-    // A permanently broken target (deleted/drifted/invalid workflow, et al):
-    // pause dispatch with the bounded diagnostic.
-    queries
-      .disableScheduleWithError(db)
+
+  const applied = db.transaction(() => {
+    const res = q
+      .completeOccurrenceCas(db)
       .run(
-        boundedSummary(outcome.disableTaskWithError) || "target unavailable",
-        row.id
+        outcome.status,
+        outcome.sessionId ?? null,
+        failureCode,
+        summary,
+        endedAt,
+        occurrenceId
       );
-  } else if (outcome.status === "failed" || outcome.status === "interrupted") {
-    queries
-      .setScheduleLastError(db)
-      .run(`${outcome.status}: ${outcome.failureCode ?? "unknown"}`, row.id);
-  }
-  broadcastServerEvent({
-    type: "schedule_changed",
-    scheduleId: row.id,
-    occurrenceId,
-  });
-  await notifyAttention(row.id, occurrenceId, outcome.status);
-  const prefix =
-    opts.source === "progression"
-      ? "scheduler-progression"
-      : opts.source === "operator"
-        ? "scheduler-cancel"
-        : "scheduler";
-  const duration =
-    opts.durationMs !== undefined ? ` durationMs=${opts.durationMs}` : "";
-  console.log(
-    `${prefix}: schedule=${row.id} occurrence=${occurrenceId} kind=${row.action_kind} status=${outcome.status}${duration}${outcome.failureCode ? ` code=${outcome.failureCode}` : ""}`
-  );
-  return outcome;
-}
-
-/** Map one active long-running occurrence to its canonical state. Returns the
- * new outcome, or null while the canonical work is still in flight (or the
- * occurrence is not a reconcilable long-running one). */
-async function canonicalOutcome(
-  run: ScheduleRunRow,
-  row: ScheduleRow,
-  deps: ScheduleDispatchDeps
-): Promise<ScheduleExecuteResult | null> {
-  const action = actionFromRun(run, row);
-  if (!action) return null;
-  if (action.kind === "assistant_turn") {
-    // Retired with the assistant backend: an occurrence still open (running /
-    // waiting_approval) can never move again — settle canceled, never a crash
-    // on a missing turn and never an infinite in-flight state.
-    return { status: "canceled", errorSummary: RETIRED_ASSISTANT_TURN_SUMMARY };
-  }
-  if (action.kind === "start_workflow") {
-    if (!run.run_id) return null;
-    const view = targetService(deps, "getWorkflowRunView")(run.run_id);
-    if (!view) return null;
-    if (view.status === "succeeded") {
-      return { status: "succeeded", runId: view.id };
-    }
-    if (
-      view.status === "failed" ||
-      view.status === "partial" ||
-      view.status === "canceled" ||
-      view.status === "interrupted"
+    if (res.changes === 0) return false;
+    if (outcome.disableTask) {
+      q.disableTaskWithError(db).run(
+        boundedSummary(outcome.errorSummary || "blocked for inspection"),
+        endedAt,
+        taskId
+      );
+    } else if (
+      outcome.status === "failed" ||
+      outcome.status === "interrupted"
     ) {
-      return {
-        status: "failed",
-        failureCode: "EXECUTOR_FAILED",
-        runId: view.id,
-        errorSummary: `workflow run ${view.id} ${view.status}`,
-      };
+      q.setTaskLastError(db).run(
+        summary || failureCode || "occurrence failed",
+        endedAt,
+        taskId
+      );
     }
-    return null; // pending / running — still in flight
-  }
-  return null;
-}
+    return true;
+  })();
 
-/**
- * Reconcile ONE active occurrence against its canonical state. Returns true
- * when the occurrence moved (resolved + task mirror + push + broadcast).
- */
-export async function reconcileScheduleOccurrence(
-  run: ScheduleRunRow,
-  row: ScheduleRow,
-  deps: ScheduleDispatchDeps
-): Promise<boolean> {
-  if (run.status !== "running" && run.status !== "waiting_approval") {
-    return false; // dispatching windows are reconciled by lease recovery
+  if (applied) {
+    broadcastServerEvent({
+      type: "task_changed",
+      taskId,
+      occurrenceId,
+    });
   }
-  const outcome = await canonicalOutcome(run, row, deps);
-  if (!outcome || outcome.status === run.status) return false;
-  await applyOccurrenceOutcome(row, run.id, outcome, {
-    source: "progression",
-  });
-  return true;
-}
-
-/**
- * Reconcile every active occurrence of a long-running kind. Called by the
- * scheduler tick each pass; startup recovery reconciles through the handlers'
- * own `recover` instead.
- */
-export async function reconcileLongRunningOccurrences(
-  deps: ScheduleDispatchDeps
-): Promise<number> {
-  let updated = 0;
-  const active = queries.listActiveScheduleRuns(db).all() as ScheduleRunRow[];
-  for (const run of active) {
-    try {
-      const row = queries.getSchedule(db).get(run.schedule_id) as
-        ScheduleRow | undefined;
-      if (!row) continue;
-      if (await reconcileScheduleOccurrence(run, row, deps)) updated++;
-    } catch (err) {
-      // One bad occurrence must not abort the pass.
-      console.error(`scheduler-progression: occurrence=${run.id} failed:`, err);
-    }
-  }
-  return updated;
+  return applied;
 }

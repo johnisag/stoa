@@ -1,7 +1,7 @@
 /**
  * The `/ws/events` broadcast seam. The WebSocket server lives in server.ts; a
- * service that changes state behind a React Query cache (assistant turns,
- * scheduled occurrences) announces it here and the server forwards it to every
+ * service that changes state behind a React Query cache (scheduled tasks and
+ * occurrences) announces it here and the server forwards it to every
  * connected client, which refetches the invalidated ids. Payloads carry ids
  * only — never message, prompt, or terminal content.
  *

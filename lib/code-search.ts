@@ -1,3 +1,7 @@
+import { existsSync, statSync } from "fs";
+import path from "path";
+import { spawnSync } from "child_process";
+
 /**
  * Resolve ripgrep's bundled binary path at runtime.
  *
@@ -8,25 +12,40 @@
  * node_modules at runtime. Paired with serverExternalPackages in next.config.ts.
  */
 function getRgPath(): string {
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
   const nodeRequire = eval("require") as NodeRequire;
   const pkg = ["@vscode", "ripgrep"].join("/");
   return (nodeRequire(pkg) as { rgPath: string }).rgPath;
 }
 
-/**
- * Check if ripgrep is available. ripgrep is now bundled via @vscode/ripgrep,
- * so it is always available regardless of platform.
- */
+/** Bundled @vscode/ripgrep binary presence. */
 export function isRipgrepAvailable(): boolean {
-  return true;
+  try {
+    return existsSync(getRgPath());
+  } catch {
+    return false;
+  }
 }
+
+export const MAX_QUERY_LENGTH = 500;
+export const MAX_FILE_PATTERN_LENGTH = 200;
+export const MAX_CONTENT_RESULTS = 1000;
+export const MAX_SEARCH_CONTEXT_LINES = 10;
+/** Longest line text returned to the client (windowed around the match). */
+const MAX_LINE_TEXT_CHARS = 600;
 
 export interface SearchOptions {
   maxResults?: number;
   contextLines?: number;
   filePattern?: string;
   caseSensitive?: boolean;
+  /** Treat query as a literal string rather than a regex (`--fixed-strings`). */
+  fixedStrings?: boolean;
+}
+
+export interface SearchSubmatch {
+  match: { text: string };
+  start: number;
+  end: number;
 }
 
 export interface SearchMatch {
@@ -36,22 +55,45 @@ export interface SearchMatch {
     lines: { text: string };
     line_number: number;
     absolute_offset: number;
-    submatches: Array<{ match: { text: string }; start: number; end: number }>;
+    submatches: SearchSubmatch[];
   };
 }
 
 export interface FormattedMatch {
+  /** Path relative to the searched root (native separators, never `..`). */
   file: string;
+  /** 1-based line number. */
   line: number;
+  /** 0-based column offset of the first submatch in the cleaned line. */
   column: number;
   matchText: string;
   lineText: string;
+}
+
+function boundedInt(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number
+) {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(n)));
 }
 
 /**
  * Build the ripgrep argv from a query + options. Extracted as a pure function
  * so the flag handling (case sensitivity, file globbing) can be unit-tested
  * without spawning a process.
+ *
+ * Structured argv rules (AGENTS.md):
+ *  - never shell out (`shell: false` at the spawn boundary), so metacharacters
+ *    in `query` are inert data;
+ *  - every flag ahead of `--` is bound with `=` when it carries a value;
+ *  - `--` precedes the verbatim `query` token so `-l`, `--files`, etc. are
+ *    treated as the search pattern, never as ripgrep flags;
+ *  - `.` confines ripgrep's walk to cwd (and symlinks are NOT followed — no
+ *    `--follow` — so a junction/symlink descendant cannot escape the root).
  */
 export function buildSearchArgs(
   query: string,
@@ -62,102 +104,273 @@ export function buildSearchArgs(
     contextLines = 2,
     filePattern = "*",
     caseSensitive = false,
+    fixedStrings = false,
   } = options;
+
+  if (typeof query !== "string" || !query || query.includes("\0")) {
+    throw new Error(
+      "Search query must be a non-empty string without NUL bytes"
+    );
+  }
+  if (typeof filePattern === "string" && filePattern.includes("\0")) {
+    throw new Error("File pattern must not contain NUL bytes");
+  }
+
+  const safeMax = boundedInt(maxResults, 1, 100000, 100);
+  const safeContext = boundedInt(contextLines, 0, MAX_SEARCH_CONTEXT_LINES, 2);
 
   const args = [
     "--json",
-    `--max-count=${Math.ceil(maxResults / 10)}`,
-    `--context=${contextLines}`,
+    `--max-count=${Math.ceil(safeMax / 10)}`,
+    `--context=${safeContext}`,
+    "--max-columns=2000",
   ];
 
-  // Honor case sensitivity: only force case-insensitive matching when the
-  // caller didn't ask for a case-sensitive search.
   if (!caseSensitive) {
     args.push("--ignore-case");
   }
-
-  // Honor a file-scoped request: a non-default pattern restricts the search.
+  if (fixedStrings) {
+    args.push("--fixed-strings");
+  }
   if (filePattern && filePattern !== "*") {
-    args.push(`--glob=${filePattern}`);
+    const safePattern = filePattern.slice(0, MAX_FILE_PATTERN_LENGTH);
+    args.push(`--glob=${safePattern}`);
   }
 
-  args.push(
-    "--", // option terminator: a query starting with "-" must not be parsed as a flag
-    query,
-    "." // CRITICAL: Tell ripgrep to search current directory explicitly
-  );
-
+  args.push("--", query, ".");
   return args;
 }
 
+/** Extract a UTF-8 string from a ripgrep JSON text field (`{text}` or `{bytes}`). */
+function rgText(value: unknown): string | null {
+  if (!value || typeof value !== "object") return null;
+  const obj = value as { text?: unknown; bytes?: unknown };
+  if (typeof obj.text === "string") return obj.text;
+  if (typeof obj.bytes === "string") {
+    try {
+      const buf = Buffer.from(obj.bytes, "base64");
+      // Non-UTF8 / binary content: don't surface replacement-char garbage.
+      if (buf.includes(0)) return null;
+      const decoded = buf.toString("utf8");
+      return decoded.includes("�") ? null : decoded;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Strip ANSI escapes and non-tab C0 control bytes from a display string. */
+
+const ANSI_CSI = /\x1b\[[0-9;?]*[\x20-\x2f]*[@-~]/g;
+
+const UNSAFE_CONTROL_CHARS = /[\x00-\x08\x0b-\x1f\x7f]/g;
+
+function cleanLineText(raw: string): string {
+  return raw
+    .replace(ANSI_CSI, "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(UNSAFE_CONTROL_CHARS, "")
+    .slice(0, 4000);
+}
+
+function isPathInside(childAbs: string, rootAbs: string): boolean {
+  const rel = path.relative(path.resolve(rootAbs), path.resolve(childAbs));
+  return (
+    rel === "" ||
+    (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel))
+  );
+}
+
+/**
+ * Deterministic, shell-free ripgrep content search inside `workingDir`.
+ * Results are capped at `maxResults` and filtered so no returned path escapes
+ * `workingDir` lexically. Binary matches and non-UTF8 payloads are skipped.
+ */
 export function searchCode(
   workingDir: string,
   query: string,
   options: SearchOptions = {}
 ): SearchMatch[] {
-  const { maxResults = 100 } = options;
-
-  try {
-    // Use spawn instead of execSync for better control
-    const { spawnSync } = require("child_process");
-
-    const args = buildSearchArgs(query, options);
-
-    const rgPath = getRgPath();
-    const result = spawnSync(rgPath, args, {
-      cwd: workingDir,
-      encoding: "utf-8",
-      timeout: 10000,
-      maxBuffer: 1024 * 1024 * 5,
-      stdio: ["ignore", "pipe", "pipe"], // Ignore stdin so ripgrep doesn't wait for it
-      windowsHide: process.platform === "win32",
-    });
-
-    if (result.error) {
-      throw result.error;
-    }
-
-    // Status 1 = no matches (not an error for ripgrep)
-    if (result.status !== 0 && result.status !== 1) {
-      return [];
-    }
-
-    const output = result.stdout || "";
-    const matches: SearchMatch[] = [];
-    const lines = output.trim().split("\n").filter(Boolean);
-
-    for (const line of lines) {
-      try {
-        const parsed = JSON.parse(line);
-        if (parsed.type === "match") {
-          matches.push(parsed);
-          if (matches.length >= maxResults) break;
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    return matches;
-  } catch (error) {
-    console.error("Error in searchCode:", error);
-    // ENOENT = bundled ripgrep binary missing
-    if ((error as any).code === "ENOENT") {
-      throw new Error(
-        `bundled ripgrep binary not found at ${getRgPath()}. Try reinstalling dependencies.`
-      );
-    }
-    // Other errors - return empty
+  const maxResults = boundedInt(options.maxResults, 1, 10000, 100);
+  if (
+    !workingDir ||
+    workingDir.includes("\0") ||
+    !query ||
+    query.includes("\0") ||
+    query.length > MAX_QUERY_LENGTH
+  ) {
     return [];
   }
+
+  let workingStat;
+  try {
+    workingStat = statSync(workingDir);
+  } catch {
+    return [];
+  }
+  if (!workingStat.isDirectory()) return [];
+
+  const args = buildSearchArgs(query, {
+    ...options,
+    maxResults,
+  });
+  const rgPath = getRgPath();
+
+  const result = spawnSync(rgPath, args, {
+    cwd: workingDir,
+    shell: false,
+    encoding: "utf-8",
+    timeout: 10000,
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  });
+
+  if (result.error || result.signal) {
+    if (
+      (result.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
+    ) {
+      throw new Error(
+        "Bundled ripgrep binary was not found. Reinstall dependencies to restore search."
+      );
+    }
+    // Timeout or output-buffer kill must never masquerade as "0 matches".
+    throw new Error(
+      "Code search timed out or hit the output limit. Narrow the query, folder, or file glob."
+    );
+  }
+
+  // ripgrep exits 0 on match, 1 on no match, 2 on error (e.g. invalid regex).
+  if (result.status !== 0 && result.status !== 1) {
+    return [];
+  }
+
+  const output = typeof result.stdout === "string" ? result.stdout : "";
+  const rootAbs = path.resolve(workingDir);
+  const matches: SearchMatch[] = [];
+
+  for (const line of output.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as Record<string, unknown>;
+      if (
+        parsed.type !== "match" ||
+        !parsed.data ||
+        typeof parsed.data !== "object"
+      ) {
+        continue;
+      }
+      const data = parsed.data as Record<string, unknown>;
+      const fileText = rgText(data.path);
+      const lineContent = rgText(data.lines);
+      const lineNumber = data.line_number;
+      if (
+        fileText === null ||
+        lineContent === null ||
+        typeof lineNumber !== "number" ||
+        !Number.isFinite(lineNumber) ||
+        lineNumber < 1 ||
+        path.isAbsolute(fileText) ||
+        !isPathInside(path.resolve(rootAbs, fileText), rootAbs)
+      ) {
+        continue;
+      }
+      const rawSubs = Array.isArray(data.submatches) ? data.submatches : [];
+      const submatches: SearchSubmatch[] = [];
+      for (const sub of rawSubs) {
+        if (!sub || typeof sub !== "object") continue;
+        const s = sub as Record<string, unknown>;
+        const matchText = rgText(s.match);
+        if (
+          matchText === null ||
+          typeof s.start !== "number" ||
+          typeof s.end !== "number"
+        ) {
+          continue;
+        }
+        submatches.push({
+          match: { text: matchText },
+          start: s.start,
+          end: s.end,
+        });
+      }
+
+      matches.push({
+        type: "match",
+        data: {
+          path: { text: fileText },
+          lines: { text: lineContent },
+          line_number: lineNumber,
+          absolute_offset:
+            typeof data.absolute_offset === "number" ? data.absolute_offset : 0,
+          submatches,
+        },
+      });
+      if (matches.length >= maxResults) break;
+    } catch {
+      // Skip malformed JSONL fragments (e.g. buffer boundary noise).
+    }
+  }
+
+  return matches;
 }
 
-export function formatSearchResults(matches: SearchMatch[]): FormattedMatch[] {
-  return matches.map((match) => ({
-    file: match.data.path.text,
-    line: match.data.line_number,
-    column: match.data.submatches[0]?.start || 0,
-    matchText: match.data.submatches[0]?.match.text || "",
-    lineText: match.data.lines.text,
-  }));
+/**
+ * Convert ripgrep match events into clean display rows. `lineText` and
+ * `matchText` are stripped of ANSI/control bytes and long lines are windowed
+ * around the match so a huge line cannot flood the client bundle or DOM.
+ */
+export function formatSearchResults(
+  matches: SearchMatch[],
+  options: { relativeTo?: string } = {}
+): FormattedMatch[] {
+  const out: FormattedMatch[] = [];
+  for (const match of matches) {
+    const rawFile = match.data.path.text;
+    const file = options.relativeTo
+      ? path.relative(
+          path.resolve(options.relativeTo),
+          path.resolve(options.relativeTo, rawFile)
+        )
+      : rawFile.replace(/^\.[\\/]/, "");
+    const lineTextClean = cleanLineText(match.data.lines.text);
+    const sub = match.data.submatches[0];
+    const rawMatchText = sub ? cleanLineText(sub.match.text) : "";
+
+    // Locate the match in the CLEANED UTF-16 string (rg's `start` is a byte
+    // offset into the raw line, which is wrong after multibyte chars or ANSI).
+    const lowerLine = lineTextClean.toLowerCase();
+    const lowerMatch = rawMatchText.toLowerCase();
+    const foundIdx = lowerMatch ? lowerLine.indexOf(lowerMatch) : -1;
+    const matchIdx = foundIdx >= 0 ? foundIdx : 0;
+    let windowStart = 0;
+    if (lineTextClean.length > MAX_LINE_TEXT_CHARS) {
+      windowStart = Math.max(0, matchIdx - 120);
+      windowStart = Math.min(
+        windowStart,
+        Math.max(0, lineTextClean.length - MAX_LINE_TEXT_CHARS)
+      );
+    }
+    const windowEnd = Math.min(
+      lineTextClean.length,
+      windowStart + MAX_LINE_TEXT_CHARS
+    );
+    const prefix = windowStart > 0 ? "…" : "";
+    const suffix = windowEnd < lineTextClean.length ? "…" : "";
+    const lineText = `${prefix}${lineTextClean.slice(windowStart, windowEnd)}${suffix}`;
+    const column = Math.min(
+      lineText.length,
+      prefix.length + Math.max(0, matchIdx - windowStart)
+    );
+
+    out.push({
+      file,
+      line: Math.max(1, Math.floor(match.data.line_number)),
+      column,
+      matchText: rawMatchText,
+      lineText,
+    });
+  }
+  return out;
 }

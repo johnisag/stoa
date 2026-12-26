@@ -27,11 +27,11 @@ const pane = (activeTabId: string, tabs: TabData[]): PaneData => ({
 });
 
 describe("attachTarget — never another tab's hidden terminal", () => {
-  // tab-a runs agent A; tab-b shows s1; the Live Wall view is active.
+  // tab-a runs agent A; tab-b shows s1; the Tasks view is active.
   const onView = pane("tab-v", [
     tab("tab-a", { sessionId: "sA", attachedTmux: "stoa-a" }),
     // A view tab stamped with a session by the old bug must not count.
-    tab("tab-v", { view: "live-wall", sessionId: "s2" }),
+    tab("tab-v", { view: "tasks", sessionId: "s2" }),
     tab("tab-b", { sessionId: "s1" }),
   ]);
 
@@ -65,7 +65,7 @@ describe("attachTarget — never another tab's hidden terminal", () => {
   });
 
   it("opens a new tab when the pane has no terminal tab or is missing", () => {
-    const viewsOnly = pane("tab-v", [tab("tab-v", { view: "workflows" })]);
+    const viewsOnly = pane("tab-v", [tab("tab-v", { view: "projects" })]);
     expect(attachTarget(viewsOnly, "s1", true)).toEqual({ kind: "new" });
     expect(attachTarget(undefined, "s1", true)).toEqual({ kind: "new" });
   });
@@ -76,7 +76,7 @@ describe("attachSessionToTab", () => {
     layout: { type: "leaf", paneId: "p1" },
     focusedPaneId: "p1",
     panes: {
-      p1: pane("tab-v", [tab("tab-a"), tab("tab-v", { view: "live-wall" })]),
+      p1: pane("tab-v", [tab("tab-a"), tab("tab-v", { view: "tasks" })]),
     },
   });
 
@@ -84,7 +84,7 @@ describe("attachSessionToTab", () => {
     const next = attachSessionToTab(state(), "p1", "tab-a", "s2", "stoa-s2");
     expect(next.panes.p1.tabs).toEqual([
       tab("tab-a", { sessionId: "s2", attachedTmux: "stoa-s2" }),
-      tab("tab-v", { view: "live-wall" }),
+      tab("tab-v", { view: "tasks" }),
     ]);
   });
 
@@ -101,7 +101,7 @@ describe("loadPaneState", () => {
   const stubSaved = (value: unknown) =>
     vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(value) });
 
-  it("clears sessions the old bug stamped onto view tabs, keeps terminal tabs", () => {
+  it("clears sessions stamped onto view tabs, keeps terminal tabs, and sanitizes excluded views", () => {
     stubSaved({
       layout: { type: "leaf", paneId: "p1" },
       focusedPaneId: "p1",
@@ -109,16 +109,23 @@ describe("loadPaneState", () => {
         p1: pane("tab-v", [
           tab("tab-a", { sessionId: "s1", attachedTmux: "stoa-s1" }),
           tab("tab-v", {
-            view: "workflows",
+            view: "projects",
             sessionId: "s2",
             attachedTmux: "x",
           }),
+          {
+            ...tab("tab-legacy"),
+            view: "workflows" as unknown as TabData["view"],
+            sessionId: "s3",
+            attachedTmux: "y",
+          },
         ]),
       },
     });
     expect(loadPaneState()?.panes.p1.tabs).toEqual([
       tab("tab-a", { sessionId: "s1", attachedTmux: "stoa-s1" }),
-      tab("tab-v", { view: "workflows" }),
+      tab("tab-v", { view: "projects" }),
+      tab("tab-legacy", { view: "terminal" }),
     ]);
   });
 
@@ -196,7 +203,7 @@ describe("viewOpenTarget — a view opens a session beside itself", () => {
   // open came back; tab-b already shows s1.
   const onTerminal = pane("tab-a", [
     tab("tab-a", { sessionId: "sA", attachedTmux: "stoa-a" }),
-    tab("tab-v", { view: "live-wall" }),
+    tab("tab-v", { view: "files" }),
     tab("tab-b", { sessionId: "s1" }),
   ]);
 
@@ -215,7 +222,7 @@ describe("viewOpenTarget — a view opens a session beside itself", () => {
 
   it("ignores a view tab stamped with the session", () => {
     const stamped = pane("tab-v", [
-      tab("tab-v", { view: "live-wall", sessionId: "s1" }),
+      tab("tab-v", { view: "git", sessionId: "s1" }),
     ]);
     expect(viewOpenTarget(stamped, "s1", false)).toEqual({ kind: "new" });
   });

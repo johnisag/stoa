@@ -15,25 +15,14 @@ import {
   GitBranch,
   Clock,
   Check,
-  Rocket,
-  Workflow,
-  Inbox,
-  Columns3,
-  BarChart3,
   Plus,
-  NotebookPen,
-  LayoutGrid,
-  Gauge,
-  TerminalSquare,
-  History,
-  Pin,
-  Network,
-  KeyRound,
-  Bell,
   Keyboard,
   Compass,
-  Palette,
-  Bot,
+  Pin,
+  Search as SearchIcon,
+  FolderOpen,
+  CalendarClock,
+  FolderKanban,
   type LucideIcon,
 } from "lucide-react";
 import { statusGlyph } from "@/components/status-glyph";
@@ -44,15 +33,9 @@ import { useRipgrepAvailable } from "@/data/code-search";
 import { searchSessions } from "@/lib/session-search";
 import {
   filterCommands,
-  NAV_COMMANDS,
-  type NavCommandTarget,
   type QuickCommand,
 } from "@/lib/quick-switcher-commands";
-import { LocalDialogHost } from "@/components/nav/local-dialogs";
-import type {
-  LocalDialogId,
-  NavHandlerProps,
-} from "@/components/nav/settings-menu";
+import type { NavHandlerProps } from "@/components/nav/settings-menu";
 import {
   getPins,
   getRecents,
@@ -63,31 +46,7 @@ import {
 } from "@/lib/palette-recents";
 import { useViewport } from "@/hooks/useViewport";
 
-// One icon per palette destination; a Record so a new target needs an icon here.
-const NAV_COMMAND_ICONS: Record<NavCommandTarget, LucideIcon> = {
-  "new-session": Plus,
-  dispatch: Rocket,
-  "verdict-inbox": Inbox,
-  "fleet-board": Columns3,
-  "fleet-management": Network,
-  insight: BarChart3,
-  workflows: Workflow,
-  notes: NotebookPen,
-  commands: TerminalSquare,
-  "live-wall": LayoutGrid,
-  "agent-monitor": Gauge,
-  activity: History,
-  sharing: KeyRound,
-  notifications: Bell,
-  shortcuts: Keyboard,
-  guide: Compass,
-  theme: Palette,
-  worktrees: GitBranch,
-  agents: Bot,
-};
-
-// react-syntax-highlighter is heavy; load the code-search results lazily so it
-// stays out of the eager bundle (only needed once a code search runs).
+// Load result panels lazily so the palette's eager bundle stays small.
 const CodeSearchResults = dynamic(
   () =>
     import("@/components/CodeSearch/CodeSearchResults").then(
@@ -103,8 +62,6 @@ const CodeSearchResults = dynamic(
   }
 );
 
-// Cross-session output search results — lazy, like code search (its data hook is
-// only needed once the Output tab is used).
 const OutputSearchResults = dynamic(
   () =>
     import("@/components/OutputSearch/OutputSearchResults").then(
@@ -122,8 +79,8 @@ const OutputSearchResults = dynamic(
 
 type SwitcherMode = "sessions" | "code" | "output";
 
-// localStorage access itself can throw (privacy mode / sandboxed iframe);
-// treat it as absent so the palette still works, just without memory.
+const MAX_PALETTE_SESSIONS = 50;
+
 function paletteStorage(): PaletteStorage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
@@ -132,17 +89,16 @@ function paletteStorage(): PaletteStorage | null {
   }
 }
 
-// SQLite's datetime("now") yields a naive UTC string ("YYYY-MM-DD HH:MM:SS")
-// with no zone. `new Date()` would parse the space-separated, offset-less form
-// as LOCAL time, skewing "Xm ago" by the viewer's TZ offset. Mirror the
-// session row's formatRowTime (lib/session-row.ts): treat a zone-less value as
-// UTC by appending "Z".
+/**
+ * SQLite's naive UTC datetime ("YYYY-MM-DD HH:MM:SS") is treated as UTC by
+ * appending "Z"; strings that already carry a zone are parsed unchanged.
+ */
 export function parseDbTimestamp(dateStr: string): Date {
   const hasZone = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(dateStr);
   return new Date(hasZone ? dateStr : `${dateStr.replace(" ", "T")}Z`);
 }
 
-interface QuickSwitcherProps extends NavHandlerProps {
+export interface QuickSwitcherProps extends NavHandlerProps {
   sessions: Session[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -150,19 +106,100 @@ interface QuickSwitcherProps extends NavHandlerProps {
   onSelectFile?: (file: string, line: number) => void;
   currentSessionId?: string;
   activeSessionWorkingDir?: string;
-  /** Live status per session id, so the switcher shows what each agent is doing
-   * (glyph + a one-line preview) instead of being status-blind. */
   sessionStatuses?: Record<string, SessionStatus>;
-  // Command-lane callbacks. Each is OPTIONAL: a command is only offered when its
-  // callback is wired, so the palette never surfaces an action the page can't
-  // perform. These let Cmd+K reach views/actions that were otherwise mouse-only.
-  /** Start a new session. */
   onNewSession?: () => void;
+  /** Open the full Search destination (wired only when the shell has it). */
+  onOpenSearch?: () => void;
+  /** Open the Files destination / drawer. */
+  onOpenFiles?: () => void;
+  /** Open the Git destination / drawer. */
+  onOpenGit?: () => void;
+}
+
+interface RetainedCommandSpec {
+  id: string;
+  label: string;
+  keywords: string[];
+  target:
+    | "new-session"
+    | "search"
+    | "files"
+    | "git"
+    | "tasks"
+    | "projects"
+    | "shortcuts"
+    | "guide";
+  Icon: LucideIcon;
 }
 
 /**
- * Quick session switcher with search
- * Triggered by Cmd+K or button tap
+ * Clean-slate command lane: ONLY retained Stoa destinations and app help.
+ * Deliberately excludes workflows, Fleet (Runs / Fleet Management / Insight /
+ * Verdict Inbox / Live Wall / Activity), Dispatch, Agent Monitor, Notes, custom
+ * slash commands, MCP, Sharing, notifications and admin/agent-update dialogs.
+ */
+const RETAINED_COMMAND_SPECS: readonly RetainedCommandSpec[] = [
+  {
+    id: "new-session",
+    label: "New Session",
+    keywords: ["create", "start", "terminal"],
+    target: "new-session",
+    Icon: Plus,
+  },
+  {
+    id: "open-search",
+    label: "Open Search",
+    keywords: ["search", "find", "lookup", "code"],
+    target: "search",
+    Icon: SearchIcon,
+  },
+  {
+    id: "open-files",
+    label: "Open Files",
+    keywords: ["files", "explorer", "browse", "folder"],
+    target: "files",
+    Icon: FolderOpen,
+  },
+  {
+    id: "open-git",
+    label: "Open Git",
+    keywords: ["git", "changes", "branch", "diff", "commit"],
+    target: "git",
+    Icon: GitBranch,
+  },
+  {
+    id: "open-tasks",
+    label: "Open Tasks",
+    keywords: ["tasks", "schedule", "scheduled", "cron"],
+    target: "tasks",
+    Icon: CalendarClock,
+  },
+  {
+    id: "open-projects",
+    label: "Open Projects",
+    keywords: ["projects", "folders", "repos", "repositories"],
+    target: "projects",
+    Icon: FolderKanban,
+  },
+  {
+    id: "open-shortcuts",
+    label: "Keyboard shortcuts",
+    keywords: ["keys", "hotkeys", "shortcuts", "help"],
+    target: "shortcuts",
+    Icon: Keyboard,
+  },
+  {
+    id: "open-guide",
+    label: "What Stoa can do",
+    keywords: ["guide", "help", "features", "tour"],
+    target: "guide",
+    Icon: Compass,
+  },
+];
+
+/**
+ * Quick session + code/output switcher (Cmd/Ctrl-K). Commands are limited to
+ * retained destinations whose callbacks are actually wired.
  */
 export function QuickSwitcher({
   sessions,
@@ -174,90 +211,84 @@ export function QuickSwitcher({
   activeSessionWorkingDir,
   sessionStatuses,
   onNewSession,
-  ...nav
+  onOpenSearch,
+  onOpenFiles,
+  onOpenGit,
+  onShowTasks,
+  onShowProjects,
+  onShowShortcuts,
+  onShowGuide,
 }: QuickSwitcherProps) {
   const { isMobile } = useViewport();
   const [mode, setMode] = useState<SwitcherMode>("sessions");
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
-  // Palette memory (lib/palette-recents): pinned ids always sort first on an
-  // empty query, then most-recently-used. Loaded from localStorage on open.
   const [recents, setRecents] = useState<string[]>([]);
   const [pins, setPins] = useState<string[]>([]);
-  // Theme / Worktrees (later Agents) open here, not through page state (contract D21).
-  const [localDialog, setLocalDialog] = useState<LocalDialogId | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Check if ripgrep is available
   const { data: ripgrepAvailable } = useRipgrepAvailable();
 
-  // The command lane: built only from the callbacks the page actually wired, so
-  // a command never appears unless it can run. `icon` is presentational only —
-  // matching keys off label + keywords (see filterCommands).
-  const openDialog = (id: LocalDialogId) => () => setLocalDialog(id);
-  // Keyed by every NAV_COMMANDS target, so a new target without a handler
-  // here does not compile.
-  const runFor: Record<NavCommandTarget, (() => void) | undefined> = {
-    "new-session": onNewSession,
-    dispatch: nav.onShowDispatch,
-    "verdict-inbox": nav.onShowVerdictInbox,
-    "fleet-board": nav.onShowFleetBoard,
-    "fleet-management": nav.onShowFleetManagement,
-    insight: nav.onShowAnalytics,
-    workflows: nav.onShowWorkflows,
-    notes: nav.onShowNotes,
-    commands: nav.onShowCommands,
-    "live-wall": nav.onShowLiveWall,
-    "agent-monitor": nav.onShowAgentMonitor,
-    activity: nav.onShowActivity,
-    sharing: nav.onShowSharing,
-    notifications: nav.onShowNotifications,
-    shortcuts: nav.onShowShortcuts,
-    guide: nav.onShowGuide,
-    theme: openDialog("theme"),
-    worktrees: openDialog("worktrees"),
-    agents: openDialog("agents"),
-  };
-  const commands: (QuickCommand & { icon: React.ReactNode })[] = [];
-  for (const spec of NAV_COMMANDS) {
-    const run = runFor[spec.target];
-    if (!run) continue;
-    const Icon = NAV_COMMAND_ICONS[spec.target];
-    commands.push({
-      id: spec.id,
-      label: spec.label,
-      keywords: [...spec.keywords],
-      run,
-      icon: <Icon className="h-4 w-4" />,
-    });
-  }
+  const commands: (QuickCommand & { icon: React.ReactNode })[] = useMemo(() => {
+    const handlers: Record<
+      RetainedCommandSpec["target"],
+      (() => void) | undefined
+    > = {
+      "new-session": onNewSession,
+      search: onOpenSearch,
+      files: onOpenFiles,
+      git: onOpenGit,
+      tasks: onShowTasks,
+      projects: onShowProjects,
+      shortcuts: onShowShortcuts,
+      guide: onShowGuide,
+    };
+    const out: (QuickCommand & { icon: React.ReactNode })[] = [];
+    for (const spec of RETAINED_COMMAND_SPECS) {
+      const run = handlers[spec.target];
+      if (!run) continue;
+      const Icon = spec.Icon;
+      out.push({
+        id: spec.id,
+        label: spec.label,
+        keywords: [...spec.keywords],
+        run,
+        icon: <Icon className="h-4 w-4" />,
+      });
+    }
+    return out;
+  }, [
+    onNewSession,
+    onOpenSearch,
+    onOpenFiles,
+    onOpenGit,
+    onShowTasks,
+    onShowProjects,
+    onShowShortcuts,
+    onShowGuide,
+  ]);
 
-  // Fuzzy-match + rank commands by the same query the session lane uses.
-  const filteredCommands = filterCommands(commands, query) as (QuickCommand & {
-    icon: React.ReactNode;
-  })[];
+  const filteredCommands = useMemo(
+    () =>
+      filterCommands(commands, query) as (QuickCommand & {
+        icon: React.ReactNode;
+      })[],
+    [commands, query]
+  );
 
-  // Fuzzy-match + rank sessions by the query (name, path, agent, branch, group).
-  // Recents/pins only reorder the DEFAULT (empty-query) list — pinned first,
-  // then MRU, then the rest; with an active query the fuzzy ranking stays king
-  // (rankWithRecents is skipped so a deliberate search is never hijacked).
   const filteredSessions = useMemo(() => {
-    const matches = searchSessions(sessions, query);
+    const matches = searchSessions(sessions, query, MAX_PALETTE_SESSIONS);
     return query.trim() ? matches : rankWithRecents(matches, recents, pins);
   }, [sessions, query, recents, pins]);
 
-  // Sessions render first, then commands; keyboard nav / Enter index into this
-  // single ordered list so ↑↓ flows across both groups seamlessly.
   const totalResults = filteredCommands.length + filteredSessions.length;
 
-  // Reset state when dialog opens
   useEffect(() => {
     if (open) {
       setMode("sessions");
       setQuery("");
       setSelectedIndex(0);
-      // Refresh palette memory each open (another tab may have updated it).
       const storage = paletteStorage();
       if (storage) {
         setRecents(getRecents(storage));
@@ -267,35 +298,28 @@ export function QuickSwitcher({
     }
   }, [open]);
 
-  // Force sessions mode if ripgrep is not available
   useEffect(() => {
     if (ripgrepAvailable === false && mode === "code") {
       setMode("sessions");
     }
   }, [ripgrepAvailable, mode]);
 
-  // Reset selected index when filtered results change
   useEffect(() => {
     setSelectedIndex(0);
-  }, [query]);
+  }, [query, mode]);
 
-  // Clamp the selection if the result list shrank — e.g. a background `sessions`
-  // refresh dropped a match — so the highlight and Enter never point past the
-  // end. Keyed on length (not identity) so a mere re-rank keeps the position.
   useEffect(() => {
-    setSelectedIndex((i) => Math.min(i, Math.max(0, totalResults - 1)));
+    setSelectedIndex((i) =>
+      Math.max(0, Math.min(i, Math.max(0, totalResults - 1)))
+    );
   }, [totalResults]);
 
-  // Keep the highlighted row on screen: the list is a 300px scroll box, and ↑↓
-  // would otherwise walk the highlight out of view.
   useEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>(`[data-palette-index="${selectedIndex}"]`)
-      ?.scrollIntoView?.({ block: "nearest" }); // jsdom has no scrollIntoView
+      ?.scrollIntoView?.({ block: "nearest" });
   }, [selectedIndex]);
 
-  // Select a session and remember it: recordRecent floats it to the top of the
-  // empty-query list next time the palette opens (MRU, pinned still first).
   const selectSession = useCallback(
     (id: string) => {
       const storage = paletteStorage();
@@ -306,11 +330,6 @@ export function QuickSwitcher({
     [onSelectSession, onOpenChange]
   );
 
-  // Pin/unpin a session row — pinned sessions always sort first on an empty
-  // query, across palette opens. Pinning REORDERS the list under the keyboard
-  // highlight, so the highlight follows the previously highlighted SESSION
-  // (by id, recomputed against the new order) — a stale index would make the
-  // next Enter fire on the wrong session.
   const handleTogglePin = useCallback(
     (id: string) => {
       const storage = paletteStorage();
@@ -323,7 +342,7 @@ export function QuickSwitcher({
       setPins(nextPins);
       if (highlightedId && !query.trim()) {
         const reordered = rankWithRecents(
-          searchSessions(sessions, query),
+          searchSessions(sessions, query, MAX_PALETTE_SESSIONS),
           recents,
           nextPins
         );
@@ -334,16 +353,13 @@ export function QuickSwitcher({
     [selectedIndex, filteredSessions, query, sessions, recents]
   );
 
-  // Fire the result at `selectedIndex` (sessions, then commands) and close the
-  // palette.
   const activateSelected = useCallback(() => {
-    const sessionIndex = selectedIndex;
-    if (sessionIndex >= 0 && sessionIndex < filteredSessions.length) {
-      const session = filteredSessions[sessionIndex];
+    if (selectedIndex >= 0 && selectedIndex < filteredSessions.length) {
+      const session = filteredSessions[selectedIndex];
       if (session) selectSession(session.id);
       return;
     }
-    const command = filteredCommands[sessionIndex - filteredSessions.length];
+    const command = filteredCommands[selectedIndex - filteredSessions.length];
     if (command) {
       onOpenChange(false);
       command.run();
@@ -356,8 +372,6 @@ export function QuickSwitcher({
     onOpenChange,
   ]);
 
-  // The modes Tab cycles through: Sessions, Code (only when ripgrep is present),
-  // and Output (cross-session transcript search, always available).
   const availableModes = useMemo<SwitcherMode[]>(() => {
     const m: SwitcherMode[] = ["sessions"];
     if (ripgrepAvailable !== false) m.push("code");
@@ -365,9 +379,6 @@ export function QuickSwitcher({
     return m;
   }, [ripgrepAvailable]);
 
-  // Handle keyboard navigation. ↑↓/Enter drive the sessions+commands list ONLY in
-  // "sessions" mode; in code/output mode their own results panel owns nav (its
-  // window keydown listener), so we don't also move a hidden list here.
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === "Tab") {
@@ -383,7 +394,12 @@ export function QuickSwitcher({
         onOpenChange(false);
         return;
       }
-      if (mode !== "sessions") return;
+      if (
+        mode !== "sessions" ||
+        e.nativeEvent.isComposing ||
+        totalResults === 0
+      )
+        return;
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
@@ -402,7 +418,6 @@ export function QuickSwitcher({
     [mode, availableModes, totalResults, activateSelected, onOpenChange]
   );
 
-  // Format relative time
   const formatTime = (dateStr: string | null) => {
     if (!dateStr) return "";
     const now = new Date();
@@ -416,7 +431,6 @@ export function QuickSwitcher({
     return `${Math.floor(hours / 24)}d ago`;
   };
 
-  // Handle file selection from code search
   const handleSelectFile = useCallback(
     (file: string, line: number) => {
       onOpenChange(false);
@@ -426,306 +440,289 @@ export function QuickSwitcher({
   );
 
   return (
-    <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent
-          sheet={isMobile}
-          className="gap-0 overflow-hidden p-0 sm:max-w-md"
-        >
-          <DialogHeader className="sr-only">
-            <DialogTitle>Switch Session / Search Code</DialogTitle>
-          </DialogHeader>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        sheet={isMobile}
+        className="gap-0 overflow-hidden p-0 sm:max-w-md"
+      >
+        <DialogHeader className="sr-only">
+          <DialogTitle>Switch Session / Search</DialogTitle>
+        </DialogHeader>
 
-          {/* Mode Toggle — always rendered so users can discover code search.
-            When ripgrep is unavailable the Code Search tab is dimmed + disabled
-            with a tooltip explaining what to install. */}
-          <div className="border-border flex gap-2 border-b p-2">
-            <button
-              type="button"
-              aria-pressed={mode === "sessions"}
-              onClick={() => setMode("sessions")}
-              className={cn(
-                "rounded-full px-3 py-1 text-sm transition-colors",
-                mode === "sessions"
-                  ? "bg-sidebar-accent text-foreground"
-                  : "hover:bg-accent"
-              )}
-            >
-              Sessions
-            </button>
-            {ripgrepAvailable === false ? (
-              <span
-                title="Install ripgrep to enable code search"
-                className="cursor-not-allowed rounded-full px-3 py-1 text-sm opacity-40"
-              >
-                Code Search
-              </span>
-            ) : (
-              <button
-                type="button"
-                aria-pressed={mode === "code"}
-                onClick={() => setMode("code")}
-                className={cn(
-                  "rounded-full px-3 py-1 text-sm transition-colors",
-                  mode === "code"
-                    ? "bg-sidebar-accent text-foreground"
-                    : "hover:bg-accent"
-                )}
-              >
-                Code Search
-              </button>
+        {/* Mode Toggle */}
+        <div className="border-border flex gap-2 border-b p-2">
+          <button
+            type="button"
+            aria-pressed={mode === "sessions"}
+            onClick={() => setMode("sessions")}
+            className={cn(
+              "rounded-full px-3 py-1 text-sm transition-colors",
+              mode === "sessions"
+                ? "bg-sidebar-accent text-foreground"
+                : "hover:bg-accent"
             )}
+          >
+            Sessions
+          </button>
+          {ripgrepAvailable === false ? (
+            <span
+              title="Ripgrep is bundled with Stoa — check installation"
+              className="cursor-not-allowed rounded-full px-3 py-1 text-sm opacity-40"
+            >
+              Code Search
+            </span>
+          ) : (
             <button
               type="button"
-              aria-pressed={mode === "output"}
-              onClick={() => setMode("output")}
-              title="Search agent output across your Claude sessions"
+              aria-pressed={mode === "code"}
+              onClick={() => setMode("code")}
               className={cn(
                 "rounded-full px-3 py-1 text-sm transition-colors",
-                mode === "output"
+                mode === "code"
                   ? "bg-sidebar-accent text-foreground"
                   : "hover:bg-accent"
               )}
             >
-              Output
+              Code Search
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            aria-pressed={mode === "output"}
+            onClick={() => setMode("output")}
+            title="Search agent output across your Claude sessions"
+            className={cn(
+              "rounded-full px-3 py-1 text-sm transition-colors",
+              mode === "output"
+                ? "bg-sidebar-accent text-foreground"
+                : "hover:bg-accent"
+            )}
+          >
+            Output
+          </button>
+        </div>
 
-          {/* Search Input */}
-          <div className="border-border border-b p-3">
-            <Input
-              ref={inputRef}
-              placeholder={
-                mode === "output"
-                  ? "Search agent output (min 2 chars)..."
-                  : mode === "sessions" || !ripgrepAvailable
-                    ? "Search sessions & commands..."
-                    : "Search code (min 3 chars)..."
-              }
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="h-10"
-            />
-          </div>
+        {/* Search Input */}
+        <div className="border-border border-b p-3">
+          <Input
+            ref={inputRef}
+            aria-label={
+              mode === "code"
+                ? "Search code"
+                : mode === "output"
+                  ? "Search agent output"
+                  : "Search sessions and commands"
+            }
+            placeholder={
+              mode === "output"
+                ? "Search agent output (min 2 chars)..."
+                : mode === "code"
+                  ? "Search code in active session (min 3 chars)..."
+                  : "Search sessions & commands..."
+            }
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleKeyDown}
+            className="h-10"
+          />
+        </div>
 
-          {/* Content */}
-          <div ref={listRef} className="max-h-[300px] overflow-y-auto py-2">
-            {mode === "sessions" ? (
-              totalResults === 0 ? (
-                <div className="text-muted-foreground px-4 py-8 text-center text-sm">
-                  No matches found
-                </div>
-              ) : (
-                <>
-                  {/* Sessions group — FIRST, so the palette's main action
-                    (⌘K → Enter on an empty/short query) still lands on the top
-                    session, not a command. */}
-                  {filteredSessions.length > 0 && (
-                    <>
-                      {filteredCommands.length > 0 && (
-                        <div className="text-muted-foreground px-4 pt-1 pb-1 text-xs font-medium tracking-wide uppercase">
-                          Sessions
-                        </div>
-                      )}
-                      {filteredSessions.map((session, index) => {
-                        const isCurrent = session.id === currentSessionId;
-                        const isPinned = pins.includes(session.id);
-                        const st = sessionStatuses?.[session.id];
-                        const preview =
-                          (st?.status === "running" ||
-                            st?.status === "waiting") &&
-                          st.lastLine?.trim()
-                            ? st.lastLine.trim()
-                            : null;
-                        const rowIndex = index;
-                        return (
-                          <button
-                            key={session.id}
-                            data-palette-index={rowIndex}
-                            onClick={() => selectSession(session.id)}
-                            className={cn(
-                              "group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors",
-                              // The current session's tint comes first so the
-                              // keyboard highlight still shows on top of it.
-                              isCurrent && "bg-sidebar-accent/60",
-                              rowIndex === selectedIndex
-                                ? "bg-accent"
-                                : "hover:bg-accent/50"
+        {/* Content */}
+        <div ref={listRef} className="max-h-[300px] overflow-y-auto py-2">
+          {mode === "sessions" ? (
+            totalResults === 0 ? (
+              <div className="text-muted-foreground px-4 py-8 text-center text-sm">
+                No matches found
+              </div>
+            ) : (
+              <>
+                {filteredSessions.length > 0 && (
+                  <>
+                    {filteredCommands.length > 0 && (
+                      <div className="text-muted-foreground px-4 pt-1 pb-1 text-xs font-medium tracking-wide uppercase">
+                        Sessions
+                      </div>
+                    )}
+                    {filteredSessions.map((session, index) => {
+                      const isCurrent = session.id === currentSessionId;
+                      const isPinned = pins.includes(session.id);
+                      const st = sessionStatuses?.[session.id];
+                      const preview =
+                        (st?.status === "running" ||
+                          st?.status === "waiting") &&
+                        st.lastLine?.trim()
+                          ? st.lastLine.trim()
+                          : null;
+                      const rowIndex = index;
+                      return (
+                        <button
+                          type="button"
+                          key={session.id}
+                          data-palette-index={rowIndex}
+                          onClick={() => selectSession(session.id)}
+                          className={cn(
+                            "group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors",
+                            isCurrent && "bg-sidebar-accent/60",
+                            rowIndex === selectedIndex
+                              ? "bg-accent"
+                              : "hover:bg-accent/50"
+                          )}
+                        >
+                          <div className="bg-muted text-muted-foreground flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md">
+                            {session.worktree_path ? (
+                              <GitBranch className="h-4 w-4" />
+                            ) : (
+                              <Terminal className="h-4 w-4" />
                             )}
-                          >
-                            {/* Icon — the glyph alone tells a worktree from a checkout. */}
-                            <div className="bg-muted text-muted-foreground flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md">
-                              {session.worktree_path ? (
-                                <GitBranch className="h-4 w-4" />
-                              ) : (
-                                <Terminal className="h-4 w-4" />
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="flex-shrink-0">
+                                {statusGlyph(st?.status)}
+                              </span>
+                              <span className="truncate font-medium">
+                                {session.name || "Unnamed Session"}
+                              </span>
+                              {isCurrent && (
+                                <Check className="text-foreground h-3.5 w-3.5 flex-shrink-0" />
                               )}
                             </div>
-
-                            {/* Content */}
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className="flex-shrink-0">
-                                  {statusGlyph(st?.status)}
-                                </span>
-                                <span className="truncate font-medium">
-                                  {session.name || "Unnamed Session"}
-                                </span>
-                                {isCurrent && (
-                                  <Check className="text-foreground h-3.5 w-3.5 flex-shrink-0" />
-                                )}
+                            {preview ? (
+                              <div
+                                className="text-muted-foreground truncate text-xs"
+                                title={preview}
+                              >
+                                {preview}
                               </div>
-                              {preview ? (
-                                <div
-                                  className="text-muted-foreground truncate text-xs"
-                                  title={preview}
-                                >
-                                  {preview}
-                                </div>
-                              ) : (
-                                <div className="text-muted-foreground flex items-center gap-2 text-xs">
-                                  <span className="truncate">
-                                    {session.working_directory
-                                      ? baseName(session.working_directory)
-                                      : "~"}
-                                  </span>
-                                  <span>•</span>
-                                  <span className="capitalize">
-                                    {session.agent_type || "claude"}
-                                  </span>
-                                </div>
-                              )}
-                            </div>
+                            ) : (
+                              <div className="text-muted-foreground flex items-center gap-2 text-xs">
+                                <span className="truncate">
+                                  {session.working_directory
+                                    ? baseName(session.working_directory)
+                                    : "~"}
+                                </span>
+                                <span>•</span>
+                                <span className="capitalize">
+                                  {session.agent_type || "claude"}
+                                </span>
+                              </div>
+                            )}
+                          </div>
 
-                            {/* Time */}
-                            <div className="text-muted-foreground flex flex-shrink-0 items-center gap-1 text-xs">
-                              <Clock className="h-3 w-3" />
-                              <span>{formatTime(session.updated_at)}</span>
-                            </div>
+                          <div className="text-muted-foreground flex flex-shrink-0 items-center gap-1 text-xs">
+                            <Clock className="h-3 w-3" />
+                            <span>{formatTime(session.updated_at)}</span>
+                          </div>
 
-                            {/* Pin toggle — a span (not a nested <button>) so the
-                              row stays valid HTML; stopPropagation keeps a pin
-                              tap from also selecting the session. Hidden until
-                              hover/highlight unless pinned. */}
-                            <span
-                              title={
-                                isPinned ? "Unpin session" : "Pin to top of ⌘K"
-                              }
-                              role="button"
-                              // -1: keyboard-activatable when focused (Enter/
-                              // Space) but NOT a Tab stop — a stop per row would
-                              // double the palette's tab sequence.
-                              tabIndex={-1}
-                              aria-pressed={isPinned}
-                              aria-label={
-                                isPinned ? "Unpin session" : "Pin session"
-                              }
-                              onClick={(e) => {
+                          <span
+                            title={
+                              isPinned ? "Unpin session" : "Pin to top of ⌘K"
+                            }
+                            role="button"
+                            tabIndex={-1}
+                            aria-pressed={isPinned}
+                            aria-label={
+                              isPinned ? "Unpin session" : "Pin session"
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleTogglePin(session.id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
                                 e.stopPropagation();
                                 handleTogglePin(session.id);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleTogglePin(session.id);
-                                }
-                              }}
-                              className={cn(
-                                "hover:text-foreground flex-shrink-0 rounded p-1 transition-opacity",
-                                // Touch has no hover: keep unpinned pins faintly
-                                // visible below sm so the affordance is
-                                // discoverable on phones.
-                                isPinned
-                                  ? "text-foreground"
-                                  : "text-muted-foreground opacity-40 sm:opacity-0 sm:group-hover:opacity-100",
-                                rowIndex === selectedIndex && "opacity-100"
-                              )}
-                            >
-                              <Pin
-                                className={cn(
-                                  "h-3.5 w-3.5",
-                                  isPinned && "fill-current"
-                                )}
-                              />
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </>
-                  )}
-
-                  {/* Commands group — AFTER sessions; a command's highlight index
-                    is offset by the session count so ↑↓ flows across both. */}
-                  {filteredCommands.length > 0 && (
-                    <>
-                      <div className="text-muted-foreground px-4 pt-2 pb-1 text-xs font-medium tracking-wide uppercase">
-                        Commands
-                      </div>
-                      {filteredCommands.map((command, i) => {
-                        const index = filteredSessions.length + i;
-                        return (
-                          <button
-                            key={command.id}
-                            data-palette-index={index}
-                            onClick={() => {
-                              onOpenChange(false);
-                              command.run();
+                              }
                             }}
                             className={cn(
-                              "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors",
-                              index === selectedIndex
-                                ? "bg-accent"
-                                : "hover:bg-accent/50"
+                              "hover:text-foreground flex-shrink-0 rounded p-1 transition-opacity",
+                              isPinned
+                                ? "text-foreground"
+                                : "text-muted-foreground opacity-40 sm:opacity-0 sm:group-hover:opacity-100",
+                              rowIndex === selectedIndex && "opacity-100"
                             )}
                           >
-                            <div className="bg-muted text-muted-foreground flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md">
-                              {command.icon}
-                            </div>
-                            <span className="truncate font-medium">
-                              {command.label}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </>
-                  )}
-                </>
-              )
-            ) : mode === "code" ? (
-              <CodeSearchResults
-                workingDirectory={activeSessionWorkingDir || "~"}
-                query={query}
-                onSelectFile={handleSelectFile}
-              />
-            ) : (
-              <OutputSearchResults
-                query={query}
-                onSelectSession={selectSession}
-              />
-            )}
-          </div>
+                            <Pin
+                              className={cn(
+                                "h-3.5 w-3.5",
+                                isPinned && "fill-current"
+                              )}
+                            />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
 
-          {/* Footer Hint */}
-          <div className="border-border text-muted-foreground flex items-center gap-4 border-t px-4 py-2 text-xs">
-            <span>
-              <kbd className="bg-muted rounded px-1.5 py-0.5">↑↓</kbd> navigate
-            </span>
-            <span>
-              <kbd className="bg-muted rounded px-1.5 py-0.5">↵</kbd> select
-            </span>
-            <span>
-              <kbd className="bg-muted rounded px-1.5 py-0.5">esc</kbd> close
-            </span>
-            <span className="ml-auto">
-              <kbd className="bg-muted rounded px-1.5 py-0.5">Tab</kbd> switch
-              mode
-            </span>
-          </div>
-        </DialogContent>
-      </Dialog>
-      <LocalDialogHost id={localDialog} onClose={() => setLocalDialog(null)} />
-    </>
+                {filteredCommands.length > 0 && (
+                  <>
+                    <div className="text-muted-foreground px-4 pt-2 pb-1 text-xs font-medium tracking-wide uppercase">
+                      Commands
+                    </div>
+                    {filteredCommands.map((command, i) => {
+                      const index = filteredSessions.length + i;
+                      return (
+                        <button
+                          type="button"
+                          key={command.id}
+                          data-palette-index={index}
+                          onClick={() => {
+                            onOpenChange(false);
+                            command.run();
+                          }}
+                          className={cn(
+                            "flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors",
+                            index === selectedIndex
+                              ? "bg-accent"
+                              : "hover:bg-accent/50"
+                          )}
+                        >
+                          <div className="bg-muted text-muted-foreground flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md">
+                            {command.icon}
+                          </div>
+                          <span className="truncate font-medium">
+                            {command.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </>
+            )
+          ) : mode === "code" ? (
+            <CodeSearchResults
+              workingDirectory={activeSessionWorkingDir || ""}
+              query={query}
+              onSelectFile={handleSelectFile}
+            />
+          ) : (
+            <OutputSearchResults
+              query={query}
+              onSelectSession={selectSession}
+            />
+          )}
+        </div>
+
+        <div className="border-border text-muted-foreground flex items-center gap-4 border-t px-4 py-2 text-xs">
+          <span>
+            <kbd className="bg-muted rounded px-1.5 py-0.5">↑↓</kbd> navigate
+          </span>
+          <span>
+            <kbd className="bg-muted rounded px-1.5 py-0.5">↵</kbd> select
+          </span>
+          <span>
+            <kbd className="bg-muted rounded px-1.5 py-0.5">esc</kbd> close
+          </span>
+          <span className="ml-auto">
+            <kbd className="bg-muted rounded px-1.5 py-0.5">Tab</kbd> switch
+            mode
+          </span>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

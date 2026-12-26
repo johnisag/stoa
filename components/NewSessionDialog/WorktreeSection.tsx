@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { GitInfo } from "./NewSessionDialog.types";
+import { effectiveWorktreeMode } from "./worktree-validation";
 
 export type WorktreeMode = "new" | "existing";
 
@@ -42,11 +43,13 @@ export function WorktreeSection({
 }: WorktreeSectionProps) {
   if (!gitInfo.isGitRepo) return null;
 
-  // Orphans first (a dead session's worktree is the common "attach" target).
+  // Unattached worktrees first; server lists live non-main linked worktrees
+  // (Stoa-managed and external registered worktrees alike).
   const worktrees = [...(gitInfo.worktrees ?? [])].sort(
     (a, b) => Number(a.attached) - Number(b.attached)
   );
-  const hasExisting = worktrees.length > 0;
+  const mode = effectiveWorktreeMode(worktreeMode, gitInfo);
+  const hasExisting = worktrees.some((w) => !w.attached);
 
   return (
     <div className="bg-accent/40 space-y-3 rounded-lg p-3">
@@ -75,10 +78,11 @@ export function WorktreeSection({
                 <button
                   key={m}
                   type="button"
+                  aria-pressed={mode === m}
                   onClick={() => onWorktreeModeChange(m)}
                   className={cn(
                     "rounded px-2.5 py-1 transition-colors",
-                    worktreeMode === m
+                    mode === m
                       ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   )}
@@ -89,9 +93,12 @@ export function WorktreeSection({
             </div>
           )}
 
-          {worktreeMode === "existing" && hasExisting ? (
+          {mode === "existing" ? (
             <div className="space-y-1">
-              <label className="text-muted-foreground text-xs">
+              <label
+                htmlFor="existingWorktreeSelect"
+                className="text-muted-foreground text-xs"
+              >
                 Existing worktree
               </label>
               <Select
@@ -103,7 +110,10 @@ export function WorktreeSection({
                   )
                 }
               >
-                <SelectTrigger className="h-8 text-sm">
+                <SelectTrigger
+                  id="existingWorktreeSelect"
+                  className="h-8 text-sm"
+                >
                   <SelectValue placeholder="Pick a worktree to attach…" />
                 </SelectTrigger>
                 <SelectContent>
@@ -114,6 +124,7 @@ export function WorktreeSection({
                       disabled={w.attached}
                     >
                       {w.branch || baseName(w.path)}
+                      {!w.isStoa ? ` (${baseName(w.path)})` : ""}
                       {w.attached ? " (in use)" : ""}
                     </SelectItem>
                   ))}
@@ -127,10 +138,14 @@ export function WorktreeSection({
           ) : (
             <>
               <div className="space-y-1">
-                <label className="text-muted-foreground text-xs">
+                <label
+                  htmlFor="worktreeFeatureName"
+                  className="text-muted-foreground text-xs"
+                >
                   Feature Name
                 </label>
                 <Input
+                  id="worktreeFeatureName"
                   value={featureName}
                   onChange={(e) => onFeatureNameChange(e.target.value)}
                   placeholder="add-dark-mode"
@@ -148,11 +163,17 @@ export function WorktreeSection({
                 )}
               </div>
               <div className="space-y-1">
-                <label className="text-muted-foreground text-xs">
+                <label
+                  htmlFor="worktreeBaseBranch"
+                  className="text-muted-foreground text-xs"
+                >
                   Base Branch
                 </label>
                 <Select value={baseBranch} onValueChange={onBaseBranchChange}>
-                  <SelectTrigger className="h-8 text-sm">
+                  <SelectTrigger
+                    id="worktreeBaseBranch"
+                    className="h-8 text-sm"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

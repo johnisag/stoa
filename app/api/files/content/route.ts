@@ -10,7 +10,8 @@ import {
 
 /**
  * GET /api/files/content?path=...
- * Read file contents
+ * Read UTF-8 text file contents (admin-only, realpath-contained, 1 MiB cap).
+ * Binary and oversized files return honest status text, never raw bytes.
  */
 export async function GET(request: NextRequest) {
   const adminError = requireAdmin(request);
@@ -20,7 +21,7 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const path = searchParams.get("path");
 
-    if (!path) {
+    if (!path || path.includes("\0")) {
       return NextResponse.json(
         { error: "Path parameter is required" },
         { status: 400 }
@@ -53,21 +54,27 @@ export async function GET(request: NextRequest) {
 
 /**
  * POST /api/files/content
- * Write file contents
+ * Write or create a UTF-8 text file (the single supported workspace file
+ * mutation). Confined to allowed roots via realpath write resolution; size is
+ * bounded to 1 MiB. No rename, delete, mkdir, or binary upload exists here.
+ * Non-GET requests are already admin-gated by server.ts's coarse method gate.
  */
 export async function POST(request: NextRequest) {
-  const parsed = await parseJsonBody<{ path?: string; content?: string }>(
-    request
-  );
+  const parsed = await parseJsonBody<{
+    path?: unknown;
+    content?: unknown;
+  } | null>(request);
   if (!parsed.ok) return parsed.response;
 
-  const { path, content } = parsed.data;
+  const body =
+    parsed.data && typeof parsed.data === "object" ? parsed.data : {};
+  const { path, content } = body;
 
-  if (!path) {
+  if (typeof path !== "string" || !path || path.includes("\0")) {
     return NextResponse.json({ error: "Path is required" }, { status: 400 });
   }
 
-  if (content === undefined) {
+  if (typeof content !== "string") {
     return NextResponse.json({ error: "Content is required" }, { status: 400 });
   }
 

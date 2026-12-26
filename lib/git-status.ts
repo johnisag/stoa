@@ -2,9 +2,12 @@ import {
   execFileSync,
   type ExecFileSyncOptionsWithStringEncoding,
 } from "child_process";
-import { unlinkSync } from "fs";
-import { join, resolve, sep } from "path";
+import { realpathSync, statSync, unlinkSync } from "fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "path";
 import { expandHome, isWindows } from "./platform";
+
+const DEFAULT_TIMEOUT = 30_000;
+const DEFAULT_MAX_BUFFER = 20 * 1024 * 1024;
 
 /**
  * Expand ~ to home directory in paths
@@ -15,12 +18,13 @@ export function expandPath(path: string): string {
 
 /**
  * Run a git command via execFileSync (no shell) with an argument array.
- * Avoids shell quoting/redirection so it behaves identically across platforms.
+ * Non-zero exits throw (execFileSync contract) — callers never report success
+ * for a failed git command.
  */
 function git(
   args: string[],
   cwd: string,
-  opts: { stdio?: "pipe"; maxBuffer?: number } = {}
+  opts: { timeout?: number; maxBuffer?: number } = {}
 ): string {
   const options: ExecFileSyncOptionsWithStringEncoding = {
     cwd,
@@ -28,9 +32,11 @@ function git(
     // Windows: don't let each short-lived git child allocate a visible console
     // (a flashing conhost.exe). No-op on POSIX.
     windowsHide: isWindows,
+    stdio: "pipe",
+    timeout: opts.timeout ?? DEFAULT_TIMEOUT,
+    maxBuffer: opts.maxBuffer ?? DEFAULT_MAX_BUFFER,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   };
-  if (opts.stdio) options.stdio = opts.stdio;
-  if (opts.maxBuffer) options.maxBuffer = opts.maxBuffer;
   return execFileSync("git", args, options);
 }
 
@@ -138,15 +144,14 @@ export function findBaseWorktree(
 export function getWorktreeBaseChanges(
   workingDir: string
 ): { path: string; branch: string | null; count: number } | null {
+  const cwd = expandHome(workingDir);
   let list: WorktreeInfo[];
   try {
-    list = parseWorktreeList(
-      git(["worktree", "list", "--porcelain"], workingDir, { stdio: "pipe" })
-    );
+    list = parseWorktreeList(git(["worktree", "list", "--porcelain"], cwd));
   } catch {
     return null;
   }
-  const main = findBaseWorktree(list, workingDir);
+  const main = findBaseWorktree(list, cwd);
   if (!main) return null;
   try {
     const st = getGitStatus(main.path);
@@ -157,65 +162,88 @@ export function getWorktreeBaseChanges(
   }
 }
 
+function isUnmergedCode(indexStatus: string, workTreeStatus: string): boolean {
+  return (
+    indexStatus === "U" ||
+    workTreeStatus === "U" ||
+    (indexStatus === "A" && workTreeStatus === "A") ||
+    (indexStatus === "D" && workTreeStatus === "D")
+  );
+}
+
 /**
- * Parse git status --porcelain=v2 output
+ * Parse `git status --porcelain=v1 -z` for ONE checkout (its own index, working
+ * tree and HEAD — a linked worktree never mixes in another worktree's entries).
+ * `-z` leaves paths unquoted and NUL-delimited, so spaces, non-ASCII, ` -> ` and
+ * newlines in filenames are preserved exactly.
  */
 export function getGitStatus(workingDir: string): GitStatus {
+  const cwd = expandHome(workingDir);
   try {
-    // Get branch info
-    const branchOutput = git(["branch", "--show-current"], workingDir).trim();
+    const branchOutput = git(["branch", "--show-current"], cwd).trim();
 
-    // Get ahead/behind counts
+    // Get ahead/behind counts (upstream...HEAD: left = behind, right = ahead)
     let ahead = 0;
     let behind = 0;
     try {
       const trackingOutput = git(
         ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],
-        workingDir,
-        { stdio: "pipe" }
+        cwd
       ).trim();
       const [b, a] = trackingOutput.split(/\s+/).map(Number);
       ahead = a || 0;
       behind = b || 0;
     } catch {
-      // No upstream configured — leaves ahead/behind at 0 (matching the old
-      // `|| echo '0 0'` shell fallback)
+      // No upstream configured — leaves ahead/behind at 0.
     }
 
-    // Get status
-    const statusOutput = git(["status", "--porcelain=v1"], workingDir);
+    const statusOutput = git(["status", "--porcelain=v1", "-z"], cwd);
 
     const staged: GitFile[] = [];
     const unstaged: GitFile[] = [];
     const untracked: GitFile[] = [];
 
-    for (const line of statusOutput.split("\n")) {
-      if (!line) continue;
+    const records = statusOutput.split("\0");
+    for (let i = 0; i < records.length; i++) {
+      const entry = records[i];
+      if (!entry || entry.length < 3) continue;
 
-      const indexStatus = line[0];
-      const workTreeStatus = line[1];
-      const filePath = line.slice(3);
+      const indexStatus = entry[0];
+      const workTreeStatus = entry[1];
+      const filePath = entry.slice(3);
 
-      // Handle renames (format: "R  old -> new")
-      let path = filePath;
+      // In -z mode a rename/copy record is `XY <new>\0<old>\0`.
       let oldPath: string | undefined;
-      if (filePath.includes(" -> ")) {
-        const parts = filePath.split(" -> ");
-        oldPath = parts[0];
-        path = parts[1];
+      if (
+        indexStatus === "R" ||
+        indexStatus === "C" ||
+        workTreeStatus === "R" ||
+        workTreeStatus === "C"
+      ) {
+        oldPath = records[++i];
       }
 
       // Untracked files
       if (indexStatus === "?" && workTreeStatus === "?") {
-        untracked.push({ path, status: "untracked", staged: false });
+        untracked.push({ path: filePath, status: "untracked", staged: false });
+        continue;
+      }
+
+      if (isUnmergedCode(indexStatus, workTreeStatus)) {
+        unstaged.push({
+          path: filePath,
+          status: "unmerged",
+          staged: false,
+        });
         continue;
       }
 
       // Staged changes (index status)
       if (indexStatus !== " " && indexStatus !== "?") {
         staged.push({
-          path,
-          oldPath,
+          path: filePath,
+          oldPath:
+            indexStatus === "R" || indexStatus === "C" ? oldPath : undefined,
           status: parseStatus(indexStatus),
           staged: true,
         });
@@ -224,8 +252,11 @@ export function getGitStatus(workingDir: string): GitStatus {
       // Unstaged changes (work tree status)
       if (workTreeStatus !== " " && workTreeStatus !== "?") {
         unstaged.push({
-          path,
-          oldPath,
+          path: filePath,
+          oldPath:
+            workTreeStatus === "R" || workTreeStatus === "C"
+              ? oldPath
+              : undefined,
           status: parseStatus(workTreeStatus),
           staged: false,
         });
@@ -266,83 +297,169 @@ function parseStatus(char: string): FileStatus {
   }
 }
 
+function assertPathArgument(filePath: string): void {
+  if (
+    typeof filePath !== "string" ||
+    filePath.length === 0 ||
+    filePath.includes("\0")
+  ) {
+    throw new Error("Invalid file path");
+  }
+}
+
 /**
- * Get diff for a specific file
+ * Get diff for a specific file (staged vs unstaged) in this checkout.
+ * Throws on a failing git command rather than fabricating an empty diff.
  */
 export function getFileDiff(
   workingDir: string,
   filePath: string,
   staged: boolean
 ): string {
-  try {
-    const args = ["diff", ...(staged ? ["--staged"] : []), "--", filePath];
-    const output = git(args, workingDir, {
-      stdio: "pipe",
-      maxBuffer: 10 * 1024 * 1024, // 10MB
-    });
-    return output;
-  } catch {
-    // Regular `git diff` exits 0 even with changes; a non-zero exit means a
-    // real error (with empty stdout), so "" matches the old `|| true` result.
-    return "";
+  assertPathArgument(filePath);
+  const root = resolve(workingDir);
+  const target = resolve(root, filePath);
+  if (!isContainedPath(target, root)) {
+    throw new Error("Refusing to diff a path outside the repository");
   }
+  const args = ["diff", ...(staged ? ["--staged"] : []), "--", filePath];
+  return git(args, workingDir);
+}
+
+function relativeInside(target: string, root: string): string | null {
+  const norm = (p: string) => {
+    const r = resolve(p);
+    return isWindows ? r.toLowerCase() : r;
+  };
+  const rel = relative(norm(root), norm(target));
+  if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
+    return rel;
+  }
+  return null;
+}
+
+function isContainedPath(target: string, root: string): boolean {
+  const rel = relativeInside(target, root);
+  return rel !== null && rel !== "";
 }
 
 /**
- * Stage a file
+ * Stage a file (pathspec always follows `--`)
  */
 export function stageFile(workingDir: string, filePath: string): void {
-  git(["add", "--", filePath], workingDir);
+  assertPathArgument(filePath);
+  git(["add", "--", filePath], expandHome(workingDir));
 }
 
 /**
- * Stage all files
+ * Stage all files in this checkout
  */
 export function stageAll(workingDir: string): void {
-  git(["add", "-A"], workingDir);
+  git(["add", "-A"], expandHome(workingDir));
 }
 
 /**
  * Unstage a file
  */
 export function unstageFile(workingDir: string, filePath: string): void {
-  git(["reset", "HEAD", "--", filePath], workingDir);
+  assertPathArgument(filePath);
+  git(["reset", "HEAD", "--", filePath], expandHome(workingDir));
 }
 
 /**
- * Unstage all files
+ * Unstage all files in this checkout
  */
 export function unstageAll(workingDir: string): void {
-  git(["reset", "HEAD"], workingDir);
+  git(["reset", "HEAD"], expandHome(workingDir));
 }
 
 /**
- * Discard changes to a file (checkout for tracked, delete for untracked)
+ * Discard changes to ONE explicit file (checkout for tracked, unlink for
+ * untracked). Refuses paths outside the checkout, the checkout root itself,
+ * directories, pathspec globs/magic, and symlinked-parent escapes.
  */
 export function discardChanges(workingDir: string, filePath: string): void {
-  // Containment guard: `filePath` must resolve to a path INSIDE the repo. The
-  // tracked branch (`git checkout -- <file>`) is already repo-scoped by git, but
-  // the untracked branch unlinkSync(join(workingDir, filePath)) would otherwise
-  // delete an arbitrary file via an absolute path or `../` traversal (the route
-  // is reachable directly, not only from the status-derived UI). Reject anything
-  // that escapes the working dir before running either destructive op.
-  const root = resolve(workingDir);
-  const target = resolve(workingDir, filePath);
-  if (target !== root && !target.startsWith(root + sep)) {
+  if (
+    typeof filePath !== "string" ||
+    filePath.length === 0 ||
+    filePath.includes("\0") ||
+    filePath.endsWith("/") ||
+    filePath.endsWith("\\")
+  ) {
     throw new Error("Refusing to discard a path outside the repository");
   }
 
-  // Check if file is tracked by git
-  try {
-    git(["ls-files", "--error-unmatch", filePath], workingDir, {
-      stdio: "pipe",
-    });
-    // File is tracked - use checkout
-    git(["checkout", "--", filePath], workingDir);
-  } catch {
-    // File is untracked - delete it
-    unlinkSync(join(workingDir, filePath));
+  // Literal single file only: never let git expand globs or pathspec magic into
+  // a multi-file checkout, and never treat "." (the checkout root) as a file.
+  if (
+    /[*?[]/.test(filePath) ||
+    filePath.startsWith(":(") ||
+    filePath.startsWith("!:")
+  ) {
+    throw new Error(
+      "Refusing to discard a non-literal path; specify a single file"
+    );
   }
+
+  // Containment guard: `filePath` must resolve to a path strictly INSIDE the
+  // checkout. `target !== root` refuses "." / root itself.
+  const root = resolve(workingDir);
+  const target = resolve(root, filePath);
+  if (!isContainedPath(target, root)) {
+    throw new Error("Refusing to discard a path outside the repository");
+  }
+
+  // Refuse directories when present on disk (a tracked directory pathspec would
+  // otherwise discard every file beneath it).
+  try {
+    if (statSync(target).isDirectory()) {
+      throw new Error(
+        "Refusing to discard a directory; specify a single file path"
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Refusing to discard")) {
+      throw err;
+    }
+    // Missing on disk (e.g. a deleted tracked file) — git probe below decides.
+  }
+
+  // Check if file is tracked by git
+  let tracked = false;
+  try {
+    git(["ls-files", "--error-unmatch", filePath], workingDir);
+    tracked = true;
+  } catch {
+    tracked = false;
+  }
+
+  if (tracked) {
+    // Tracked file - restore worktree from index. A non-zero checkout exit
+    // throws here and is NEVER misreported as a successful discard.
+    git(["checkout", "--", filePath], workingDir);
+    return;
+  }
+
+  // Untracked file - delete it. Verify its real parent directory is still inside
+  // the checkout's real root so a symlinked/junction parent cannot redirect
+  // unlink() to an external file. (Checks the parent, not the leaf, so unlinking
+  // a symlink itself is allowed.)
+  try {
+    const realRoot = realpathSync(root);
+    const realParent = realpathSync(dirname(target));
+    if (relativeInside(realParent, realRoot) === null) {
+      throw new Error("Refusing to discard a path outside the repository");
+    }
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      err.message.includes("outside the repository")
+    ) {
+      throw err;
+    }
+    // Parent missing on disk — unlinkSync below fails honestly if target exists.
+  }
+  unlinkSync(target);
 }
 
 /**
@@ -350,9 +467,7 @@ export function discardChanges(workingDir: string, filePath: string): void {
  */
 export function isGitRepo(workingDir: string): boolean {
   try {
-    git(["rev-parse", "--git-dir"], expandHome(workingDir), {
-      stdio: "pipe",
-    });
+    git(["rev-parse", "--git-dir"], expandHome(workingDir));
     return true;
   } catch {
     return false;
@@ -361,7 +476,7 @@ export function isGitRepo(workingDir: string): boolean {
 
 /**
  * Resolve one branch/ref to the exact commit Stoa will authorize. Returning null
- * keeps approval callers fail-closed when Git is unavailable or the ref is
+ * keeps callers fail-closed when Git is unavailable or the ref is
  * malformed/missing. `--end-of-options` prevents an option-shaped ref from being
  * interpreted as Git argv even though the process itself is spawned without a
  * shell.
@@ -382,8 +497,7 @@ export function resolveGitCommit(
         "--end-of-options",
         `${ref}^{commit}`,
       ],
-      expandHome(workingDir),
-      { stdio: "pipe" }
+      expandHome(workingDir)
     )
       .trim()
       .toLowerCase();
@@ -409,7 +523,10 @@ export function getGitRoot(workingDir: string): string {
  */
 export function isMainBranch(workingDir: string): boolean {
   try {
-    const branch = git(["branch", "--show-current"], workingDir).trim();
+    const branch = git(
+      ["branch", "--show-current"],
+      expandHome(workingDir)
+    ).trim();
     return branch === "main" || branch === "master";
   } catch {
     return false;
@@ -417,47 +534,68 @@ export function isMainBranch(workingDir: string): boolean {
 }
 
 /**
- * Create a new branch and switch to it
- */
-/**
  * Conservative git branch-name validation. Rejects an option-shaped name (leading
- * `-`, which `git checkout -b` would read as a flag), whitespace/control chars,
- * `..`, a trailing `/` or `.lock`, and git's forbidden chars (`~^:?*[` + backslash).
+ * `-`), whitespace/control chars, `..`, leading/trailing dots or slashes,
+ * `.lock` components, `@{`, and git's forbidden chars (`~^:?*[` + backslash).
  * Pure — unit-testable.
  */
 export function isValidBranchName(name: string): boolean {
   if (!name || name.startsWith("-")) return false;
-  if (name.includes("..") || name.endsWith("/") || name.endsWith(".lock")) {
+  if (
+    name.startsWith(".") ||
+    name.startsWith("/") ||
+    name.endsWith(".") ||
+    name.endsWith("/") ||
+    name.includes("..") ||
+    name.includes("//") ||
+    name.includes("/.") ||
+    name.includes("@{") ||
+    name.split("/").some((part) => part.endsWith(".lock"))
+  ) {
     return false;
   }
-  // eslint-disable-next-line no-control-regex
+
   return !/[\x00-\x20~^:?*[\\]/.test(name);
 }
 
+/**
+ * Create a new branch and switch to it
+ */
 export function createBranch(workingDir: string, branchName: string): void {
-  // Defense in depth: a `-`-leading name would be parsed by git as a flag even
-  // though execFile uses an argv array. Reject it before spawning git.
-  if (!isValidBranchName(branchName)) {
-    throw new Error(`Invalid branch name: ${branchName}`);
+  if (typeof branchName !== "string" || !isValidBranchName(branchName)) {
+    throw new Error(`Invalid branch name: ${String(branchName)}`);
   }
-  git(["checkout", "-b", branchName], workingDir);
+  git(["checkout", "-b", branchName], expandHome(workingDir));
 }
 
 /**
- * Commit staged changes
+ * Commit staged changes in this checkout
  */
 export function commit(workingDir: string, message: string): string {
-  return git(["commit", "-m", message], workingDir);
+  if (
+    typeof message !== "string" ||
+    !message.trim() ||
+    message.includes("\0")
+  ) {
+    throw new Error("Commit message is required");
+  }
+  return git(["commit", "-m", message], expandHome(workingDir));
 }
 
 /**
- * Push to remote
+ * Push current branch to remote
  */
 export function push(workingDir: string, setUpstream = false): string {
-  const branch = git(["branch", "--show-current"], workingDir).trim();
+  const cwd = expandHome(workingDir);
+  const branch = git(["branch", "--show-current"], cwd).trim();
+  if (!branch || !isValidBranchName(branch)) {
+    throw new Error(
+      "Cannot push: detached HEAD or invalid current branch name"
+    );
+  }
 
   const args = setUpstream ? ["push", "-u", "origin", branch] : ["push"];
-  return git(args, workingDir);
+  return git(args, cwd, { timeout: 120_000 });
 }
 
 /**
@@ -465,9 +603,7 @@ export function push(workingDir: string, setUpstream = false): string {
  */
 export function hasUpstream(workingDir: string): boolean {
   try {
-    git(["rev-parse", "--abbrev-ref", "@{upstream}"], workingDir, {
-      stdio: "pipe",
-    });
+    git(["rev-parse", "--abbrev-ref", "@{upstream}"], expandHome(workingDir));
     return true;
   } catch {
     return false;
@@ -479,7 +615,7 @@ export function hasUpstream(workingDir: string): boolean {
  */
 export function getRemoteUrl(workingDir: string): string | null {
   try {
-    return git(["remote", "get-url", "origin"], workingDir).trim();
+    return git(["remote", "get-url", "origin"], expandHome(workingDir)).trim();
   } catch {
     return null;
   }
@@ -494,8 +630,7 @@ export function getDefaultBranch(workingDir: string): string {
     // Try to get from remote
     const output = git(
       ["symbolic-ref", "refs/remotes/origin/HEAD"],
-      resolvedWorkingDir,
-      { stdio: "pipe" }
+      resolvedWorkingDir
     ).trim();
     return output
       .replace("refs/remotes/origin/", "")
@@ -503,23 +638,25 @@ export function getDefaultBranch(workingDir: string): string {
   } catch {
     for (const candidate of ["main", "master"]) {
       try {
-        git(["rev-parse", "--verify", candidate], resolvedWorkingDir, {
-          stdio: "pipe",
-        });
+        git(
+          ["rev-parse", "--verify", "--quiet", "--end-of-options", candidate],
+          resolvedWorkingDir
+        );
         return candidate;
       } catch {
         // Try the next conventional default name.
       }
     }
     try {
-      const current = git(["branch", "--show-current"], resolvedWorkingDir, {
-        stdio: "pipe",
-      }).trim();
+      const current = git(
+        ["branch", "--show-current"],
+        resolvedWorkingDir
+      ).trim();
       if (current) return current;
     } catch {
       // Fall through to the stable default below.
     }
-    // No origin/HEAD configured — matches the old `|| echo 'refs/heads/main'`
+    // No origin/HEAD configured — default label.
     return "main";
   }
 }

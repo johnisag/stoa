@@ -6,22 +6,43 @@ import {
   resolveRealSandboxedPath,
 } from "@/lib/api-security";
 
+/**
+ * POST /api/git/discard
+ *
+ * Destructive single-file operation. Requires explicit `path` and `file`
+ * strings (never a bulk/all-files mode). `file` is validated and contained to
+ * one literal path inside the checkout by `discardChanges` before any git
+ * checkout or unlink runs. Callers with an explicit confirmation flag must
+ * pass `confirm: true` (an explicit `confirm: false` is refused).
+ */
 export async function POST(request: NextRequest) {
   const parsed = await parseJsonBody<{
-    path?: string;
-    file?: string;
+    path?: unknown;
+    file?: unknown;
+    confirm?: unknown;
   }>(request);
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.data;
-  const { path: rawPath, file } = body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+  }
 
-  if (!rawPath) {
+  const { path: rawPath, file, confirm } = body;
+
+  if (typeof rawPath !== "string" || !rawPath || rawPath.includes("\0")) {
     return NextResponse.json({ error: "Path is required" }, { status: 400 });
   }
 
-  if (!file) {
+  if (typeof file !== "string" || !file) {
     return NextResponse.json({ error: "File is required" }, { status: 400 });
+  }
+
+  if (confirm !== undefined && confirm !== true) {
+    return NextResponse.json(
+      { error: "Explicit confirmation is required to discard changes" },
+      { status: 400 }
+    );
   }
 
   const expandedPath = expandPath(rawPath);

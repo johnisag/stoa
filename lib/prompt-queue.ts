@@ -73,10 +73,19 @@ export function peekPrompt(sessionId: string): string | null {
   return queues.get(sessionId)?.[0] ?? null;
 }
 
-/** Remove + return the next prompt, or null if empty. Prunes empty queues. */
-export function dequeuePrompt(sessionId: string): string | null {
+/**
+ * Remove + return the next prompt, or null if empty. Prunes empty queues.
+ * When `expectedText` is given (the text the caller actually pasted), only
+ * dequeues if item 0 still matches — so a slow paste completing after the
+ * client removed/reordered the head never drops a DIFFERENT prompt.
+ */
+export function dequeuePrompt(
+  sessionId: string,
+  expectedText?: string
+): string | null {
   const q = queues.get(sessionId);
   if (!q || q.length === 0) return null;
+  if (expectedText !== undefined && q[0] !== expectedText) return null;
   const next = q.shift() ?? null;
   if (q.length === 0) queues.delete(sessionId);
   return next;

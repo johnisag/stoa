@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "fs";
-import { tmpdir } from "os";
-import { join } from "path";
 import {
   isLoopbackAddress,
   isTailscaleAddress,
@@ -11,7 +8,6 @@ import {
   safeRedirectPath,
   decideHttpAuth,
   decideWsAuth,
-  readSharedOrigins,
   COOKIE_NAME,
 } from "../lib/auth";
 
@@ -225,86 +221,109 @@ describe("decideHttpAuth", () => {
   });
 });
 
-describe("decideHttpAuth — #46/#49 scoped tokens (injected resolver)", () => {
+describe("decideHttpAuth — admin device tokens (injected resolver)", () => {
   // A remote (non-loopback) caller so the token path is exercised, not the trust.
   const base = {
     serverToken: TOKEN,
     trustLoopback: false,
     remoteAddr: "203.0.113.9",
-    // The injected DB-token resolver: "obs-tok" → observer, "adm-tok" → admin.
-    resolveScope: (t: string) =>
-      t === "obs-tok"
-        ? ("observer" as const)
-        : t === "adm-tok"
-          ? ("admin" as const)
-          : null,
+    // The injected device-token resolver: only live admin tokens resolve.
+    resolveScope: (t: string) => (t === "dev-tok" ? ("admin" as const) : null),
   };
 
-  it("the master token still resolves to admin (resolver not consulted)", () => {
+  it("the server token resolves to admin (resolver not consulted)", () => {
+    const resolveScope = vi.fn(() => "admin" as const);
     expect(
-      decideHttpAuth({ ...base, cookieHeader: `stoa_token=${TOKEN}` })
+      decideHttpAuth({
+        ...base,
+        resolveScope,
+        cookieHeader: `${COOKIE_NAME}=${TOKEN}`,
+      })
+    ).toEqual({ type: "allow", scope: "admin" });
+    expect(resolveScope).not.toHaveBeenCalled();
+  });
+
+  it("a valid device token via cookie → allow with scope admin", () => {
+    expect(
+      decideHttpAuth({ ...base, cookieHeader: `${COOKIE_NAME}=dev-tok` })
     ).toEqual({ type: "allow", scope: "admin" });
   });
 
-  it("a DB observer token → allow with scope observer", () => {
-    expect(
-      decideHttpAuth({ ...base, cookieHeader: "stoa_token=obs-tok" })
-    ).toEqual({ type: "allow", scope: "observer" });
-  });
-
-  it("a DB admin token → allow with scope admin (via Bearer)", () => {
-    expect(decideHttpAuth({ ...base, authHeader: "Bearer adm-tok" })).toEqual({
+  it("a valid device token via Bearer header → allow with scope admin", () => {
+    expect(decideHttpAuth({ ...base, authHeader: "Bearer dev-tok" })).toEqual({
       type: "allow",
       scope: "admin",
     });
   });
 
-  it("a ?token= observer → bootstrap carries the presented token + its scope", () => {
-    expect(decideHttpAuth({ ...base, queryToken: "obs-tok" })).toEqual({
+  it("a valid ?token= device token → bootstrap with set-cookie token and admin scope", () => {
+    expect(decideHttpAuth({ ...base, queryToken: "dev-tok" })).toEqual({
       type: "bootstrap",
-      token: "obs-tok",
-      scope: "observer",
+      token: "dev-tok",
+      scope: "admin",
     });
   });
 
-  it("a token the resolver rejects → deny", () => {
-    expect(
-      decideHttpAuth({ ...base, cookieHeader: "stoa_token=ghost" })
-    ).toEqual({ type: "deny" });
+  it("a token the resolver rejects → deny on cookie, bearer, and query", () => {
+    for (const presented of [
+      { cookieHeader: `${COOKIE_NAME}=ghost` },
+      { authHeader: "Bearer ghost" },
+      { queryToken: "ghost" },
+    ]) {
+      expect(decideHttpAuth({ ...base, ...presented })).toEqual({
+        type: "deny",
+      });
+    }
   });
 });
 
-describe("decideWsAuth — #46/#49 scoped tokens carry scope for the caller's terminal gate", () => {
+describe("decideWsAuth — admin device tokens and origin gating", () => {
   const base = {
     serverToken: TOKEN,
     host: "stoa.local",
     allowedOrigins: [] as string[],
     trustLoopback: false,
     remoteAddr: "203.0.113.9",
-    resolveScope: (t: string) =>
-      t === "obs-tok" ? ("observer" as const) : null,
+    resolveScope: (t: string) => (t === "dev-tok" ? ("admin" as const) : null),
   };
 
-  it("an observer token is allowed at the WS gate with scope observer (the caller then blocks /ws/terminal)", () => {
+  it("a valid admin device token cookie is allowed at the WS gate with scope admin", () => {
     expect(
-      decideWsAuth({ ...base, cookieHeader: "stoa_token=obs-tok" })
-    ).toEqual({ type: "allow", scope: "observer" });
-  });
-
-  it("the master token → admin", () => {
-    expect(
-      decideWsAuth({ ...base, cookieHeader: `stoa_token=${TOKEN}` })
+      decideWsAuth({ ...base, cookieHeader: `${COOKIE_NAME}=dev-tok` })
     ).toEqual({ type: "allow", scope: "admin" });
   });
 
-  it("origin denial still precedes the token/scope check", () => {
+  it("a rejected device token is denied with reason token", () => {
+    expect(
+      decideWsAuth({ ...base, cookieHeader: `${COOKIE_NAME}=revoked-tok` })
+    ).toEqual({ type: "deny", reason: "token" });
+  });
+
+  it("the server token → admin", () => {
+    expect(
+      decideWsAuth({ ...base, cookieHeader: `${COOKIE_NAME}=${TOKEN}` })
+    ).toEqual({ type: "allow", scope: "admin" });
+  });
+
+  it("origin denial still precedes the token check (even for a valid cookie)", () => {
     expect(
       decideWsAuth({
         ...base,
         origin: "https://evil.example",
-        cookieHeader: "stoa_token=obs-tok",
+        cookieHeader: `${COOKIE_NAME}=dev-tok`,
       })
     ).toEqual({ type: "deny", reason: "origin" });
+  });
+
+  it("an explicitly allowlisted Origin passes the Origin gate", () => {
+    expect(
+      decideWsAuth({
+        ...base,
+        allowedOrigins: ["https://stoa.example.com"],
+        origin: "https://stoa.example.com",
+        cookieHeader: `${COOKIE_NAME}=dev-tok`,
+      })
+    ).toEqual({ type: "allow", scope: "admin" });
   });
 });
 
@@ -410,53 +429,5 @@ describe("getServerToken (env resolution)", () => {
     process.env.STOA_TOKEN = "env-token-123";
     const { getServerToken } = await import("../lib/auth");
     expect(getServerToken()).toBe("env-token-123");
-  });
-});
-
-// share (#11): the tunnel origin `stoa share` registers in ~/.stoa/shared-origins is
-// read live and unioned into the WS origin allowlist (server.ts), so a share started
-// after the server needs no restart. Without it, the tunnel origin is CSWSH-denied.
-describe("readSharedOrigins (stoa share origin registry)", () => {
-  let dir: string;
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "stoa-origins-"));
-  });
-  afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  it("reads one origin per line, trimmed, blanks dropped", () => {
-    const f = join(dir, "shared-origins");
-    writeFileSync(f, "https://a.ts.net\n  https://b.trycloudflare.com  \n\n");
-    expect(readSharedOrigins(f)).toEqual([
-      "https://a.ts.net",
-      "https://b.trycloudflare.com",
-    ]);
-  });
-
-  it("a missing/unreadable file is [] (fail-safe: unknown origins stay denied)", () => {
-    expect(readSharedOrigins(join(dir, "nope"))).toEqual([]);
-    expect(readSharedOrigins(dir)).toEqual([]); // a directory → read throws → []
-  });
-
-  it("registration is what admits the tunnel origin — unregistered is CSWSH-denied even with a valid cookie", () => {
-    const tunnel = "https://my-box.tail1a2b.ts.net";
-    const base = {
-      serverToken: "tok",
-      trustLoopback: false, // the loopback bypass is off (as `stoa share` requires)
-      host: "localhost:3011",
-      origin: tunnel,
-      cookieHeader: `${COOKIE_NAME}=tok`,
-    };
-    // registered → allowed
-    expect(decideWsAuth({ ...base, allowedOrigins: [tunnel] })).toEqual({
-      type: "allow",
-      scope: "admin",
-    });
-    // NOT registered → denied on origin BEFORE the token is even considered
-    expect(decideWsAuth({ ...base, allowedOrigins: [] })).toEqual({
-      type: "deny",
-      reason: "origin",
-    });
   });
 });

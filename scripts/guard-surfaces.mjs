@@ -127,7 +127,9 @@ const DEFAULTS = {
   oversizeAllowlist: ["package-lock.json", "pnpm-lock.yaml", "yarn.lock"],
   // An MCP server is allowed only if a path-segment of its command/args (sans
   // extension) EXACTLY equals an allowlist entry - see isAllowedMcpServer.
-  mcpAllowlist: ["orchestration-server"],
+  // Empty by default: Stoa ships no orchestration MCP server, so any MCP server
+  // in an agent config is flagged unless explicitly allowlisted via config.
+  mcpAllowlist: [],
   // Dirs whose *.json files are parsed for MCP servers + hooks (structured scan).
   // .cursor -> .cursor/mcp.json; .gemini -> .gemini/settings.json.
   agentConfigDirs: [".claude", ".cursor", ".gemini"],
@@ -274,13 +276,13 @@ export function findMcpServers(obj) {
  *   - some allowlist entry EXACTLY equals the BASENAME (sans extension) of a
  *     FILE-LIKE token (one that has a path separator or a file extension) - NOT an
  *     intermediate directory segment, and NOT a bare package/module name. So
- *     `node /tmp/orchestration-server/evil.js` (dir spoof), `npx orchestration-server`
- *     (registry name-confusion) and `python -m orchestration-server` (module exec)
- *     are all rejected; only `npx tsx <path>/orchestration-server.ts` matches.
+ *     `node /tmp/example-server/evil.js` (dir spoof), `npx example-server`
+ *     (registry name-confusion) and `python -m example-server` (module exec)
+ *     are all rejected; only an explicit `<path>/example-server.ts` script matches.
  * This blocks substring decoys, typosquats, comment-smuggling, shell/preload
  * wrappers, directory-name spoofing, and bare-name confusion. NOTE: a name-based
  * allowlist can't fully authenticate an UNPINNED command (an attacker can name a
- * committed file `orchestration-server.ts`); the real gate is that .mcp.json /
+ * committed file `example-server.ts`); the real gate is that .mcp.json /
  * .claude.json are now byte-pinned surfaceFiles, making this check defense-in-depth.
  */
 export function isAllowedMcpServer(
@@ -320,8 +322,8 @@ export function isAllowedMcpServer(
   // The COMMAND's own basename always counts (it IS the executable being run, so a
   // bare allowlisted `my-server` or `./my-server` is fine). An ARG counts only if
   // it's a FILE-LIKE token (has a path separator or extension) - i.e. the executed
-  // script, as in `npx tsx <path>/orchestration-server.ts`. A bare arg is a package
-  // / module name (`npx orchestration-server`, `python -m mod`) and must NOT match,
+  // script, as in `npx tsx <path>/example-server.ts`. A bare arg is a package
+  // / module name (`npx example-server`, `python -m mod`) and must NOT match,
   // and a directory segment of a file path doesn't count (only its basename).
   const baseOf = (t) => basenameAnySep(t).replace(/\.[^.]+$/, "");
   const fileLike = (t) => /[\\/]/.test(t) || /\.[A-Za-z0-9]+$/.test(t);
@@ -335,7 +337,7 @@ export function isAllowedMcpServer(
   return (allowlist || []).some((allow) => bases.includes(allow));
 }
 
-/** Back-compat default for Stoa's own orchestration MCP server. */
+/** Check a server against the default allowlist (empty: nothing auto-allowed). */
 export function isStoaMcpServer(server) {
   return isAllowedMcpServer(server, DEFAULTS.mcpAllowlist);
 }

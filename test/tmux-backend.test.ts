@@ -51,7 +51,6 @@ import {
 
 const tb = new TmuxBackend(async () => true);
 const last = () => execCalls[execCalls.length - 1];
-const lastExecFile = () => execFileCalls[execFileCalls.length - 1];
 beforeEach(() => {
   execCalls.length = 0;
   execFileCalls.length = 0;
@@ -182,118 +181,6 @@ describe("TmuxBackend command construction (macOS/Linux path)", () => {
       "claude",
     ]);
   });
-
-  it("create: replacement env keeps values out of the shell command", async () => {
-    const secret = String.raw`sk-ant-$(touch /tmp/nope);"'value`;
-    await tb.create({
-      name: "supervisor-1",
-      cwd: "/repo",
-      command: "ignored legacy command",
-      binary: "/usr/local/bin/node",
-      args: ["/app/broker.js", "arg'quoted"],
-      env: { PATH: "/usr/local/bin:/usr/bin", ANTHROPIC_API_KEY: secret },
-      envMode: "replace",
-    });
-
-    const createArgs = execFileCalls[1]?.args ?? [];
-    expect(createArgs).toContain(`ANTHROPIC_API_KEY=${secret}`);
-    const shellCommand = createArgs.at(-1) ?? "";
-    expect(shellCommand).toBe(
-      `exec 'env' -i PATH="$PATH" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" '/usr/local/bin/node' '/app/broker.js' 'arg'\\''quoted'`
-    );
-    expect(shellCommand).not.toContain(secret);
-    expect(shellCommand).not.toContain("ignored legacy command");
-  });
-
-  it("create: pre-3.2 tmux sets env by argv before securely respawning", async () => {
-    const legacyTb = new TmuxBackend(async () => false);
-    const secret = String.raw`sk-ant-$(touch /tmp/nope);"'value`;
-    await legacyTb.create({
-      name: "legacy-supervisor",
-      cwd: "/repo",
-      command: "ignored legacy command",
-      binary: "/usr/local/bin/node",
-      args: ["/app/broker.js", "arg'quoted"],
-      env: { PATH: "/usr/local/bin:/usr/bin", ANTHROPIC_API_KEY: secret },
-      envMode: "replace",
-    });
-
-    expect(execCalls).toHaveLength(0);
-    expect(execFileCalls).toEqual([
-      { file: "tmux", args: ["set", "-g", "mouse", "on"] },
-      {
-        file: "tmux",
-        args: [
-          "new-session",
-          "-d",
-          "-s",
-          "legacy-supervisor",
-          "-c",
-          "/repo",
-          expect.stringMatching(
-            /^exec 'env' -i '.+' -e 'setInterval\(\(\) => \{\}, 2147483647\)'$/
-          ),
-        ],
-      },
-      {
-        file: "tmux",
-        args: [
-          "set-environment",
-          "-t",
-          "legacy-supervisor",
-          "PATH",
-          "/usr/local/bin:/usr/bin",
-        ],
-      },
-      {
-        file: "tmux",
-        args: [
-          "set-environment",
-          "-t",
-          "legacy-supervisor",
-          "ANTHROPIC_API_KEY",
-          secret,
-        ],
-      },
-      {
-        file: "tmux",
-        args: [
-          "respawn-pane",
-          "-k",
-          "-t",
-          "legacy-supervisor",
-          "-c",
-          "/repo",
-          `exec 'env' -i PATH="$PATH" ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" '/usr/local/bin/node' '/app/broker.js' 'arg'\\''quoted'`,
-        ],
-      },
-    ]);
-    expect(execFileCalls[1]?.args.join(" ")).not.toContain(secret);
-    expect(execFileCalls.at(-1)?.args.join(" ")).not.toContain(secret);
-  });
-
-  it("create: replacement env requires structured argv and safe variable names", async () => {
-    await expect(
-      tb.create({
-        name: "supervisor-no-binary",
-        cwd: "/repo",
-        command: "node broker.js",
-        envMode: "replace",
-      })
-    ).rejects.toThrow("require structured binary/args");
-    await expect(
-      tb.create({
-        name: "supervisor-bad-env",
-        cwd: "/repo",
-        command: "",
-        binary: "node",
-        env: { "BAD-NAME": "value" },
-        envMode: "replace",
-      })
-    ).rejects.toThrow("Invalid environment variable name");
-    expect(execFileCalls).toHaveLength(0);
-  });
-
   it("capture: visible screen vs N scrollback lines", async () => {
     await tb.capture("claude-1");
     expect(last()).toBe('tmux capture-pane -t "claude-1" -p 2>/dev/null');

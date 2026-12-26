@@ -1,79 +1,34 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  Loader2,
-  Pause,
-  Pencil,
-  Play,
-  Archive,
-  Trash2,
-  Ban,
-  Zap,
-  AlertTriangle,
-} from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Play, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ShimmeringLoader } from "@/components/ui/skeleton";
-import { useConfirm } from "@/components/ConfirmProvider";
-import type {
-  ScheduleDefinition,
-  ScheduleOccurrence,
-} from "@/lib/schedule-contract";
+import type { TaskDefinition } from "@/lib/schedule-contract";
 import {
-  ENABLE_APPROVAL_NOTE,
+  AUTO_APPROVE_OFF_NOTE,
   MISSED_POLICY_LABELS,
   MISSED_POLICY_NOTES,
-  occurrenceStatusLabel,
-  RUN_STATUS_NOTES,
   describeCadence,
-  describeNextRun,
   describeTarget,
   formatInstant,
+  occurrenceStatusLabel,
+  occurrenceStatusNote,
   type TargetNameLookups,
 } from "@/lib/schedule-form";
 import {
-  ScheduleApiError,
-  isOccurrenceActive,
-  newScheduleIdempotencyKey,
-  useScheduleQuery,
-  useScheduleRunsQuery,
-  useSetScheduleEnabled,
-  useRunScheduleNow,
-  useCancelScheduleOccurrence,
-  useArchiveSchedule,
-  useDeleteSchedule,
-} from "@/data/schedules/queries";
+  TaskApiError,
+  flattenOccurrencePages,
+  newTaskIdempotencyKey,
+  useDeleteTask,
+  usePauseTask,
+  useResumeTask,
+  useRunTaskNow,
+  useTaskOccurrencesQuery,
+  useTaskQuery,
+} from "@/data/tasks/queries";
 
-export interface TaskDetailProps {
-  scheduleId: string;
-  /** The deep-linked (or conflict-linked) occurrence to reveal. */
-  highlightOccurrenceId: string | null;
-  /** Set the highlighted occurrence (the conflict banner's link). */
-  onHighlight: (occurrenceId: string) => void;
-  lookups: TargetNameLookups;
-  onOpenSession?: (sessionId: string) => void;
-  onBack: () => void;
-  onEdit: (schedule: ScheduleDefinition) => void;
-  onAnnounce: (message: string) => void;
-  /** Called after archive/delete removed the task from the list. */
-  onRemoved: (taskId: string) => void;
-}
-
-function errorMessage(err: unknown): string {
-  if (err instanceof ScheduleApiError) return err.message;
-  return typeof navigator !== "undefined" && navigator.onLine === false
-    ? "Offline — try again when you are back online."
-    : "The request failed.";
-}
-
-/**
- * One task's detail (SCH-UI-002/003/004/005): the definition with its exact
- * controls, and the immutable occurrence history with precise status labels,
- * each occurrence's version and links.
- */
 export function TaskDetail({
-  scheduleId,
+  taskId,
   highlightOccurrenceId,
   onHighlight,
   lookups,
@@ -82,514 +37,347 @@ export function TaskDetail({
   onEdit,
   onAnnounce,
   onRemoved,
-}: TaskDetailProps) {
-  const confirm = useConfirm();
-  const {
-    data: schedule,
-    isLoading,
-    isError,
-    refetch,
-  } = useScheduleQuery(scheduleId);
-  const runsQuery = useScheduleRunsQuery(scheduleId);
-  const runs = runsQuery.data?.pages.flatMap((page) => page.runs) ?? [];
+}: {
+  taskId: string;
+  highlightOccurrenceId: string | null;
+  onHighlight: (occurrenceId: string | null) => void;
+  lookups: TargetNameLookups;
+  onOpenSession?: (sessionId: string) => void;
+  onBack: () => void;
+  onEdit: (task: TaskDefinition) => void;
+  onAnnounce: (message: string) => void;
+  onRemoved: () => void;
+}) {
+  const taskQuery = useTaskQuery(taskId);
+  const occQuery = useTaskOccurrencesQuery(taskId);
+  const pause = usePauseTask();
+  const resume = useResumeTask();
+  const runNow = useRunTaskNow();
+  const remove = useDeleteTask();
 
-  const enabled = useSetScheduleEnabled();
-  const runNow = useRunScheduleNow();
-  const cancelRun = useCancelScheduleOccurrence();
-  const archive = useArchiveSchedule();
-  const remove = useDeleteSchedule();
+  const [error, setError] = useState<string | null>(null);
+  const [overlapId, setOverlapId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [conflictOccurrenceId, setConflictOccurrenceId] = useState<
-    string | null
-  >(null);
-  const runNowKeyRef = useRef<string | null>(null);
-  const runNowPendingRef = useRef(0);
-
-  /** Show the failure — and on a stale version refresh the task at once, so
-   * the next click carries the current version instead of failing until the
-   * next poll. */
-  function reportActionError(err: unknown) {
-    if (err instanceof ScheduleApiError && err.code === "REVISION_CONFLICT") {
-      void refetch();
-    }
-    setActionError(errorMessage(err));
-  }
-
-  // Deep link / conflict link: reveal the targeted occurrence once its row is
-  // on screen. A row never re-scrolls on an unrelated poll.
-  const lastScrolledRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!highlightOccurrenceId || runs.length === 0) return;
-    if (lastScrolledRef.current === highlightOccurrenceId) return;
-    const el = document.getElementById(`occ-${highlightOccurrenceId}`);
-    if (el && typeof el.scrollIntoView === "function") {
-      el.scrollIntoView({ block: "center" });
-      lastScrolledRef.current = highlightOccurrenceId;
+    setConfirmDelete(false);
+    setError(null);
+    setOverlapId(null);
+  }, [taskId]);
+
+  const task = taskQuery.data;
+  const occurrences = flattenOccurrencePages(occQuery.data);
+
+  function messageOf(err: unknown, fallback: string): string {
+    return err instanceof Error && err.message ? err.message : fallback;
+  }
+
+  async function handlePause() {
+    if (!task) return;
+    setError(null);
+    try {
+      await pause.mutateAsync({ id: task.id, version: task.version });
+      onAnnounce("Task paused — future timer fires stopped");
+    } catch (err) {
+      setError(messageOf(err, "Failed to pause task"));
     }
-  }, [highlightOccurrenceId, runs.length]);
-
-  function handleToggleEnabled(next: boolean) {
-    if (!schedule) return;
-    setActionError(null);
-    enabled.mutate(
-      { id: schedule.id, version: schedule.version, enabled: next },
-      {
-        onSuccess: (updated) => {
-          onAnnounce(updated.enabled ? "Task enabled" : "Task paused");
-        },
-        onError: reportActionError,
-      }
-    );
   }
 
-  function handleRunNow() {
-    if (!schedule) return;
-    setActionError(null);
-    setConflictOccurrenceId(null);
-    const idempotencyKey = runNowKeyRef.current ?? newScheduleIdempotencyKey();
-    runNowKeyRef.current = idempotencyKey;
-    runNowPendingRef.current += 1;
-    void runNow
-      .mutateAsync({ id: schedule.id, idempotencyKey })
-      .then(({ created }) => {
-        onAnnounce(created ? "Run started" : "Run already started");
-      })
-      .catch((err) => {
-        if (
-          err instanceof ScheduleApiError &&
-          err.code === "OVERLAP_CONFLICT" &&
-          err.activeOccurrenceId
-        ) {
-          setConflictOccurrenceId(err.activeOccurrenceId);
-          return;
-        }
-        reportActionError(err);
-      })
-      .finally(() => {
-        runNowPendingRef.current -= 1;
-        if (runNowPendingRef.current === 0) runNowKeyRef.current = null;
+  async function handleResume() {
+    if (!task) return;
+    setError(null);
+    try {
+      await resume.mutateAsync({ id: task.id, version: task.version });
+      onAnnounce("Task resumed from the next future time");
+    } catch (err) {
+      setError(messageOf(err, "Failed to resume task"));
+    }
+  }
+
+  async function handleRunNow() {
+    if (!task) return;
+    setError(null);
+    setOverlapId(null);
+    try {
+      const { occurrence } = await runNow.mutateAsync({
+        id: task.id,
+        idempotencyKey: newTaskIdempotencyKey(),
+        version: task.version,
       });
-  }
-
-  async function handleArchive() {
-    if (!schedule) return;
-    const ok = await confirm({
-      title: `Archive “${schedule.name}”?`,
-      description:
-        "The task is paused and hidden from the list. Its run history is kept.",
-      confirmLabel: "Archive",
-      destructive: false,
-    });
-    if (!ok) return;
-    setActionError(null);
-    archive.mutate(schedule.id, {
-      onSuccess: () => {
-        onAnnounce("Task archived — run history kept");
-        onRemoved(schedule.id);
-      },
-      onError: reportActionError,
-    });
+      onHighlight(occurrence.id);
+      onAnnounce(`Run now finished with status ${occurrence.status}`);
+    } catch (err) {
+      if (err instanceof TaskApiError && err.code === "OVERLAP_CONFLICT") {
+        setOverlapId(err.activeOccurrenceId);
+        setError("An occurrence of this task is already active.");
+      } else {
+        setError(messageOf(err, "Run now failed"));
+      }
+    }
   }
 
   async function handleDelete() {
-    if (!schedule) return;
-    const ok = await confirm({
-      title: `Delete “${schedule.name}”?`,
-      description:
-        "This permanently deletes the task and its entire run history. This cannot be undone.",
-      confirmLabel: "Delete task",
-    });
-    if (!ok) return;
-    setActionError(null);
-    remove.mutate(schedule.id, {
-      onSuccess: () => {
-        onAnnounce("Task deleted — run history removed");
-        onRemoved(schedule.id);
-      },
-      onError: reportActionError,
-    });
+    setError(null);
+    try {
+      await remove.mutateAsync(taskId);
+      onAnnounce("Task and its occurrence history deleted");
+      onRemoved();
+    } catch (err) {
+      setError(messageOf(err, "Failed to delete task"));
+    }
   }
 
-  function handleCancelOccurrence(run: ScheduleOccurrence) {
-    setActionError(null);
-    cancelRun.mutate(
-      { id: scheduleId, runId: run.id },
-      {
-        onSuccess: () => onAnnounce("Occurrence canceled"),
-        onError: reportActionError,
-      }
+  if (taskQuery.isLoading) {
+    return (
+      <div className="text-muted-foreground p-4 text-sm">Loading task…</div>
     );
   }
-
-  if (isLoading) {
+  if (!task) {
     return (
-      <div className="flex flex-col gap-2 p-4" aria-busy="true">
-        <ShimmeringLoader className="h-6 w-1/2" />
-        <ShimmeringLoader className="h-4 w-2/3" delayIndex={1} />
-        <ShimmeringLoader className="h-4 w-1/2" delayIndex={2} />
-      </div>
-    );
-  }
-  if (isError || !schedule) {
-    return (
-      <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
-        <AlertTriangle className="text-destructive/50 mb-3 h-10 w-10" />
-        <p className="text-destructive mb-2 text-sm">
-          {typeof navigator !== "undefined" && navigator.onLine === false
-            ? "You are offline"
-            : "This task could not be loaded"}
-        </p>
-        <Button variant="outline" onClick={() => refetch()}>
-          Retry
-        </Button>
-        <Button variant="ghost" className="mt-2" onClick={onBack}>
+      <div className="flex flex-col items-start gap-3 p-4">
+        <p className="text-muted-foreground text-sm">Task not found.</p>
+        <Button variant="outline" size="sm" onClick={onBack}>
           Back to tasks
         </Button>
       </div>
     );
   }
 
-  const proposed =
-    schedule.actor === "assistant_proposal" || schedule.actor === "mcp";
-  // The assistant_turn kind is retired with the My Stoa assistant backend:
-  // the task and its occurrences stay readable as history but can never run
-  // again — no editing, no run-now, no assistant links.
-  const retired = schedule.action.kind === "assistant_turn";
+  const busy =
+    pause.isPending || resume.isPending || runNow.isPending || remove.isPending;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Back to tasks"
-          onClick={onBack}
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-          {schedule.name}
-        </h2>
-        {retired ? (
-          <span className="border-border text-muted-foreground rounded border px-1 text-[11px]">
-            Retired
+    <div className="flex flex-col gap-4 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Back to tasks"
+            onClick={onBack}
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <h2 className="truncate text-base font-semibold">
+            {task.name || "Untitled task"}
+          </h2>
+          <span
+            className={`rounded px-1.5 py-0.5 text-xs ${
+              task.enabled
+                ? "bg-primary/15 text-primary"
+                : "bg-muted text-muted-foreground"
+            }`}
+          >
+            {task.enabled ? "Active" : "Paused"}
           </span>
-        ) : proposed ? (
-          <span className="border-border text-muted-foreground rounded border px-1 text-[11px]">
-            Proposed — enable to confirm
-          </span>
-        ) : schedule.enabled ? (
-          <span className="text-muted-foreground text-[11px]">Enabled</span>
-        ) : (
-          <span className="text-muted-foreground text-[11px]">Paused</span>
-        )}
-        {!retired ? (
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {task.enabled ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={handlePause}
+            >
+              Pause
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={handleResume}
+            >
+              Resume
+            </Button>
+          )}
+          <Button
+            variant="default"
+            size="sm"
+            disabled={busy}
+            onClick={handleRunNow}
+          >
+            <Play className="h-3.5 w-3.5" />
+            Run now
+          </Button>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => onEdit(schedule)}
-            aria-label={`Edit ${schedule.name}`}
+            disabled={busy}
+            onClick={() => onEdit(task)}
           >
-            <Pencil className="h-4 w-4" />
             Edit
           </Button>
-        ) : null}
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-4 pb-4">
-        <dl className="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-          <dt className="text-foreground">Target</dt>
-          <dd className="min-w-0 break-words">
-            {describeTarget(schedule.action, lookups)}
-          </dd>
-          <dt className="text-foreground">Schedule</dt>
-          <dd className="min-w-0 break-words">
-            {describeCadence(schedule, schedule.timezone)}
-          </dd>
-          <dt className="text-foreground">Next run</dt>
-          <dd className="min-w-0 break-words">
-            {describeNextRun(schedule)}
-            {schedule.nextRunAt ? (
-              <span>
-                {" "}
-                ({schedule.timezone ?? "UTC"}; UTC: {schedule.nextRunAt})
-              </span>
-            ) : null}
-          </dd>
-          <dt className="text-foreground">Missed runs</dt>
-          <dd className="min-w-0 break-words">
-            {MISSED_POLICY_LABELS[schedule.missedPolicy]} —{" "}
-            {MISSED_POLICY_NOTES[schedule.missedPolicy]}
-          </dd>
-          <dt className="text-foreground">Version</dt>
-          <dd>{schedule.version}</dd>
-          {schedule.lastError ? (
-            <>
-              <dt className="text-foreground">Last error</dt>
-              <dd className="min-w-0 break-words">{schedule.lastError}</dd>
-            </>
-          ) : null}
-        </dl>
-
-        {/* SCH-UI-004: enable, pause, run-now, cancel are distinct controls.
-            A retired assistant task keeps only the management actions — it can
-            never run again, but its history stays archivable/deletable. */}
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {!retired ? (
-            <>
-              {schedule.enabled ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleToggleEnabled(false)}
-                  disabled={enabled.isPending}
-                >
-                  <Pause className="h-4 w-4" />
-                  Pause
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleToggleEnabled(true)}
-                  disabled={enabled.isPending}
-                >
-                  <Play className="h-4 w-4" />
-                  {proposed ? "Enable (confirm proposal)" : "Enable"}
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleRunNow}
-                aria-label={`Run ${schedule.name} now`}
-              >
-                {runNow.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Zap className="h-4 w-4" />
-                )}
-                Run now
-              </Button>
-            </>
-          ) : null}
           <Button
-            variant="outline"
+            variant="destructive"
             size="sm"
-            onClick={handleArchive}
-            disabled={archive.isPending}
+            disabled={busy}
+            onClick={() => setConfirmDelete(true)}
           >
-            <Archive className="h-4 w-4" />
-            Archive
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="text-destructive hover:text-destructive"
-            onClick={handleDelete}
-            disabled={remove.isPending}
-          >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="h-3.5 w-3.5" />
             Delete
           </Button>
         </div>
-        {retired ? (
-          <p className="text-muted-foreground mt-1.5 text-xs" role="note">
-            This assistant task is retired — the My Stoa assistant no longer
-            runs, so it can never dispatch again. The history stays readable;
-            archive it to hide it, or delete it to remove it.
-          </p>
-        ) : (
-          <p className="text-muted-foreground mt-1.5 text-xs">
-            {ENABLE_APPROVAL_NOTE}
-          </p>
-        )}
+      </div>
 
-        {conflictOccurrenceId ? (
-          <ConflictBanner
-            conflictRun={
-              runs.find((r) => r.id === conflictOccurrenceId) ?? null
-            }
-            timezone={schedule.timezone}
-            onShow={() => {
-              const id = conflictOccurrenceId;
-              setConflictOccurrenceId(null);
-              onHighlight(id);
-              const el = document.getElementById(`occ-${id}`);
-              if (el && typeof el.scrollIntoView === "function") {
-                el.scrollIntoView({ block: "center" });
-                lastScrolledRef.current = id;
-              }
-            }}
-          />
-        ) : null}
-
-        {actionError ? (
-          <p role="alert" className="text-destructive mt-2 text-xs">
-            {actionError}
-          </p>
-        ) : null}
-
-        <h3 className="text-foreground mt-4 mb-1 text-xs font-medium">
-          Run history
-        </h3>
-        {runsQuery.isLoading ? (
-          <div className="flex flex-col gap-2" aria-busy="true">
-            <ShimmeringLoader className="h-5 w-full" />
-            <ShimmeringLoader className="h-5 w-3/4" delayIndex={1} />
-          </div>
-        ) : runsQuery.isError ? (
-          <p role="alert" className="text-destructive text-xs">
-            Failed to load the run history.{" "}
-            <button
-              type="button"
-              className="underline"
-              onClick={() => runsQuery.refetch()}
+      {error ? (
+        <div className="border-destructive/40 bg-destructive/10 rounded-md border p-2 text-xs">
+          <p className="text-destructive">{error}</p>
+          {overlapId ? (
+            <Button
+              variant="link"
+              size="sm"
+              className="mt-1 h-auto p-0"
+              onClick={() => onHighlight(overlapId)}
             >
-              Retry
-            </button>
+              Show active occurrence
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {confirmDelete ? (
+        <div
+          role="alertdialog"
+          aria-label="Confirm delete task"
+          className="border-destructive/50 bg-destructive/5 flex flex-col gap-2 rounded-md border p-3 text-xs"
+        >
+          <p className="text-destructive font-medium">
+            Permanently delete this task and all of its occurrence history?
           </p>
-        ) : runs.length === 0 ? (
-          <p className="text-muted-foreground text-xs">
-            No runs yet — the history appears here after the first occurrence.
+          <p className="text-muted-foreground">
+            This cannot be undone. Sessions already created or prompted are
+            never killed or modified.
           </p>
+          <div className="flex gap-2">
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={remove.isPending}
+              onClick={handleDelete}
+            >
+              {remove.isPending ? "Deleting…" : "Delete permanently"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmDelete(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <dl className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+        <dt className="text-muted-foreground">Target</dt>
+        <dd>{describeTarget(task.action, lookups)}</dd>
+        <dt className="text-muted-foreground">Schedule</dt>
+        <dd>
+          {describeCadence(task, task.timezone)}
+          {task.timezone ? ` (${task.timezone})` : ""}
+        </dd>
+        <dt className="text-muted-foreground">Next run</dt>
+        <dd>
+          {task.enabled && task.nextRunAt
+            ? `${formatInstant(task.nextRunAt, task.timezone)} · ${task.nextRunAt}`
+            : task.enabled
+              ? "No future run"
+              : "Paused"}
+        </dd>
+        <dt className="text-muted-foreground">Missed policy</dt>
+        <dd>{MISSED_POLICY_LABELS[task.missedPolicy]}</dd>
+        <dt className="text-muted-foreground">Version</dt>
+        <dd>v{task.version}</dd>
+      </dl>
+      <p className="text-muted-foreground text-xs">
+        {MISSED_POLICY_NOTES[task.missedPolicy]}
+      </p>
+
+      <div className="rounded-md border p-3 text-xs">
+        <p className="font-medium">Prompt</p>
+        <p className="text-muted-foreground mt-1 break-words whitespace-pre-wrap">
+          {task.action.prompt}
+        </p>
+        {task.action.kind === "create_session" ? (
+          <p className="text-muted-foreground mt-2">{AUTO_APPROVE_OFF_NOTE}</p>
+        ) : null}
+      </div>
+
+      {task.lastError ? (
+        <p className="text-destructive text-xs">Last error: {task.lastError}</p>
+      ) : null}
+
+      <section aria-label="Occurrence history" className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">Occurrence history</h3>
+        <p className="text-muted-foreground text-xs">
+          Immutable history. “Delivered” means Stoa&apos;s queue accepted the
+          prompt or the session was created — not that the agent finished.
+        </p>
+        {occQuery.isLoading ? (
+          <p className="text-muted-foreground text-xs">Loading history…</p>
+        ) : occurrences.length === 0 ? (
+          <p className="text-muted-foreground text-xs">No occurrences yet.</p>
         ) : (
-          <ul className="flex flex-col" aria-label="Run history">
-            {runs.map((run) => {
-              const active = isOccurrenceActive(run);
-              const highlighted = run.id === highlightOccurrenceId;
-              return (
-                <li
-                  key={run.id}
-                  id={`occ-${run.id}`}
-                  className={`rounded-md px-3 py-1.5 ${
-                    highlighted ? "bg-accent ring-ring/50 ring-1" : ""
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                    <span className="font-medium">
-                      {occurrenceStatusLabel(run.status)}
-                    </span>
-                    {active ? (
-                      <span className="text-muted-foreground">
-                        (blocks the next run)
-                      </span>
-                    ) : null}
-                    <span className="text-muted-foreground">
-                      {formatInstant(run.scheduledFor, schedule.timezone)}
-                    </span>
-                    <span className="text-muted-foreground">
-                      v{run.scheduleVersion}
-                    </span>
-                    <span className="text-muted-foreground">
-                      via {run.actor}
-                    </span>
-                    {run.status === "scheduled" || active ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="ml-auto h-6 px-2 text-xs"
-                        onClick={() => handleCancelOccurrence(run)}
-                        disabled={cancelRun.isPending}
-                        aria-label={`Cancel the ${occurrenceStatusLabel(run.status).toLowerCase()} occurrence`}
-                      >
-                        <Ban className="h-3.5 w-3.5" />
-                        Cancel
-                      </Button>
-                    ) : null}
-                  </div>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    {RUN_STATUS_NOTES[run.status]}
+          <ul className="flex flex-col gap-2">
+            {occurrences.map((occ) => (
+              <li
+                key={occ.id}
+                id={`occurrence-${occ.id}`}
+                className={`rounded-md border p-2 text-xs ${
+                  highlightOccurrenceId === occ.id
+                    ? "border-primary bg-accent/50"
+                    : ""
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">
+                    {occurrenceStatusLabel(occ.status)}
+                  </span>
+                  <span className="text-muted-foreground">
+                    v{occ.version} · {occ.actor} ·{" "}
+                    {formatInstant(occ.scheduledFor, task.timezone)}
+                  </span>
+                </div>
+                <p className="text-muted-foreground mt-0.5">
+                  {occurrenceStatusNote(occ.status)}
+                </p>
+                {occ.failureCode ? (
+                  <p className="text-muted-foreground mt-0.5">
+                    Code: {occ.failureCode}
                   </p>
-                  {run.errorSummary ? (
-                    <p className="text-destructive mt-0.5 text-xs">
-                      {run.failureCode ? `${run.failureCode}: ` : ""}
-                      {run.errorSummary}
-                    </p>
+                ) : null}
+                {occ.errorSummary ? (
+                  <p className="text-destructive mt-0.5">{occ.errorSummary}</p>
+                ) : null}
+                <div className="mt-1 flex flex-wrap items-center gap-3">
+                  <span className="text-muted-foreground">{occ.startedAt}</span>
+                  {occ.sessionId && onOpenSession ? (
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="h-auto p-0 text-xs"
+                      onClick={() => onOpenSession(occ.sessionId!)}
+                    >
+                      Open session
+                    </Button>
                   ) : null}
-                  {(run.sessionId || run.runId || run.turnId) && (
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                      {run.sessionId ? (
-                        onOpenSession ? (
-                          <Button
-                            variant="link"
-                            size="sm"
-                            className="h-6 px-0 text-xs"
-                            onClick={() =>
-                              onOpenSession(run.sessionId as string)
-                            }
-                          >
-                            Open the session
-                          </Button>
-                        ) : (
-                          <span className="text-muted-foreground">
-                            Session {run.sessionId}
-                          </span>
-                        )
-                      ) : null}
-                      {run.runId ? (
-                        <span className="text-muted-foreground">
-                          Workflow run {run.runId}
-                        </span>
-                      ) : null}
-                      {run.turnId ? (
-                        <span className="text-muted-foreground">
-                          Assistant turn {run.turnId}
-                        </span>
-                      ) : null}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
+                </div>
+              </li>
+            ))}
           </ul>
         )}
-        {runsQuery.hasNextPage ? (
+        {occQuery.hasNextPage ? (
           <Button
             variant="outline"
             size="sm"
-            className="mt-2"
-            onClick={() => runsQuery.fetchNextPage()}
-            disabled={runsQuery.isFetchingNextPage}
+            disabled={occQuery.isFetchingNextPage}
+            onClick={() => occQuery.fetchNextPage()}
           >
-            {runsQuery.isFetchingNextPage && (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            )}
-            Load more
+            {occQuery.isFetchingNextPage ? "Loading…" : "Load more"}
           </Button>
         ) : null}
-      </div>
-    </div>
-  );
-}
-
-/** The Run-now 409: which occurrence is still active, with a link to it —
- * never a toast alone (SCH-021). */
-function ConflictBanner({
-  conflictRun,
-  timezone,
-  onShow,
-}: {
-  conflictRun: ScheduleOccurrence | null;
-  timezone: string | null;
-  onShow: () => void;
-}) {
-  return (
-    <div
-      role="alert"
-      className="border-border bg-primary/5 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-xs"
-    >
-      <span className="min-w-0">
-        Run now was refused:{" "}
-        {conflictRun
-          ? `the ${occurrenceStatusLabel(conflictRun.status).toLowerCase()} occurrence from ${formatInstant(conflictRun.scheduledFor, timezone)} is still active`
-          : "a previous occurrence is still active"}
-        . Runs never queue behind an active one.
-      </span>
-      <Button variant="outline" size="sm" onClick={onShow}>
-        Show the active run
-      </Button>
+      </section>
     </div>
   );
 }

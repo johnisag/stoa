@@ -65,8 +65,6 @@ vi.mock("@/lib/worktrees", () => ({
   isStoaWorktree: () => state.stoaWorktree,
   getMainRepoPath: vi.fn(),
 }));
-vi.mock("@/lib/multi-repo-worktree", () => ({ removeWorkspace: vi.fn() }));
-vi.mock("@/lib/orchestration", () => ({ killWorker: vi.fn() }));
 vi.mock("@/lib/git", () => ({
   generateBranchName: vi.fn(() => "renamed"),
   getCurrentBranch: vi.fn(),
@@ -74,12 +72,7 @@ vi.mock("@/lib/git", () => ({
   remoteBranchExists: vi.fn(),
 }));
 vi.mock("@/lib/async-operations", () => ({ runInBackground: vi.fn() }));
-vi.mock("@/lib/mcp-config", () => ({ removeConductorMarker: vi.fn() }));
 vi.mock("@/lib/prompt-queue", () => ({ clearQueue: vi.fn() }));
-vi.mock("@/lib/channels", () => ({
-  deleteChannelMessagesForSession: vi.fn(),
-}));
-vi.mock("@/lib/scheduler", () => ({ deleteSchedulesForSession: vi.fn() }));
 
 import {
   generateBranchName,
@@ -159,14 +152,26 @@ describe("backend-key ownership boundary", () => {
     vi.mocked(remoteBranchExists).mockReset();
   });
 
-  it("uses the canonical fallback for unknown-provider internal rows", () => {
-    const unknown = session("unknown", null, "future_internal", "invalid");
+  it("uses the canonical fallback for unknown-provider rows and flags ambiguous owners", () => {
+    const unknown = session("unknown", null, "ordinary", "invalid");
+    const duplicate = session(
+      "unknown2",
+      "claude-unknown",
+      "ordinary",
+      "claude"
+    );
     expect(backendKeyOwners([unknown] as never, "claude-unknown")).toEqual([
       unknown,
     ]);
     expect(
       genericBackendKeyAccessFailure([unknown] as never, "claude-unknown")
-    ).toMatch(/internal sessions/i);
+    ).toBeNull();
+    expect(
+      genericBackendKeyAccessFailure(
+        [unknown, duplicate] as never,
+        "claude-unknown"
+      )
+    ).toMatch(/ambiguous/i);
   });
 
   it("session PATCH rejects an internal-key collision before backend effects", async () => {

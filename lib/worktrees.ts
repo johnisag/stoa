@@ -1,21 +1,33 @@
 /**
- * Git Worktree management for isolated feature development
+ * Git worktree management for Stoa-owned isolated sessions.
+ *
+ * Creation and attach fail closed. Removal is an explicit, separately confirmed
+ * action on a Stoa-owned (`owned=1`) linked worktree only: non-force
+ * `git worktree remove` after revalidating canonical path, git registration,
+ * ownership, cleanliness (dirty/untracked/ignored), nested repos, escaping
+ * links, and merged state. Never `--force`, never recursive fs.rm.
  */
 
 import * as path from "path";
 import * as fs from "fs";
+import { randomUUID } from "crypto";
+import type Database from "better-sqlite3";
 import {
   isGitRepo,
   branchExists,
   getRepoName,
+  getDefaultBranch,
   slugify,
   generateBranchName,
   runGit,
 } from "./git";
-import { homeDir, expandHome } from "./platform";
+import { homeDir, expandHome, isWindows } from "./platform";
+import { getDb } from "./db";
+import type { Worktree } from "./db/types";
+import { getStmt } from "./db/queries/_shared";
 
-// Base directory for all worktrees
 const WORKTREES_DIR = path.join(homeDir(), ".stoa", "worktrees");
+const MAX_WALK_ENTRIES = 100_000;
 
 export interface WorktreeInfo {
   worktreePath: string;
@@ -23,45 +35,76 @@ export interface WorktreeInfo {
   baseBranch: string;
   projectPath: string;
   projectName: string;
+  /** Id of the persisted owned=1 `worktrees` row (for sessions.worktree_id). */
+  worktreeId?: string;
 }
 
 export interface CreateWorktreeOptions {
   projectPath: string;
   featureName: string;
   baseBranch?: string;
-  /**
-   * Exact ref/sha to branch FROM (e.g. a checkpoint snapshot commit under
-   * refs/stoa/snap/…). When set, the worktree is created at THIS commit while
-   * `baseBranch` stays the logical label recorded in WorktreeInfo. Used by
-   * fork-from-checkpoint (#44) to materialize a past working-tree state.
-   */
+  /** Exact commit/ref to branch FROM instead of `baseBranch` (label kept). */
   baseRef?: string;
+  /** Optional registered project id recorded on the worktrees row. */
+  projectId?: string | null;
+  /** Optional DB handle (defaults to getDb()). */
+  db?: Database.Database;
 }
 
-/**
- * Ensure the worktrees directory exists
- */
-async function ensureWorktreesDir(): Promise<void> {
-  await fs.promises.mkdir(WORKTREES_DIR, { recursive: true });
+export interface WorktreeRecordInput {
+  path: string;
+  repositoryPath: string;
+  projectId?: string | null;
+  branchName?: string | null;
+  baseBranch?: string | null;
+  /** true/1 only stored for paths under Stoa's worktrees root. */
+  owned?: boolean | 0 | 1;
 }
 
-/**
- * Resolve a path, expanding a leading ~ to the home directory. Delegates to the
- * cross-platform helper so `~\x` (Windows) is handled, not just `~/x`.
- */
+export interface WorktreeRemovalConfirmation {
+  confirm: boolean;
+  /** Must equal `worktreePath` exactly. */
+  confirmation: string;
+  db?: Database.Database;
+}
+
+export class WorktreeRemovalRefusedError extends Error {
+  readonly status: 400 | 409;
+
+  constructor(message: string, status: 400 | 409 = 409) {
+    super(message);
+    this.name = "WorktreeRemovalRefusedError";
+    this.status = status;
+  }
+}
+
 function resolvePath(p: string): string {
   return expandHome(p);
 }
 
-/**
- * Generate a unique worktree directory name
- */
+function hasNul(value: string): boolean {
+  return value.includes("\0");
+}
+
+function isStrictlyInside(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(rel)
+  );
+}
+
+function isInsideOrEqual(child: string, parent: string): boolean {
+  return path.relative(parent, child) === "" || isStrictlyInside(child, parent);
+}
+
 function generateWorktreeDirName(
   projectName: string,
   featureName: string
 ): string {
-  const featureSlug = slugify(featureName);
-  return `${projectName}-${featureSlug}`;
+  return `${projectName}-${slugify(featureName)}`;
 }
 
 /** Deterministic path createWorktree will reserve for a project/feature pair. */
@@ -76,67 +119,237 @@ export function worktreePathForFeature(
   );
 }
 
+// ---------------------------------------------------------------------------
+// worktrees table record helpers (DB rows only — never touch disk)
+// ---------------------------------------------------------------------------
+
+function resolveHandle(db?: Database.Database): Database.Database {
+  return db ?? getDb();
+}
+
+function cleanAbsPath(value: string, label: string): string {
+  if (typeof value !== "string" || !value.trim() || hasNul(value)) {
+    throw new Error(`${label} must be a non-empty path without NUL bytes`);
+  }
+  return path.resolve(expandHome(value));
+}
+
 /**
- * Create a new worktree for a feature branch
+ * Insert or update a `worktrees` row keyed by `path` and return it.
+ * - `owned=1` is only stored for Stoa worktrees-root paths.
+ * - Existing `owned=1` is never downgraded to `0` (`MAX(worktrees.owned, ...)`).
+ * - Omitted project/branch fields keep prior non-null values.
  */
+export function upsertWorktreeRecord(
+  input: WorktreeRecordInput,
+  db?: Database.Database
+): Worktree {
+  const database = resolveHandle(db);
+  const storedPath = cleanAbsPath(input.path, "path");
+  const repositoryPath = cleanAbsPath(input.repositoryPath, "repositoryPath");
+  const owned =
+    (input.owned === true || input.owned === 1) && isStoaWorktree(storedPath)
+      ? 1
+      : 0;
+
+  const pathValue =
+    getWorktreeRecordByPath(storedPath, database)?.path ?? storedPath;
+  getStmt(
+    database,
+    `INSERT INTO worktrees
+      (id, project_id, repository_path, path, branch_name, base_branch, owned, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+     ON CONFLICT(path) DO UPDATE SET
+       project_id = COALESCE(excluded.project_id, worktrees.project_id),
+       repository_path = excluded.repository_path,
+       branch_name = COALESCE(excluded.branch_name, worktrees.branch_name),
+       base_branch = COALESCE(excluded.base_branch, worktrees.base_branch),
+       owned = MAX(worktrees.owned, excluded.owned),
+       updated_at = datetime('now')`
+  ).run(
+    randomUUID(),
+    input.projectId ?? null,
+    repositoryPath,
+    pathValue,
+    input.branchName ?? null,
+    input.baseBranch ?? null,
+    owned
+  );
+
+  return getStmt<unknown[], Worktree>(
+    database,
+    "SELECT * FROM worktrees WHERE path = ?"
+  ).get(pathValue) as Worktree;
+}
+
+export function getWorktreeRecordByPath(
+  targetPath: string,
+  db?: Database.Database
+): Worktree | null {
+  if (
+    typeof targetPath !== "string" ||
+    !targetPath.trim() ||
+    hasNul(targetPath)
+  ) {
+    return null;
+  }
+  const database = resolveHandle(db);
+  const resolved = path.resolve(expandHome(targetPath));
+  const exact = getStmt<unknown[], Worktree>(
+    database,
+    "SELECT * FROM worktrees WHERE path = ?"
+  ).get(resolved) as Worktree | undefined;
+  if (exact) return exact;
+  // Case/separator-insensitive fallback on case-insensitive filesystems.
+  const key = normalizeWorktreePath(resolved);
+  const rows = getStmt<unknown[], Worktree>(
+    database,
+    "SELECT * FROM worktrees"
+  ).all() as Worktree[];
+  return rows.find((r) => normalizeWorktreePath(r.path) === key) ?? null;
+}
+
+export function getWorktreeRecordById(
+  id: string,
+  db?: Database.Database
+): Worktree | null {
+  if (typeof id !== "string" || !id.trim() || hasNul(id)) return null;
+  const row = getStmt<unknown[], Worktree>(
+    resolveHandle(db),
+    "SELECT * FROM worktrees WHERE id = ?"
+  ).get(id) as Worktree | undefined;
+  return row ?? null;
+}
+
+export function listWorktreeRecords(db?: Database.Database): Worktree[] {
+  return getStmt<unknown[], Worktree>(
+    resolveHandle(db),
+    "SELECT * FROM worktrees ORDER BY path ASC"
+  ).all() as Worktree[];
+}
+
+/** Delete a `worktrees` row AFTER disk/git removal succeeded (FK sets session worktree_id NULL). */
+export function deleteWorktreeRecord(id: string, db?: Database.Database): void {
+  if (typeof id !== "string" || !id.trim() || hasNul(id)) return;
+  getStmt(resolveHandle(db), "DELETE FROM worktrees WHERE id = ?").run(id);
+}
+
+// ---------------------------------------------------------------------------
+// Create & attach primitives
+// ---------------------------------------------------------------------------
+
 export async function createWorktree(
   options: CreateWorktreeOptions
 ): Promise<WorktreeInfo> {
   const { projectPath, featureName, baseBranch = "main", baseRef } = options;
 
-  const resolvedProjectPath = resolvePath(projectPath);
+  if (
+    typeof projectPath !== "string" ||
+    !projectPath.trim() ||
+    hasNul(projectPath) ||
+    typeof featureName !== "string" ||
+    hasNul(featureName)
+  ) {
+    throw new Error("Invalid worktree projectPath or featureName");
+  }
+  if (!slugify(featureName)) {
+    throw new Error("Feature name must contain letters or numbers");
+  }
 
-  // Validate project is a git repo
+  const resolvedProjectPath = resolvePath(projectPath);
   if (!(await isGitRepo(resolvedProjectPath))) {
     throw new Error(`Not a git repository: ${projectPath}`);
   }
 
-  // Generate branch name
   const branchName = generateBranchName(featureName);
-
-  // Check if branch already exists
   if (await branchExists(resolvedProjectPath, branchName)) {
     throw new Error(`Branch already exists: ${branchName}`);
   }
 
-  // Generate worktree path
   const projectName = getRepoName(resolvedProjectPath);
-  const worktreePath = worktreePathForFeature(resolvedProjectPath, featureName);
-
-  // Check if worktree path already exists
-  if (fs.existsSync(worktreePath)) {
-    throw new Error(`Worktree path already exists: ${worktreePath}`);
+  const worktreePath = path.resolve(
+    worktreePathForFeature(resolvedProjectPath, featureName)
+  );
+  if (
+    !isStrictlyInside(worktreePath, path.resolve(WORKTREES_DIR)) ||
+    fs.existsSync(worktreePath)
+  ) {
+    throw new Error(
+      `Worktree path already exists or is unsafe: ${worktreePath}`
+    );
   }
 
-  // Ensure worktrees directory exists
-  await ensureWorktreesDir();
+  await fs.promises.mkdir(WORKTREES_DIR, { recursive: true });
+  try {
+    await addWorktreeWithBranch(
+      resolvedProjectPath,
+      worktreePath,
+      branchName,
+      baseRef ?? baseBranch
+    );
+  } catch (error) {
+    await removePartialNewWorktree(resolvedProjectPath, worktreePath);
+    throw error;
+  }
 
-  // Branch from an exact commit (baseRef, e.g. a checkpoint snapshot) when given,
-  // else from the logical base branch. A sha resolves via addWorktreeWithBranch's
-  // bare-name fallback (origin/<sha> and refs/heads/<sha> miss; <sha> resolves).
-  await addWorktreeWithBranch(
-    resolvedProjectPath,
-    worktreePath,
-    branchName,
-    baseRef ?? baseBranch
-  );
+  // Record Stoa ownership (owned=1). Fail closed if persistence fails: remove the
+  // just-created clean worktree with non-force git removal, never fs.rm.
+  try {
+    const database = resolveHandle(options.db);
+    const repositoryPath =
+      (await getMainRepoPath(worktreePath)) ?? resolvedProjectPath;
+    const record = upsertWorktreeRecord(
+      {
+        path: worktreePath,
+        repositoryPath,
+        projectId: options.projectId ?? null,
+        branchName,
+        baseBranch,
+        owned: true,
+      },
+      database
+    );
+    return {
+      worktreePath,
+      branchName,
+      baseBranch,
+      projectPath: resolvedProjectPath,
+      projectName,
+      worktreeId: record.id,
+    };
+  } catch (error) {
+    await removePartialNewWorktree(resolvedProjectPath, worktreePath);
+    throw new Error(
+      `Failed to persist worktree ownership record: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+}
 
-  return {
-    worktreePath,
-    branchName,
-    baseBranch,
-    projectPath: resolvedProjectPath,
-    projectName,
-  };
+/** Best-effort non-force git removal of a just-created clean worktree only. */
+async function removePartialNewWorktree(
+  repoPath: string,
+  worktreePath: string
+): Promise<void> {
+  try {
+    const registered = await listWorktrees(repoPath);
+    const targetKey = normalizeWorktreePath(worktreePath);
+    const match = registered.find(
+      (w) =>
+        normalizeWorktreePath(w.path) === targetKey && isStoaWorktree(w.path)
+    );
+    if (match) {
+      await runGit(repoPath, ["worktree", "remove", "--", match.path], 30000);
+    }
+  } catch {
+    // Never force or fall back to rm.
+  }
 }
 
 /**
- * `git worktree add -b <branch> <path> <ref>` at a CALLER-CHOSEN path, trying
- * remote→local→bare ref formats so an ambiguous/absent `origin/<base>` still
- * resolves. Lower-level than createWorktree (no repo/branch/path pre-checks and no
- * `~/.stoa/worktrees` path scheme) — used both by createWorktree and by the
- * multi-repo workspace builder, which places each repo's worktree as a named
- * subfolder of a shared workspace dir. Throws if every ref format fails.
+ * `git worktree add -b <branch> -- <path> <ref>` trying origin/<base> →
+ * refs/heads/<base> → bare ref. Rejects option-shaped branch/base names and NULs.
  */
 export async function addWorktreeWithBranch(
   repoPath: string,
@@ -144,20 +357,39 @@ export async function addWorktreeWithBranch(
   branchName: string,
   baseBranch: string
 ): Promise<void> {
+  if (
+    typeof repoPath !== "string" ||
+    !repoPath.trim() ||
+    typeof worktreePath !== "string" ||
+    !worktreePath.trim() ||
+    typeof branchName !== "string" ||
+    !branchName.trim() ||
+    typeof baseBranch !== "string" ||
+    !baseBranch.trim() ||
+    [repoPath, worktreePath, branchName, baseBranch].some(hasNul) ||
+    branchName.startsWith("-") ||
+    baseBranch.startsWith("-") ||
+    /\s/.test(branchName)
+  ) {
+    throw new Error("Invalid worktree path, branch, or base ref");
+  }
+
+  const resolvedRepoPath = path.resolve(resolvePath(repoPath));
+  const resolvedWorktreePath = path.resolve(resolvePath(worktreePath));
   const refFormats = [
-    `origin/${baseBranch}`, // remote first (most explicit)
-    `refs/heads/${baseBranch}`, // then local branch
-    baseBranch, // bare name as fallback
+    `origin/${baseBranch}`,
+    `refs/heads/${baseBranch}`,
+    baseBranch,
   ];
   let lastError: Error | null = null;
   for (const ref of refFormats) {
     try {
       await runGit(
-        resolvePath(repoPath),
-        ["worktree", "add", "-b", branchName, worktreePath, ref],
+        resolvedRepoPath,
+        ["worktree", "add", "-b", branchName, "--", resolvedWorktreePath, ref],
         30000
       );
-      return; // success
+      return;
     } catch (error: unknown) {
       lastError = error instanceof Error ? error : new Error(String(error));
     }
@@ -167,122 +399,6 @@ export async function addWorktreeWithBranch(
   );
 }
 
-const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-// `git worktree remove` (then a manual rm) can fail with EBUSY on Windows when a
-// just-killed agent/pty hasn't released its handle on the dir yet. Retry a few
-// times with backoff so the OS has a moment to let go (~2s total covers the
-// typical handle-release lag without stalling a background cleanup for long).
-// Delays sit BEFORE attempts 2 and 3 — the common (already-free) case removes on
-// the first try, no wait.
-const REMOVE_RETRY_BACKOFF_MS = [500, 1500];
-const REMOVE_ATTEMPTS = REMOVE_RETRY_BACKOFF_MS.length + 1;
-
-/** One removal attempt: `git worktree remove --force`, then a manual rm fallback.
- * Returns true once the directory is gone. Never throws (the caller retries). */
-async function tryRemoveWorktreeOnce(
-  repoPath: string,
-  worktreePath: string
-): Promise<boolean> {
-  try {
-    await runGit(
-      repoPath,
-      ["worktree", "remove", worktreePath, "--force"],
-      30000
-    );
-    return true;
-  } catch {
-    // git refused (locked / not a registered worktree / not a repo) — fall back
-    // to removing the directory ourselves.
-  }
-  try {
-    if (fs.existsSync(worktreePath)) {
-      await fs.promises.rm(worktreePath, { recursive: true, force: true });
-    }
-    return !fs.existsSync(worktreePath);
-  } catch {
-    return false; // most likely EBUSY (Windows lock) — the caller retries
-  }
-}
-
-/**
- * Delete a worktree (and optionally its branch), robustly. Retries the removal on
- * transient Windows locks, ALWAYS prunes stale registrations afterward (so the
- * attach picker never offers a dead worktree), and throws a clear error only if
- * the directory genuinely can't be removed — instead of letting a bare EBUSY
- * escape. Callers that clean up in the background swallow the throw; the reclaim
- * route surfaces it to the user.
- */
-export async function deleteWorktree(
-  worktreePath: string,
-  projectPath: string,
-  deleteBranch = false
-): Promise<void> {
-  const resolvedProjectPath = resolvePath(projectPath);
-  const resolvedWorktreePath = resolvePath(worktreePath);
-
-  // Get the branch name before removing (for optional deletion)
-  let branchName: string | null = null;
-  if (deleteBranch) {
-    try {
-      const { stdout } = await runGit(
-        resolvedWorktreePath,
-        ["rev-parse", "--abbrev-ref", "HEAD"],
-        5000
-      );
-      branchName = stdout.trim();
-    } catch {
-      // Ignore - worktree might already be gone
-    }
-  }
-
-  // Remove the worktree, retrying on transient locks.
-  let removed = false;
-  for (let attempt = 0; attempt < REMOVE_ATTEMPTS; attempt++) {
-    if (attempt > 0) await delay(REMOVE_RETRY_BACKOFF_MS[attempt - 1]);
-    removed = await tryRemoveWorktreeOnce(
-      resolvedProjectPath,
-      resolvedWorktreePath
-    );
-    if (removed) break;
-  }
-
-  // Always prune stale registrations — cheap, and it clears any worktree whose
-  // directory was removed out-of-band so `git worktree list` stays honest.
-  try {
-    await runGit(resolvedProjectPath, ["worktree", "prune"], 10000);
-  } catch {
-    // Ignore prune errors (e.g. projectPath isn't a repo for a broken worktree).
-  }
-
-  // Optionally delete the branch — but ONLY a branch Stoa created. `branch -D`
-  // force-deletes (discards unmerged commits), so restrict it to the
-  // `feature/` prefix from generateBranchName(). A worktree manually repointed
-  // to a real branch (develop / trunk / a non-`main` default) is left alone.
-  if (deleteBranch && branchName && branchName.startsWith("feature/")) {
-    try {
-      await runGit(resolvedProjectPath, ["branch", "-D", branchName], 10000);
-    } catch {
-      // Ignore branch deletion errors (might be merged or checked out elsewhere)
-    }
-  }
-
-  // Surface a clear failure only if the directory is genuinely still there after
-  // every retry (a process is holding it) — never a raw EBUSY.
-  if (!removed && fs.existsSync(resolvedWorktreePath)) {
-    throw new Error(
-      `Could not remove worktree (still locked after ${REMOVE_ATTEMPTS} attempts): ${resolvedWorktreePath}`
-    );
-  }
-}
-
-/**
- * Resolve the MAIN repo path that owns a (possibly linked) worktree, via the
- * git common dir. Returns null when it can't be determined. Uses execFile (no
- * shell) and path-aware `.git` stripping so it works on Windows too — the old
- * `… 2>/dev/null || echo ""` + `/\/.git$/` approach silently no-op'd on cmd.exe,
- * orphaning worktrees.
- */
 export async function getMainRepoPath(
   worktreePath: string
 ): Promise<string | null> {
@@ -302,9 +418,7 @@ export async function getMainRepoPath(
   }
 }
 
-/**
- * List all worktrees for a project
- */
+/** Live non-prunable worktrees registered with git (empty list on error). */
 export async function listWorktrees(projectPath: string): Promise<
   Array<{
     path: string;
@@ -313,65 +427,72 @@ export async function listWorktrees(projectPath: string): Promise<
   }>
 > {
   const resolvedProjectPath = resolvePath(projectPath);
-
   try {
     const { stdout } = await runGit(
       resolvedProjectPath,
       ["worktree", "list", "--porcelain"],
       10000
     );
-
-    const worktrees: Array<{ path: string; branch: string; head: string }> = [];
-    const entries = stdout.split("\n\n").filter(Boolean);
-
-    for (const entry of entries) {
-      const lines = entry.split("\n");
-      let worktreePath = "";
-      let branch = "";
-      let head = "";
-      let prunable = false;
-
-      for (const line of lines) {
-        if (line.startsWith("worktree ")) {
-          worktreePath = line.slice(9);
-        } else if (line.startsWith("branch ")) {
-          branch = line.slice(7).replace("refs/heads/", "");
-        } else if (line.startsWith("HEAD ")) {
-          head = line.slice(5);
-        } else if (line.startsWith("prunable")) {
-          // git flags a registration whose directory is gone as `prunable …`.
-          prunable = true;
-        }
-      }
-
-      // Skip stale registrations: offering a worktree whose dir no longer exists
-      // to the attach picker is the "attach sees stale worktrees" bug. Drop both
-      // git-flagged `prunable` entries AND any whose directory is already gone
-      // (git only flags prunable lazily, so a just-removed dir can slip through).
-      if (worktreePath && !prunable && fs.existsSync(worktreePath)) {
-        worktrees.push({ path: worktreePath, branch, head });
-      }
-    }
-
-    return worktrees;
+    return parsePorcelain(stdout)
+      .filter((w) => w.path && !w.prunable && !w.bare && fs.existsSync(w.path))
+      .map(({ path: p, branch, head }) => ({ path: p, branch, head }));
   } catch {
     return [];
   }
 }
 
-/**
- * Check if a path is inside an Stoa worktree. Normalizes both sides first —
- * git emits forward-slash paths even on Windows, while WORKTREES_DIR uses
- * path.join backslashes, so a raw startsWith would never match on Windows
- * (silently hiding every worktree from the attach picker + delete gate).
- */
+interface PorcelainEntry {
+  path: string;
+  branch: string;
+  head: string;
+  prunable: boolean;
+  bare: boolean;
+  locked: boolean;
+}
+
+function parsePorcelain(stdout: string): PorcelainEntry[] {
+  const out: PorcelainEntry[] = [];
+  let cur: PorcelainEntry | null = null;
+  const flush = () => {
+    if (cur && cur.path) out.push(cur);
+    cur = null;
+  };
+  for (const line of stdout.split(/\r?\n/)) {
+    if (line === "") {
+      flush();
+    } else if (line.startsWith("worktree ")) {
+      flush();
+      cur = {
+        path: line.slice(9),
+        branch: "",
+        head: "",
+        prunable: false,
+        bare: false,
+        locked: false,
+      };
+    } else if (cur) {
+      if (line.startsWith("branch ")) {
+        cur.branch = line.slice(7).replace(/^refs\/heads\//, "");
+      } else if (line.startsWith("HEAD ")) {
+        cur.head = line.slice(5);
+      } else if (line.startsWith("prunable")) {
+        cur.prunable = true;
+      } else if (line === "bare") {
+        cur.bare = true;
+      } else if (line.startsWith("locked")) {
+        cur.locked = true;
+      }
+    }
+  }
+  flush();
+  return out;
+}
+
 export function isStoaWorktree(worktreePath: string): boolean {
+  if (typeof worktreePath !== "string" || !worktreePath.trim()) return false;
+  if (hasNul(worktreePath)) return false;
   const base = normalizeWorktreePath(WORKTREES_DIR);
   const p = normalizeWorktreePath(worktreePath);
-  // Require a SEPARATOR boundary, not a bare prefix: a plain startsWith(base)
-  // would let a same-named sibling (…/worktrees-evil) pass and reach the
-  // destructive delete path. Must be strictly inside the dir (and not the dir
-  // itself, which is never a worktree).
   return p !== base && p.startsWith(base + path.sep);
 }
 
@@ -379,9 +500,7 @@ export interface AnnotatedWorktree {
   path: string;
   branch: string;
   head: string;
-  /** Lives under Stoa's worktrees dir (created/managed by Stoa). */
   isStoa: boolean;
-  /** A live session already points here (so it's NOT an orphan to attach to). */
   attached: boolean;
 }
 
@@ -391,29 +510,492 @@ export function normalizeWorktreePath(p: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-/**
- * Annotate raw worktree entries with `isStoa` and whether a live session already
- * owns each (`attached`) — given the set of session working directories. Pure
- * (no git/db), so the join logic is unit-testable. Drives the New Session
- * "attach to existing worktree" picker (offer the orphaned Stoa worktrees).
- */
+/** Pure join annotating `isStoa` and `attached` from session directories. */
 export function annotateWorktrees(
   worktrees: Array<{ path: string; branch: string; head: string }>,
   sessionWorkingDirs: Iterable<string>
 ): AnnotatedWorktree[] {
   const attachedDirs = new Set<string>();
-  for (const dir of sessionWorkingDirs)
-    attachedDirs.add(normalizeWorktreePath(dir));
-  return worktrees.map((w) => ({
-    ...w,
-    isStoa: isStoaWorktree(w.path),
-    attached: attachedDirs.has(normalizeWorktreePath(w.path)),
-  }));
+  for (const dir of sessionWorkingDirs) {
+    if (typeof dir === "string" && dir.trim() && !hasNul(dir)) {
+      attachedDirs.add(normalizeWorktreePath(dir));
+    }
+  }
+  return worktrees.map((w) => {
+    const wKey = normalizeWorktreePath(w.path);
+    let attached = false;
+    for (const d of attachedDirs) {
+      if (d === wKey || d.startsWith(wKey + path.sep)) {
+        attached = true;
+        break;
+      }
+    }
+    return { ...w, isStoa: isStoaWorktree(w.path), attached };
+  });
+}
+
+export function getWorktreesDir(): string {
+  return WORKTREES_DIR;
+}
+
+// ---------------------------------------------------------------------------
+// Hardened explicit removal
+// ---------------------------------------------------------------------------
+
+function refuse(status: 400 | 409, message: string): never {
+  throw new WorktreeRemovalRefusedError(message, status);
+}
+
+async function gitCommonDirReal(cwd: string): Promise<string | null> {
+  const { stdout } = await runGit(
+    cwd,
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    5000
+  );
+  const raw = stdout.trim();
+  if (!raw || hasNul(raw)) return null;
+  const abs = path.isAbsolute(raw) ? raw : path.resolve(cwd, raw);
+  return fs.promises.realpath(abs).catch(() => null);
+}
+
+async function assertTreeHasNoNestedOrEscapingLinks(
+  canonicalRoot: string
+): Promise<void> {
+  const stack: string[] = [canonicalRoot];
+  const rootKey = normalizeWorktreePath(canonicalRoot);
+  let visited = 0;
+
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    const entries = await fs.promises.readdir(current, { withFileTypes: true });
+    for (const entry of entries) {
+      if (++visited > MAX_WALK_ENTRIES) {
+        refuse(409, "Worktree has too many entries to verify safely");
+      }
+      const fullPath = path.join(current, entry.name);
+      const isRootGitFile = current === canonicalRoot && entry.name === ".git";
+      const gitName = isWindows ? entry.name.toLowerCase() : entry.name;
+      if (gitName === ".git" && !isRootGitFile) {
+        refuse(409, "Worktree contains a nested repository or submodule");
+      }
+
+      const st = await fs.promises.lstat(fullPath);
+      if (st.isSymbolicLink()) {
+        const linkReal = await fs.promises.realpath(fullPath).catch(() => null);
+        if (
+          !linkReal ||
+          normalizeWorktreePath(linkReal) === rootKey ||
+          !isStrictlyInside(linkReal, canonicalRoot)
+        ) {
+          refuse(
+            409,
+            "Worktree contains a symlink or junction escaping its root"
+          );
+        }
+      } else if (st.isDirectory()) {
+        stack.push(fullPath);
+      } else if (!st.isFile()) {
+        refuse(409, "Worktree contains an unsupported filesystem entry");
+      }
+    }
+  }
 }
 
 /**
- * Get the worktrees base directory
+ * Revalidate canonical path, ownership record (owned=1), repository ownership,
+ * current git registration, cleanliness (dirty/untracked/ignored), tree links /
+ * nested repos, and merged HEAD. Throws WorktreeRemovalRefusedError on any doubt.
  */
-export function getWorktreesDir(): string {
-  return WORKTREES_DIR;
+async function assertRemovableWorktree(input: {
+  worktreePath: string;
+  projectPath?: string;
+  db: Database.Database;
+}): Promise<{
+  canonicalPath: string;
+  branchName: string;
+  repoCwd: string;
+  recordId: string;
+  canDeleteBranch: boolean;
+}> {
+  const { worktreePath, projectPath } = input;
+  if (
+    typeof worktreePath !== "string" ||
+    !worktreePath.trim() ||
+    hasNul(worktreePath)
+  ) {
+    refuse(400, "A valid worktree path is required");
+  }
+  if (!path.isAbsolute(expandHome(worktreePath))) {
+    refuse(400, "Worktree path must be an absolute path");
+  }
+  const lexicalTarget = path.resolve(expandHome(worktreePath));
+  if (!isStoaWorktree(lexicalTarget)) {
+    refuse(400, "Refusing to remove a non-Stoa worktree");
+  }
+
+  const rootStat = await fs.promises.lstat(WORKTREES_DIR).catch(() => null);
+  if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    refuse(400, "Stoa worktrees directory is missing or unsafe");
+  }
+  const realRoot = await fs.promises.realpath(WORKTREES_DIR);
+
+  const targetStat = await fs.promises.lstat(lexicalTarget).catch(() => null);
+  if (!targetStat || targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
+    refuse(
+      400,
+      "Worktree path is missing, a symlink/junction, or not a directory"
+    );
+  }
+  const canonicalTarget = await fs.promises.realpath(lexicalTarget);
+  const expectedCanonical = path.resolve(
+    realRoot,
+    path.relative(path.resolve(WORKTREES_DIR), lexicalTarget)
+  );
+  if (
+    !isStrictlyInside(canonicalTarget, realRoot) ||
+    normalizeWorktreePath(canonicalTarget) !==
+      normalizeWorktreePath(expectedCanonical)
+  ) {
+    refuse(
+      400,
+      "Worktree path escapes or aliases outside the Stoa worktrees root"
+    );
+  }
+
+  // Strict DB ownership: must have an owned=1 worktrees record for this path.
+  const database = resolveHandle(input.db);
+  const record =
+    getWorktreeRecordByPath(canonicalTarget, database) ??
+    getWorktreeRecordByPath(lexicalTarget, database);
+  if (!record || record.owned !== 1) {
+    refuse(409, "Worktree is not a Stoa-owned (owned=1) worktree");
+  }
+
+  // Linked worktree .git file + common repo identity.
+  const dotGitStat = await fs.promises
+    .lstat(path.join(canonicalTarget, ".git"))
+    .catch(() => null);
+  if (!dotGitStat || !dotGitStat.isFile() || dotGitStat.isSymbolicLink()) {
+    refuse(400, "Worktree .git file is missing or not a gitfile");
+  }
+
+  let realCommonDir: string | null;
+  try {
+    realCommonDir = await gitCommonDirReal(canonicalTarget);
+  } catch {
+    realCommonDir = null;
+  }
+  if (!realCommonDir) refuse(400, "Could not resolve owning git repository");
+
+  const { stdout: gitDirOut } = await runGit(
+    canonicalTarget,
+    ["rev-parse", "--path-format=absolute", "--git-dir"],
+    5000
+  ).catch(() => ({ stdout: "" }));
+  const gitDirRaw = gitDirOut.trim();
+  const realGitDir = gitDirRaw
+    ? await fs.promises
+        .realpath(
+          path.isAbsolute(gitDirRaw)
+            ? gitDirRaw
+            : path.resolve(canonicalTarget, gitDirRaw)
+        )
+        .catch(() => null)
+    : null;
+  if (
+    !realGitDir ||
+    normalizeWorktreePath(realGitDir) ===
+      normalizeWorktreePath(realCommonDir) ||
+    path
+      .relative(realCommonDir, realGitDir)
+      .split(path.sep)[0]
+      ?.toLowerCase() !== "worktrees"
+  ) {
+    refuse(400, "Target is not a linked worktree of this repository");
+  }
+
+  // Record's repository_path and optional caller projectPath must match common dir.
+  const recordCommon = await gitCommonDirReal(record.repository_path).catch(
+    () => null
+  );
+  if (
+    !recordCommon ||
+    normalizeWorktreePath(recordCommon) !== normalizeWorktreePath(realCommonDir)
+  ) {
+    refuse(409, "Worktree ownership record names a different repository");
+  }
+  if (
+    projectPath !== undefined &&
+    projectPath !== null &&
+    String(projectPath).trim() !== ""
+  ) {
+    const expectedCommon =
+      typeof projectPath === "string" && !hasNul(projectPath)
+        ? await gitCommonDirReal(path.resolve(expandHome(projectPath))).catch(
+            () => null
+          )
+        : null;
+    if (
+      !expectedCommon ||
+      normalizeWorktreePath(expectedCommon) !==
+        normalizeWorktreePath(realCommonDir)
+    ) {
+      refuse(400, "Worktree does not belong to the expected repository");
+    }
+  }
+
+  // Current git worktree registration (fail closed on git error, never cached).
+  const { stdout: listOut } = await runGit(
+    realCommonDir,
+    ["worktree", "list", "--porcelain"],
+    10000
+  ).catch(() =>
+    refuse(409, "Could not read current git worktree registrations")
+  );
+  const entries = parsePorcelain(listOut);
+  const canonicalKey = normalizeWorktreePath(canonicalTarget);
+  const matching = entries.filter(
+    (w) =>
+      normalizeWorktreePath(w.path) === canonicalKey ||
+      normalizeWorktreePath(
+        (() => {
+          try {
+            return fs.realpathSync(w.path);
+          } catch {
+            return w.path;
+          }
+        })()
+      ) === canonicalKey
+  );
+  if (matching.length !== 1) {
+    refuse(409, "Path is not currently registered as a single git worktree");
+  }
+  const entry = matching[0];
+  if (entry.bare || entry.prunable) {
+    refuse(409, "Worktree registration is bare or stale (prunable)");
+  }
+  if (entry.locked) {
+    refuse(409, "Worktree is locked with git worktree lock");
+  }
+  const mainEntry = entries.find((w) => !w.bare);
+  if (!mainEntry) refuse(409, "Repository has no main worktree");
+  const mainPath = fs.existsSync(mainEntry.path)
+    ? mainEntry.path
+    : realCommonDir;
+  if (normalizeWorktreePath(mainPath) === canonicalKey) {
+    refuse(400, "Refusing to remove the main repository checkout");
+  }
+
+  if (isInsideOrEqual(path.resolve(process.cwd()), canonicalTarget)) {
+    refuse(409, "Server process working directory is inside this worktree");
+  }
+
+  // Dirty, untracked, or ignored content -> refuse (never --force, never rm).
+  const statusOut = await runGit(
+    canonicalTarget,
+    ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"],
+    30000
+  ).catch(() => refuse(409, "Could not verify worktree cleanliness with git"));
+  if (statusOut.stdout.length > 0) {
+    refuse(409, "Worktree has modified, untracked, or ignored files");
+  }
+
+  await assertTreeHasNoNestedOrEscapingLinks(canonicalTarget);
+
+  // Must be on a branch whose HEAD is merged into a base branch (not ahead/unmerged).
+  const branchRef = (
+    await runGit(canonicalTarget, ["symbolic-ref", "-q", "HEAD"], 5000).catch(
+      () => ({ stdout: "" })
+    )
+  ).stdout.trim();
+  if (
+    !branchRef.startsWith("refs/heads/") ||
+    branchRef.length <= 11 ||
+    hasNul(branchRef)
+  ) {
+    refuse(
+      409,
+      "Worktree HEAD is detached or unborn; merged state cannot be proven"
+    );
+  }
+  const branchName = branchRef.slice(11);
+  if (!branchName || branchName.startsWith("-")) {
+    refuse(409, "Worktree branch name is unsafe");
+  }
+
+  const headOut = await runGit(
+    canonicalTarget,
+    ["rev-parse", "--verify", "HEAD"],
+    5000
+  ).catch(() => ({ stdout: "" }));
+  const headSha = headOut.stdout.trim().toLowerCase();
+  if (!/^[0-9a-f]{40,64}$/.test(headSha)) {
+    refuse(409, "Could not resolve worktree HEAD commit");
+  }
+
+  const defaultBranch = await getDefaultBranch(mainPath).catch(() => "");
+  const baseNames = [defaultBranch, "main", "master"].filter(
+    (b) => b && !b.startsWith("-") && b !== branchName && !hasNul(b)
+  );
+  const baseRefs = new Set<string>();
+  for (const b of baseNames) {
+    baseRefs.add(`refs/heads/${b}`);
+    baseRefs.add(`refs/remotes/origin/${b}`);
+  }
+  const baseShas: string[] = [];
+  for (const ref of baseRefs) {
+    const out = await runGit(
+      mainPath,
+      ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
+      5000
+    ).catch(() => ({ stdout: "" }));
+    const sha = out.stdout.trim().toLowerCase();
+    if (/^[0-9a-f]{40,64}$/.test(sha)) baseShas.push(sha);
+  }
+  if (baseShas.length === 0) {
+    refuse(409, "Could not resolve a base branch to prove commits are merged");
+  }
+
+  let merged = false;
+  for (const baseSha of baseShas) {
+    try {
+      await runGit(
+        mainPath,
+        ["merge-base", "--is-ancestor", headSha, baseSha],
+        10000
+      );
+      merged = true;
+      break;
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== 1) {
+        refuse(
+          409,
+          "Could not prove worktree branch is merged into a base branch"
+        );
+      }
+    }
+  }
+  if (!merged) {
+    refuse(
+      409,
+      "Worktree branch has ahead/unmerged commits relative to the base branch"
+    );
+  }
+
+  return {
+    canonicalPath: canonicalTarget,
+    branchName,
+    repoCwd: mainPath,
+    recordId: record.id,
+    canDeleteBranch: branchName.startsWith("feature/"),
+  };
+}
+
+/**
+ * Explicitly remove ONE verified Stoa-owned (owned=1) worktree via non-force
+ * `git worktree remove` after full safety revalidation. Never `--force`, never
+ * recursive fs.rm, never implicit (requires options.confirm === true and
+ * options.confirmation === worktreePath).
+ */
+export interface DeleteWorktreeResult {
+  branchDeleted: boolean;
+  /** Present when the worktree was removed but branch deletion failed. */
+  warning?: string;
+}
+
+export async function deleteWorktree(
+  worktreePath: string,
+  projectPath?: string,
+  deleteBranch = false,
+  options?: WorktreeRemovalConfirmation
+): Promise<DeleteWorktreeResult> {
+  if (!options || options.confirm !== true) {
+    refuse(400, "Explicit confirmation is required to remove a worktree");
+  }
+  if (
+    typeof options.confirmation !== "string" ||
+    options.confirmation.length === 0 ||
+    options.confirmation !== worktreePath
+  ) {
+    refuse(400, "confirmation must exactly match worktreePath");
+  }
+
+  const database = resolveHandle(options.db);
+  const target = await assertRemovableWorktree({
+    worktreePath,
+    projectPath,
+    db: database,
+  });
+
+  // Final occupancy re-check right before removal (closes session attach race).
+  const sessionRows = getStmt(
+    database,
+    "SELECT * FROM sessions"
+  ).all() as Array<{
+    worktree_id?: string | null;
+    worktree_path?: string | null;
+    working_directory?: string | null;
+    current_directory?: string | null;
+  }>;
+  const targetKey = normalizeWorktreePath(target.canonicalPath);
+  const stillUsed = sessionRows.some(
+    (s) =>
+      s.worktree_id === target.recordId ||
+      [s.worktree_path, s.working_directory, s.current_directory].some((p) => {
+        if (!p) return false;
+        const k = normalizeWorktreePath(p);
+        return k === targetKey || k.startsWith(targetKey + path.sep);
+      })
+  );
+  if (stillUsed) {
+    refuse(409, "Worktree is in use by a session");
+  }
+
+  try {
+    await runGit(
+      target.repoCwd,
+      ["worktree", "remove", "--", target.canonicalPath],
+      30000
+    );
+  } catch (error) {
+    refuse(
+      409,
+      `git worktree remove refused or failed (worktree kept): ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+  if (fs.existsSync(target.canonicalPath)) {
+    refuse(409, "Worktree directory is still present after git removal");
+  }
+
+  try {
+    await runGit(target.repoCwd, ["worktree", "prune"], 10000);
+  } catch {
+    // Best-effort stale metadata cleanup; never touches directories.
+  }
+
+  // Remove only the DB row (sessions.worktree_id FK ON DELETE SET NULL).
+  deleteWorktreeRecord(target.recordId, database);
+
+  // Branch deletion only for Stoa-created feature/* branches via non-force `-d`.
+  // The worktree itself is already gone, so report branch outcome explicitly.
+  if (deleteBranch && target.canDeleteBranch) {
+    try {
+      await runGit(
+        target.repoCwd,
+        ["branch", "-d", "--", target.branchName],
+        10000
+      );
+      return { branchDeleted: true };
+    } catch (error) {
+      return {
+        branchDeleted: false,
+        warning: `Worktree removed, but branch ${target.branchName} was kept: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      };
+    }
+  }
+  return { branchDeleted: false };
 }

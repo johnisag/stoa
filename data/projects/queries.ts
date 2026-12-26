@@ -1,9 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ProjectWithRepositories } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 import { projectKeys } from "./keys";
 import { sessionKeys } from "../sessions/keys";
 
-async function fetchProjects(): Promise<ProjectWithRepositories[]> {
+async function fetchProjects(): Promise<Project[]> {
   const res = await fetch("/api/projects");
   if (!res.ok) throw new Error("Failed to fetch projects");
   const data = await res.json();
@@ -15,44 +15,6 @@ export function useProjectsQuery() {
     queryKey: projectKeys.list(),
     queryFn: fetchProjects,
     staleTime: 30000,
-  });
-}
-
-export function useToggleProject() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({
-      projectId,
-      expanded,
-    }: {
-      projectId: string;
-      expanded: boolean;
-    }) => {
-      const res = await fetch(`/api/projects/${projectId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expanded }),
-      });
-      if (!res.ok) throw new Error("Failed to toggle project");
-      return res.json();
-    },
-    onMutate: async ({ projectId, expanded }) => {
-      await queryClient.cancelQueries({ queryKey: projectKeys.list() });
-      const previous = queryClient.getQueryData<ProjectWithRepositories[]>(
-        projectKeys.list()
-      );
-      queryClient.setQueryData<ProjectWithRepositories[]>(
-        projectKeys.list(),
-        (old) => old?.map((p) => (p.id === projectId ? { ...p, expanded } : p))
-      );
-      return { previous };
-    },
-    onError: (_, __, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(projectKeys.list(), context.previous);
-      }
-    },
   });
 }
 
@@ -69,6 +31,7 @@ export function useDeleteProject() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: projectKeys.list() });
+      // Removing a project unfiles its sessions.
       queryClient.invalidateQueries({ queryKey: sessionKeys.list() });
     },
   });
@@ -106,29 +69,21 @@ export function useUpdateProject() {
     mutationFn: async ({
       projectId,
       name,
-      workingDirectory,
-      initialPrompt,
-      verifyCommand,
+      directory,
     }: {
       projectId: string;
       name?: string;
-      workingDirectory?: string;
-      initialPrompt?: string | null;
-      verifyCommand?: string | null;
+      directory?: string;
     }) => {
       const res = await fetch(`/api/projects/${projectId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name,
-          workingDirectory,
-          initialPrompt,
-          verifyCommand,
+          ...(name !== undefined ? { name } : {}),
+          ...(directory !== undefined ? { directory } : {}),
         }),
       });
       if (!res.ok) {
-        // Surface the server's message (e.g. a rejected verify command) so the
-        // dialog can show WHY instead of a generic failure.
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || "Failed to update project");
       }
@@ -144,7 +99,7 @@ export function useCreateProject() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (data: { name: string; workingDirectory: string }) => {
+    mutationFn: async (data: { name: string; directory: string }) => {
       const res = await fetch("/api/projects", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -14,13 +14,17 @@ import {
 } from "@/lib/api-security";
 
 export async function POST(request: NextRequest) {
-  const parsed = await parseJsonBody<{ path?: string }>(request);
+  const parsed = await parseJsonBody<{ path?: unknown }>(request);
   if (!parsed.ok) return parsed.response;
 
   const body = parsed.data;
-  const { path: rawPath } = body;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+  }
 
-  if (!rawPath) {
+  const rawPath = body.path;
+
+  if (typeof rawPath !== "string" || !rawPath || rawPath.includes("\0")) {
     return NextResponse.json({ error: "Path is required" }, { status: 400 });
   }
 
@@ -51,18 +55,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check if there are commits to push
-    const status = getGitStatus(expandedPath);
-    if (status.ahead === 0) {
-      return NextResponse.json({
-        success: true,
-        message: "Already up to date",
-        pushed: false,
-      });
+    const upstream = hasUpstream(expandedPath);
+    // Only claim "up to date" when an upstream actually exists and HEAD is not
+    // ahead of it. A branch with NO upstream reports ahead=0 and still needs pushing.
+    if (upstream) {
+      const status = getGitStatus(expandedPath);
+      if (status.ahead === 0) {
+        return NextResponse.json({
+          success: true,
+          message: "Already up to date",
+          pushed: false,
+        });
+      }
     }
 
-    // Push (set upstream if needed)
-    const needsUpstream = !hasUpstream(expandedPath);
+    // Push (set upstream if needed); non-zero push throws into the 500 below.
+    const needsUpstream = !upstream;
     const output = push(expandedPath, needsUpstream);
 
     return NextResponse.json({

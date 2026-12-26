@@ -1,13 +1,24 @@
 // @vitest-environment jsdom
 /**
- * The New Session form keeps Project and Working Directory in step (the server
- * only accepts a project-bound session inside that project's folder), seeds
- * itself once per open, and never submits a project the server would reject.
+ * Clean-slate New Session form contract:
+ * - Project defaults to Automatic (`projectId: null`) with Working directory
+ *   pre-filled from the requested project else first project else `~`; choosing
+ *   an explicit project pre-fills its folder, and Automatic never rewrites cwd.
+ * - Explicit project selection is kept only inside that project's folder (the
+ *   server only accepts a project-bound session inside its project folder).
+ * - Seeds once per open and never submits a project the server would reject.
+ * - No retired `enableOrchestration`, `initialPrompt` request field, or
+ *   `workspaceRepos` fields are sent; response `initialPrompt` still routes to
+ *   `setPendingPrompt`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
-import type { ProjectWithDevServers } from "@/lib/projects";
-import { getModelOptions, resolveModelForAgent } from "@/lib/model-catalog";
+import type { Project } from "@/lib/projects";
+import {
+  getDefaultModelForAgent,
+  getModelOptions,
+  resolveModelForAgent,
+} from "@/lib/model-catalog";
 import type { CreateSessionInput } from "@/data/sessions";
 
 const mocks = vi.hoisted(() => ({
@@ -32,19 +43,17 @@ vi.mock("@/stores/initialPrompt", () => ({
 }));
 
 import { useNewSessionForm } from "@/components/NewSessionDialog/hooks/useNewSessionForm";
+import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
 
 const HOME = "/home/ada";
 
-const project = (id: string, working_directory: string) =>
-  ({
-    id,
-    name: id,
-    working_directory,
-    agent_type: "codex",
-    default_model: "",
-    devServers: [],
-    startupCommands: [],
-  }) as unknown as ProjectWithDevServers;
+const project = (id: string, directory: string): Project => ({
+  id,
+  name: id,
+  directory,
+  created_at: "",
+  updated_at: "",
+});
 
 const ALPHA = project("alpha", "/work/alpha");
 const BETA = project("beta", "/work/beta");
@@ -84,29 +93,57 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("New Session form: the project follows the working directory", () => {
-  it("opens on the first project, in its folder", () => {
+describe("New Session agent options", () => {
+  it("offers all nine agent harnesses plus plain Terminal (shell)", () => {
+    expect(AGENT_OPTIONS.map((option) => option.value)).toEqual([
+      "claude",
+      "codex",
+      "hermes",
+      "kilo",
+      "kimi",
+      "prime",
+      "opencode",
+      "freehand",
+      "qwen",
+      "shell",
+    ]);
+    expect(
+      AGENT_OPTIONS.find((option) => option.value === "shell")?.label
+    ).toBe("Terminal");
+  });
+});
+
+describe("New Session form: Automatic project and working directory", () => {
+  it("opens on Automatic with the first project's folder pre-filled", () => {
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects: LIST })
     );
-    expect(result.current.projectId).toBe("alpha");
+    expect(result.current.projectId).toBeNull();
     expect(result.current.workingDirectory).toBe("/work/alpha");
   });
 
-  it("switches project when the directory moves into another project's folder", () => {
+  it("stays Automatic as the folder moves between projects, leaving inference to the server", async () => {
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects: LIST })
     );
     act(() => result.current.setWorkingDirectory("/work/beta/lib/src"));
-    expect(result.current.projectId).toBe("beta");
+    expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("/work/beta/lib/src");
+    await submit(result.current);
+    expect(submitted()).toMatchObject({
+      projectId: null,
+      workingDirectory: "/work/beta/lib/src",
+    });
   });
 
-  it("drops the project when the directory leaves every project folder", async () => {
+  it("drops an explicit project to Automatic when the directory leaves its folder", async () => {
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects: LIST })
     );
+    act(() => result.current.handleProjectChange("alpha"));
     act(() => result.current.setWorkingDirectory("/elsewhere/repo"));
     expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("/elsewhere/repo");
     await submit(result.current);
     expect(submitted()).toMatchObject({
       projectId: null,
@@ -114,18 +151,34 @@ describe("New Session form: the project follows the working directory", () => {
     });
   });
 
-  it("resolves a ~ path from the folder picker against the home directory", () => {
+  it("drops an explicit project when the directory moves into another project's folder", async () => {
+    const { result } = renderHook(() =>
+      useNewSessionForm({ ...base, open: true, projects: LIST })
+    );
+    act(() => result.current.handleProjectChange("alpha"));
+    act(() => result.current.setWorkingDirectory("/work/beta/lib/src"));
+    expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("/work/beta/lib/src");
+    await submit(result.current);
+    expect(submitted()).toMatchObject({
+      projectId: null,
+      workingDirectory: "/work/beta/lib/src",
+    });
+  });
+
+  it("checks containment of a ~ folder path against the home directory", () => {
     const home = [project("stoa", HOME + "/projects/stoa-clean")];
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects: home })
     );
-    act(() => result.current.setWorkingDirectory("~/projects/other"));
-    expect(result.current.projectId).toBeNull();
+    act(() => result.current.handleProjectChange("stoa"));
     act(() => result.current.setWorkingDirectory("~/projects/stoa-clean/app"));
     expect(result.current.projectId).toBe("stoa");
+    act(() => result.current.setWorkingDirectory("~/projects/other"));
+    expect(result.current.projectId).toBeNull();
   });
 
-  it("still moves the directory into a project picked from the menu", () => {
+  it("moves the directory into a project picked from the menu", () => {
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects: LIST })
     );
@@ -134,7 +187,7 @@ describe("New Session form: the project follows the working directory", () => {
     expect(result.current.workingDirectory).toBe("/work/beta");
   });
 
-  it("keeps a hand-picked model while a typed folder briefly leaves the project", () => {
+  it("keeps a hand-picked model while typing subfolders inside the chosen project", () => {
     const { result } = renderHook(() =>
       useNewSessionForm({
         ...base,
@@ -142,27 +195,37 @@ describe("New Session form: the project follows the working directory", () => {
         projects: [ALPHA],
       })
     );
-    const fallback = resolveModelForAgent("codex", "");
+    const fallback = resolveModelForAgent("claude", "");
     const picked =
-      getModelOptions("codex").find((option) => option.value !== fallback)
-        ?.value ?? "picked-by-hand";
+      getModelOptions("claude").find((option) => option.value !== fallback)
+        ?.value ?? "opus";
+    act(() => result.current.setModel(picked));
+    act(() => result.current.setWorkingDirectory("/work/alpha/lib/src"));
+    expect(result.current.projectId).toBeNull(); // Automatic stays Automatic
+    expect(result.current.model).toBe(picked);
+  });
+
+  it("keeps a hand-picked model when an explicit project drops to Automatic", () => {
+    const { result } = renderHook(() =>
+      useNewSessionForm({
+        ...base,
+        open: true,
+        projects: [ALPHA],
+        selectedProjectId: "alpha",
+      })
+    );
+    const fallback = resolveModelForAgent("claude", "");
+    const picked =
+      getModelOptions("claude").find((option) => option.value !== fallback)
+        ?.value ?? "opus";
     act(() => result.current.setModel(picked));
 
-    // Retyping the project's own folder: every prefix but the last sits outside it.
-    for (const partial of [
-      "/w",
-      "/wo",
-      "/work",
-      "/work/",
-      "/work/a",
-      "/work/alp",
-      "/work/alpha",
-      "/work/alpha/lib",
-    ]) {
+    for (const partial of ["/w", "/wo", "/work", "/work/a"]) {
       act(() => result.current.setWorkingDirectory(partial));
     }
 
-    expect(result.current.projectId).toBe("alpha");
+    expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("/work/a");
     expect(result.current.model).toBe(picked);
   });
 
@@ -175,9 +238,12 @@ describe("New Session form: the project follows the working directory", () => {
       })
     );
     act(() => result.current.setWorkingDirectory("  /work/alpha/lib  "));
-    expect(result.current.projectId).toBe("alpha");
+    expect(result.current.projectId).toBeNull();
     await submit(result.current);
-    expect(submitted().workingDirectory).toBe("/work/alpha/lib");
+    expect(submitted()).toMatchObject({
+      projectId: null,
+      workingDirectory: "/work/alpha/lib",
+    });
 
     act(() => result.current.setWorkingDirectory(" /work/gamma "));
     expect(result.current.trimmedDirectory).toBe("/work/gamma");
@@ -232,13 +298,7 @@ describe("New Session form: the project follows the working directory", () => {
       });
       await act(async () => {
         pending.get("/work/parent")!(
-          new Response(
-            JSON.stringify({
-              isGitRepo: false,
-              subRepos: [{ path: "/work/parent/repo", name: "repo" }],
-            }),
-            { status: 200 }
-          )
+          new Response(JSON.stringify({ isGitRepo: false }), { status: 200 })
         );
       });
 
@@ -253,7 +313,7 @@ describe("New Session form: the project follows the working directory", () => {
 describe("New Session form: seeding", () => {
   it("does not re-seed when the project list refreshes while open", () => {
     const { result, rerender } = renderHook(
-      ({ projects }: { projects: ProjectWithDevServers[] }) =>
+      ({ projects }: { projects: Project[] }) =>
         useNewSessionForm({ ...base, open: true, projects }),
       { initialProps: { projects: [ALPHA] } }
     );
@@ -264,9 +324,21 @@ describe("New Session form: seeding", () => {
     expect(result.current.projectId).toBeNull();
   });
 
+  it("does not overwrite a folder picked while the project list is still loading", () => {
+    const { result, rerender } = renderHook(
+      ({ projects }: { projects: Project[] }) =>
+        useNewSessionForm({ ...base, open: true, projects }),
+      { initialProps: { projects: [] as Project[] } }
+    );
+    act(() => result.current.setWorkingDirectory("/picked/early"));
+    rerender({ projects: [ALPHA] });
+    expect(result.current.workingDirectory).toBe("/picked/early");
+    expect(result.current.projectId).toBeNull();
+  });
+
   it("never creates a project inline: an unmatched folder stays project-less on submit", async () => {
     const { result, rerender } = renderHook(
-      ({ projects }: { projects: ProjectWithDevServers[] }) =>
+      ({ projects }: { projects: Project[] }) =>
         useNewSessionForm({ ...base, open: true, projects }),
       { initialProps: { projects: [ALPHA] } }
     );
@@ -288,15 +360,17 @@ describe("New Session form: seeding", () => {
     });
   });
 
-  it("waits for the project list before seeding", () => {
+  it("waits for the project list before pre-filling the working directory", () => {
     const { result, rerender } = renderHook(
-      ({ projects }: { projects: ProjectWithDevServers[] }) =>
+      ({ projects }: { projects: Project[] }) =>
         useNewSessionForm({ ...base, open: true, projects }),
-      { initialProps: { projects: [] as ProjectWithDevServers[] } }
+      { initialProps: { projects: [] as Project[] } }
     );
     expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("~");
     rerender({ projects: [ALPHA] });
-    expect(result.current.projectId).toBe("alpha");
+    expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("/work/alpha");
   });
 
   it("seeds again on the next open", () => {
@@ -305,10 +379,13 @@ describe("New Session form: seeding", () => {
         useNewSessionForm({ ...base, open, projects: [ALPHA] }),
       { initialProps: { open: true } }
     );
-    act(() => result.current.handleProjectChange(null));
+    act(() => result.current.handleProjectChange("alpha"));
+    act(() => result.current.setWorkingDirectory("/work/alpha/sub"));
+    expect(result.current.projectId).toBe("alpha");
     rerender({ open: false });
     rerender({ open: true });
-    expect(result.current.projectId).toBe("alpha");
+    expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("/work/alpha");
   });
 });
 
@@ -330,12 +407,14 @@ describe("New Session form: a requested project", () => {
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects: LIST })
     );
+    act(() => result.current.handleProjectChange("alpha"));
+    expect(result.current.projectId).toBe("alpha");
     act(() => result.current.handleProjectChange(null));
     expect(result.current.projectId).toBeNull();
     expect(result.current.workingDirectory).toBe("/work/alpha");
   });
 
-  it("opens on no project when the requested project no longer exists", () => {
+  it("opens on Automatic when the requested project no longer exists", () => {
     const { result } = renderHook(() =>
       useNewSessionForm({
         ...base,
@@ -345,6 +424,7 @@ describe("New Session form: a requested project", () => {
       })
     );
     expect(result.current.projectId).toBeNull();
+    expect(result.current.workingDirectory).toBe("/work/alpha");
   });
 });
 
@@ -357,24 +437,26 @@ describe("New Session form: submitting", () => {
     expect(result.current.isLoading).toBe(true);
   });
 
-  it("sends the project whose folder holds the directory", async () => {
+  it("sends an explicit project with a subfolder cwd inside its folder", async () => {
     const { result } = renderHook(() =>
       useNewSessionForm({
         ...base,
         open: true,
         projects: [ALPHA],
+        selectedProjectId: "alpha",
       })
     );
+    act(() => result.current.setWorkingDirectory("/work/alpha/lib"));
     await submit(result.current);
     expect(submitted()).toMatchObject({
       projectId: "alpha",
-      workingDirectory: "/work/alpha",
+      workingDirectory: "/work/alpha/lib",
     });
   });
 
   it("sends no project once the selected one is gone from the list", async () => {
     const { result, rerender } = renderHook(
-      ({ projects }: { projects: ProjectWithDevServers[] }) =>
+      ({ projects }: { projects: Project[] }) =>
         useNewSessionForm({ ...base, open: true, projects }),
       { initialProps: { projects: [ALPHA] } }
     );
@@ -431,54 +513,51 @@ describe("New Session form: submitting", () => {
       vi.useRealTimers();
     }
   });
+
+  it("submits plain shell sessions without model, settings file, auto-approve, or worktree", async () => {
+    const { result } = renderHook(() =>
+      useNewSessionForm({
+        ...base,
+        open: true,
+        projects: [ALPHA],
+      })
+    );
+    act(() => result.current.setModel("sonnet"));
+    act(() => result.current.handleAgentTypeChange("shell"));
+    await submit(result.current);
+    expect(submitted()).toMatchObject({
+      agentType: "shell",
+      model: "",
+      settingsFile: null,
+      autoApprove: false,
+      useWorktree: false,
+      projectId: null,
+      workingDirectory: "/work/alpha",
+    });
+  });
 });
 
 describe("New Session form: the model", () => {
-  // Two models from the codex catalog; neither is the agent's default.
-  const PICK = "gpt-5.4-nano";
-  const PROJECT_DEFAULT = "gpt-5.3-codex";
-  const withDefault = (
-    baseProject: ProjectWithDevServers,
-    default_model: string
-  ): ProjectWithDevServers => ({ ...baseProject, default_model });
+  const PICK = "opus";
 
-  it("follows a project's default until a model is picked, then keeps the pick", () => {
-    const projects = [ALPHA, withDefault(BETA, PROJECT_DEFAULT)];
+  it("follows the agent default until a model is picked, then keeps the pick across project changes", () => {
+    const projects = [ALPHA, BETA];
     const { result } = renderHook(() =>
       useNewSessionForm({ ...base, open: true, projects })
     );
-    act(() => result.current.setWorkingDirectory("/work/beta/lib"));
-    expect(result.current.model).toBe(PROJECT_DEFAULT);
+    const fallback = getDefaultModelForAgent("claude");
+    expect(result.current.model).toBe(fallback);
 
     act(() => result.current.setModel(PICK));
     act(() => result.current.setWorkingDirectory("/elsewhere/repo"));
     expect(result.current.projectId).toBeNull();
     expect(result.current.model).toBe(PICK);
-  });
 
-  it("returns to the default when a project is chosen from the menu", () => {
-    // Alpha and beta resolve to the same default, so only forgetting the pick
-    // can reset the model there; gamma brings its own default.
-    const fallback = resolveModelForAgent("codex", "");
-    const projects = [
-      ALPHA,
-      withDefault(BETA, fallback),
-      withDefault(GAMMA, PROJECT_DEFAULT),
-    ];
-    const { result } = renderHook(() =>
-      useNewSessionForm({ ...base, open: true, projects })
-    );
-
-    act(() => result.current.setModel(PICK));
     act(() => result.current.handleProjectChange("beta"));
-    expect(result.current.model).toBe(fallback);
-
-    act(() => result.current.setModel(PICK));
-    act(() => result.current.handleProjectChange("gamma"));
-    expect(result.current.model).toBe(PROJECT_DEFAULT);
+    expect(result.current.model).toBe(PICK);
   });
 
-  it("returns to the default when the agent changes", () => {
+  it("drops a picked model when the agent changes and resets to the new agent default", () => {
     const { result } = renderHook(() =>
       useNewSessionForm({
         ...base,
@@ -487,12 +566,30 @@ describe("New Session form: the model", () => {
       })
     );
     act(() => result.current.setModel(PICK));
-    act(() => result.current.handleAgentTypeChange("claude"));
-    expect(result.current.agentType).toBe("claude");
-    expect(result.current.model).toBe(resolveModelForAgent("claude", ""));
+    act(() => result.current.handleAgentTypeChange("codex"));
+    expect(result.current.agentType).toBe("codex");
+    expect(result.current.model).toBe(resolveModelForAgent("codex", ""));
   });
 
-  it("returns to the default when the dialog closes", () => {
+  it("resolves free-text models for free-text agents on submit", async () => {
+    const { result } = renderHook(() =>
+      useNewSessionForm({
+        ...base,
+        open: true,
+        projects: [ALPHA],
+      })
+    );
+    act(() => result.current.handleAgentTypeChange("hermes"));
+    expect(result.current.model).toBe(getDefaultModelForAgent("hermes"));
+    act(() => result.current.setModel("provider/custom-model"));
+    await submit(result.current);
+    expect(submitted()).toMatchObject({
+      agentType: "hermes",
+      model: "provider/custom-model",
+    });
+  });
+
+  it("returns to the agent default when the dialog closes", () => {
     const { result, rerender } = renderHook(
       ({ open }: { open: boolean }) =>
         useNewSessionForm({
@@ -506,19 +603,6 @@ describe("New Session form: the model", () => {
     act(() => result.current.handleClose());
     rerender({ open: false });
     rerender({ open: true });
-    expect(result.current.model).toBe(resolveModelForAgent("codex", ""));
-  });
-
-  it("returns to the default when the seed brings its own agent", () => {
-    // Until the project list arrives the agent is still the initial one.
-    const { result, rerender } = renderHook(
-      ({ projects }: { projects: ProjectWithDevServers[] }) =>
-        useNewSessionForm({ ...base, open: true, projects }),
-      { initialProps: { projects: [] as ProjectWithDevServers[] } }
-    );
-    act(() => result.current.setModel(PICK));
-    rerender({ projects: [ALPHA] });
-    expect(result.current.agentType).toBe("codex");
-    expect(result.current.model).toBe(resolveModelForAgent("codex", ""));
+    expect(result.current.model).toBe(resolveModelForAgent("claude", ""));
   });
 });

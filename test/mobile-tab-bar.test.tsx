@@ -10,27 +10,13 @@ import {
 } from "@testing-library/react";
 import { MobileTabBar } from "@/components/Pane/MobileTabBar";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { FLEET_NAV, fleetNavEntry } from "@/components/nav/fleet-nav";
+import { VIEW_META } from "@/components/views/view-meta";
+import { VIEW_KINDS } from "@/lib/panes";
 import type { Session } from "@/lib/db";
 
-// The review count the hook returns, and every `enabled` the bar passed to it.
-const reviews = vi.hoisted(() => ({ count: 0, enabled: [] as boolean[] }));
-vi.mock("@/data/verdict-inbox/useAttentionCount", () => ({
-  useAttentionCount: (enabled = true) => {
-    reviews.enabled.push(enabled);
-    return reviews.count;
-  },
-}));
 vi.mock("@/lib/client/backend", () => ({
   getActiveBackend: () => Promise.resolve("pty"),
 }));
-vi.mock("@/components/ContextMeter", async () => {
-  const { createElement } = await import("react");
-  return {
-    ContextMeter: ({ sessionId }: { sessionId: string }) =>
-      createElement("span", { "data-testid": "context-meter" }, sessionId),
-  };
-});
 
 beforeAll(() => {
   // Radix Popper measures its anchor; jsdom has no ResizeObserver.
@@ -45,39 +31,19 @@ beforeAll(() => {
 });
 
 afterEach(cleanup);
-afterEach(() => {
-  reviews.count = 0;
-  reviews.enabled.length = 0;
-});
 
 type Props = Parameters<typeof MobileTabBar>[0];
 
-// Every More > Go to prop, keyed by the FLEET_NAV id it opens.
-const FLEET_PROPS = {
-  insight: "onInsightClick",
-  dispatch: "onDispatchClick",
-  workflows: "onWorkflowsClick",
-  "verdict-inbox": "onVerdictInboxClick",
-  "fleet-board": "onFleetBoardClick",
+// The More > Go to destinations and the prop that opens each one, in render order.
+const GO_TO_PROPS = {
   tasks: "onTasksClick",
   projects: "onProjectsClick",
-  "fleet-management": "onFleetManagementClick",
-  "live-wall": "onLiveWallClick",
-  "agent-monitor": "onAgentMonitorClick",
-  activity: "onActivityClick",
+  search: "onSearchClick",
+  files: "onFilesClick",
+  git: "onGitClick",
 } as const satisfies Record<string, keyof Props>;
 
-// FLEET_NAV entries a phone reaches some other way: the drawer's Settings &
-// tools menu (notes, commands, sharing, notifications, guide) or the search
-// item atop the session menu (quick-switch).
-const REACHED_ELSEWHERE_ON_MOBILE = [
-  "notes",
-  "commands",
-  "sharing",
-  "notifications",
-  "guide",
-  "quick-switch",
-];
+const GO_TO_LABELS = ["Tasks", "Projects", "Search", "Files", "Git"] as const;
 
 const session = (id: string) =>
   ({
@@ -90,15 +56,15 @@ const session = (id: string) =>
 
 const sessions = [session("a"), session("b"), session("c")];
 
-const fleetSpies = () =>
-  Object.fromEntries(Object.values(FLEET_PROPS).map((prop) => [prop, vi.fn()]));
+const goToSpies = () =>
+  Object.fromEntries(Object.values(GO_TO_PROPS).map((prop) => [prop, vi.fn()]));
 
-// The drawer button, Compose, the search item and every fleet destination.
+// The drawer button, Compose, the search item and every Go to destination.
 const allWired = (): Partial<Props> => ({
   onMenuClick: vi.fn(),
   onComposeClick: vi.fn(),
   onQuickSwitchClick: vi.fn(),
-  ...fleetSpies(),
+  ...goToSpies(),
 });
 
 function renderBar(
@@ -114,8 +80,6 @@ function renderBar(
           sessions={sessions}
           projects={[]}
           viewMode="terminal"
-          isConductor={false}
-          workerCount={0}
           onViewModeChange={vi.fn()}
           onSelectSession={vi.fn()}
           {...overrides}
@@ -129,7 +93,7 @@ const openMenu = (name: string) =>
   fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" });
 
 const openMore = () =>
-  fireEvent.keyDown(screen.getByRole("button", { name: /^More/ }), {
+  fireEvent.keyDown(screen.getByRole("button", { name: "More" }), {
     key: "Enter",
   });
 
@@ -151,7 +115,7 @@ const goToLabels = () =>
 
 describe("MobileTabBar", () => {
   it("one row at rest", () => {
-    renderBar({ ...allWired(), isConductor: true, workerCount: 3 });
+    renderBar(allWired());
     expect(barNames()).toEqual([
       "Open sessions sidebar",
       "session b",
@@ -165,7 +129,7 @@ describe("MobileTabBar", () => {
       "Terminal",
       "Files",
       "Git",
-      "Workers (3)",
+      /Workers/,
     ]) {
       expect(screen.queryByRole("button", { name })).toBeNull();
     }
@@ -173,11 +137,7 @@ describe("MobileTabBar", () => {
 
   it("every bar control is a 44 px target and the row cannot overflow", () => {
     // Auto-approve stays off here: the shield's 44 px comes from AutoApproveBadge.
-    const { container } = renderBar({
-      ...allWired(),
-      isConductor: true,
-      workerCount: 3,
-    });
+    const { container } = renderBar(allWired());
     const iconButtons = screen
       .getAllByRole("button")
       .filter((b) => b.hasAttribute("aria-label"));
@@ -216,43 +176,45 @@ describe("MobileTabBar", () => {
     expect(onViewModeChange).toHaveBeenCalledWith("terminal");
   });
 
-  it("More > View lists the views as radio items and checks the current one", () => {
+  it("Back to terminal also appears on an active view tab and runs onBackToTerminal", () => {
     const onViewModeChange = vi.fn();
+    const onBackToTerminal = vi.fn();
     renderBar({
-      viewMode: "git",
-      isConductor: true,
-      workerCount: 3,
+      ...allWired(),
+      isViewTabActive: true,
+      activeViewLabel: "Files",
+      onBackToTerminal,
       onViewModeChange,
     });
+    // The bar names the view rather than claiming "No session", and hides
+    // the session auto-approve badge while a view tab is showing.
+    expect(screen.getByRole("button", { name: "Files" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Compose prompt" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back to terminal" }));
+    expect(onBackToTerminal).toHaveBeenCalledTimes(1);
+    expect(onViewModeChange).toHaveBeenCalledWith("terminal");
+  });
+
+  it("More > View lists the views as radio items and checks the current one", () => {
+    const onViewModeChange = vi.fn();
+    renderBar({ viewMode: "git", onViewModeChange });
     openMore();
     const views = within(group("View")).getAllByRole("menuitemradio");
     expect(views.map((v) => v.textContent)).toEqual([
       "Terminal",
       "Files",
       "Git",
-      "Workers (3)",
     ]);
     expect(views.map((v) => v.getAttribute("aria-checked"))).toEqual([
       "false",
       "false",
       "true",
-      "false",
     ]);
     fireEvent.click(
       within(group("View")).getByRole("menuitemradio", { name: "Files" })
     );
     expect(onViewModeChange).toHaveBeenCalledTimes(1);
     expect(onViewModeChange).toHaveBeenCalledWith("files");
-
-    // Workers is for conductors only.
-    cleanup();
-    renderBar({ viewMode: "git", isConductor: false, workerCount: 3 });
-    openMore();
-    expect(
-      within(group("View"))
-        .getAllByRole("menuitemradio")
-        .map((v) => v.textContent)
-    ).toEqual(["Terminal", "Files", "Git"]);
 
     // No working directory: no view switch, as with today's toggle.
     cleanup();
@@ -314,32 +276,24 @@ describe("MobileTabBar", () => {
     ).toBe("true");
   });
 
-  it("More > Session carries the context meter line", () => {
-    renderBar({});
-    openMore();
-    expect(
-      within(group("Session")).getByTestId("context-meter").textContent
-    ).toBe("b");
-  });
-
-  it("More > Go to lists every wired destination in FLEET_NAV order, each firing only its own handler", () => {
-    const handlers = fleetSpies();
+  it("More > Go to lists the five non-terminal view destinations in order, each firing only its own handler", () => {
+    const handlers = goToSpies();
     renderBar(handlers);
 
-    const ids = FLEET_NAV.map((e) => e.id).filter((id) => id in FLEET_PROPS);
     openMore();
-    expect(goToLabels()).toEqual(ids.map((id) => fleetNavEntry(id).label));
+    expect(goToLabels()).toEqual([...GO_TO_LABELS]);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
-    for (const id of ids) {
+    const keys = Object.keys(GO_TO_PROPS) as (keyof typeof GO_TO_PROPS)[];
+    for (let i = 0; i < keys.length; i++) {
       for (const fn of Object.values(handlers)) fn.mockClear();
       openMore();
       fireEvent.click(
         within(group("Go to")).getByRole("menuitem", {
-          name: fleetNavEntry(id).label,
+          name: GO_TO_LABELS[i],
         })
       );
-      const own = handlers[FLEET_PROPS[id as keyof typeof FLEET_PROPS]];
+      const own = handlers[GO_TO_PROPS[keys[i]]];
       expect(own).toHaveBeenCalledTimes(1);
       for (const fn of Object.values(handlers)) {
         if (fn !== own) expect(fn).not.toHaveBeenCalled();
@@ -347,53 +301,54 @@ describe("MobileTabBar", () => {
     }
   });
 
+  it("Go to labels and icons come from VIEW_META for the six primary view IDs", () => {
+    expect(VIEW_KINDS.map((id) => VIEW_META[id].label)).toEqual([
+      "Sessions",
+      "Projects",
+      "Tasks",
+      "Search",
+      "Files",
+      "Git",
+    ]);
+    expect(Object.keys(VIEW_META).sort()).toEqual([...VIEW_KINDS].sort());
+  });
+
   it("Go to shows only wired destinations, and More never opens empty", () => {
-    renderBar({ onDispatchClick: vi.fn(), onLiveWallClick: vi.fn() });
+    renderBar({ onTasksClick: vi.fn(), onGitClick: vi.fn() });
     openMore();
-    expect(goToLabels()).toEqual(["Dispatch", "Live Wall"]);
+    expect(goToLabels()).toEqual(["Tasks", "Git"]);
 
     // A view tab (no session) with nothing wired: no More at all.
     cleanup();
     renderBar({ session: null });
-    expect(screen.queryByRole("button", { name: /^More/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "More" })).toBeNull();
 
     // A view tab with a destination wired: More holds Go to only.
     cleanup();
-    renderBar({ session: null, onDispatchClick: vi.fn() });
+    renderBar({ session: null, onTasksClick: vi.fn() });
     openMore();
-    expect(goToLabels()).toEqual(["Dispatch"]);
+    expect(goToLabels()).toEqual(["Tasks"]);
     expect(screen.queryByRole("group", { name: "View" })).toBeNull();
     expect(screen.queryByRole("group", { name: "Session" })).toBeNull();
   });
 
-  it("the review count is on More and beside Verdict Inbox and Runs, and polls only when one is wired", () => {
-    reviews.count = 3;
+  it("never offers excluded Fleet/conductor destinations or review counts on More", () => {
     renderBar(allWired());
-    // Verdict Inbox and the board (Runs) are wired: the count polls.
-    expect(reviews.enabled.length).toBeGreaterThan(0);
-    expect(reviews.enabled.every(Boolean)).toBe(true);
-    const more = screen.getByRole("button", { name: "More, 3 to review" });
-    expect(more.querySelector(".bg-status-waiting")).not.toBeNull();
-    openMore();
-    const goTo = within(group("Go to"));
-    expect(
-      goTo.getByRole("menuitem", { name: /^Verdict Inbox/ }).textContent
-    ).toContain("3");
-    expect(goTo.getByRole("menuitem", { name: /^Runs/ }).textContent).toContain(
-      "3"
-    );
-    expect(goTo.getByRole("menuitem", { name: /^Dispatch/ }).textContent).toBe(
-      "Dispatch"
-    );
-
-    // Neither review target wired: the hook is disabled, and a count it still
-    // returns (another caller's cache) is not shown.
-    cleanup();
-    reviews.enabled.length = 0;
-    renderBar({ onDispatchClick: vi.fn() });
-    expect(reviews.enabled.length).toBeGreaterThan(0);
-    expect(reviews.enabled.every((enabled) => enabled === false)).toBe(true);
     expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
+    openMore();
+    for (const pattern of [
+      /Dispatch/,
+      /Workflows/,
+      /Verdict/,
+      /^Runs/,
+      /Fleet/,
+      /Live Wall/,
+      /Agent Monitor/,
+      /Activity/,
+      /Workers/,
+    ]) {
+      expect(screen.queryByRole("menuitem", { name: pattern })).toBeNull();
+    }
   });
 
   it("puts the Quick switcher search atop the session menu", () => {
@@ -424,13 +379,9 @@ describe("MobileTabBar", () => {
 
   it("no hue at rest", () => {
     const hue = /(amber|yellow|blue|green|emerald|violet|purple|red|rose)-\d/;
-    for (const count of [0, 3]) {
-      reviews.count = count;
-      const { container } = renderBar(allWired());
-      expect(container.innerHTML).not.toMatch(hue);
-      expect(container.innerHTML).not.toContain("primary");
-      cleanup();
-    }
+    const { container } = renderBar(allWired());
+    expect(container.innerHTML).not.toMatch(hue);
+    expect(container.innerHTML).not.toContain("primary");
   });
 
   it("touches and clicks stay inside the bar", () => {
@@ -467,18 +418,9 @@ describe("MobileTabBar", () => {
     // A portaled menu's React events bubble through the bar, which stops them.
     openMore();
     fireEvent.touchStart(
-      within(group("Go to")).getByRole("menuitem", { name: "Dispatch" })
+      within(group("Go to")).getByRole("menuitem", { name: "Tasks" })
     );
     expect(outerStart).not.toHaveBeenCalled();
-  });
-
-  it("covers every FLEET_NAV destination on mobile (no silent drift)", () => {
-    for (const { id } of FLEET_NAV) {
-      expect(
-        id in FLEET_PROPS || REACHED_ELSEWHERE_ON_MOBILE.includes(id),
-        `FLEET_NAV "${id}" has no mobile route`
-      ).toBe(true);
-    }
   });
 
   it("shows project labels without suppressing the old Uncategorized name, and lists unfiled sessions", () => {

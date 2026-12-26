@@ -20,60 +20,48 @@ describe("rowSignals", () => {
   it("orders signals most severe first", () => {
     const signals = rowSignals(
       {
-        verifyStatus: "fail",
-        verifyOutput: "2 tests failed",
-        verifyRanAt: "2026-12-11 11:59:00",
         rateLimited: true,
         rateLimitResetAt: NOW + 5 * MIN,
         conflictCount: 3,
-        prNumber: 12,
-        prStatus: "open",
         isFork: true,
         muted: true,
       },
       NOW
     );
     expect(signals.map((s) => s.id)).toEqual([
-      "verify",
       "rate-limit",
       "shared-checkout",
-      "pr",
       "fork",
       "muted",
     ]);
     expect(signals.map((s) => s.tone)).toEqual([
-      "danger",
       "warn",
       "warn",
-      "info",
       "info",
       "info",
     ]);
-    expect(signals[0].text).toBe("Verify failed");
-    expect(signals[1].text).toBe("Rate limited, resets in about 5m");
-    expect(signals[3].text).toBe("Pull request #12: open");
-    expect(worstTone(signals)).toBe("danger");
+    expect(signals[0].text).toBe("Rate limited, resets in about 5m");
+    expect(worstTone(signals)).toBe("warn");
   });
 
   it("one line per family", () => {
-    const signals = rowSignals({ verifyStatus: "pass", conflictCount: 2 }, NOW);
+    const signals = rowSignals({ conflictCount: 2 }, NOW);
     expect(signals.map((s) => [s.id, s.tone])).toEqual([
       ["shared-checkout", "warn"],
-      ["verify", "info"],
     ]);
     expect(worstTone(signals)).toBe("warn");
   });
 
-  it("names each verify state", () => {
-    const text = (input: Parameters<typeof rowSignals>[0]) =>
-      rowSignals(input, NOW).map((s) => `${s.tone}:${s.text}`);
-    expect(text({ verifyStatus: "error" })).toEqual([
-      "warn:Verify could not run",
-    ]);
-    expect(text({ verifyStatus: "running" })).toEqual(["info:Verifying"]);
-    expect(text({ verifyStatus: "fail" })).toEqual(["danger:Verify failed"]);
-    // Anything unknown is no line at all.
-    expect(text({ verifyStatus: "skipped" })).toEqual([]);
+  it("never emits removed verify or pull-request signals from stale payloads", () => {
+    const legacy = {
+      verifyStatus: "fail",
+      verifyOutput: "2 tests failed",
+      verifyRanAt: "2026-12-11 11:59:00",
+      prNumber: 12,
+      prStatus: "open",
+    } as Parameters<typeof rowSignals>[0];
+    expect(rowSignals(legacy, NOW)).toEqual([]);
+    expect(worstTone(rowSignals(legacy, NOW))).toBeNull();
   });
 
   it("a legacy budget stage is no line", () => {
@@ -110,36 +98,6 @@ describe("rowSignals", () => {
         text: "3 sessions share this working directory; their edits can overwrite each other. Run agents in separate git worktrees to isolate them",
       },
     ]);
-  });
-
-  it("verify detail", () => {
-    const [fail] = rowSignals(
-      { verifyStatus: "fail", verifyOutput: "expected 1 to be 2" },
-      NOW
-    );
-    expect(fail.detail).toBe("expected 1 to be 2");
-    const [error] = rowSignals(
-      { verifyStatus: "error", verifyOutput: "command not found" },
-      NOW
-    );
-    expect(error.detail).toBe("command not found");
-    const [pass] = rowSignals(
-      { verifyStatus: "pass", verifyOutput: "all green" },
-      NOW
-    );
-    expect(pass).not.toHaveProperty("detail");
-    const [emptyOutput] = rowSignals(
-      { verifyStatus: "fail", verifyOutput: "" },
-      NOW
-    );
-    expect(emptyOutput).not.toHaveProperty("detail");
-  });
-
-  it("pull request line without a number", () => {
-    expect(rowSignals({ prStatus: "merged", prNumber: null }, NOW)).toEqual([
-      { id: "pr", tone: "info", text: "Pull request: merged" },
-    ]);
-    expect(rowSignals({ prStatus: "", prNumber: 4 }, NOW)).toEqual([]);
   });
 
   it("nothing gives nothing", () => {

@@ -472,8 +472,7 @@ cmd_uninstall() {
     fi
 }
 
-# doctor, share and statusline live only in the Node CLI. exec, so Ctrl+C
-# reaches the tunnel that `share` keeps in the foreground.
+# doctor lives only in the Node CLI.
 cmd_node_cli() {
     if [[ ! -f "$REPO_DIR/scripts/stoa.js" ]]; then
         log_error "Stoa is not installed. Run 'stoa install' first."
@@ -520,7 +519,6 @@ cmd_help() {
     echo "  update      Update to latest version"
     echo "  uninstall   Remove Stoa and all its data (asks first; --yes to skip)"
     echo "  doctor      Run preflight environment checks"
-    echo "  share       Share securely over a tunnel (Tailscale/cloudflared) with a QR"
     echo ""
     echo "Environment variables:"
     echo "  STOA_HOME   Installation directory (default: ~/.stoa)"

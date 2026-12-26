@@ -1,133 +1,218 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { TasksView } from "@/components/views/TasksView";
 import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import {
-  jsonResponse,
-  pressEnter,
+  defaultTaskMockState,
+  installTaskFetchMock,
+  makeOccurrence,
+  makeTask,
   renderTasksView,
-  stubTaskFetch,
+  type TaskMockState,
 } from "./tasks-view-helpers";
-import { setPendingTasksTarget } from "@/lib/tasks-intake";
 
-// The Tasks surface (packet V3-10) replaced the placeholder: the view now
-// fetches /api/schedules, so the placeholder's "must not fetch" contract is
-// intentionally gone. The nav/registry contracts live in their own suites.
-
-const EMPTY = { schedules: [], nextOffset: null };
-
-/** Standard empty catalogs; tests override the list and detail payloads. */
-export function stubCatalogs(
-  schedules: unknown = EMPTY,
-  detail?: unknown,
-  runs: unknown = { runs: [], nextOffset: null }
+function setup(
+  state: TaskMockState,
+  props: Parameters<typeof TasksView>[0] = {}
 ) {
-  stubTaskFetch((path) => {
-    if (path === "/api/schedules") return jsonResponse(schedules);
-    if (/^\/api\/schedules\/[^/]+\/runs$/.test(path)) return jsonResponse(runs);
-    if (/^\/api\/schedules\/[^/]+$/.test(path)) {
-      if (detail === undefined)
-        return jsonResponse({ error: "not found" }, 404);
-      return jsonResponse({ schedule: detail });
-    }
-    if (path === "/api/sessions")
-      return jsonResponse({ sessions: [], groups: [] });
-    if (path === "/api/projects") return jsonResponse({ projects: [] });
-    if (path === "/api/saved-workflows") return jsonResponse({ workflows: [] });
-    return jsonResponse({ error: "not found" }, 404);
-  });
+  const calls = installTaskFetchMock(state);
+  const view = renderTasksView(props);
+  return { ...view, calls };
 }
 
-describe("TasksView shell", () => {
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
+beforeEach(() => {
+  window.innerWidth = 1024;
+});
 
-  it("titles the view and states that the server must be running", async () => {
-    stubCatalogs();
-    renderTasksView();
-    expect(screen.getByText("Tasks")).toBeTruthy();
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("TasksView list and detail (/api/tasks only)", () => {
+  it("lists tasks from /api/tasks with plain words and shows immutable occurrence history on selection", async () => {
+    const t1 = makeTask({
+      id: "task-1",
+      name: "Morning checks",
+      action: { kind: "queue_prompt", sessionId: "s1", prompt: "Run tests" },
+      schedule: { kind: "daily", hour: 9, minute: 0 },
+      timezone: "UTC",
+      lastOccurrenceStatus: "delivered",
+    });
+    const t2 = makeTask({
+      id: "task-2",
+      name: "Paused job",
+      enabled: false,
+      nextRunAt: null,
+    });
+    const state = defaultTaskMockState({
+      tasks: [t1, t2],
+      occurrences: {
+        "task-1": [
+          makeOccurrence({
+            id: "occ-del",
+            taskId: "task-1",
+            status: "delivered",
+          }),
+          makeOccurrence({
+            id: "occ-int",
+            taskId: "task-1",
+            status: "interrupted",
+            failureCode: "INTERRUPTED",
+          }),
+          makeOccurrence({
+            id: "occ-ov",
+            taskId: "task-1",
+            status: "skipped_overlap",
+          }),
+          makeOccurrence({
+            id: "occ-blk",
+            taskId: "task-1",
+            status: "failed",
+            failureCode: "RECOVERY_BLOCKED",
+            errorSummary: "session may have been created",
+            sessionId: "sess-abc",
+          }),
+        ],
+      },
+    });
+    const onOpenSession = vi.fn();
+    const { calls } = setup(state, { onOpenSession });
+
+    await screen.findByRole("button", { name: /Morning checks/ });
+    expect(screen.getByRole("button", { name: /Paused job/ })).toBeTruthy();
+    expect(screen.getAllByText("Prompt → Main session").length).toBeGreaterThan(
+      0
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Morning checks/ }));
+    await screen.findByRole("heading", { name: "Morning checks" });
+    await screen.findByText("Queued (delivered to queue)");
+
+    expect(screen.getByText("Interrupted")).toBeTruthy();
+    expect(screen.getByText("Skipped (overlap)")).toBeTruthy();
+    expect(screen.getByText("Code: RECOVERY_BLOCKED")).toBeTruthy();
+    expect(screen.getByText("session may have been created")).toBeTruthy();
+    expect(screen.getByLabelText("Occurrence history")).toBeTruthy();
+
+    const openButtons = screen.getAllByRole("button", {
+      name: "Open session",
+    });
+    fireEvent.click(openButtons[openButtons.length - 1]);
+    expect(onOpenSession).toHaveBeenCalledWith("sess-abc");
+
+    // Never touches retired endpoints.
+    const urls = calls.map((c) => c.path);
+    expect(urls.some((p) => p.startsWith("/api/tasks?"))).toBe(true);
     expect(
-      screen.getByText(/Stoa server must be running for tasks to fire/i)
-    ).toBeTruthy();
-    await screen.findByRole("button", { name: "New task" });
-  });
-
-  it("closes through its button when a close affordance is given", async () => {
-    stubCatalogs();
-    const onClose = vi.fn();
-    renderTasksView({ onClose });
-    fireEvent.click(screen.getByRole("button", { name: "Close Tasks" }));
-    expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("the close control carries the 44 px phone hit area", async () => {
-    stubCatalogs();
-    renderTasksView({ onClose: vi.fn() });
-    const classes = screen
-      .getByRole("button", { name: "Close Tasks" })
-      .className.split(/\s+/);
-    for (const token of ["h-11", "w-11", "md:size-8"]) {
-      expect(classes, token).toContain(token);
+      urls.some((p) => p.startsWith("/api/tasks/task-1/occurrences"))
+    ).toBe(true);
+    for (const p of urls) {
+      expect(p.startsWith("/api/schedules")).toBe(false);
+      expect(p.startsWith("/api/saved-workflows")).toBe(false);
+      expect(p.startsWith("/api/command")).toBe(false);
     }
   });
 
-  it("opens the new-task dialog from the keyboard and restores focus on Escape", async () => {
-    stubCatalogs();
-    renderTasksView();
-    const newTask = (
-      await screen.findAllByRole("button", { name: "New task" })
-    )[0];
-    newTask.focus();
-    pressEnter(newTask);
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toBeTruthy();
-    // UI-009: focus moved into the dialog, not left on the trigger.
-    expect(dialog.contains(document.activeElement)).toBe(true);
-    fireEvent.keyDown(dialog, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    // UI-009: focus restored to the trigger (no silent drop to <body>).
-    await waitFor(() => expect(document.activeElement).toBe(newTask));
+  it("Pause, Resume and Run now call nested /api/tasks routes and report status", async () => {
+    const t = makeTask({ id: "task-life", name: "Lifecycle row" });
+    const state = defaultTaskMockState({ tasks: [t] });
+    const { calls } = setup(state);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Lifecycle row/ })
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    await screen.findByRole("button", { name: "Resume" });
+    expect(
+      calls.some(
+        (c) => c.method === "POST" && c.path === "/api/tasks/task-life/pause"
+      )
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await screen.findByRole("button", { name: "Pause" });
+    expect(
+      calls.some(
+        (c) => c.method === "POST" && c.path === "/api/tasks/task-life/resume"
+      )
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await waitFor(() => {
+      const statusEl = document.querySelector('[role="status"]');
+      expect(statusEl?.textContent).toContain(
+        "Run now finished with status delivered"
+      );
+    });
+    const runCall = calls.find(
+      (c) => c.method === "POST" && c.path === "/api/tasks/task-life/run"
+    );
+    expect(runCall).toBeTruthy();
+    expect(runCall!.body).toMatchObject({ version: t.version });
+    expect(
+      String((runCall!.body as { idempotencyKey: string }).idempotencyKey)
+    ).toMatch(/^manual-/);
   });
 
-  it("consumes the deep-link intake once and announces the landing", async () => {
-    const linked = {
-      id: "sched-9",
-      name: "Linked task",
-      enabled: true,
-      version: 1,
-      action: { kind: "send_prompt", sessionId: "s", prompt: "p" },
-      actionHash: "h",
-      schedule: { kind: "daily", hour: 9, minute: 0 },
-      recurrence: null,
-      timezone: "UTC",
-      missedPolicy: "skip",
-      nextRunAt: "2027-01-01T09:00:00.000Z",
-      lastOccurrenceId: null,
-      lastError: null,
-      actor: "operator",
-      createdAt: "2026-12-01T00:00:00.000Z",
-      updatedAt: "2026-12-01T00:00:00.000Z",
-    };
-    stubCatalogs({ schedules: [linked], nextOffset: null }, linked, {
-      runs: [],
-      nextOffset: null,
+  it("Run now overlap 409 shows overlap banner and highlights the active occurrence on demand", async () => {
+    const t = makeTask({ id: "task-ov", name: "Overlap task" });
+    const active = makeOccurrence({
+      id: "occ-active-99",
+      taskId: "task-ov",
+      status: "dispatching",
+      endedAt: null,
     });
-    setPendingTasksTarget({ scheduleId: "sched-9", occurrenceId: null });
-    renderTasksView();
-    // The detail opens without a row click — the schedule id came from the link.
-    const back = await screen.findByRole("button", { name: "Back to tasks" });
-    expect(back).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Linked task" })).toBeTruthy();
-    // UI-010: one polite live region announced the landing.
-    const live = document.querySelector('[aria-live="polite"]');
-    expect(live?.textContent).toMatch(/linked scheduled task/i);
+    const state = defaultTaskMockState({
+      tasks: [t],
+      occurrences: { "task-ov": [active] },
+    });
+    setup(state);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Overlap task/ })
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Run now" }));
+
+    await screen.findByText("An occurrence of this task is already active.");
+    const li = document.getElementById("occurrence-occ-active-99")!;
+    expect(li.className).not.toContain("border-primary");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Show active occurrence" })
+    );
+    expect(li.className).toContain("border-primary");
+  });
+
+  it("Delete requires inline confirmation and DELETEs /api/tasks/[id] permanently", async () => {
+    const t = makeTask({ id: "task-del", name: "Delete me" });
+    const state = defaultTaskMockState({ tasks: [t] });
+    const { calls } = setup(state);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Delete me/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Permanently delete this task and all of its occurrence history/
+      )
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    await waitFor(() => {
+      expect(calls.some((c) => c.method === "DELETE")).toBe(true);
+    });
+    expect(
+      calls.some(
+        (c) => c.method === "DELETE" && c.path === "/api/tasks/task-del"
+      )
+    ).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Delete me" })).toBeNull();
+    });
   });
 });

@@ -30,7 +30,7 @@ export function SessionDiffModal({
   name: string;
   onClose: () => void;
 }) {
-  const { data, isLoading, isError } = useSessionDiff(sessionId, true);
+  const { data, isLoading, isError, error } = useSessionDiff(sessionId, true);
   const stats = useMemo(() => diffStats(data?.diff ?? ""), [data?.diff]);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const [comment, setComment] = useState("");
@@ -78,17 +78,23 @@ export function SessionDiffModal({
     setComment("");
   };
 
-  const subtitle =
-    data?.supported === false
-      ? "Not a git repository"
-      : stats.files === 0
-        ? "No changes"
-        : `${stats.files} file${stats.files === 1 ? "" : "s"} · +${stats.additions} −${stats.deletions}${
-            data?.baseRef ? ` vs ${data.baseRef}` : ""
-          }`;
+  const subtitle = isLoading
+    ? "Computing diff…"
+    : isError
+      ? "Couldn't load the diff"
+      : data?.supported === false
+        ? "Not a git repository"
+        : stats.files === 0
+          ? "No changes"
+          : `${stats.files} file${stats.files === 1 ? "" : "s"} · +${stats.additions} −${stats.deletions}${
+              data?.baseRef ? ` vs ${data.baseRef}` : ""
+            }`;
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Changes · ${name}`}
       className="bg-background fixed inset-0 z-50 flex flex-col"
       onClick={(e) => e.stopPropagation()}
     >
@@ -120,8 +126,11 @@ export function SessionDiffModal({
             <Loader2 className="h-4 w-4 animate-spin" /> Computing diff…
           </div>
         ) : isError ? (
-          <div className="text-muted-foreground flex h-full items-center justify-center text-sm">
-            Couldn&apos;t load the diff.
+          <div className="text-muted-foreground flex h-full flex-col items-center justify-center gap-1 text-center text-sm">
+            <p>Couldn&apos;t load the diff.</p>
+            <p role="alert" className="text-xs text-red-500">
+              {error instanceof Error ? error.message : "Unknown diff error"}
+            </p>
           </div>
         ) : (
           <DiffFileList

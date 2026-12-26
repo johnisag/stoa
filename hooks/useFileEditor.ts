@@ -1,11 +1,19 @@
+"use client";
+
 import { useState, useCallback, useRef } from "react";
-import { getLanguageFromExtension } from "@/lib/file-utils";
+import {
+  getLanguageFromExtension,
+  MAX_TEXT_FILE_BYTES,
+} from "@/lib/file-utils";
 
 export interface OpenFile {
   path: string;
   content: string;
   currentContent: string;
   isBinary: boolean;
+  /** True when the file exceeds the 1 MiB text limit; its content is an
+   *  informational placeholder and must never be saved back over the file. */
+  oversized: boolean;
   language: string;
 }
 
@@ -73,60 +81,78 @@ export function useFileEditor(): UseFileEditorReturn {
     (f) => f.content !== f.currentContent
   );
 
-  const openFile = useCallback(
-    async (path: string, line?: number) => {
-      // Check if file is already open
-      const existing = openFiles.find((f) => f.path === path);
-      if (existing) {
-        setActiveFilePath(path);
-        if (line != null && line >= 1) {
-          setJump({ path, line, token: ++jumpSeqRef.current });
-        }
+  const openFile = useCallback(async (path: string, line?: number) => {
+    // Invalidate any in-flight open so its late response cannot steal focus
+    // from the file the user just selected (including an already-open tab).
+    const generation = ++openGenerationRef.current;
+
+    // Check if file is already open (by requested or previously resolved path).
+    const existing = openFilesRef.current.find((f) => f.path === path);
+    if (existing) {
+      setLoading(false);
+      setActiveFilePath(existing.path);
+      if (line != null && line >= 1) {
+        setJump({ path: existing.path, line, token: ++jumpSeqRef.current });
+      }
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/files/content?path=${encodeURIComponent(path)}`
+      );
+      const data = await res.json();
+
+      // Ignore stale responses so a fast second click wins.
+      if (generation !== openGenerationRef.current) return;
+
+      if (data.error || typeof data.content !== "string") {
+        console.error(
+          "Failed to open file:",
+          data.error || "Unexpected response"
+        );
         return;
       }
 
-      const generation = ++openGenerationRef.current;
-      setLoading(true);
-      try {
-        const res = await fetch(
-          `/api/files/content?path=${encodeURIComponent(path)}`
-        );
-        const data = await res.json();
+      const ext = path.split(".").pop() || "";
+      const isBinary = Boolean(data.isBinary);
+      const oversized =
+        !isBinary &&
+        typeof data.size === "number" &&
+        data.size > MAX_TEXT_FILE_BYTES;
+      const newFile: OpenFile = {
+        path: data.path || path,
+        content: data.content,
+        currentContent: data.content,
+        isBinary,
+        oversized,
+        language: getLanguageFromExtension(ext),
+      };
 
-        // Ignore stale responses so a fast second click wins.
-        if (generation !== openGenerationRef.current) return;
-
-        if (data.error) {
-          console.error("Failed to open file:", data.error);
-          return;
+      setOpenFiles((prev) => {
+        const idx = prev.findIndex((f) => f.path === newFile.path);
+        if (idx >= 0) {
+          return prev.map((f, i) => (i === idx ? newFile : f));
         }
-
-        const ext = path.split(".").pop() || "";
-        const newFile: OpenFile = {
-          path: data.path,
-          content: data.content,
-          currentContent: data.content,
-          isBinary: data.isBinary,
-          language: getLanguageFromExtension(ext),
-        };
-
-        setOpenFiles((prev) => [...prev, newFile]);
-        setActiveFilePath(data.path);
-        // Keyed to the SERVER's canonical path (data.path) — that's what the
-        // open-files list and activeFilePath hold.
-        if (line != null && line >= 1) {
-          setJump({ path: data.path, line, token: ++jumpSeqRef.current });
-        }
-      } catch (error) {
-        console.error("Failed to open file:", error);
-      } finally {
-        if (generation === openGenerationRef.current) {
-          setLoading(false);
-        }
+        return [...prev, newFile];
+      });
+      setActiveFilePath(newFile.path);
+      // Keyed to the SERVER's canonical path (data.path) — that's what the
+      // open-files list and activeFilePath hold.
+      if (line != null && line >= 1) {
+        setJump({ path: newFile.path, line, token: ++jumpSeqRef.current });
       }
-    },
-    [openFiles]
-  );
+    } catch (error) {
+      if (generation === openGenerationRef.current) {
+        console.error("Failed to open file:", error);
+      }
+    } finally {
+      if (generation === openGenerationRef.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
 
   const closeFile = useCallback((path: string) => {
     // Functional update so rapid successive closes compose correctly.
@@ -148,21 +174,28 @@ export function useFileEditor(): UseFileEditorReturn {
           : newFiles[closedIndex].path;
     }
     setActiveFilePath(nextActive);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const updateContent = useCallback((path: string, content: string) => {
     setOpenFiles((prev) =>
-      prev.map((f) => (f.path === path ? { ...f, currentContent: content } : f))
+      prev.map((f) => {
+        if (f.path !== path || f.isBinary || f.oversized) return f;
+        return { ...f, currentContent: content };
+      })
     );
   }, []);
 
   const saveFile = useCallback(
     async (path: string): Promise<{ success: boolean; error?: string }> => {
-      const file = openFiles.find((f) => f.path === path);
+      const file = openFilesRef.current.find((f) => f.path === path);
       if (!file) return { success: false, error: "File not found" };
       if (file.isBinary)
         return { success: false, error: "Cannot save binary files" };
+      if (file.oversized)
+        return {
+          success: false,
+          error: "File is too large to edit (1 MB maximum)",
+        };
 
       setSaving(true);
       try {
@@ -173,14 +206,14 @@ export function useFileEditor(): UseFileEditorReturn {
         });
         const data = await res.json();
 
-        if (data.error) {
-          return { success: false, error: data.error };
+        if (data.error || data.success === false) {
+          return { success: false, error: data.error || "Failed to save" };
         }
 
-        // Update the saved content to match current
+        // Update the saved content to match what was sent
         setOpenFiles((prev) =>
           prev.map((f) =>
-            f.path === path ? { ...f, content: f.currentContent } : f
+            f.path === path ? { ...f, content: file.currentContent } : f
           )
         );
 
@@ -194,21 +227,26 @@ export function useFileEditor(): UseFileEditorReturn {
         setSaving(false);
       }
     },
-    [openFiles]
+    []
   );
 
   const saveAllFiles = useCallback(async () => {
-    const dirtyFiles = openFiles.filter((f) => f.content !== f.currentContent);
+    const dirtyFiles = openFilesRef.current.filter(
+      (f) => !f.isBinary && !f.oversized && f.content !== f.currentContent
+    );
     for (const file of dirtyFiles) {
       await saveFile(file.path);
     }
-  }, [openFiles, saveFile]);
+  }, [saveFile]);
 
   const reset = useCallback(() => {
+    // Advance (never reset to 0) so a pre-reset in-flight request can never
+    // collide with a post-reset request's generation number.
+    openGenerationRef.current++;
     setOpenFiles([]);
     setActiveFilePath(null);
     setJump(null);
-    openGenerationRef.current = 0;
+    setLoading(false);
   }, []);
 
   return {

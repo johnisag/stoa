@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -11,14 +12,14 @@ import {
 } from "react";
 import { SessionList } from "@/components/SessionList";
 import { NewSessionDialog } from "@/components/NewSessionDialog";
-import { NotificationSettings } from "@/components/NotificationSettings";
-import { StartServerDialog } from "@/components/DevServers/StartServerDialog";
 import { SidebarFooter } from "@/components/SidebarFooter";
 import { SidebarRail } from "@/components/SidebarRail";
 import { PaneLayout } from "@/components/PaneLayout";
 import { FleetBar } from "@/components/FleetBar/FleetBar";
 import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { QuickSwitcher } from "@/components/QuickSwitcher";
+import { PrimaryNavProvider } from "@/components/nav/primary-nav";
+import type { ViewKind } from "@/lib/panes";
 import { cn } from "@/lib/utils";
 import type { ViewProps } from "./types";
 import { buildNavHandlers } from "./nav-handlers";
@@ -31,6 +32,24 @@ import {
   SIDEBAR_MIN_WIDTH,
   resolveSidebarWidth,
 } from "@/lib/desktop-sidebar-width";
+
+/**
+ * View props after stripping app-level push/notification and dev-server hooks.
+ * (Omit tolerates keys already removed from ViewProps by their owner.)
+ */
+export type ShellViewProps = Omit<
+  ViewProps,
+  | "handleStartDevServer"
+  | "handleCreateDevServer"
+  | "startDevServerProject"
+  | "setStartDevServerProjectId"
+  | "notificationSettings"
+  | "permissionGranted"
+  | "updateSettings"
+  | "requestPermission"
+  | "showNotificationSettings"
+  | "setShowNotificationSettings"
+>;
 
 const SIDEBAR_WIDTH_STORAGE_KEY = "stoa:desktop-sidebar-width";
 const SIDEBAR_KEYBOARD_STEP = 16;
@@ -56,45 +75,26 @@ export function DesktopView({
   showNewSessionDialog,
   setShowNewSessionDialog,
   newSessionProjectId,
-  showNotificationSettings,
-  setShowNotificationSettings,
   showQuickSwitcher,
   setShowQuickSwitcher,
-  onOpenDispatch,
-  onOpenAnalytics,
-  onOpenWorkflows,
-  onOpenVerdictInbox,
-  onOpenFleetBoard,
-  onOpenFleetManagement,
-  onOpenLiveWall,
-  onOpenAgentMonitor,
-  onOpenActivity,
   onOpenTasks,
   onOpenProjects,
+  onOpenSessions,
+  onOpenSearch,
+  onOpenFiles,
+  onOpenGit,
+  onOpenView,
   onShowShortcuts,
   onShowGuide,
-  onShowNotes,
-  onShowCommands,
-  onShowSharing,
-  notificationSettings,
-  permissionGranted,
-  updateSettings,
-  requestPermission,
   attachToSession,
   openSessionInNewTab,
   handleNewSessionInProject,
   handleOpenTerminal,
   handleSessionCreated,
-  handleStartDevServer,
-  handleCreateDevServer,
-  startDevServerProject,
-  setStartDevServerProjectId,
   renderPane,
-}: ViewProps) {
-  // Stable id→session handlers: the session list re-renders on every status
-  // poll (~5s); minting these inline would give SessionCard fresh props each
-  // poll and defeat its React.memo. `sessions` is a separate query key the
-  // status poll doesn't touch, so these refs stay stable between polls.
+}: ShellViewProps) {
+  // Stable id→session handlers: keep SessionCard's React.memo effective across
+  // the status poll.
   const rootRef = useRef<HTMLDivElement>(null);
   const preferredSidebarWidthRef = useRef(SIDEBAR_DEFAULT_WIDTH);
   const renderedSidebarWidthRef = useRef(SIDEBAR_DEFAULT_WIDTH);
@@ -156,7 +156,6 @@ export function DesktopView({
         Number.isFinite(parsedWidth) ? parsedWidth : SIDEBAR_DEFAULT_WIDTH
       );
     } catch {
-      // Ignore storage failures in private or restricted contexts.
       applySidebarWidth(SIDEBAR_DEFAULT_WIDTH);
     } finally {
       readyFrame = window.requestAnimationFrame(() =>
@@ -199,33 +198,90 @@ export function DesktopView({
     [sessions, openSessionInNewTab]
   );
 
-  // One nav object for the footer, the rail and the palette. Rebuilt each
-  // render; none of it reaches SessionCard, so its identity does not matter.
+  // Open a pane view tab through the page handler (addViewTab in app/page.tsx).
+  const openView = useCallback(
+    (view: ViewKind) => {
+      if (onOpenView) {
+        onOpenView(view);
+        return;
+      }
+      if (view === "projects") onOpenProjects();
+      else if (view === "tasks") onOpenTasks();
+      else if (view === "terminal") onOpenSessions?.();
+      else if (view === "files") onOpenFiles?.();
+      else if (view === "git") onOpenGit?.();
+      else if (view === "search") onOpenSearch?.();
+    },
+    [
+      onOpenView,
+      onOpenProjects,
+      onOpenTasks,
+      onOpenSessions,
+      onOpenFiles,
+      onOpenGit,
+      onOpenSearch,
+    ]
+  );
+
+  const handleOpenSessionsView = useCallback(
+    () => openView("terminal"),
+    [openView]
+  );
+  const handleOpenFilesView = useCallback(() => openView("files"), [openView]);
+  const handleOpenGitView = useCallback(() => openView("git"), [openView]);
+  const handleOpenSearchView = useCallback(
+    () => openView("search"),
+    [openView]
+  );
+  // The primary Search row opens the session/code switcher (QuickSwitcher).
+  const handleOpenSearchPalette = useCallback(
+    () => setShowQuickSwitcher(true),
+    [setShowQuickSwitcher]
+  );
+  const handleNewSessionClick = useCallback(
+    () => setShowNewSessionDialog(true),
+    [setShowNewSessionDialog]
+  );
+
+  const primaryNavValue = useMemo(
+    () => ({
+      handlers: {
+        onOpenSessions: onOpenSessions ?? handleOpenSessionsView,
+        onOpenProjects,
+        onOpenTasks,
+        onOpenSearch: handleOpenSearchPalette,
+        onOpenFiles: onOpenFiles ?? handleOpenFilesView,
+        onOpenGit: onOpenGit ?? handleOpenGitView,
+      },
+      activeView: focusedActiveTab?.view ?? "terminal",
+    }),
+    [
+      onOpenSessions,
+      handleOpenSessionsView,
+      onOpenProjects,
+      onOpenTasks,
+      handleOpenSearchPalette,
+      onOpenFiles,
+      handleOpenFilesView,
+      onOpenGit,
+      handleOpenGitView,
+      focusedActiveTab?.view,
+    ]
+  );
+
+  // Footer / palette settings utilities (primary destinations live in the nav).
   const nav = buildNavHandlers({
-    onOpenAnalytics,
-    onOpenDispatch,
-    onOpenWorkflows,
-    onOpenVerdictInbox,
-    onOpenFleetBoard,
-    onOpenFleetManagement,
-    onOpenLiveWall,
-    onOpenAgentMonitor,
-    onOpenActivity,
     onOpenTasks,
     onOpenProjects,
-    onShowNotes,
-    onShowCommands,
-    onShowSharing,
     onShowShortcuts,
     onShowGuide,
-    setShowNotificationSettings,
     setShowQuickSwitcher,
   });
 
   // Collapsing or expanding with the button unmounts that button. If focus was on it,
   // move focus to the other toggle once React has rendered. Ctrl/Cmd+B does not come here.
   const setSidebarOpenKeepFocus = (open: boolean) => {
-    const el = document.activeElement; // keyboard only: a mouse click focuses the button too, and moving focus would open the other toggle's tooltip
+    const el = document.activeElement;
     const fromToggle =
       el?.closest("[data-sidebar-toggle]") != null &&
       el.matches(":focus-visible");
@@ -233,8 +289,6 @@ export function DesktopView({
     if (fromToggle)
       setTimeout(
         () =>
-          // preventScroll: mid-expand the aside is still narrow, and scrolling it
-          // to the collapse button would slide the sidebar in from the right.
           document
             .querySelector<HTMLElement>("[data-sidebar-toggle]")
             ?.focus({ preventScroll: true }),
@@ -360,164 +414,136 @@ export function DesktopView({
   );
 
   return (
-    <div ref={rootRef} className="bg-background flex h-screen overflow-hidden">
-      {/* Desktop Sidebar — full list (w-60) or a thin icon rail (w-12). The
-          container animates the width; the inner content is fixed-width so it
-          slides cleanly instead of squishing during the transition. */}
-      <aside
-        aria-label="Sessions"
-        className={cn(
-          "bg-background flex-shrink-0 overflow-hidden",
-          // Open, the resize handle draws the 1 px edge; collapsed, the container does.
-          !sidebarOpen && "border-r",
-          !isResizingSidebar &&
-            sidebarWidthReady &&
-            "transition-[width] duration-200"
-        )}
-        style={{
-          width: sidebarOpen ? sidebarWidth : SIDEBAR_COLLAPSED_WIDTH,
-        }}
+    <PrimaryNavProvider value={primaryNavValue}>
+      <div
+        ref={rootRef}
+        className="bg-background flex h-screen overflow-hidden"
       >
-        {sidebarOpen ? (
-          <div className="flex h-full flex-col" style={{ width: sidebarWidth }}>
-            {/* Session list */}
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <SessionList
-                activeSessionId={focusedActiveTab?.sessionId || undefined}
-                sessionStatuses={sessionStatuses}
-                onSelect={handleSelect}
-                onOpenInTab={handleOpenInTab}
-                onNewSessionInProject={handleNewSessionInProject}
-                onOpenTerminal={handleOpenTerminal}
-                onStartDevServer={handleStartDevServer}
-                onCreateDevServer={handleCreateDevServer}
-                onCollapse={() => setSidebarOpenKeepFocus(false)}
-                onNewSession={() => setShowNewSessionDialog(true)}
-                onQuickSwitch={nav.onQuickSwitch}
-                onOpenTasks={nav.onShowTasks}
-                onOpenWorkflows={nav.onShowWorkflows}
-                onOpenRuns={nav.onShowFleetBoard}
-                onOpenProjects={nav.onShowProjects}
-              />
-            </div>
+        <aside
+          aria-label="Sessions"
+          className={cn(
+            "bg-background flex-shrink-0 overflow-hidden",
+            !sidebarOpen && "border-r",
+            !isResizingSidebar &&
+              sidebarWidthReady &&
+              "transition-[width] duration-200"
+          )}
+          style={{
+            width: sidebarOpen ? sidebarWidth : SIDEBAR_COLLAPSED_WIDTH,
+          }}
+        >
+          {sidebarOpen ? (
+            <div
+              className="flex h-full flex-col"
+              style={{ width: sidebarWidth }}
+            >
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <SessionList
+                  activeSessionId={focusedActiveTab?.sessionId || undefined}
+                  sessionStatuses={sessionStatuses}
+                  onSelect={handleSelect}
+                  onOpenInTab={handleOpenInTab}
+                  onNewSessionInProject={handleNewSessionInProject}
+                  onOpenTerminal={handleOpenTerminal}
+                  onCollapse={() => setSidebarOpenKeepFocus(false)}
+                  onNewSession={handleNewSessionClick}
+                  onQuickSwitch={nav.onQuickSwitch}
+                  onOpenSessions={primaryNavValue.handlers.onOpenSessions}
+                  onOpenProjects={primaryNavValue.handlers.onOpenProjects}
+                  onOpenTasks={primaryNavValue.handlers.onOpenTasks}
+                  onOpenSearch={primaryNavValue.handlers.onOpenSearch}
+                  onOpenFiles={primaryNavValue.handlers.onOpenFiles}
+                  onOpenGit={primaryNavValue.handlers.onOpenGit}
+                />
+              </div>
 
-            <SidebarFooter {...nav} />
+              <SidebarFooter {...nav} />
+            </div>
+          ) : (
+            <SidebarRail
+              sessions={sessions}
+              projects={projects}
+              sessionStatuses={sessionStatuses}
+              activeSessionId={focusedActiveTab?.sessionId || undefined}
+              onSelect={handleSelect}
+              onExpand={() => setSidebarOpenKeepFocus(true)}
+              onNewSession={handleNewSessionClick}
+              {...nav}
+            />
+          )}
+        </aside>
+
+        {sidebarOpen && (
+          <div
+            role="separator"
+            aria-label="Resize sessions sidebar"
+            aria-orientation="vertical"
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={sidebarMaxWidth}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            className="focus-visible:ring-ring/60 group focus-visible:bg-primary/10 relative z-10 flex w-2 flex-shrink-0 cursor-col-resize touch-none items-stretch justify-center focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
+            onPointerDown={handleSidebarResizePointerDown}
+            onKeyDown={handleSidebarResizeKeyDown}
+          >
+            <div className="bg-border group-hover:bg-primary/60 group-focus-visible:bg-primary group-active:bg-primary h-full w-px transition-colors" />
           </div>
-        ) : (
-          <SidebarRail
+        )}
+
+        <main className="flex min-w-0 flex-1 flex-col">
+          <FleetBar
             sessions={sessions}
-            projects={projects}
             sessionStatuses={sessionStatuses}
             activeSessionId={focusedActiveTab?.sessionId || undefined}
             onSelect={handleSelect}
-            onExpand={() => setSidebarOpenKeepFocus(true)}
-            {...nav}
           />
-        )}
-      </aside>
 
-      {sidebarOpen && (
-        <div
-          role="separator"
-          aria-label="Resize sessions sidebar"
-          aria-orientation="vertical"
-          aria-valuemin={SIDEBAR_MIN_WIDTH}
-          aria-valuemax={sidebarMaxWidth}
-          aria-valuenow={sidebarWidth}
-          tabIndex={0}
-          className="focus-visible:ring-ring/60 group focus-visible:bg-primary/10 relative z-10 flex w-2 flex-shrink-0 cursor-col-resize touch-none items-stretch justify-center focus-visible:ring-2 focus-visible:outline-none focus-visible:ring-inset"
-          onPointerDown={handleSidebarResizePointerDown}
-          onKeyDown={handleSidebarResizeKeyDown}
-        >
-          <div className="bg-border group-hover:bg-primary/60 group-focus-visible:bg-primary group-active:bg-primary h-full w-px transition-colors" />
-        </div>
-      )}
+          {sessions.length === 0 && (
+            <OnboardingChecklist
+              sessionCount={sessions.length}
+              hasProjects={projects.length > 0}
+              onCreateSession={handleNewSessionClick}
+            />
+          )}
 
-      {/* Main content */}
-      <main className="flex min-w-0 flex-1 flex-col">
-        {/* Attention bar (#15): shows only while a session other than the one
-            in view needs you; it hides itself otherwise. Reads the same display
-            statuses as the sidebar. */}
-        <FleetBar
+          <div className="min-h-0 flex-1">
+            <PaneLayout renderPane={renderPane} />
+          </div>
+        </main>
+
+        <NewSessionDialog
+          open={showNewSessionDialog}
+          projects={projects}
+          selectedProjectId={newSessionProjectId ?? undefined}
+          onClose={() => setShowNewSessionDialog(false)}
+          onCreated={handleSessionCreated}
+        />
+        <QuickSwitcher
           sessions={sessions}
+          open={showQuickSwitcher}
+          onOpenChange={setShowQuickSwitcher}
           sessionStatuses={sessionStatuses}
-          activeSessionId={focusedActiveTab?.sessionId || undefined}
-          onSelect={handleSelect}
+          currentSessionId={focusedActiveTab?.sessionId ?? undefined}
+          activeSessionWorkingDir={
+            activeSession?.working_directory ?? undefined
+          }
+          onNewSession={handleNewSessionClick}
+          onSelectSession={(sessionId) => {
+            const session = sessions.find((s) => s.id === sessionId);
+            if (session) attachToSession(session);
+          }}
+          onSelectFile={(file, line) => {
+            const absolutePath = activeSession?.working_directory
+              ? joinPath(activeSession.working_directory, file)
+              : file;
+            fileOpenActions.requestOpen(absolutePath, line);
+          }}
+          onOpenSearch={handleOpenSearchView}
+          onOpenFiles={handleOpenFilesView}
+          onOpenGit={handleOpenGitView}
+          {...nav}
         />
-
-        {/* First-run onboarding (#30) — only on the true empty state (no
-            sessions yet); dismissible, so it never nags a returning user. */}
-        {sessions.length === 0 && (
-          <OnboardingChecklist
-            sessionCount={sessions.length}
-            hasProjects={projects.length > 0}
-            onCreateSession={() => setShowNewSessionDialog(true)}
-          />
-        )}
-
-        {/* Pane Layout - full height */}
-        <div className="min-h-0 flex-1">
-          <PaneLayout renderPane={renderPane} />
-        </div>
-      </main>
-
-      {/* Dialogs */}
-      {/* Notification settings, opened from Settings & tools and Ctrl/Cmd+K. Always
-          mounted, even closed: its push hook re-checks the subscription on mount and
-          whenever the app regains focus. */}
-      <NotificationSettings
-        hideTrigger
-        open={showNotificationSettings}
-        onOpenChange={setShowNotificationSettings}
-        settings={notificationSettings}
-        permissionGranted={permissionGranted}
-        waitingSessions={sessions
-          .filter((s) => sessionStatuses[s.id]?.status === "waiting")
-          .map((s) => ({ id: s.id, name: s.name }))}
-        onUpdateSettings={updateSettings}
-        onRequestPermission={requestPermission}
-        onSelectSession={(id) => {
-          const session = sessions.find((s) => s.id === id);
-          if (session) attachToSession(session);
-        }}
-      />
-      <NewSessionDialog
-        open={showNewSessionDialog}
-        projects={projects}
-        selectedProjectId={newSessionProjectId ?? undefined}
-        onClose={() => setShowNewSessionDialog(false)}
-        onCreated={handleSessionCreated}
-      />
-      <QuickSwitcher
-        sessions={sessions}
-        open={showQuickSwitcher}
-        onOpenChange={setShowQuickSwitcher}
-        sessionStatuses={sessionStatuses}
-        currentSessionId={focusedActiveTab?.sessionId ?? undefined}
-        activeSessionWorkingDir={activeSession?.working_directory ?? undefined}
-        onNewSession={() => setShowNewSessionDialog(true)}
-        onSelectSession={(sessionId) => {
-          const session = sessions.find((s) => s.id === sessionId);
-          if (session) attachToSession(session);
-        }}
-        onSelectFile={(file, line) => {
-          // Convert relative path to absolute by prepending working directory,
-          // using the separator native to the base (backslash on Windows).
-          const absolutePath = activeSession?.working_directory
-            ? joinPath(activeSession.working_directory, file)
-            : file;
-          fileOpenActions.requestOpen(absolutePath, line);
-        }}
-        {...nav}
-      />
-      {startDevServerProject && (
-        <StartServerDialog
-          project={startDevServerProject}
-          projectDevServers={startDevServerProject.devServers}
-          onStart={handleCreateDevServer}
-          onClose={() => setStartDevServerProjectId(null)}
-        />
-      )}
-    </div>
+      </div>
+    </PrimaryNavProvider>
   );
 }

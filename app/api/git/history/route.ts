@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCommitHistory } from "@/lib/git-history";
+import { isGitRepo, expandPath } from "@/lib/git-status";
 import {
   getAllowedPathRoots,
   resolveRealSandboxedPath,
@@ -28,13 +29,20 @@ export async function GET(request: NextRequest) {
 
     const roots = getAllowedPathRoots();
     const { allowed, resolved } = await resolveRealSandboxedPath(
-      rawPath,
+      expandPath(rawPath),
       roots
     );
     if (!allowed) {
       return NextResponse.json(
         { error: "Path is outside the allowed workspace" },
         { status: 403 }
+      );
+    }
+
+    if (!isGitRepo(resolved)) {
+      return NextResponse.json(
+        { error: "Not a git repository" },
+        { status: 400 }
       );
     }
 

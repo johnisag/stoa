@@ -1,219 +1,272 @@
 /**
- * Scheduled tasks v2 — the service layer over the additive definition model:
- * create / update / get / list for v2 bodies. Every legacy body keeps going
- * through lib/scheduler.ts unchanged; the routes dispatch between the two by
- * the presence of the v2 `action`/`schedule` fields. The per-session cap and
- * the internal-target hiding are the same ones the legacy path uses.
+ * Durable Tasks service layer over `tasks` via `createTaskQueries`.
+ * Create, update (PATCH), pause, resume, delete, get, list.
+ *
+ * Invariants:
+ *  - Two target kinds, four schedule rule kinds (IANA zones for daily/weekly).
+ *  - Pause stops future timer fires and NEVER kills a session or active run.
+ *  - Resume re-arms the next FUTURE instant without replaying backlog.
+ *  - Stale `version` -> 409 REVISION_CONFLICT; material edits bump version.
  */
-import { randomUUID } from "crypto";
-import { db, queries, type ScheduleRow } from "./db";
-import {
-  type ScheduleAction,
-  type ScheduleActor,
-  SCHEDULE_ACTORS,
-  SCHEDULE_LIST_DEFAULT_LIMIT,
-  SCHEDULE_LIST_MAX_LIMIT,
+import { randomUUID } from "node:crypto";
+import { db } from "./db";
+import { createTaskQueries } from "./db/queries/tasks";
+import type {
+  TaskAction,
+  TaskDefinition,
+  TaskMissedPolicy,
 } from "./schedule-contract";
+import { TASK_MAX_PER_SESSION } from "./schedule-contract";
 import {
-  firstRunForDefinition,
-  mergeScheduleUpdate,
-  parseScheduleWriteBody,
-  wireSchedule,
-  type ScheduleWireDefinition,
+  actionFromTaskRecord,
+  computeActionHash,
+  firstRunForSchedule,
+  scheduleFromTaskRecord,
+  wireTask,
+  type TaskRecord,
 } from "./schedule-definition";
-import { getTargetHandler } from "./schedule-targets";
+import { parseTaskCreate, parseTaskPatch } from "./schedule-validation";
 import {
-  getSchedule,
+  isTargetAvailable,
+  targetUnavailableSummary,
+} from "./schedule-targets";
+import {
+  ScheduleConflictError,
   ScheduleValidationError,
-  SCHEDULE_MAX_PER_SESSION,
-} from "./scheduler";
-import { ScheduleConflictError } from "./schedule-errors";
+} from "./schedule-errors";
 import { broadcastServerEvent } from "./server-events";
+
+const q = createTaskQueries();
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString();
+}
 
 function fieldError(message: string): never {
   throw new ScheduleValidationError(message, 422, "INVALID_SCHEDULE");
 }
 
-/** 404 for an unknown or inaccessible target (§9). */
-function requireAvailableTarget(action: ScheduleAction): void {
-  const handler = getTargetHandler(action.kind);
-  if (handler && !handler.preflight(action)) {
+function requireRow(id: string): TaskRecord {
+  const row = (q.getTask(db).get(id) as TaskRecord | undefined) ?? null;
+  if (!row) throw new ScheduleValidationError("task not found", 404);
+  return row;
+}
+
+function checkVersion(row: TaskRecord, requested: unknown): void {
+  if (requested === undefined || requested === null) return;
+  if (typeof requested !== "number" || !Number.isInteger(requested)) {
+    fieldError("version must be an integer");
+  }
+  if (requested !== row.version) {
+    throw new ScheduleConflictError(
+      "stale revision",
+      row.version,
+      row.updatedAt
+    );
+  }
+}
+
+function requireAvailableTarget(action: TaskAction): void {
+  if (!isTargetAvailable(action)) {
     throw new ScheduleValidationError(
-      handler.unavailableSummary(action),
+      targetUnavailableSummary(action),
       404,
       "TARGET_UNAVAILABLE"
     );
   }
 }
 
-function capForSession(sessionId: string): void {
-  const { n } = queries.countEnabledSchedulesForSession(db).get(sessionId) as {
+function capPromptTasks(sessionId: string): void {
+  const { n } = q.countEnabledPromptTasksForSession(db).get(sessionId) as {
     n: number;
   };
-  if (n >= SCHEDULE_MAX_PER_SESSION) {
-    throw new ScheduleValidationError(
-      `too many active schedules for this session (max ${SCHEDULE_MAX_PER_SESSION}) — delete some first`,
-      422,
-      "INVALID_SCHEDULE"
+  if (n >= TASK_MAX_PER_SESSION) {
+    fieldError(
+      `too many active tasks for this session (max ${TASK_MAX_PER_SESSION})`
     );
   }
 }
 
-function getRow(id: string): ScheduleRow | null {
-  return (queries.getSchedule(db).get(id) as ScheduleRow | undefined) ?? null;
+function notifyTaskChanged(taskId: string): void {
+  broadcastServerEvent({ type: "task_changed", taskId });
 }
 
-export interface CreateTaskOptions {
-  /** Who created the task. The plain API route keeps "operator" except for the
-   * fail-closed MCP marker; "assistant_proposal" is a HISTORICAL actor — kept
-   * in the contract for legacy rows, no longer passed by any live caller. */
-  actor?: ScheduleActor;
+function requireWire(row: TaskRecord): TaskDefinition {
+  const wire = wireTask(row);
+  if (!wire) fieldError("stored task definition is invalid");
+  return wire;
 }
 
-/** Create a v2 task. `nowMs` is injectable for tests. */
-export function createScheduledTask(
-  body: unknown,
-  nowMs: number,
-  opts: CreateTaskOptions = {}
-): ScheduleWireDefinition {
-  const actor =
-    opts.actor === undefined
-      ? "operator"
-      : (SCHEDULE_ACTORS as readonly string[]).includes(opts.actor)
-        ? opts.actor
-        : "operator";
-  const parsed = parseScheduleWriteBody(body, nowMs);
-  requireAvailableTarget(parsed.action);
-  // Agent-proposed tasks start paused whatever the request carried — enabling
-  // one later is the separate human confirmation.
-  const enabled =
-    actor === "assistant_proposal" || actor === "mcp" ? false : parsed.enabled;
-  if (enabled && parsed.sessionId) capForSession(parsed.sessionId);
-  const nextRunAt = firstRunForDefinition(parsed, nowMs);
+export function createTask(body: unknown, nowMs = Date.now()): TaskDefinition {
+  const parsed = parseTaskCreate(body, nowMs);
+  if (!parsed.ok) fieldError(parsed.error);
+  const fields = parsed.value;
+  requireAvailableTarget(fields.action);
+  if (fields.enabled && fields.action.kind === "queue_prompt") {
+    capPromptTasks(fields.action.sessionId);
+  }
+  const nextRunAt = firstRunForSchedule(
+    fields.schedule,
+    fields.timezone,
+    nowMs
+  );
+  const enabled = fields.enabled && nextRunAt !== null;
   const id = randomUUID();
-  queries.createScheduleV2(db).run(
+  q.insertTask(db).run(
     id,
-    parsed.name,
-    // The legacy column is NOT NULL; non-prompt targets carry no session.
-    parsed.sessionId ?? "",
-    parsed.prompt,
-    parsed.recurrence,
-    nextRunAt,
+    fields.name,
     enabled ? 1 : 0,
     1,
-    parsed.action.kind,
-    parsed.targetJson,
-    parsed.actionHash,
-    parsed.schedule ? JSON.stringify(parsed.schedule) : null,
-    parsed.timezone,
-    parsed.missedPolicy,
-    actor
+    fields.action.kind,
+    JSON.stringify(fields.action),
+    computeActionHash(fields.action),
+    JSON.stringify(fields.schedule),
+    fields.timezone,
+    fields.missedPolicy,
+    nextRunAt,
+    iso(nowMs),
+    iso(nowMs)
   );
-  broadcastServerEvent({ type: "schedule_changed", scheduleId: id });
-  return wireSchedule(getRow(id) as ScheduleRow);
+  notifyTaskChanged(id);
+  return requireWire(requireRow(id));
 }
 
-/**
- * Update a v2 task. A stale `version` in the body raises ScheduleConflictError
- * (409). Material changes bump the version and recompute next_run_at (SCH-003);
- * past occurrences never rewrite.
- */
-export function updateScheduledTask(
+export function updateTask(
   id: string,
   body: unknown,
-  nowMs: number
-): ScheduleWireDefinition {
-  // getSchedule hides internal (server-owned) targets, same as the legacy read.
-  const row = getSchedule(id);
-  if (!row) throw new ScheduleValidationError("not found", 404);
-  if (row.archived_at) {
-    // Archive is the default removal: an archived task is hidden, paused and
-    // never dispatched again — editing it back to life is refused.
-    throw new ScheduleValidationError("task is archived", 409, "ARCHIVED");
-  }
+  nowMs = Date.now()
+): TaskDefinition {
+  const row = requireRow(id);
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     fieldError("body must be an object");
   }
-  const requested = (body as { version?: unknown }).version;
-  if (requested !== undefined) {
-    if (typeof requested !== "number" || !Number.isInteger(requested)) {
-      fieldError("version must be an integer");
-    }
-    if (requested !== row.version) {
-      throw new ScheduleConflictError(
-        "stale revision",
-        row.version,
-        row.updated_at
-      );
-    }
+  checkVersion(row, (body as { version?: unknown }).version);
+  const currentAction = actionFromTaskRecord(row);
+  const currentSchedule = scheduleFromTaskRecord(row);
+  if (!currentAction || !currentSchedule) {
+    fieldError("stored task definition is invalid");
   }
-  const merged = mergeScheduleUpdate(row, body, nowMs);
+  const merged = parseTaskPatch(
+    {
+      name: row.name,
+      enabled: row.enabled === 1,
+      action: currentAction,
+      schedule: currentSchedule,
+      timezone: row.timezone,
+      missedPolicy: row.missedPolicy as TaskMissedPolicy,
+    },
+    body,
+    nowMs
+  );
+  if (!merged.ok) fieldError(merged.error);
+  const next = merged.value;
+
+  if (next.enabled && (row.enabled !== 1 || next.actionChanged)) {
+    requireAvailableTarget(next.action);
+  }
   if (
-    merged.enabled &&
-    merged.action.kind === "send_prompt" &&
-    merged.action.sessionId !== row.session_id
+    next.enabled &&
+    next.action.kind === "queue_prompt" &&
+    (row.enabled !== 1 ||
+      (currentAction.kind === "queue_prompt" &&
+        next.action.sessionId !== currentAction.sessionId))
   ) {
-    requireAvailableTarget(merged.action);
-    capForSession(merged.action.sessionId);
+    capPromptTasks(next.action.sessionId);
   }
-  queries
-    .updateScheduleDefinition(db)
-    .run(
-      merged.name,
-      merged.sessionId ?? "",
-      merged.prompt,
-      merged.targetJson,
-      merged.action.kind,
-      merged.recurrence,
-      merged.schedule ? JSON.stringify(merged.schedule) : null,
-      merged.timezone,
-      merged.missedPolicy,
-      merged.nextRunAt ?? row.next_run_at,
-      merged.actionHash,
-      merged.version,
-      merged.enabled ? 1 : 0,
-      id
-    );
-  broadcastServerEvent({ type: "schedule_changed", scheduleId: id });
-  return wireSchedule(getRow(id) as ScheduleRow);
+
+  let nextRunAt = row.nextRunAt;
+  if (next.scheduleChanged || (next.enabled && row.enabled !== 1)) {
+    nextRunAt = firstRunForSchedule(next.schedule, next.timezone, nowMs);
+  }
+  const enabled = next.enabled && nextRunAt !== null;
+
+  q.updateTaskDefinition(db).run(
+    next.name,
+    enabled ? 1 : 0,
+    next.action.kind,
+    JSON.stringify(next.action),
+    computeActionHash(next.action),
+    JSON.stringify(next.schedule),
+    next.timezone,
+    next.missedPolicy,
+    nextRunAt,
+    next.actionChanged || next.scheduleChanged ? row.version + 1 : row.version,
+    iso(nowMs),
+    id
+  );
+  notifyTaskChanged(id);
+  return requireWire(requireRow(id));
 }
 
-/** One task by id (hidden for internal targets), wire-mapped. Archived tasks
- * stay readable by id — archive hides them from the list, not from history. */
-export function getScheduleTask(id: string): ScheduleWireDefinition | null {
-  const row = getSchedule(id);
-  return row ? wireSchedule(row) : null;
+export function pauseTask(
+  id: string,
+  nowMs = Date.now(),
+  version?: number
+): TaskDefinition {
+  const row = requireRow(id);
+  checkVersion(row, version);
+  q.pauseTask(db).run(iso(nowMs), id);
+  notifyTaskChanged(id);
+  return requireWire(requireRow(id));
 }
 
-export interface ScheduleListPage {
-  schedules: ScheduleWireDefinition[];
-  /** Offset of the next page, or null when this page is the last one. */
-  nextOffset: number | null;
+export function resumeTask(
+  id: string,
+  nowMs = Date.now(),
+  version?: number
+): TaskDefinition {
+  const row = requireRow(id);
+  checkVersion(row, version);
+  const rule = scheduleFromTaskRecord(row);
+  const action = actionFromTaskRecord(row);
+  if (!rule || !action) fieldError("stored task definition is invalid");
+  requireAvailableTarget(action);
+  const nextRunAt = firstRunForSchedule(rule, row.timezone, nowMs);
+  q.resumeTask(db).run(nextRunAt !== null ? 1 : 0, nextRunAt, iso(nowMs), id);
+  notifyTaskChanged(id);
+  return requireWire(requireRow(id));
 }
 
-/** The bounded task list (enabled first, then soonest next-run), archived
- * tasks excluded, wire-mapped. One extra row detects a following page. */
-export function listScheduleTasks(
+/** Permanently removes task AND its occurrence history. */
+export function deleteTask(id: string): boolean {
+  return db.transaction(() => {
+    q.deleteOccurrencesForTask(db).run(id);
+    const changes = q.deleteTask(db).run(id).changes;
+    if (changes > 0) notifyTaskChanged(id);
+    return changes > 0;
+  })();
+}
+
+export function getTask(id: string): TaskDefinition | null {
+  const row = (q.getTask(db).get(id) as TaskRecord | undefined) ?? null;
+  return row ? wireTask(row) : null;
+}
+
+export function listTasks(
   rawLimit?: number,
   offset = 0
-): ScheduleListPage {
-  const limit = Math.max(
-    1,
-    Math.min(
-      Math.floor(rawLimit ?? SCHEDULE_LIST_DEFAULT_LIMIT),
-      SCHEDULE_LIST_MAX_LIMIT
-    )
-  );
-  // One extra row detects a following page without a second COUNT query.
-  const rows = queries
-    .listSchedulesPage(db)
-    .all(limit + 1, offset) as ScheduleRow[];
+): { tasks: TaskDefinition[]; nextOffset: number | null } {
+  const limit = Math.max(1, Math.min(Math.floor(rawLimit ?? 50), 100));
+  const safeOffset = Math.max(0, Math.floor(offset));
+  const rows = q.listTasksPage(db).all(limit + 1, safeOffset) as TaskRecord[];
   const hasNext = rows.length > limit;
-  const page = (hasNext ? rows.slice(0, limit) : rows)
-    // Internal (server-owned) targets stay hidden, same as the legacy read.
-    .filter((row) => getSchedule(row.id) !== null);
   return {
-    schedules: page.map(wireSchedule),
-    nextOffset: hasNext ? offset + limit : null,
+    tasks: (hasNext ? rows.slice(0, limit) : rows)
+      .map(wireTask)
+      .filter((t): t is TaskDefinition => t !== null),
+    nextOffset: hasNext ? safeOffset + limit : null,
   };
 }
+
+/** Orphan cleanup for session hard-deletion (used by session routes). */
+export function deleteTasksForSession(sessionId: string): number {
+  return db.transaction(() => {
+    const rows = q.listPromptTaskIdsForSession(db).all(sessionId) as Array<{
+      id: string;
+    }>;
+    for (const r of rows) q.deleteOccurrencesForTask(db).run(r.id);
+    return q.deletePromptTasksForSession(db).run(sessionId).changes;
+  })();
+}
+
+export { isTargetAvailable, targetUnavailableSummary };

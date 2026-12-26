@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Project Settings never renders or submits Default Agent / Default Model (New
- * Session is the only agent/model surface): its partial update leaves stored
- * defaults untouched. A project saved with a removed agent (Cline) still renders
- * safely, and the Initial Prompt help note reads the project's own provider
- * (with getProvider's Claude fallback for removed/legacy agents).
+ * Clean Project Settings edits ONLY name and directory (clean `projects` table:
+ * id, name, directory, created_at, updated_at). Grouping/folder edits never
+ * carry agent/model/initialPrompt/devServer fields and never touch session cwd.
  */
 import {
   afterEach,
@@ -15,7 +13,6 @@ import {
   it,
   vi,
 } from "vitest";
-import { Component, type ReactNode } from "react";
 import {
   cleanup,
   fireEvent,
@@ -25,7 +22,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectSettingsDialog } from "@/components/Projects/ProjectSettingsDialog";
-import type { ProjectWithRepositories } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 
 const mocks = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
@@ -36,6 +33,25 @@ vi.mock("@/data/projects", () => ({
     mutateAsync: mocks.mutateAsync,
     isPending: false,
   }),
+}));
+
+vi.mock("@/components/FolderPicker", () => ({
+  FolderPicker: ({
+    onSelect,
+    onClose,
+  }: {
+    onSelect: (p: string) => void;
+    onClose: () => void;
+  }) => (
+    <div data-testid="folder-picker">
+      <button type="button" onClick={() => onSelect("~/work/picked")}>
+        Pick
+      </button>
+      <button type="button" onClick={onClose}>
+        Close
+      </button>
+    </div>
+  ),
 }));
 
 beforeAll(() => {
@@ -49,79 +65,39 @@ beforeAll(() => {
   );
 });
 
-class Boundary extends Component<
-  { onError: (e: Error) => void; children?: ReactNode },
-  { failed: boolean }
-> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  componentDidCatch(error: Error) {
-    this.props.onError(error);
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
-function makeProject(
-  agentType: string | null,
-  defaultModel = ""
-): ProjectWithRepositories {
+function makeProject(over: Partial<Project> = {}): Project {
   return {
-    id: "p-" + agentType,
-    name: agentType + " project",
-    working_directory: "~/work",
-    agent_type: agentType,
-    default_model: defaultModel,
-    initial_prompt: "keep this prompt",
-    verify_command: null,
-    expanded: true,
-    sort_order: 0,
-    is_uncategorized: false,
+    id: "p1",
+    name: "My project",
+    directory: "~/work",
     created_at: "2026-12-11",
     updated_at: "2026-12-11",
-    devServers: [],
-    startupCommands: [],
-    repositories: [],
-  } as unknown as ProjectWithRepositories;
+    ...over,
+  };
 }
 
-function mount(project: ProjectWithRepositories) {
-  const errors: Error[] = [];
+function mount(project: Project | null) {
   const onSave = vi.fn();
+  const onClose = vi.fn();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
-      <Boundary onError={(e) => errors.push(e)}>
-        <ProjectSettingsDialog
-          project={project}
-          open
-          onClose={() => {}}
-          onSave={onSave}
-        />
-      </Boundary>
+      <ProjectSettingsDialog
+        project={project}
+        open
+        onClose={onClose}
+        onSave={onSave}
+      />
     </QueryClientProvider>
   );
-  return { errors, onSave, client };
+  return { onSave, onClose, client };
 }
 
 beforeEach(() => {
   mocks.mutateAsync.mockReset();
   mocks.mutateAsync.mockResolvedValue({});
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () =>
-      Response.json({
-        devServer: { id: "ds_mock" },
-        startupCommand: { id: "sc_mock" },
-        repository: { id: "repo_mock" },
-      })
-    )
-  );
 });
 
 afterEach(() => {
@@ -129,217 +105,77 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Project Settings agent/model removal and removed-agent fallback", () => {
-  it("renders a removed-agent project safely with no agent/model controls and saves a partial update", async () => {
-    const { errors, onSave } = mount(makeProject("cline", "old-model"));
+describe("ProjectSettingsDialog clean name and folder editing", () => {
+  it("renders name and folder only and submits the clean partial payload", async () => {
+    const { onSave, onClose } = mount(makeProject());
     await waitFor(() =>
-      expect(screen.getByDisplayValue("cline project")).toBeTruthy()
+      expect(screen.getByDisplayValue("My project")).toBeTruthy()
     );
-    expect(errors.map((e) => e.message)).toEqual([]);
+    expect(screen.getByDisplayValue("~/work")).toBeTruthy();
     expect(screen.queryByText("Default Agent")).toBeNull();
     expect(screen.queryByText("Default Model")).toBeNull();
-    expect(screen.queryByText(/doesn't accept a launch prompt yet/)).toBeNull();
+    expect(screen.queryByText("Initial Prompt")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    expect(mocks.mutateAsync).toHaveBeenCalledTimes(1);
-    const payload = mocks.mutateAsync.mock.calls[0][0] as Record<
-      string,
-      unknown
-    >;
-    expect(payload).toMatchObject({
-      projectId: "p-cline",
-      name: "cline project",
-      workingDirectory: "~/work",
-      initialPrompt: "keep this prompt",
-    });
-    expect(payload).not.toHaveProperty("agentType");
-    expect(payload).not.toHaveProperty("defaultModel");
-    expect(errors.map((e) => e.message)).toEqual([]);
-  });
-
-  it("keeps a legacy project with a null agent from crashing", async () => {
-    const { errors } = mount(makeProject(null, "opus"));
-    await waitFor(() =>
-      expect(screen.getByDisplayValue("null project")).toBeTruthy()
-    );
-    expect(errors.map((e) => e.message)).toEqual([]);
-    expect(screen.queryByText("Default Model")).toBeNull();
-  });
-
-  it("derives the Initial Prompt help note from project.agent_type", async () => {
-    const { errors } = mount(makeProject("freehand", ""));
-    await waitFor(() =>
-      expect(
-        screen.getByText(/doesn't accept a launch prompt yet/)
-      ).toBeTruthy()
-    );
-    expect(
-      screen.getByText(/Note: FreeHand doesn't accept a launch prompt yet/)
-    ).toBeTruthy();
-    expect(errors.map((e) => e.message)).toEqual([]);
-  });
-
-  it("invalidates the project list after the dev-server POST on save", async () => {
-    const project = makeProject("claude");
-    const { errors, onSave, client } = mount(project);
-    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
-    await waitFor(() =>
-      expect(screen.getByDisplayValue("claude project")).toBeTruthy()
-    );
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
-    fireEvent.change(screen.getByPlaceholderText("Server name"), {
-      target: { value: "Web" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("npm run dev"), {
-      target: { value: "npm run dev" },
+    fireEvent.change(screen.getByLabelText("Project Name"), {
+      target: { value: "  Renamed  " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    expect(errors.map((e) => e.message)).toEqual([]);
-
-    const expectedFilter = { queryKey: ["projects", "list"] };
-    expect(invalidateSpy).toHaveBeenCalledWith(expectedFilter);
-    const invalidateCallIndex = invalidateSpy.mock.calls.findIndex(
-      (args) => JSON.stringify(args[0]) === JSON.stringify(expectedFilter)
-    );
-    const invalidateOrder =
-      invalidateSpy.mock.invocationCallOrder[invalidateCallIndex];
-
-    const fetchMock = vi.mocked(fetch);
-    const postCallIndex = fetchMock.mock.calls.findIndex(
-      ([url, init]) =>
-        url === `/api/projects/${project.id}/dev-servers` &&
-        init?.method === "POST"
-    );
-    expect(postCallIndex).toBeGreaterThanOrEqual(0);
-    const postOrder = fetchMock.mock.invocationCallOrder[postCallIndex];
-    expect(invalidateOrder).toBeGreaterThan(postOrder);
+    expect(mocks.mutateAsync).toHaveBeenCalledWith({
+      projectId: "p1",
+      name: "Renamed",
+      directory: "~/work",
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a rejected dev-server error instead of closing as saved", async () => {
-    const project = makeProject("claude");
-    vi.mocked(fetch).mockImplementation(async (url, init) => {
-      if (
-        url === `/api/projects/${project.id}/dev-servers` &&
-        init?.method === "POST"
-      ) {
-        return Response.json(
-          { error: "Shell metacharacter not allowed in command: &" },
-          { status: 400 }
-        );
-      }
-      return Response.json({});
-    });
-    const { errors, onSave } = mount(project);
-    await waitFor(() =>
-      expect(screen.getByDisplayValue("claude project")).toBeTruthy()
-    );
+  it("renders null safely", () => {
+    mount(null);
+    expect(screen.queryByText("Project Settings")).toBeNull();
+  });
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
-    fireEvent.change(screen.getByPlaceholderText("Server name"), {
-      target: { value: "Web" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("npm run dev"), {
-      target: { value: "cd web && npm run dev" },
+  it("rejects blank name and folder without calling mutateAsync", async () => {
+    const { onSave } = mount(makeProject());
+    fireEvent.change(screen.getByLabelText("Project Name"), {
+      target: { value: "   " },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Project name is required"
+    );
 
+    fireEvent.change(screen.getByLabelText("Project Name"), {
+      target: { value: "Name" },
+    });
+    fireEvent.change(screen.getByLabelText("Folder"), {
+      target: { value: " " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    expect(screen.getByRole("alert").textContent).toBe("Folder is required");
+    expect(mocks.mutateAsync).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("shows a rejected update error without closing or calling onSave", async () => {
+    mocks.mutateAsync.mockRejectedValueOnce(new Error("folder not found"));
+    const { onSave, onClose } = mount(makeProject());
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() =>
-      expect(
-        screen.getByText("Shell metacharacter not allowed in command: &")
-      ).toBeTruthy()
+      expect(screen.getByRole("alert").textContent).toBe("folder not found")
     );
     expect(onSave).not.toHaveBeenCalled();
-    expect(errors.map((e) => e.message)).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("updates an already-created dev server on retry instead of posting it twice", async () => {
-    const project = makeProject("claude");
-    let startupAttempts = 0;
-    const fetchMock = vi.mocked(fetch);
-    fetchMock.mockImplementation(async (url, init) => {
-      if (
-        url === `/api/projects/${project.id}/dev-servers` &&
-        init?.method === "POST"
-      ) {
-        return Response.json({ devServer: { id: "pds_1" } }, { status: 201 });
-      }
-      if (
-        url === `/api/projects/${project.id}/dev-servers/pds_1` &&
-        init?.method === "PATCH"
-      ) {
-        return Response.json({ devServer: { id: "pds_1" } });
-      }
-      if (
-        url === `/api/projects/${project.id}/startup-commands` &&
-        init?.method === "POST"
-      ) {
-        startupAttempts += 1;
-        return startupAttempts === 1
-          ? Response.json(
-              { error: "Shell metacharacter not allowed in command: &" },
-              { status: 400 }
-            )
-          : Response.json({ startupCommand: { id: "sc_1" } }, { status: 201 });
-      }
-      return Response.json({});
-    });
-    const { errors, onSave } = mount(project);
+  it("updates the folder field from the folder picker", async () => {
+    mount(makeProject());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Browse project folder" })
+    );
+    fireEvent.click(screen.getByText("Pick"));
     await waitFor(() =>
-      expect(screen.getByDisplayValue("claude project")).toBeTruthy()
+      expect(screen.getByDisplayValue("~/work/picked")).toBeTruthy()
     );
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
-    fireEvent.change(screen.getByPlaceholderText("Server name"), {
-      target: { value: "Web" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("npm run dev"), {
-      target: { value: "npm run dev" },
-    });
-    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[1]);
-    fireEvent.change(screen.getByPlaceholderText("Step name (e.g. Build)"), {
-      target: { value: "Build" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("npm run build"), {
-      target: { value: "npm run build && echo ok" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() =>
-      expect(
-        screen.getByText("Shell metacharacter not allowed in command: &")
-      ).toBeTruthy()
-    );
-    expect(onSave).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
-    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-
-    const calls = fetchMock.mock.calls.filter(
-      ([url]) =>
-        typeof url === "string" &&
-        url.startsWith(`/api/projects/${project.id}/`)
-    );
-    const devServerPosts = calls.filter(
-      ([url, init]) =>
-        url === `/api/projects/${project.id}/dev-servers` &&
-        init?.method === "POST"
-    );
-    expect(devServerPosts).toHaveLength(1);
-    const firstDevPostIndex = calls.findIndex(
-      ([url, init]) =>
-        url === `/api/projects/${project.id}/dev-servers` &&
-        init?.method === "POST"
-    );
-    const devPatchIndex = calls.findIndex(
-      ([url, init]) =>
-        url === `/api/projects/${project.id}/dev-servers/pds_1` &&
-        init?.method === "PATCH"
-    );
-    expect(devPatchIndex).toBeGreaterThan(firstDevPostIndex);
-    expect(errors.map((e) => e.message)).toEqual([]);
   });
 });

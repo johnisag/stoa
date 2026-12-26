@@ -1,13 +1,6 @@
 "use client";
 
-import {
-  CalendarClock,
-  Columns3,
-  FolderKanban,
-  PanelLeft,
-  Search,
-  Workflow,
-} from "lucide-react";
+import { PanelLeft, Plus } from "lucide-react";
 import {
   Tooltip,
   TooltipContent,
@@ -16,24 +9,26 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SettingsMenu } from "@/components/nav/SettingsMenu";
 import type { NavHandlerProps } from "@/components/nav/settings-menu";
+import { PRIMARY_NAV_ITEMS, usePrimaryNav } from "@/components/nav/primary-nav";
 import { formatChord, isMacPlatform } from "@/lib/keybindings";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
 import { cn } from "@/lib/utils";
-import { statusGlyph } from "./status-glyph";
 import type { Session } from "@/lib/db";
-import type { ProjectWithDevServers } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 import type { SessionStatus } from "./views/types";
+import { statusGlyph } from "./status-glyph";
 
 interface SidebarRailProps extends NavHandlerProps {
   sessions: Session[];
-  projects: ProjectWithDevServers[];
+  projects: readonly Project[];
   sessionStatuses: Record<string, SessionStatus>;
   activeSessionId?: string;
   onSelect: (id: string) => void;
   onExpand: () => void;
+  onNewSession?: () => void;
 }
 
-/** One 32 px rail icon button with its name (and chord, when it has one) in a tooltip. */
+/** One rail icon button with its name (and chord, when it has one) in a tooltip. */
 function RailButton({
   label,
   chord,
@@ -43,8 +38,8 @@ function RailButton({
 }: {
   label: string;
   chord?: string;
-  onClick: () => void;
-  /** Expand only: DesktopView moves focus between this and the sidebar's collapse button (contract 3.4, 3.6). */
+  onClick?: () => void;
+  /** Expand only: DesktopView moves focus between this and the sidebar's collapse button. */
   sidebarToggle?: boolean;
   children: React.ReactNode;
 }) {
@@ -74,11 +69,10 @@ function RailButton({
 }
 
 /**
- * Collapsed-sidebar rail (48 px), shown in place of the full session list:
- * Expand, the pinned primary destinations (V3 §3.2 — the same rows the expanded
- * sidebar shows, minus the sessions section), one status dot per (non-worker)
- * session, and Settings & tools at the bottom, so every destination stays one
- * click away (contract D4).
+ * Collapsed-sidebar rail (48 px): Expand toggle, the same six primary
+ * destinations as the expanded sidebar and phone drawer in one <nav>, a New
+ * session chrome action, per-session status dots, and Settings & tools at the
+ * bottom.
  */
 export function SidebarRail({
   sessions,
@@ -87,40 +81,12 @@ export function SidebarRail({
   activeSessionId,
   onSelect,
   onExpand,
+  onNewSession,
   ...nav
 }: SidebarRailProps) {
+  const { handlers: primaryHandlers } = usePrimaryNav();
   const order = getSwitchableSessionOrder(sessions, projects);
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  // Shown only when wired, like every nav surface.
-  const actions = [
-    {
-      label: "Search",
-      icon: Search,
-      onClick: nav.onQuickSwitch,
-      chord: "mod+k",
-    },
-    {
-      label: "Tasks",
-      icon: CalendarClock,
-      onClick: nav.onShowTasks,
-    },
-    {
-      label: "Workflows",
-      icon: Workflow,
-      onClick: nav.onShowWorkflows,
-      chord: "mod+shift+z",
-    },
-    {
-      label: "Runs",
-      icon: Columns3,
-      onClick: nav.onShowFleetBoard,
-    },
-    {
-      label: "Projects",
-      icon: FolderKanban,
-      onClick: nav.onShowProjects,
-    },
-  ];
 
   return (
     <div className="flex h-full w-12 flex-col items-center">
@@ -135,20 +101,27 @@ export function SidebarRail({
         </RailButton>
       </div>
 
-      <div className="flex flex-col items-center gap-0.5 py-1.5">
-        {actions.map(({ label, icon: Icon, onClick, chord }) =>
-          onClick ? (
-            <RailButton
-              key={label}
-              label={label}
-              chord={chord}
-              onClick={onClick}
-            >
-              <Icon className="h-4 w-4" />
-            </RailButton>
-          ) : null
-        )}
-      </div>
+      <nav
+        aria-label="Main navigation"
+        className="flex flex-col items-center gap-0.5 py-1.5"
+      >
+        {PRIMARY_NAV_ITEMS.map((item) => (
+          <RailButton
+            key={item.id}
+            label={item.label}
+            chord={item.id === "search" ? "mod+k" : undefined}
+            onClick={primaryHandlers[item.handlerKey]}
+          >
+            <item.Icon className="h-4 w-4" />
+          </RailButton>
+        ))}
+      </nav>
+
+      {onNewSession && (
+        <RailButton label="New session" onClick={onNewSession}>
+          <Plus className="h-4 w-4" />
+        </RailButton>
+      )}
 
       <div className="bg-border my-1 h-px w-6 shrink-0" />
 
@@ -164,7 +137,6 @@ export function SidebarRail({
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    // The state is in the name too, so it does not rest on the dot's shape alone.
                     aria-label={`${session.name}${status === "waiting" ? ", needs you" : status === "error" ? ", failed" : ""}`}
                     aria-current={isActive ? "true" : undefined}
                     onClick={() => onSelect(id)}
@@ -175,7 +147,6 @@ export function SidebarRail({
                         : "hover:bg-sidebar-accent/60"
                     )}
                   >
-                    {/* The fill alone barely shows on the background and the rail shows no names, so a neutral bar marks the session in view. */}
                     {isActive && (
                       <span
                         aria-hidden="true"

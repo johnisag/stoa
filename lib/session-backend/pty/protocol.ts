@@ -33,28 +33,18 @@ import { isWindows } from "../../platform";
  * during an upgrade, so TypeScript's shared types are not a wire-compatibility
  * guarantee.
  */
-// v3: attach snapshots are serialized on a flushed headless sentinel behind a
-// per-subscription output+exit gate (FIFO, exact-once boundary). A surviving v2
-// daemon used pre-flush serialize() and streamed raw fanOut during attach, so
-// accepting it here would silently reintroduce lost/duplicated screen bytes.
-export const PTY_HOST_PROTOCOL_VERSION = 3;
-
-export const PTY_HOST_REQUIRED_CAPABILITIES = [
-  "spawn.envMode.replace",
-  "spawn.fleetWritableRoots",
-] as const;
-
-export type PtyHostCapability = (typeof PTY_HOST_REQUIRED_CAPABILITIES)[number];
+// v4: clean-slate launch contract — only protocolVersion is negotiated (no
+// capability list), SpawnSpec carries no Fleet writable roots or environment
+// replacement mode. Surviving v3 (or older) daemons are rejected fail-closed.
+export const PTY_HOST_PROTOCOL_VERSION = 4;
 
 export interface PtyHostHandshake {
   protocolVersion: number;
-  capabilities: PtyHostCapability[];
 }
 
 export function currentPtyHostHandshake(): PtyHostHandshake {
   return {
     protocolVersion: PTY_HOST_PROTOCOL_VERSION,
-    capabilities: [...PTY_HOST_REQUIRED_CAPABILITIES],
   };
 }
 
@@ -66,14 +56,6 @@ export function ptyHostCompatibilityError(value: unknown): string | null {
   const candidate = value as Partial<PtyHostHandshake>;
   if (candidate.protocolVersion !== PTY_HOST_PROTOCOL_VERSION) {
     return `daemon protocol ${String(candidate.protocolVersion)} is incompatible with required protocol ${PTY_HOST_PROTOCOL_VERSION}`;
-  }
-  if (!Array.isArray(candidate.capabilities)) {
-    return "daemon did not advertise capabilities";
-  }
-  for (const capability of PTY_HOST_REQUIRED_CAPABILITIES) {
-    if (!candidate.capabilities.includes(capability)) {
-      return `daemon is missing required capability ${capability}`;
-    }
   }
   return null;
 }
@@ -137,8 +119,6 @@ export interface SpawnSpecMsg {
   cols?: number;
   rows?: number;
   env?: Record<string, string>;
-  envMode?: "inherit" | "replace";
-  fleetWritableRoots?: string[];
 }
 
 // Client -> Host
@@ -171,13 +151,7 @@ export type ClientMessage =
   | { t: "listActivity"; id: number }
   | { t: "panePath"; id: number; key: string }
   | { t: "pid"; id: number; key: string }
-  | {
-      t: "ping";
-      id: number;
-      /** Negotiation data sent on every ping; legacy daemons ignore these fields. */
-      protocolVersion: number;
-      requiredCapabilities: PtyHostCapability[];
-    };
+  | { t: "ping"; id: number };
 
 // Host -> Client
 export type HostMessage =

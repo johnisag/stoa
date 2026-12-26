@@ -27,7 +27,7 @@ export function FileTabs({
   // Scroll active tab into view
   useEffect(() => {
     if (activeTabRef.current && scrollRef.current) {
-      activeTabRef.current.scrollIntoView({
+      activeTabRef.current.scrollIntoView?.({
         behavior: "smooth",
         block: "nearest",
         inline: "center",
@@ -64,7 +64,7 @@ export function FileTabs({
               }
             }}
             className={cn(
-              "flex cursor-pointer items-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap transition-colors",
+              "group flex cursor-pointer items-center gap-1.5 px-3 py-2 text-sm whitespace-nowrap transition-colors",
               "min-h-[40px] md:min-h-[36px]",
               "hover:bg-accent/50",
               isActive
@@ -78,13 +78,16 @@ export function FileTabs({
               <span className="bg-primary h-2 w-2 flex-shrink-0 rounded-full" />
             )}
             <button
+              type="button"
+              aria-label={`Close ${fileName}`}
+              title={`Close ${fileName}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onClose(file.path);
               }}
               className={cn(
                 "hover:bg-accent ml-1 flex-shrink-0 rounded p-0.5",
-                "opacity-0 group-hover:opacity-100",
+                "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
                 isActive && "opacity-100"
               )}
             >

@@ -5,7 +5,6 @@ import {
   currentPtyHostHandshake,
   ptyHostCompatibilityError,
   PTY_HOST_PROTOCOL_VERSION,
-  PTY_HOST_REQUIRED_CAPABILITIES,
   type ClientMessage,
   type HostMessage,
 } from "@/lib/session-backend/pty/protocol";
@@ -21,20 +20,18 @@ describe("pty-host IPC protocol framing (length-prefixed binary)", () => {
     const handshake = currentPtyHostHandshake();
     expect(handshake).toEqual({
       protocolVersion: PTY_HOST_PROTOCOL_VERSION,
-      capabilities: [...PTY_HOST_REQUIRED_CAPABILITIES],
     });
+    expect(PTY_HOST_PROTOCOL_VERSION).toBe(4);
     expect(ptyHostCompatibilityError(handshake)).toBeNull();
     expect(ptyHostCompatibilityError(undefined)).toContain("handshake");
     expect(
       ptyHostCompatibilityError({
-        protocolVersion: PTY_HOST_PROTOCOL_VERSION,
-        capabilities: ["spawn.envMode.replace"],
+        protocolVersion: PTY_HOST_PROTOCOL_VERSION - 1,
       })
-    ).toContain("spawn.fleetWritableRoots");
+    ).toContain("incompatible");
     expect(
       ptyHostCompatibilityError({
-        protocolVersion: PTY_HOST_PROTOCOL_VERSION - 1,
-        capabilities: [...PTY_HOST_REQUIRED_CAPABILITIES],
+        protocolVersion: PTY_HOST_PROTOCOL_VERSION + 1,
       })
     ).toContain("incompatible");
   });
@@ -45,18 +42,18 @@ describe("pty-host IPC protocol framing (length-prefixed binary)", () => {
     expect(got).toEqual([{ t: "res", id: 1, ok: true }]);
   });
 
-  it("round-trips exact Fleet container roots on a spawn message", () => {
+  it("round-trips a clean argv + env spawn message", () => {
     const got: ClientMessage[] = [];
     const decode = createDecoder<ClientMessage>((message) => got.push(message));
     const message: ClientMessage = {
       t: "spawn",
       id: 2,
-      key: "fleet-worker",
+      key: "claude-session-1",
       spec: {
-        binary: "codex",
-        args: [],
+        binary: "claude",
+        args: ["--model", "sonnet"],
         cwd: "C:\\repo",
-        fleetWritableRoots: ["C:\\Users\\u\\.stoa\\fleet\\run\\task\\1"],
+        env: { STOA_SESSION: "1" },
       },
     };
     decode(encode(message));

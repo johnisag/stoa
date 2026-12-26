@@ -1,555 +1,171 @@
 /**
- * The scheduled-task target registry (docs/v3 §6.2): each action kind has its
- * own validator, pre-dispatch availability check, executor and startup
- * recovery resolver. V3-09 registered send_prompt (the legacy DB-before-queue
- * ordering, the injected enqueue, the queued-prompt coalescing as the final
- * guard and the missing-session disable); V3-10 added create_session /
- * start_workflow through their canonical services — no loopback HTTP, no
- * arbitrary Command action. The fourth V3-10 kind, assistant_turn, is RETIRED
- * with the My Stoa assistant backend: its handler stays registered so a legacy
- * row is never reinterpreted as another action, but it can never validate or
- * dispatch — a due legacy row is paused with the bounded retired diagnostic
- * and an in-flight legacy occurrence settles canceled. Occurrence semantics
- * per kind: send_prompt ends `delivered` (queue-accepted ≠ success),
- * create_session ends `delivered` (the session exists — the work has not run),
- * start_workflow ends `succeeded` only from the run's own accepted `succeeded`
- * status.
+ * Target handlers for Durable Tasks: EXACTLY `queue_prompt` and `create_session`.
+ *
+ * Unknown kinds return null from `getTaskTargetHandler` and callers fail closed
+ * — never fall back to `queue_prompt`.
+ *
+ * Executors run ONLY after the occurrence transaction commits.
+ *  - `queue_prompt`: delivered into the idle-boundary prompt queue -> `delivered`
+ *    (queue acceptance, NOT agent success). Ambiguous throw -> `interrupted`.
+ *  - `create_session`: delegates to canonical `createTaskSession` from
+ *    lib/session-service.ts (which hard-wires `auto_approve = 0`,
+ *    `approval_mode = 'prompt'`, `task_occurrence_id` provenance and enqueues
+ *    the initial prompt once by `occurrenceId` key).
+ *
+ * Conservative recovery (never re-fires effects):
+ *  - `queue_prompt` -> `interrupted` (`INTERRUPTED`).
+ *  - `create_session` -> `delivered` with the session id ONLY when exact
+ *    provenance (`sessions.task_occurrence_id = occurrence.id`) exists;
+ *    otherwise `failed` (`RECOVERY_BLOCKED`) + task paused.
  */
-import { db, queries } from "./db";
-import type { ScheduleRow, ScheduleRunRow, Session } from "./db/types";
-import {
-  type ScheduleAction,
-  type ScheduleActionKind,
-  type ScheduleFailureCode,
-  type ScheduleRunStatus,
-  SCHEDULE_PROMPT_MAX_CHARS,
+import { db } from "./db";
+import { createTaskQueries } from "./db/queries/tasks";
+import type {
+  TaskAction,
+  TaskFailureCode,
+  TaskOccurrenceStatus,
 } from "./schedule-contract";
-import { ScheduleValidationError } from "./schedule-errors";
-import { isInteractiveSessionRole } from "./session-role";
-import {
-  executeCreateSession,
-  type CreatedSession,
-  type ResolvedProject,
-} from "@/lib/command/create-session";
-import {
-  validateCreateSessionParams,
-  type CreateSessionParams,
-} from "@/lib/command/actions";
-import { getProject } from "@/lib/projects";
-import { getWorkflowRunByIdempotencyKey } from "@/lib/pipeline/run-store";
-import {
-  cancelWorkflowRun,
-  getWorkflowRunView,
-  specFromDefinitionDoc,
-  startPipeline,
-} from "@/lib/pipeline/start";
-import {
-  docToSpec,
-  parseBuilderDoc,
-  type SavedWorkflow,
-} from "@/lib/pipeline/builder-model";
-import { getSavedWorkflow } from "@/lib/saved-workflows";
+import { boundedSummary } from "./schedule-progression";
+import { createTaskSession, SessionCreateError } from "./session-service";
 
-/** The injected side effects + clock (fake in tests). The `services` fields
- * swap a canonical target service for a fake; absent means the real one. */
+const q = createTaskQueries();
+
 export interface ScheduleDispatchDeps {
-  /** The legacy prompt enqueue; may be async for concurrency bounding. */
   enqueuePrompt: (sessionId: string, prompt: string) => void | Promise<void>;
-  /** True when the identical prompt is still pending in the target queue. */
   isQueued: (sessionId: string, prompt: string) => boolean;
-  /** Clock; defaults to Date.now. */
   now?: () => number;
-  /** Canonical target services (workflow / session). */
-  services?: Partial<ScheduleTargetServices>;
+  /** Optional test override; defaults to canonical session-service export. */
+  createTaskSession?: typeof createTaskSession;
 }
 
-/** The canonical services the V3-10 targets dispatch through. */
-export interface ScheduleTargetServices {
-  createSession: typeof executeCreateSession;
-  getSavedWorkflow: typeof getSavedWorkflow;
-  startWorkflowRun: typeof startPipeline;
-  cancelWorkflowRun: typeof cancelWorkflowRun;
-  getWorkflowRunView: typeof getWorkflowRunView;
-  findWorkflowRunByKey: typeof getWorkflowRunByIdempotencyKey;
-}
-
-const DEFAULT_SERVICES: ScheduleTargetServices = {
-  createSession: executeCreateSession,
-  getSavedWorkflow: getSavedWorkflow,
-  startWorkflowRun: startPipeline,
-  cancelWorkflowRun: cancelWorkflowRun,
-  getWorkflowRunView: getWorkflowRunView,
-  findWorkflowRunByKey: getWorkflowRunByIdempotencyKey,
-};
-
-/** The injected service for `name`, or the real one. */
-export function targetService<K extends keyof ScheduleTargetServices>(
-  deps: ScheduleDispatchDeps | undefined,
-  name: K
-): ScheduleTargetServices[K] {
-  return (deps?.services?.[name] ??
-    DEFAULT_SERVICES[name]) as ScheduleTargetServices[K];
-}
-
-/** The outcome of one target call, persisted onto the occurrence. */
-export interface ScheduleExecuteResult {
-  status: ScheduleRunStatus;
-  sessionId?: string | null;
-  runId?: string | null;
-  turnId?: string | null;
-  failureCode?: ScheduleFailureCode | null;
-  errorSummary?: string | null;
-  /** Set when the target is permanently broken (deleted/drifted/invalid): the
-   * caller pauses the task with this bounded diagnostic instead of burning a
-   * failed occurrence on every tick. */
-  disableTaskWithError?: string;
-}
-
-export interface ScheduleExecuteContext {
+export interface TaskExecuteContext {
   occurrenceId: string;
-  scheduledFor: string;
   deps: ScheduleDispatchDeps;
 }
 
-export interface ScheduleTargetHandler {
-  kind: ScheduleActionKind;
-  /** Structural validation (422). Target EXISTENCE is preflight's job. */
-  validate(raw: unknown, nowMs: number): ScheduleAction;
-  /** Cheap target-availability check BEFORE the dispatch transaction — a gone
-   * target disables the task instead of burning an occurrence. */
-  preflight(action: ScheduleAction, deps?: ScheduleDispatchDeps): boolean;
-  /** Bounded safe diagnostic for a failed preflight. */
-  unavailableSummary(action: ScheduleAction): string;
-  /** The side effect. Runs ONLY after the occurrence transaction committed. */
+export interface TaskExecuteResult {
+  status: TaskOccurrenceStatus;
+  sessionId?: string | null;
+  failureCode?: TaskFailureCode | null;
+  errorSummary?: string | null;
+  disableTask?: boolean;
+}
+
+export interface TaskTargetHandler {
+  kind: "queue_prompt" | "create_session";
   execute(
-    action: ScheduleAction,
-    ctx: ScheduleExecuteContext
-  ): Promise<ScheduleExecuteResult>;
-  /** Startup reconciliation of an in-flight occurrence (SCH-030). */
-  recover(
-    occurrence: ScheduleRunRow,
-    action: ScheduleAction,
-    /** True when the persisted lease belongs to THIS process and is unexpired. */
-    leaseOwned: boolean,
-    deps?: ScheduleDispatchDeps
-  ): ScheduleExecuteResult;
+    action: TaskAction,
+    ctx: TaskExecuteContext
+  ): Promise<TaskExecuteResult>;
 }
 
-function fieldError(message: string): never {
-  throw new ScheduleValidationError(message, 422, "INVALID_SCHEDULE");
+export function getTaskTargetHandler(kind: string): TaskTargetHandler | null {
+  if (kind === "queue_prompt") return queuePromptHandler;
+  if (kind === "create_session") return createSessionHandler;
+  return null;
 }
 
-/** The v2 prompt cap mirrors the legacy validateSchedulePrompt semantics but
- * reports a 422 (v2 field validation) instead of the legacy 400. */
-function validateV2Prompt(raw: unknown): string {
-  if (typeof raw !== "string") fieldError("action.prompt must be a string");
-  const prompt = raw.trim();
-  if (!prompt) fieldError("action.prompt is required");
-  if (prompt.length > SCHEDULE_PROMPT_MAX_CHARS) {
-    fieldError(`action.prompt exceeds ${SCHEDULE_PROMPT_MAX_CHARS} characters`);
+export function isTargetAvailable(action: TaskAction): boolean {
+  if (action.kind === "queue_prompt") {
+    const s = q.getSessionRow(db).get(action.sessionId) as
+      { status?: string } | undefined;
+    return !!s && s.status !== "dead";
   }
-  return prompt;
-}
-
-function asObject(raw: unknown): Record<string, unknown> {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    fieldError("action must be an object");
+  if (action.kind === "create_session") {
+    return !!q.getProjectRow(db).get(action.projectId);
   }
-  return raw as Record<string, unknown>;
+  return false;
 }
 
-function requireId(raw: unknown, field: string): string {
-  if (typeof raw !== "string" || !raw.trim()) {
-    fieldError(`action.${field} is required`);
-  }
-  return raw.trim();
+export function targetUnavailableSummary(action: TaskAction): string {
+  return action.kind === "queue_prompt"
+    ? `target session ${action.sessionId} missing`
+    : `target project ${action.projectId} missing`;
 }
 
-const COALESCED_SUMMARY = "identical prompt still queued — coalesced";
-
-const sendPromptHandler: ScheduleTargetHandler = {
-  kind: "send_prompt",
-  validate(raw) {
-    const obj = asObject(raw);
-    if (obj.kind !== "send_prompt") {
-      fieldError('action.kind must be "send_prompt"');
-    }
-    return {
-      kind: "send_prompt",
-      sessionId: requireId(obj.sessionId, "sessionId"),
-      prompt: validateV2Prompt(obj.prompt),
-    };
-  },
-
-  preflight(action) {
-    const session =
-      (queries
-        .getSession(db)
-        .get((action as { sessionId: string }).sessionId) as
-        Session | undefined) ?? null;
-    return session !== null && isInteractiveSessionRole(session);
-  },
-
-  unavailableSummary(action) {
-    // Session ids are safe diagnostics; the prompt never enters a log line.
-    return `target session ${(action as { sessionId: string }).sessionId} missing or non-interactive`;
-  },
-
-  async execute(action, ctx) {
-    const target = action as { sessionId: string; prompt: string };
-    // Final coalescing guard (unchanged legacy semantics): a recurring prompt
-    // whose target hasn't drained the last fire is never piled up.
-    if (ctx.deps.isQueued(target.sessionId, target.prompt)) {
-      return {
-        status: "skipped_overlap",
-        sessionId: target.sessionId,
-        errorSummary: COALESCED_SUMMARY,
-      };
-    }
-    await ctx.deps.enqueuePrompt(target.sessionId, target.prompt);
-    // Delivered = durably accepted by the target queue — NOT task success.
-    return { status: "delivered", sessionId: target.sessionId };
-  },
-
-  recover(occurrence, _action, _leaseOwned) {
-    // The prompt queue is in-memory and dies with the process: after a crash
-    // the enqueue may or may not have happened and no identity survives.
-    // Interrupted — never silent delivery, never a blind duplicate (SCH-033).
-    return {
-      status: "interrupted",
-      sessionId: occurrence.session_id,
-      failureCode: "INTERRUPTED",
-      errorSummary:
-        "server restarted during dispatch; prompt queue is transient",
-    };
-  },
-};
-
-// ── assistant_turn (RETIRED) ─────────────────────────────────────────────────
-
-/** The bounded, human-readable diagnostic every retired-assistant path shares:
- * one line, never a prompt body. Legacy assistant_turn rows stay in the ledger
- * (definitions, snapshots and occurrences are history) but can never run. */
-export const RETIRED_ASSISTANT_TURN_SUMMARY =
-  "assistant_turn is retired — the My Stoa assistant no longer runs; edit the task to another action or archive it";
-
-const retiredAssistantTurnHandler: ScheduleTargetHandler = {
-  kind: "assistant_turn",
-  validate() {
-    // Fail closed at the write boundary: no new assistant_turn task is
-    // creatable or editable-into, whatever the caller (API, MCP, Command).
-    throw new ScheduleValidationError(
-      RETIRED_ASSISTANT_TURN_SUMMARY,
-      422,
-      "INVALID_SCHEDULE"
-    );
-  },
-
-  preflight() {
-    // Permanently unavailable: a due legacy row is paused with the bounded
-    // retired diagnostic (the tick's / recovery's target-gone path) instead of
-    // ever firing — and never reinterpreted as another action.
-    return false;
-  },
-
-  unavailableSummary() {
-    return RETIRED_ASSISTANT_TURN_SUMMARY;
-  },
-
-  async execute() {
-    // Unreachable in practice — preflight gates every dispatch — but a direct
-    // call still fails closed rather than firing anything.
-    return {
-      status: "failed",
-      failureCode: "EXECUTOR_FAILED",
-      errorSummary: RETIRED_ASSISTANT_TURN_SUMMARY,
-      disableTaskWithError: RETIRED_ASSISTANT_TURN_SUMMARY,
-    };
-  },
-
-  recover() {
-    // An in-flight legacy occurrence can never complete (the assistant backend
-    // is gone): settle canceled — never interrupted-and-retried, never a
-    // re-fire, never a scheduler crash on a missing turn.
-    return {
-      status: "canceled",
-      errorSummary: RETIRED_ASSISTANT_TURN_SUMMARY,
-    };
-  },
-};
-
-// ── create_session ────────────────────────────────────────────────────────────
-
-const createSessionHandler: ScheduleTargetHandler = {
-  kind: "create_session",
-  validate(raw) {
-    const obj = asObject(raw);
-    if (obj.kind !== "create_session") {
-      fieldError('action.kind must be "create_session"');
-    }
-    // The Command validator owns the security-relevant fields: agentType from
-    // the session catalog, the model clamped to the STATIC catalog (a free
-    // text model must never reach a launch argv), the name sanitized.
-    const res = validateCreateSessionParams(obj);
-    if (!res.ok) fieldError(res.reason);
-    return {
-      kind: "create_session",
-      projectId: res.params.projectId,
-      agentType: res.params.agentType,
-      model: res.params.model ?? null,
-      name: res.params.name ?? "",
-      prompt: validateV2Prompt(obj.prompt),
-    };
-  },
-
-  preflight(action) {
-    return (
-      getProject((action as { projectId: string }).projectId) !== undefined
-    );
-  },
-
-  unavailableSummary(action) {
-    return `target project ${(action as { projectId: string }).projectId} missing`;
-  },
-
-  async execute(action, ctx) {
-    const target = action as {
-      projectId: string;
-      agentType: string;
-      model: string | null;
-      name: string;
-      prompt: string;
-    };
-    const project = getProject(target.projectId);
-    if (!project) {
-      return {
-        status: "failed",
-        failureCode: "TARGET_UNAVAILABLE",
-        errorSummary: `target project ${target.projectId} missing`,
-      };
-    }
-    const resolved: ResolvedProject = {
-      id: project.id,
-      working_directory: project.working_directory,
-      default_model: project.default_model,
-    };
-    const params: CreateSessionParams = {
-      projectId: target.projectId,
-      agentType: target.agentType as CreateSessionParams["agentType"],
-      model: target.model ?? undefined,
-      name: target.name || undefined,
-      initialPrompt: target.prompt,
-    };
-    // Exactly the Command boundary: auto-approve stays hard-wired OFF.
-    const created: CreatedSession = targetService(ctx.deps, "createSession")(
-      params,
-      resolved
-    );
-    // The Command boundary returns the seed prompt to a client; the scheduler
-    // delivers it through the same queue path a typed-ahead prompt rides.
-    if (created.initialPrompt) {
-      await ctx.deps.enqueuePrompt(created.id, created.initialPrompt);
-    }
-    // Delivered = the requested session exists — not that the work succeeded.
-    return { status: "delivered", sessionId: created.id };
-  },
-
-  recover() {
-    // A session row may or may not exist and nothing links it back to this
-    // occurrence (SCH-033): block further occurrences, request inspection.
-    return {
-      status: "failed",
-      failureCode: "RECOVERY_BLOCKED",
-      errorSummary:
-        "a session may have been created; no recoverable identity — blocked for inspection",
-    };
-  },
-};
-
-// ── start_workflow ────────────────────────────────────────────────────────────
-
-/** A terminal run status → its occurrence outcome; null while still in flight.
- * Only the run's own accepted `succeeded` maps to `succeeded` — never to
- * `completed` or `delivered`. */
-function workflowRunOutcome(
-  runId: string,
-  status: string
-): ScheduleExecuteResult | null {
-  if (status === "succeeded") return { status: "succeeded", runId };
-  if (
-    status === "failed" ||
-    status === "partial" ||
-    status === "canceled" ||
-    status === "interrupted"
-  ) {
-    return {
-      status: "failed",
-      failureCode: "EXECUTOR_FAILED",
-      runId,
-      errorSummary: `workflow run ${runId} ${status}`,
-    };
-  }
-  return null; // pending / running — still in flight
-}
-
-function startWorkflowFailed(
-  summary: string,
-  disable = true
-): ScheduleExecuteResult {
+function ambiguousCreateBlocked(err?: unknown): TaskExecuteResult {
   return {
     status: "failed",
-    failureCode: "EXECUTOR_FAILED",
-    errorSummary: summary,
-    // A broken/deleted/drifted workflow definition never heals on its own:
-    // pause the task with the bounded diagnostic instead of failing forever.
-    disableTaskWithError: disable ? summary : undefined,
+    failureCode: "RECOVERY_BLOCKED",
+    errorSummary: err
+      ? boundedSummary(err)
+      : "a session may have been created; no exact occurrence provenance — blocked for inspection",
+    disableTask: true,
   };
 }
 
-const startWorkflowHandler: ScheduleTargetHandler = {
-  kind: "start_workflow",
-  validate(raw) {
-    const obj = asObject(raw);
-    if (obj.kind !== "start_workflow") {
-      fieldError('action.kind must be "start_workflow"');
-    }
-    const workflowId = requireId(obj.workflowId, "workflowId");
-    const revision = obj.revision;
-    if (revision === "follow_latest") {
-      return { kind: "start_workflow", workflowId, revision: "follow_latest" };
-    }
-    if (
-      typeof revision === "number" &&
-      Number.isInteger(revision) &&
-      revision >= 1
-    ) {
-      return { kind: "start_workflow", workflowId, revision };
-    }
-    fieldError('action.revision must be a positive integer or "follow_latest"');
-  },
-
-  preflight(action) {
-    const target = action as {
-      workflowId: string;
-      revision: number | "follow_latest";
-    };
-    const row = queries.getSavedWorkflow(db).get(target.workflowId) as
-      { revision: number | null } | undefined;
-    if (!row) return false;
-    // A pinned revision that is no longer current can never start faithfully
-    // (only the current doc is executable) — the same disable path as a gone
-    // target. follow_latest always tracks the current revision.
-    return (
-      target.revision === "follow_latest" ||
-      (row.revision ?? 1) === target.revision
-    );
-  },
-
-  unavailableSummary(action) {
-    const target = action as {
-      workflowId: string;
-      revision: number | "follow_latest";
-    };
-    if (target.revision === "follow_latest") {
-      return `saved workflow ${target.workflowId} missing`;
-    }
-    const row = queries.getSavedWorkflow(db).get(target.workflowId) as
-      { revision: number | null } | undefined;
-    return row
-      ? `pinned revision ${target.revision} is no longer current (workflow is at ${row.revision ?? 1})`
-      : `saved workflow ${target.workflowId} missing`;
-  },
-
+const queuePromptHandler: TaskTargetHandler = {
+  kind: "queue_prompt",
   async execute(action, ctx) {
-    const target = action as {
-      workflowId: string;
-      revision: number | "follow_latest";
-    };
-    const workflow: SavedWorkflow | undefined = targetService(
-      ctx.deps,
-      "getSavedWorkflow"
-    )(target.workflowId);
-    if (!workflow) {
-      return startWorkflowFailed(`saved workflow ${target.workflowId} missing`);
-    }
-    const revision =
-      target.revision === "follow_latest" ? workflow.revision : target.revision;
-    if (workflow.revision !== revision) {
-      return startWorkflowFailed(
-        `pinned revision ${revision} is no longer current (workflow is at ${workflow.revision})`
-      );
-    }
-    let spec;
-    try {
-      const doc = parseBuilderDoc(JSON.stringify(workflow.doc));
-      if (!doc) {
-        return startWorkflowFailed("saved workflow doc is malformed");
-      }
-      spec = specFromDefinitionDoc(docToSpec(doc));
-    } catch (err) {
-      return startWorkflowFailed(
-        err instanceof Error ? err.message : "saved workflow is not executable"
-      );
-    }
-    // The occurrence id is the run's idempotency key (WF-051): a retried
-    // dispatch reattaches to the existing run instead of a second start.
-    const { run } = targetService(
-      ctx.deps,
-      "startWorkflowRun"
-    )({
-      spec,
-      idempotencyKey: ctx.occurrenceId,
-      definition: { id: workflow.id, revision },
-      maxParallelism: workflow.executionDefaults.agentCount,
-    });
-    return { status: "running", runId: run.id };
-  },
-
-  recover(occurrence, _action, _leaseOwned, deps) {
-    // Exact identity: the pending run row is persisted (with the occurrence id
-    // as its idempotency key) BEFORE any worker spawns.
-    const row = targetService(deps, "findWorkflowRunByKey")(occurrence.id);
-    if (!row) {
+    if (action.kind !== "queue_prompt") {
       return {
-        status: "interrupted",
-        failureCode: "INTERRUPTED",
-        errorSummary: "server restarted before the workflow run started",
+        status: "failed",
+        failureCode: "INVALID_ACTION",
+        errorSummary: "action kind mismatch — dispatch refused",
       };
     }
-    const outcome = workflowRunOutcome(row.id, row.status);
-    if (outcome) return outcome;
-    // Still pending/running: the executor died with the process; the run's own
-    // startup reconciliation settles it — the occurrence is interrupted.
-    return {
-      status: "interrupted",
-      failureCode: "INTERRUPTED",
-      runId: row.id,
-      errorSummary: "server restarted while the workflow run was active",
-    };
+    if (!isTargetAvailable(action)) {
+      return {
+        status: "failed",
+        failureCode: "TARGET_UNAVAILABLE",
+        errorSummary: targetUnavailableSummary(action),
+      };
+    }
+    try {
+      await ctx.deps.enqueuePrompt(action.sessionId, action.prompt);
+    } catch (err) {
+      return {
+        status: "interrupted",
+        failureCode: "EXECUTOR_FAILED",
+        errorSummary: boundedSummary(err) || "prompt enqueue failed",
+      };
+    }
+    return { status: "delivered", sessionId: action.sessionId };
   },
 };
 
-const HANDLERS: Partial<Record<ScheduleActionKind, ScheduleTargetHandler>> = {
-  send_prompt: sendPromptHandler,
-  // Registered so a legacy row is never reinterpreted as send_prompt — the
-  // handler itself is permanently non-dispatchable.
-  assistant_turn: retiredAssistantTurnHandler,
-  create_session: createSessionHandler,
-  start_workflow: startWorkflowHandler,
+const createSessionHandler: TaskTargetHandler = {
+  kind: "create_session",
+  async execute(action, ctx) {
+    if (action.kind !== "create_session") {
+      return {
+        status: "failed",
+        failureCode: "INVALID_ACTION",
+        errorSummary: "action kind mismatch — dispatch refused",
+      };
+    }
+    if (!isTargetAvailable(action)) {
+      return {
+        status: "failed",
+        failureCode: "TARGET_UNAVAILABLE",
+        errorSummary: targetUnavailableSummary(action),
+      };
+    }
+    const launch = ctx.deps.createTaskSession ?? createTaskSession;
+    try {
+      const session = await launch({
+        projectId: action.projectId,
+        agentType: action.agentType,
+        model: action.model,
+        prompt: action.prompt,
+        occurrenceId: ctx.occurrenceId,
+      });
+      return { status: "delivered", sessionId: session.id };
+    } catch (err) {
+      // Exact provenance proves creation even if a later step threw.
+      const proven = q.getSessionByOccurrenceId(db).get(ctx.occurrenceId) as
+        { id: string } | undefined;
+      if (proven) return { status: "delivered", sessionId: proven.id };
+      // Validation errors from createTaskSession happen before insert.
+      if (err instanceof SessionCreateError) {
+        return {
+          status: "failed",
+          failureCode: "EXECUTOR_FAILED",
+          errorSummary:
+            boundedSummary(err.message) || "session creation refused",
+        };
+      }
+      return ambiguousCreateBlocked(err);
+    }
+  },
 };
-
-/** The registry lookup for a wire action kind, or null when the kind is
- * defined in the contract but not yet executable. */
-export function getTargetHandler(
-  kind: ScheduleActionKind
-): ScheduleTargetHandler | null {
-  return HANDLERS[kind] ?? null;
-}
-
-/** The handler for a stored row. Every V3-09 row is send_prompt; a row whose
- * kind lost its handler (never produced) falls back to the legacy path. */
-export function handlerForScheduleRow(row: ScheduleRow): ScheduleTargetHandler {
-  return (row.action_kind as ScheduleActionKind) in HANDLERS
-    ? HANDLERS[row.action_kind as ScheduleActionKind]!
-    : sendPromptHandler;
-}

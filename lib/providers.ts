@@ -11,30 +11,15 @@ import {
   type ProviderId,
   type ProviderDefinition,
   getProviderDefinition,
-  getAllProviderDefinitions,
   isValidProviderId,
 } from "./providers/registry";
-// Type-only — the sandbox wrap/detect surface pulls in server-only platform
-// helpers, but the ApprovalMode TYPE is erased at build so this stays safe to
-// pull into the client-shared launch path.
-import type { ApprovalMode } from "./sandbox/types";
 
 export type AgentType = ProviderId;
 
 export interface BuildFlagsOptions {
   sessionId?: string | null; // For resume
-  parentSessionId?: string | null; // For fork
-  skipPermissions?: boolean;
+  parentSessionId?: string | null; // For native fork
   autoApprove?: boolean; // Use auto-approve flag from registry
-  // #27 tri-state launch tier. When set it SUPERSEDES the autoApprove/
-  // skipPermissions booleans for the bypass-flag decision. Undefined → derived
-  // from those booleans (legacy callers behave EXACTLY as before).
-  approvalMode?: ApprovalMode;
-  // #27 whether a real OS sandbox WILL confine this launch. Gates the bypass flag
-  // in "sandboxed-auto": the flag is pushed only when a sandbox is active, so an
-  // unhonorable "sandboxed-auto" fails CLOSED (no flag → the agent prompts, and
-  // Codex keeps its own sandbox) rather than becoming an unconfined bypass.
-  sandboxActive?: boolean;
   model?: string;
   // ABSOLUTE path of a provider settings file (`claude --settings <file>`),
   // passed at EVERY launch — fresh, resume, fork — so a session that started on
@@ -42,33 +27,18 @@ export interface BuildFlagsOptions {
   // default settings: no flag, so argv is byte-identical to a session without one.
   settingsFile?: string | null;
   initialPrompt?: string; // Initial prompt to send to agent
-  // Extra launch tokens appended before the positional prompt — used to wire a
-  // conductor's MCP server (e.g. Codex's `-c mcp_servers.stoa.*`). Clean argv
-  // tokens; buildAgentArgs passes them through raw and shell-quoting happens
-  // only at the shell-command/script boundary.
-  extraArgs?: string[];
 }
 
 /**
- * #27 — whether to push a provider's auto-approve/bypass flag for this launch.
- * The SINGLE source of truth shared by every buildAgentArgs launch.
- *
- *   - "full-bypass"    → push (today's yolo).
- *   - "sandboxed-auto" → push ONLY when a sandbox is active (fail-closed:
- *                        no sandbox → no flag → the agent prompts / Codex keeps
- *                        its own sandbox, never unattended-and-unconfined).
- *   - "prompt"         → never push.
- *
- * The mode is DERIVED from the legacy autoApprove/skipPermissions booleans when
- * `approvalMode` is unset, so pre-#27 callers are byte-identical.
+ * Get a provider's registry definition. Unknown/empty/null ids fall back to
+ * Claude (so a session/project naming a removed agent still resolves).
  */
-export function shouldBypassPrompts(options: BuildFlagsOptions): boolean {
-  const mode: ApprovalMode =
-    options.approvalMode ??
-    (options.autoApprove || options.skipPermissions ? "full-bypass" : "prompt");
-  if (mode === "full-bypass") return true;
-  if (mode === "sandboxed-auto") return options.sandboxActive === true;
-  return false;
+export function getProvider(
+  agentType: string | null | undefined
+): ProviderDefinition {
+  return getProviderDefinition(
+    agentType && isValidProviderId(agentType) ? agentType : "claude"
+  );
 }
 
 /**
@@ -82,18 +52,6 @@ export function dialogAutoApprove(
   toggled: boolean
 ): boolean {
   return toggled && Boolean(getProviderDefinition(agentType).autoApproveFlag);
-}
-
-/**
- * Get a provider's registry definition. Unknown/empty/null ids fall back to
- * Claude (so a session/project naming a removed agent still resolves).
- */
-export function getProvider(
-  agentType: string | null | undefined
-): ProviderDefinition {
-  return getProviderDefinition(
-    agentType && isValidProviderId(agentType) ? agentType : "claude"
-  );
 }
 
 /**
@@ -205,6 +163,8 @@ export function buildAgentArgs(
   agentType: AgentType,
   options: BuildFlagsOptions
 ): AgentSpawn {
+  if (agentType === "shell") return { binary: "", args: [] };
+
   const def = getProviderDefinition(agentType);
   const args: string[] = [];
 
@@ -219,7 +179,7 @@ export function buildAgentArgs(
 
   const model = freehand ? freehand.model : options.model;
 
-  if (shouldBypassPrompts(options) && def.autoApproveFlag) {
+  if (options.autoApprove && def.autoApproveFlag) {
     args.push(def.autoApproveFlag);
   }
   if (options.settingsFile && def.settingsFlag) {
@@ -240,8 +200,6 @@ export function buildAgentArgs(
     // or emits --fork-session — it forks fresh + scrollback-seeded.
     args.push(def.resumeFlag, options.parentSessionId, "--fork-session");
   }
-  // Conductor MCP wiring (clean tokens), before the positional prompt.
-  if (options.extraArgs?.length) args.push(...options.extraArgs);
   if (options.initialPrompt?.trim() && def.initialPromptFlag !== undefined) {
     const prompt = options.initialPrompt.trim();
     if (def.initialPromptFlag === "") {
@@ -252,32 +210,6 @@ export function buildAgentArgs(
   }
 
   return { binary: def.cli, args };
-}
-
-/**
- * Parse a session's persisted `mcp_launch_args` (a JSON string-array, e.g. Codex's
- * conductor `-c mcp_servers.stoa.*` wiring) into clean argv tokens for `extraArgs`.
- * Defensive: a null/absent/malformed/non-array value yields [] so a spawn proceeds
- * WITHOUT the conductor flags rather than failing. The SINGLE parser — every spawn
- * site (the server path in app/page.tsx AND buildSpawnForSession's pty re-attach)
- * must go through this so they can't drift (the bug that lost a Codex conductor's
- * MCP wiring on re-attach was exactly that drift).
- */
-export function parseMcpLaunchArgs(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(String) : [];
-  } catch {
-    // Malformed — degrade to a spawn without the conductor flags rather than
-    // failing the whole launch. Warn so a Codex conductor that silently comes up
-    // without its stoa MCP server is at least diagnosable from the logs.
-    console.warn(
-      "[parseMcpLaunchArgs] ignoring malformed mcp_launch_args:",
-      raw
-    );
-    return [];
-  }
 }
 
 /**
@@ -296,8 +228,7 @@ export function escapeForDoubleQuotes(token: string): string {
  * Shell-quote a single clean argv token for a POSIX command string (the pty
  * backend spawns argv directly and needs no quoting). Bare word-safe tokens
  * pass through; anything else is wrapped in double quotes with `\ " $ \``
- * escaped — enough for the conductor `-c mcp_servers.stoa.*` tokens (which
- * contain TOML single-quotes, brackets, commas, and `=`).
+ * escaped.
  */
 export function shellQuoteArg(token: string): string {
   if (/^[A-Za-z0-9_./=:-]+$/.test(token)) return token;

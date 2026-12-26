@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, queries, type Session } from "@/lib/db";
 import { readClaudeTranscriptRaw } from "@/lib/claude-transcript";
 import { searchTranscript, type OutputHit } from "@/lib/output-search";
-import { isInteractiveSessionRole } from "@/lib/session-role";
 
 // Search agent OUTPUT across every session — "which of my agents mentioned X?".
 // The corpus is each Claude session's on-disk JSONL transcript (the same file
@@ -39,7 +38,6 @@ export async function GET(request: NextRequest) {
     // Only Claude sessions with a captured transcript id are searchable.
     const sessions = (queries.getAllSessions(db).all() as Session[]).filter(
       (s) =>
-        isInteractiveSessionRole(s) &&
         s.agent_type === "claude" &&
         !!s.claude_session_id &&
         !!s.working_directory
@@ -49,14 +47,20 @@ export async function GET(request: NextRequest) {
     // Read in fixed-size batches so at most READ_CONCURRENCY transcripts are open
     // at once, and bail early if the client navigated away / typed a new query.
     for (let i = 0; i < sessions.length; i += READ_CONCURRENCY) {
-      if (request.signal.aborted) break;
+      if (request.signal?.aborted) break;
       const batch = sessions.slice(i, i + READ_CONCURRENCY);
       const batchResults = await Promise.all(
         batch.map(async (s): Promise<SessionOutputResult | null> => {
-          const raw = await readClaudeTranscriptRaw(
-            s.working_directory,
-            s.claude_session_id as string
-          );
+          let raw: string | null = null;
+          try {
+            raw = await readClaudeTranscriptRaw(
+              s.working_directory,
+              s.claude_session_id as string
+            );
+          } catch {
+            // One unreadable/vanished transcript must not fail the whole search.
+            return null;
+          }
           if (!raw) return null;
           const { hits, total } = searchTranscript(raw, query, {
             maxHits: MAX_HITS_PER_SESSION,

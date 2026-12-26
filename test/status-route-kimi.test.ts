@@ -58,20 +58,7 @@ vi.mock("@/lib/status-detector", () => ({
     },
   },
 }));
-
-vi.mock("@/lib/codex-usage", () => ({
-  resolveCodexThreadIdForSession: vi.fn(() => state.codexThreadId),
-  markCodexThreadVerified: vi.fn(),
-  clearCodexThreadVerification: vi.fn(),
-}));
-
 import { GET } from "@/app/api/sessions/status/route";
-import {
-  clearCodexThreadVerification,
-  markCodexThreadVerified,
-  resolveCodexThreadIdForSession,
-} from "@/lib/codex-usage";
-
 async function getBody(res: Response) {
   return (await res.json()) as { statuses: Record<string, unknown> };
 }
@@ -85,23 +72,34 @@ describe("/api/sessions/status — Kimi branch", () => {
     state.updateRuns = [];
     state.statusDetailCalls = 0;
     state.getKimiSessionIdCalls = 0;
-    vi.mocked(resolveCodexThreadIdForSession).mockClear();
-    vi.mocked(markCodexThreadVerified).mockClear();
-    vi.mocked(clearCodexThreadVerification).mockClear();
   });
 
   it("resolves a renamed live session's row id and agent_type", async () => {
     const id = "dddddddd-1111-2222-3333-444444444444";
     const name = "my-feature";
-    const row = {
+    const row: Session = {
       id,
       name: "My feature",
       tmux_name: name,
+      created_at: "",
+      updated_at: "",
+      status: "idle",
       working_directory: "C:\\repo",
+      current_directory: null,
+      project_id: null,
+      worktree_id: null,
+      worktree_path: null,
+      branch_name: null,
+      parent_session_id: null,
       claude_session_id: null,
+      model: null,
       agent_type: "kimi",
-      session_role: "interactive",
-    } as Session;
+      auto_approve: false,
+      approval_mode: "prompt",
+      settings_file: null,
+      launch_options_json: null,
+      task_occurrence_id: null,
+    };
     state.sessions = [name];
     state.dbSessions.set(id, row);
 
@@ -150,103 +148,5 @@ describe("/api/sessions/status — Kimi branch", () => {
       claudeSessionId: null,
       agentType: "kimi",
     });
-  });
-
-  it("resolves and persists the Codex thread id from live session activity", async () => {
-    const id = "bbbbbbbb-1111-2222-3333-444444444444";
-    const name = `codex-${id}`;
-    const activity = 1_783_410_042;
-    const row = {
-      id,
-      name: "Codex",
-      tmux_name: name,
-      created_at: "2026-07-07 10:00:00",
-      updated_at: "2026-07-07 10:00:00",
-      status: "idle",
-      working_directory: "C:\\repo",
-      parent_session_id: null,
-      claude_session_id: null,
-      model: "gpt-5.5",
-      system_prompt: null,
-      group_path: "",
-      project_id: null,
-      agent_type: "codex",
-      auto_approve: false,
-      worktree_path: null,
-      branch_name: null,
-      base_branch: null,
-      dev_server_port: null,
-      pr_url: null,
-      pr_number: null,
-      pr_status: null,
-      conductor_session_id: null,
-      worker_task: null,
-      worker_status: null,
-      mcp_launch_args: null,
-    } as Session;
-    state.sessions = [{ name, activity }];
-    state.dbSessions.set(id, row);
-    state.codexThreadId = "thread-abc";
-
-    const res = await GET();
-    expect(res.status).toBe(200);
-    const body = await getBody(res);
-    expect(body.statuses[id]).toMatchObject({
-      claudeSessionId: "thread-abc",
-      agentType: "codex",
-    });
-    expect(resolveCodexThreadIdForSession).toHaveBeenCalledWith(row, activity);
-    expect(markCodexThreadVerified).toHaveBeenCalledWith(
-      id,
-      "thread-abc",
-      activity
-    );
-    expect(state.updateRuns).toContainEqual(["thread-abc", id, "thread-abc"]);
-  });
-
-  it("clears a stale Codex thread id when live activity cannot verify it", async () => {
-    const id = "cccccccc-1111-2222-3333-444444444444";
-    const name = `codex-${id}`;
-    const row = {
-      id,
-      name: "Codex",
-      tmux_name: name,
-      created_at: "2026-07-07 10:00:00",
-      updated_at: "2026-07-07 10:00:00",
-      status: "idle",
-      working_directory: "C:\\repo",
-      parent_session_id: null,
-      claude_session_id: "old-thread",
-      model: "gpt-5.5",
-      system_prompt: null,
-      group_path: "",
-      project_id: null,
-      agent_type: "codex",
-      auto_approve: false,
-      worktree_path: null,
-      branch_name: null,
-      base_branch: null,
-      dev_server_port: null,
-      pr_url: null,
-      pr_number: null,
-      pr_status: null,
-      conductor_session_id: null,
-      worker_task: null,
-      worker_status: null,
-      mcp_launch_args: null,
-    } as Session;
-    state.sessions = [{ name, activity: 1_783_410_042 }];
-    state.dbSessions.set(id, row);
-    state.codexThreadId = null;
-
-    const res = await GET();
-    expect(res.status).toBe(200);
-    const body = await getBody(res);
-    expect(body.statuses[id]).toMatchObject({
-      claudeSessionId: null,
-      agentType: "codex",
-    });
-    expect(clearCodexThreadVerification).toHaveBeenCalledWith(id);
-    expect(state.updateRuns).toContainEqual([id]);
   });
 });

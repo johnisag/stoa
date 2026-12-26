@@ -18,29 +18,25 @@ function mkSession(id: string, over: Partial<Session> = {}): Session {
     parent_session_id: null,
     claude_session_id: null,
     model: "opus",
-    system_prompt: null,
-    group_path: "sessions",
+    approval_mode: "prompt",
     project_id: null,
     agent_type: "claude",
     auto_approve: false,
+    worktree_id: null,
     worktree_path: null,
     branch_name: null,
-    base_branch: null,
-    dev_server_port: null,
-    pr_url: null,
-    pr_number: null,
-    pr_status: null,
-    conductor_session_id: null,
-    worker_task: null,
-    worker_status: null,
-    mcp_launch_args: null,
+    settings_file: null,
+    launch_options_json: null,
+    task_occurrence_id: null,
+    current_directory: null,
     ...over,
   };
 }
 
 const cache = (sessions: Session[]): SessionsCache => ({
   sessions,
-  groups: [],
+  homeDir: "/home/tester",
+  isWindows: false,
 });
 
 describe("removeSessionFromCache", () => {
@@ -65,24 +61,28 @@ describe("removeSessionFromCache", () => {
     expect(data.sessions).toHaveLength(2);
   });
 
-  it("preserves the groups array reference unchanged", () => {
+  it("preserves the cache home metadata reference fields unchanged", () => {
     const data = cache([mkSession("a")]);
-    expect(removeSessionFromCache(data, "a")?.groups).toBe(data.groups);
+    const next = removeSessionFromCache(data, "a");
+    expect(next?.homeDir).toBe(data.homeDir);
+    expect(next?.isWindows).toBe(data.isWindows);
   });
 });
 
 describe("patchSessionInCache", () => {
   it("patches only the target session's fields", () => {
     const data = cache([
-      mkSession("a", { group_path: "sessions" }),
-      mkSession("b", { group_path: "sessions" }),
+      mkSession("a", { working_directory: "/w" }),
+      mkSession("b", { working_directory: "/w" }),
     ]);
-    const next = patchSessionInCache(data, "b", { group_path: "work/api" });
-    expect(next?.sessions.find((s) => s.id === "a")?.group_path).toBe(
-      "sessions"
+    const next = patchSessionInCache(data, "b", {
+      working_directory: "/w/api",
+    });
+    expect(next?.sessions.find((s) => s.id === "a")?.working_directory).toBe(
+      "/w"
     );
-    expect(next?.sessions.find((s) => s.id === "b")?.group_path).toBe(
-      "work/api"
+    expect(next?.sessions.find((s) => s.id === "b")?.working_directory).toBe(
+      "/w/api"
     );
   });
 

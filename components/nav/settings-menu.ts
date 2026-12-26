@@ -1,48 +1,17 @@
 import type { LucideIcon } from "lucide-react";
-import {
-  BarChart3,
-  Bell,
-  Bot,
-  Compass,
-  Gauge,
-  GitBranch,
-  History,
-  Inbox,
-  Keyboard,
-  KeyRound,
-  LayoutGrid,
-  Network,
-  NotebookPen,
-  Palette,
-  Rocket,
-  TerminalSquare,
-} from "lucide-react";
+import { Compass, GitBranch, Keyboard, Palette } from "lucide-react";
 
 /**
- * The "Settings & tools" menu as data: every destination in three groups
- * (contract D13, D14). Pure, so node tests can hold it against FLEET_NAV, the
- * palette commands and the chord table. It does not import fleet-nav.tsx (a
- * component module); test/settings-menu.test.ts compares the two lists instead.
+ * The "Settings & tools" menu as data: only the retained app utilities (Theme,
+ * Keyboard shortcuts, Guide). Primary destinations live in primary-nav.tsx,
+ * not here. Pure, so it has no React or network dependencies.
  */
 
-/** The nav handlers each view builds once and spreads into the sidebar footer,
- *  the rail and the quick switcher (contract 3.1). */
+/** The nav handlers the views build once and spread into the sidebar footer,
+ *  the rail and the quick switcher. */
 export const NAV_HANDLER_KEYS = [
-  "onShowAnalytics",
-  "onShowDispatch",
-  "onShowWorkflows",
-  "onShowVerdictInbox",
-  "onShowFleetBoard",
-  "onShowFleetManagement",
-  "onShowLiveWall",
-  "onShowAgentMonitor",
-  "onShowActivity",
   "onShowTasks",
   "onShowProjects",
-  "onShowNotes",
-  "onShowCommands",
-  "onShowSharing",
-  "onShowNotifications",
   "onShowShortcuts",
   "onShowGuide",
   "onQuickSwitch",
@@ -51,115 +20,28 @@ export type NavHandlerKey = (typeof NAV_HANDLER_KEYS)[number];
 export type NavHandlerProps = Partial<Record<NavHandlerKey, () => void>>;
 
 /** Dialogs whose open state lives in the component that opened them (local-dialogs.tsx). */
-export type LocalDialogId = "theme" | "worktrees" | "agents";
+export type LocalDialogId = "theme" | "worktrees";
 
 export interface SettingsMenuItem {
-  /** Destination id: the FLEET_NAV id where one exists, else "theme" | "shortcuts" | "worktrees" | "agents". */
   id: string;
   label: string;
   icon: LucideIcon;
   /** Exactly one of handler / dialog is set. */
   handler?: NavHandlerKey;
   dialog?: LocalDialogId;
-  /** Shortcut as written in app/page.tsx, e.g. "mod+shift+x". Display only. */
+  /** Shortcut as written in app/page.tsx. Display only. */
   chord?: string;
-  /** Shows the review count (useAttentionCount) beside the label. */
-  showsReviewCount?: true;
 }
 
 export interface SettingsMenuGroup {
-  label: "Fleet" | "Workspace" | "App";
+  label: "App";
   items: readonly SettingsMenuItem[];
 }
 
-/** The 16 items, in menu order. V3 §3.1: the primary destinations (Tasks,
- *  Workflows, Runs, Projects) are sidebar rows, NOT menu items — a destination
- *  must not appear in both navigations. */
 export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
-  {
-    label: "Fleet",
-    items: [
-      {
-        id: "insight",
-        label: "Insight",
-        icon: BarChart3,
-        handler: "onShowAnalytics",
-        chord: "mod+shift+u",
-      },
-      {
-        id: "dispatch",
-        label: "Dispatch",
-        icon: Rocket,
-        handler: "onShowDispatch",
-        chord: "mod+shift+x",
-      },
-      {
-        id: "verdict-inbox",
-        label: "Verdict Inbox",
-        icon: Inbox,
-        handler: "onShowVerdictInbox",
-        chord: "mod+shift+y",
-        showsReviewCount: true,
-      },
-      {
-        id: "fleet-management",
-        label: "Fleet Management",
-        icon: Network,
-        handler: "onShowFleetManagement",
-      },
-      {
-        id: "live-wall",
-        label: "Live Wall",
-        icon: LayoutGrid,
-        handler: "onShowLiveWall",
-        chord: "mod+shift+m",
-      },
-      {
-        id: "agent-monitor",
-        label: "Agent Monitor",
-        icon: Gauge,
-        handler: "onShowAgentMonitor",
-      },
-      {
-        id: "activity",
-        label: "Activity",
-        icon: History,
-        handler: "onShowActivity",
-      },
-    ],
-  },
-  {
-    label: "Workspace",
-    items: [
-      {
-        id: "notes",
-        label: "Notes",
-        icon: NotebookPen,
-        handler: "onShowNotes",
-      },
-      {
-        id: "commands",
-        label: "Commands",
-        icon: TerminalSquare,
-        handler: "onShowCommands",
-      },
-    ],
-  },
   {
     label: "App",
     items: [
-      {
-        id: "sharing",
-        label: "Sharing",
-        icon: KeyRound,
-        handler: "onShowSharing",
-      },
-      {
-        id: "notifications",
-        label: "Notifications",
-        icon: Bell,
-        handler: "onShowNotifications",
-      },
       { id: "theme", label: "Theme", icon: Palette, dialog: "theme" },
       {
         id: "shortcuts",
@@ -175,7 +57,6 @@ export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
         icon: GitBranch,
         dialog: "worktrees",
       },
-      { id: "agents", label: "Agents", icon: Bot, dialog: "agents" },
     ],
   },
 ];
@@ -184,44 +65,5 @@ export const SETTINGS_MENU: readonly SettingsMenuGroup[] = [
 export const SETTINGS_MENU_ITEMS: readonly SettingsMenuItem[] =
   SETTINGS_MENU.flatMap((group) => group.items);
 
-/** FLEET_NAV ids that are deliberately not menu items: the search row, plus
- *  the primary destinations (V3 §3.1), which are sidebar rows. */
-export const NOT_IN_MENU: readonly string[] = [
-  "quick-switch",
-  "workflows",
-  "fleet-board",
-  "tasks",
-  "projects",
-];
-
-/** What the spend line needs from GET /api/sessions/cost (useSessionCosts). */
-export interface SpendData {
-  totalUsd: number;
-  sessions: Record<string, { trackable?: boolean; supported?: boolean }>;
-}
-
-/**
- * The menu's spend line, by the rule the sidebar cost badge used: null without
- * data, or with nothing spent and nothing untracked. A session is untracked when
- * its agent has a cost reader but the session's usage source cannot be read.
- * Amber with untracked sessions.
- */
-export function spendLine(
-  data: SpendData | undefined
-): { text: string; tone: "ok" | "warn"; untracked: number } | null {
-  if (!data) return null;
-  const untracked = Object.values(data.sessions).filter(
-    (s) => s.trackable && !s.supported
-  ).length;
-  if (data.totalUsd <= 0 && untracked === 0) return null;
-  const amount =
-    data.totalUsd > 0 && data.totalUsd < 0.01
-      ? "<$0.01"
-      : `$${data.totalUsd.toFixed(2)}`;
-  const tone = untracked > 0 ? "warn" : "ok";
-  return {
-    text: untracked > 0 ? `${amount} · ${untracked} untracked` : amount,
-    tone,
-    untracked,
-  };
-}
+/** Destination ids deliberately not menu items because they are primary rows. */
+export const NOT_IN_MENU: readonly string[] = ["tasks", "projects"];

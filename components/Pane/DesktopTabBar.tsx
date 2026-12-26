@@ -38,25 +38,24 @@ import {
 import { cn } from "@/lib/utils";
 import { copyText } from "@/lib/clipboard";
 import { formatChord, isMacPlatform } from "@/lib/keybindings";
-import { ContextMeter } from "@/components/ContextMeter";
 import { AutoApproveBadge } from "@/components/AutoApproveBadge";
 import { SnippetsModal } from "@/components/Terminal/SnippetsModal";
 import { useState, type ReactNode } from "react";
 import type { Session } from "@/lib/db";
-import type { TabData } from "@/lib/panes";
+import { isViewTab, type TabData } from "@/lib/panes";
 import { viewMeta, ViewTabIcon } from "@/components/views/view-meta";
 
-type ViewMode = "terminal" | "files" | "git" | "workers";
+type ViewMode = "terminal" | "files" | "git";
 
 interface DesktopTabBarProps {
   tabs: TabData[];
   activeTabId: string;
   session: Session | null | undefined;
   sessions: Session[];
+  /** Whether a session root backs this pane's drawers (defaults to active session cwd). */
+  hasWorkspace?: boolean;
   viewMode: ViewMode;
   isFocused: boolean;
-  isConductor: boolean;
-  workerCount: number;
   canSplit: boolean;
   canClose: boolean;
   hasAttachedTmux: boolean;
@@ -157,10 +156,9 @@ export function DesktopTabBar({
   activeTabId,
   session,
   sessions,
+  hasWorkspace: hasWorkspaceProp,
   viewMode,
   isFocused,
-  isConductor,
-  workerCount,
   canSplit,
   canClose,
   hasAttachedTmux,
@@ -191,11 +189,12 @@ export function DesktopTabBar({
   // Files, Git and the View group follow the drawers' own gate (they render
   // only with session?.working_directory, components/Pane/index.tsx): without
   // a working directory they would do nothing.
-  const hasWorkspace = Boolean(session?.working_directory);
+  const hasWorkspace = hasWorkspaceProp ?? Boolean(session?.working_directory);
 
   const getTabName = (tab: TabData) => {
-    const meta = viewMeta(tab.view);
-    if (meta) return meta.label;
+    if (isViewTab(tab.view)) {
+      return viewMeta(tab.view)?.label ?? "New Tab";
+    }
     if (tab.sessionId) {
       const s = sessions.find((sess) => sess.id === tab.sessionId);
       return s?.name || tab.attachedTmux || "Session";
@@ -272,17 +271,14 @@ export function DesktopTabBar({
         </BarButton>
 
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {/* Live context-window meter for this session (Claude-only; self-hides). */}
-          {session && <ContextMeter sessionId={session.id} />}
-
           {/* Persistent danger signal when this session auto-approves all tool calls
             (auto_approve is a SQLite 0/1 — coerce so it can't render a stray "0"). */}
           {session && Boolean(session.auto_approve) && (
             <AutoApproveBadge label={false} />
           )}
 
-          {/* The only way back from a full-pane view: files, workers, or the
-              phone-only git view a pane keeps after a resize. */}
+          {/* The only way back from a full-pane view (Files, or a mobile Git
+              view the pane keeps after a resize). */}
           {viewMode !== "terminal" && (
             <BarButton
               label="Back to terminal"
@@ -362,17 +358,6 @@ export function DesktopTabBar({
                         {formatChord("mod+shift+s", isMac)}
                       </DropdownMenuShortcut>
                     </DropdownMenuCheckboxItem>
-                    {isConductor && (
-                      <DropdownMenuCheckboxItem
-                        className={MENU_ITEM}
-                        checked={viewMode === "workers"}
-                        onCheckedChange={(checked) =>
-                          onViewModeChange(checked ? "workers" : "terminal")
-                        }
-                      >
-                        Workers ({workerCount})
-                      </DropdownMenuCheckboxItem>
-                    )}
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                 </>

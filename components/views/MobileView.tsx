@@ -1,17 +1,17 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { SessionList } from "@/components/SessionList";
 import { NewSessionDialog } from "@/components/NewSessionDialog";
-import { StartServerDialog } from "@/components/DevServers/StartServerDialog";
 import { SidebarFooter } from "@/components/SidebarFooter";
-import { NotificationSettings } from "@/components/NotificationSettings";
 import { PaneLayout } from "@/components/PaneLayout";
 import { FleetBar } from "@/components/FleetBar/FleetBar";
 import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { SwipeSidebar } from "@/components/mobile/SwipeSidebar";
 import { QuickSwitcher } from "@/components/QuickSwitcher";
-import type { ViewProps } from "./types";
+import { PrimaryNavProvider } from "@/components/nav/primary-nav";
+import type { ViewKind } from "@/lib/panes";
+import type { ShellViewProps } from "./DesktopView";
 import { buildNavHandlers } from "./nav-handlers";
 import { fileOpenActions } from "@/stores/fileOpen";
 import { joinPath } from "@/lib/path-display";
@@ -29,40 +29,27 @@ export function MobileView({
   newSessionProjectId,
   showQuickSwitcher,
   setShowQuickSwitcher,
-  onOpenDispatch,
-  onOpenAnalytics,
-  onOpenWorkflows,
-  onOpenVerdictInbox,
-  onOpenFleetBoard,
-  onOpenFleetManagement,
-  onOpenLiveWall,
-  onOpenAgentMonitor,
-  onOpenActivity,
   onOpenTasks,
   onOpenProjects,
-  showNotificationSettings,
-  setShowNotificationSettings,
-  notificationSettings,
-  permissionGranted,
-  updateSettings,
-  requestPermission,
+  onOpenSessions,
+  onOpenSearch,
+  onOpenFiles,
+  onOpenGit,
+  onOpenView,
   onShowShortcuts,
   onShowGuide,
-  onShowNotes,
-  onShowCommands,
-  onShowSharing,
   attachToSession,
   handleNewSessionInProject,
   handleOpenTerminal,
   handleSessionCreated,
-  handleStartDevServer,
-  handleCreateDevServer,
-  startDevServerProject,
-  setStartDevServerProjectId,
   renderPane,
-}: ViewProps) {
-  // Stable id→session handlers (see DesktopView): keep SessionCard's React.memo
-  // effective across the ~5s status poll instead of minting fresh inline arrows.
+}: ShellViewProps) {
+  const closeDrawer = useCallback(
+    () => setSidebarOpen(false),
+    [setSidebarOpen]
+  );
+  const openDrawer = useCallback(() => setSidebarOpen(true), [setSidebarOpen]);
+
   const handleSelect = useCallback(
     (id: string) => {
       const session = sessions.find((s) => s.id === id);
@@ -72,152 +59,202 @@ export function MobileView({
     [sessions, attachToSession, setSidebarOpen]
   );
 
-  // Phones: every destination also closes the drawer, as the old footer did.
+  const openView = useCallback(
+    (view: ViewKind) => {
+      if (onOpenView) {
+        onOpenView(view);
+        return;
+      }
+      if (view === "projects") onOpenProjects();
+      else if (view === "tasks") onOpenTasks();
+      else if (view === "terminal") onOpenSessions?.();
+      else if (view === "files") onOpenFiles?.();
+      else if (view === "git") onOpenGit?.();
+      else if (view === "search") onOpenSearch?.();
+    },
+    [
+      onOpenView,
+      onOpenProjects,
+      onOpenTasks,
+      onOpenSessions,
+      onOpenFiles,
+      onOpenGit,
+      onOpenSearch,
+    ]
+  );
+
+  // Every destination from the phone drawer also closes the drawer.
   const nav = buildNavHandlers(
     {
-      onOpenAnalytics,
-      onOpenDispatch,
-      onOpenWorkflows,
-      onOpenVerdictInbox,
-      onOpenFleetBoard,
-      onOpenFleetManagement,
-      onOpenLiveWall,
-      onOpenAgentMonitor,
-      onOpenActivity,
       onOpenTasks,
       onOpenProjects,
-      onShowNotes,
-      onShowCommands,
-      onShowSharing,
       onShowShortcuts,
       onShowGuide,
-      setShowNotificationSettings,
       setShowQuickSwitcher,
     },
-    () => setSidebarOpen(false)
+    closeDrawer
+  );
+
+  const handleNewSessionClick = useCallback(() => {
+    setShowNewSessionDialog(true);
+    closeDrawer();
+  }, [setShowNewSessionDialog, closeDrawer]);
+
+  const handleNewSessionInProjectAndClose = useCallback(
+    (projectId: string) => {
+      handleNewSessionInProject(projectId);
+      closeDrawer();
+    },
+    [handleNewSessionInProject, closeDrawer]
+  );
+
+  const handleOpenTerminalAndClose = useCallback(
+    (projectId: string) => {
+      handleOpenTerminal(projectId);
+      closeDrawer();
+    },
+    [handleOpenTerminal, closeDrawer]
+  );
+
+  const handleOpenSessionsView = useCallback(() => {
+    openView("terminal");
+    closeDrawer();
+  }, [openView, closeDrawer]);
+  const handleOpenProjectsFromNav = useCallback(() => {
+    onOpenProjects();
+    closeDrawer();
+  }, [onOpenProjects, closeDrawer]);
+  const handleOpenTasksFromNav = useCallback(() => {
+    onOpenTasks();
+    closeDrawer();
+  }, [onOpenTasks, closeDrawer]);
+  const handleOpenSearchPalette = useCallback(() => {
+    setShowQuickSwitcher(true);
+    closeDrawer();
+  }, [setShowQuickSwitcher, closeDrawer]);
+  const handleOpenFilesView = useCallback(() => {
+    openView("files");
+    closeDrawer();
+  }, [openView, closeDrawer]);
+  const handleOpenGitView = useCallback(() => {
+    openView("git");
+    closeDrawer();
+  }, [openView, closeDrawer]);
+
+  // Handlers for QuickSwitcher palette commands (drawer already closed; closeDrawer is idempotent).
+  const handleOpenSearchPaletteView = useCallback(
+    () => openView("search"),
+    [openView]
+  );
+
+  const primaryNavValue = useMemo(
+    () => ({
+      handlers: {
+        onOpenSessions: handleOpenSessionsView,
+        onOpenProjects: handleOpenProjectsFromNav,
+        onOpenTasks: handleOpenTasksFromNav,
+        onOpenSearch: handleOpenSearchPalette,
+        onOpenFiles: handleOpenFilesView,
+        onOpenGit: handleOpenGitView,
+      },
+      activeView: focusedActiveTab?.view ?? "terminal",
+    }),
+    [
+      handleOpenSessionsView,
+      handleOpenProjectsFromNav,
+      handleOpenTasksFromNav,
+      handleOpenSearchPalette,
+      handleOpenFilesView,
+      handleOpenGitView,
+      focusedActiveTab?.view,
+    ]
   );
 
   return (
-    <main className="bg-background h-app flex flex-col overflow-hidden">
-      {/* h-app (not h-screen): tracks visualViewport via useViewportHeight so
-          the terminal + toolbar shrink above the on-screen keyboard instead of
-          sliding under it. Desktop stays h-screen (DesktopView). */}
-      {/* Swipe sidebar */}
-      <SwipeSidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        onOpen={() => setSidebarOpen(true)}
-      >
-        <div className="flex h-full flex-col">
-          {/* Session list */}
-          <div className="min-h-0 flex-1 overflow-hidden">
-            <SessionList
-              activeSessionId={focusedActiveTab?.sessionId || undefined}
-              sessionStatuses={sessionStatuses}
-              onSelect={handleSelect}
-              onNewSessionInProject={handleNewSessionInProject}
-              onOpenTerminal={handleOpenTerminal}
-              onStartDevServer={handleStartDevServer}
-              onCreateDevServer={handleCreateDevServer}
-              onCollapse={() => setSidebarOpen(false)}
-              collapseLabel="Close sidebar"
-              onNewSession={() => {
-                setShowNewSessionDialog(true);
-                setSidebarOpen(false);
-              }}
-              onQuickSwitch={nav.onQuickSwitch}
-              onOpenTasks={nav.onShowTasks}
-              onOpenWorkflows={nav.onShowWorkflows}
-              onOpenRuns={nav.onShowFleetBoard}
-              onOpenProjects={nav.onShowProjects}
-            />
+    <PrimaryNavProvider value={primaryNavValue}>
+      <main className="bg-background h-app flex flex-col overflow-hidden">
+        <SwipeSidebar
+          isOpen={sidebarOpen}
+          onClose={closeDrawer}
+          onOpen={openDrawer}
+        >
+          <div className="flex h-full flex-col">
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <SessionList
+                activeSessionId={focusedActiveTab?.sessionId || undefined}
+                sessionStatuses={sessionStatuses}
+                onSelect={handleSelect}
+                onNewSessionInProject={handleNewSessionInProjectAndClose}
+                onOpenTerminal={handleOpenTerminalAndClose}
+                onCollapse={closeDrawer}
+                collapseLabel="Close sidebar"
+                onNewSession={handleNewSessionClick}
+                onQuickSwitch={nav.onQuickSwitch}
+                onOpenSessions={primaryNavValue.handlers.onOpenSessions}
+                onOpenProjects={primaryNavValue.handlers.onOpenProjects}
+                onOpenTasks={primaryNavValue.handlers.onOpenTasks}
+                onOpenSearch={primaryNavValue.handlers.onOpenSearch}
+                onOpenFiles={primaryNavValue.handlers.onOpenFiles}
+                onOpenGit={primaryNavValue.handlers.onOpenGit}
+              />
+            </div>
+
+            <SidebarFooter {...nav} />
           </div>
+        </SwipeSidebar>
 
-          <SidebarFooter {...nav} />
+        <FleetBar
+          sessions={sessions}
+          sessionStatuses={sessionStatuses}
+          activeSessionId={focusedActiveTab?.sessionId || undefined}
+          onSelect={handleSelect}
+        />
+
+        {sessions.length === 0 && (
+          <OnboardingChecklist
+            sessionCount={sessions.length}
+            hasProjects={projects.length > 0}
+            onCreateSession={() => setShowNewSessionDialog(true)}
+          />
+        )}
+
+        <div className="min-h-0 w-full flex-1">
+          <PaneLayout renderPane={renderPane} />
         </div>
-      </SwipeSidebar>
 
-      {/* Attention bar (#15): shows only while another session needs you. A
-          single 44 px row, so it costs little terminal height. */}
-      <FleetBar
-        sessions={sessions}
-        sessionStatuses={sessionStatuses}
-        activeSessionId={focusedActiveTab?.sessionId || undefined}
-        onSelect={handleSelect}
-      />
-
-      {/* First-run onboarding (#30) — only on the true empty state (no
-          sessions yet); dismissible, so it never nags a returning user. */}
-      {sessions.length === 0 && (
-        <OnboardingChecklist
-          sessionCount={sessions.length}
-          hasProjects={projects.length > 0}
-          onCreateSession={() => setShowNewSessionDialog(true)}
+        <NewSessionDialog
+          open={showNewSessionDialog}
+          projects={projects}
+          selectedProjectId={newSessionProjectId ?? undefined}
+          onClose={() => setShowNewSessionDialog(false)}
+          onCreated={handleSessionCreated}
         />
-      )}
-
-      {/* Terminal fills the screen */}
-      <div className="min-h-0 w-full flex-1">
-        <PaneLayout renderPane={renderPane} />
-      </div>
-
-      {/* Dialogs */}
-      {/* Notification settings: opened from Settings & tools and the Search
-          palette. hideTrigger presents the controls as a bottom sheet; there is
-          no bell. */}
-      <NotificationSettings
-        hideTrigger
-        open={showNotificationSettings}
-        onOpenChange={setShowNotificationSettings}
-        settings={notificationSettings}
-        permissionGranted={permissionGranted}
-        waitingSessions={sessions
-          .filter((s) => sessionStatuses[s.id]?.status === "waiting")
-          .map((s) => ({ id: s.id, name: s.name }))}
-        onUpdateSettings={updateSettings}
-        onRequestPermission={requestPermission}
-        onSelectSession={(id) => {
-          const session = sessions.find((s) => s.id === id);
-          if (session) attachToSession(session);
-        }}
-      />
-      <NewSessionDialog
-        open={showNewSessionDialog}
-        projects={projects}
-        selectedProjectId={newSessionProjectId ?? undefined}
-        onClose={() => setShowNewSessionDialog(false)}
-        onCreated={handleSessionCreated}
-      />
-      <QuickSwitcher
-        sessions={sessions}
-        open={showQuickSwitcher}
-        onOpenChange={setShowQuickSwitcher}
-        sessionStatuses={sessionStatuses}
-        currentSessionId={focusedActiveTab?.sessionId ?? undefined}
-        activeSessionWorkingDir={activeSession?.working_directory ?? undefined}
-        onNewSession={() => setShowNewSessionDialog(true)}
-        onSelectSession={(sessionId) => {
-          const session = sessions.find((s) => s.id === sessionId);
-          if (session) attachToSession(session);
-        }}
-        onSelectFile={(file, line) => {
-          // Convert relative path to absolute by prepending working directory,
-          // using the separator native to the base (backslash on Windows).
-          const absolutePath = activeSession?.working_directory
-            ? joinPath(activeSession.working_directory, file)
-            : file;
-          fileOpenActions.requestOpen(absolutePath, line);
-        }}
-        {...nav}
-      />
-      {startDevServerProject && (
-        <StartServerDialog
-          project={startDevServerProject}
-          projectDevServers={startDevServerProject.devServers}
-          onStart={handleCreateDevServer}
-          onClose={() => setStartDevServerProjectId(null)}
+        <QuickSwitcher
+          sessions={sessions}
+          open={showQuickSwitcher}
+          onOpenChange={setShowQuickSwitcher}
+          sessionStatuses={sessionStatuses}
+          currentSessionId={focusedActiveTab?.sessionId ?? undefined}
+          activeSessionWorkingDir={
+            activeSession?.working_directory ?? undefined
+          }
+          onNewSession={() => setShowNewSessionDialog(true)}
+          onSelectSession={(sessionId) => {
+            const session = sessions.find((s) => s.id === sessionId);
+            if (session) attachToSession(session);
+          }}
+          onSelectFile={(file, line) => {
+            const absolutePath = activeSession?.working_directory
+              ? joinPath(activeSession.working_directory, file)
+              : file;
+            fileOpenActions.requestOpen(absolutePath, line);
+          }}
+          onOpenSearch={handleOpenSearchPaletteView}
+          onOpenFiles={() => openView("files")}
+          onOpenGit={() => openView("git")}
+          {...nav}
         />
-      )}
-    </main>
+      </main>
+    </PrimaryNavProvider>
   );
 }

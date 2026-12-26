@@ -12,206 +12,61 @@ import {
   type QuickCommand,
 } from "@/lib/quick-switcher-commands";
 
-// Every destination has a pointer route (the Settings & tools menu, or the
-// Search row) and a keyboard route (a Ctrl/Cmd+K command). Every surface is
-// wired-only, so a missing entry would vanish silently; these close that hole.
+const EXCLUDED_TARGETS = [
+  "dispatch",
+  "verdict-inbox",
+  "fleet-board",
+  "fleet-management",
+  "insight",
+  "analytics",
+  "workflows",
+  "notes",
+  "commands",
+  "live-wall",
+  "agent-monitor",
+  "activity",
+  "sharing",
+  "notifications",
+  "agents",
+];
 
 describe("nav reachability", () => {
-  it("every FLEET_NAV destination is in the menu or is the search row", () => {
-    const inMenu = new Set(SETTINGS_MENU_ITEMS.map((i) => i.id));
-    for (const { id } of FLEET_NAV) {
-      expect(
-        inMenu.has(id) || NOT_IN_MENU.includes(id),
-        `FLEET_NAV "${id}" has no menu route`
-      ).toBe(true);
+  it("no excluded fleet destinations remain in FLEET_NAV", () => {
+    const ids = FLEET_NAV.map((e) => e.id);
+    for (const excluded of EXCLUDED_TARGETS) {
+      expect(ids).not.toContain(excluded);
     }
   });
 
-  it("every menu destination is a Ctrl/Cmd+K command", () => {
+  it("every menu destination is a Ctrl/Cmd+K command target", () => {
     const targets = new Set<string>(NAV_COMMANDS.map((c) => c.target));
     for (const item of SETTINGS_MENU_ITEMS) {
       expect(targets.has(item.id), `menu item "${item.id}"`).toBe(true);
     }
   });
 
-  it("today's twelve commands are unchanged, in order", () => {
-    expect(
-      NAV_COMMANDS.slice(0, 12).map(({ id, label, keywords }) => ({
-        id,
-        label,
-        keywords: [...keywords],
-      }))
-    ).toEqual([
-      {
-        id: "new-session",
-        label: "New Session",
-        keywords: ["create", "start", "agent"],
-      },
-      {
-        id: "open-dispatch",
-        label: "Open Dispatch",
-        keywords: ["fleet", "issues", "github", "agents", "control"],
-      },
-      {
-        id: "open-verdict-inbox",
-        label: "Open Verdict Inbox",
-        keywords: ["review", "queue", "verdict", "approve"],
-      },
-      {
-        id: "open-fleet-board",
-        label: "Open Runs",
-        keywords: ["kanban", "lifecycle", "board", "stages", "runs", "fleet"],
-      },
-      {
-        id: "open-fleet-management",
-        label: "Open Fleet Management",
-        keywords: ["fleet", "management", "plan", "agents", "orchestration"],
-      },
-      {
-        id: "open-insight",
-        label: "Open Insight",
-        keywords: ["analytics", "ledger", "metrics", "stats", "cost"],
-      },
-      {
-        id: "open-workflows",
-        label: "Open Workflows",
-        keywords: ["pipeline", "run"],
-      },
-      {
-        id: "open-notes",
-        label: "Open Notes",
-        keywords: [
-          "note",
-          "notes",
-          "knowledge",
-          "doc",
-          "markdown",
-          "scratchpad",
-        ],
-      },
-      {
-        id: "open-commands",
-        label: "Open Commands",
-        keywords: ["command", "skill", "slash", "macro", "snippet"],
-      },
-      {
-        id: "open-live-wall",
-        label: "Open Live Wall",
-        keywords: [
-          "wall",
-          "grid",
-          "terminals",
-          "monitor",
-          "live",
-          "fleet",
-          "watch",
-        ],
-      },
-      {
-        id: "open-agent-monitor",
-        label: "Open Agent Monitor",
-        keywords: [
-          "monitor",
-          "telemetry",
-          "metrics",
-          "tokens",
-          "context",
-          "cost",
-          "htop",
-        ],
-      },
-      {
-        id: "open-activity",
-        label: "Open Activity",
-        keywords: [
-          "activity",
-          "audit",
-          "timeline",
-          "events",
-          "log",
-          "history",
-          "trail",
-        ],
-      },
-    ]);
-    // Each of today's commands opens what its id says.
-    expect(NAV_COMMANDS.slice(0, 12).map((c) => c.target)).toEqual([
+  it("NAV_COMMANDS contains only retained destinations and utilities", () => {
+    const targets = NAV_COMMANDS.map((c) => c.target);
+    for (const target of [
       "new-session",
-      "dispatch",
-      "verdict-inbox",
-      "fleet-board",
-      "fleet-management",
-      "insight",
-      "workflows",
-      "notes",
-      "commands",
-      "live-wall",
-      "agent-monitor",
-      "activity",
-    ]);
-  });
-
-  it("the seven new commands follow with their targets", () => {
-    expect(
-      NAV_COMMANDS.slice(12).map(({ id, label, keywords, target }) => ({
-        id,
-        label,
-        keywords: [...keywords],
-        target,
-      }))
-    ).toEqual([
-      {
-        id: "open-sharing",
-        label: "Open Sharing",
-        keywords: ["share", "devices", "link", "access", "token"],
-        target: "sharing",
-      },
-      {
-        id: "open-notifications",
-        label: "Open Notifications",
-        keywords: ["notify", "sound", "push", "bell", "quiet"],
-        target: "notifications",
-      },
-      {
-        id: "open-shortcuts",
-        label: "Keyboard shortcuts",
-        keywords: ["keys", "hotkeys", "shortcuts", "help"],
-        target: "shortcuts",
-      },
-      {
-        id: "open-guide",
-        label: "What Stoa can do",
-        keywords: ["guide", "help", "features", "tour"],
-        target: "guide",
-      },
-      {
-        id: "open-theme",
-        label: "Change theme",
-        keywords: ["theme", "dark", "light", "colors", "appearance"],
-        target: "theme",
-      },
-      {
-        id: "open-worktrees",
-        label: "Open Worktrees",
-        keywords: ["worktree", "branch", "reclaim", "git"],
-        target: "worktrees",
-      },
-      {
-        id: "open-agents",
-        label: "Agent CLI updates",
-        keywords: ["agents", "update", "version", "cli", "upgrade"],
-        target: "agents",
-      },
-    ]);
-  });
-
-  it("Theme, Keyboard shortcuts and Worktrees are reachable from the menu and the palette", () => {
-    const inMenu = new Set(SETTINGS_MENU_ITEMS.map((i) => i.id));
-    const targets = new Set<string>(NAV_COMMANDS.map((c) => c.target));
-    for (const id of ["theme", "shortcuts", "worktrees"]) {
-      expect(inMenu.has(id), `${id} in the menu`).toBe(true);
-      expect(targets.has(id), `${id} in the palette`).toBe(true);
+      "terminal",
+      "projects",
+      "tasks",
+      "search",
+      "files",
+      "git",
+      "shortcuts",
+      "guide",
+      "theme",
+      "worktrees",
+    ]) {
+      expect(targets).toContain(target);
     }
+    for (const excluded of EXCLUDED_TARGETS) {
+      expect(targets, `target ${excluded} excluded`).not.toContain(excluded);
+    }
+    expect(targets).not.toContain("board");
+    expect(targets).not.toContain("live-wall");
   });
 
   it("command ids and targets are unique", () => {
@@ -219,6 +74,25 @@ describe("nav reachability", () => {
     const targets = NAV_COMMANDS.map((c) => c.target);
     expect(new Set(commandIds).size).toBe(commandIds.length);
     expect(new Set(targets).size).toBe(targets.length);
+  });
+
+  it("primary destinations are not settings menu items", () => {
+    const menuIds = new Set(SETTINGS_MENU_ITEMS.map((i) => i.id));
+    const menuLabels = new Set(SETTINGS_MENU_ITEMS.map((i) => i.label));
+    for (const id of ["tasks", "projects", "sessions", "files", "git"]) {
+      expect(menuIds.has(id)).toBe(false);
+    }
+    expect(NOT_IN_MENU).toEqual(expect.arrayContaining(["tasks", "projects"]));
+    for (const label of [
+      "Sessions",
+      "Projects",
+      "Tasks",
+      "Search",
+      "Files",
+      "Git",
+    ]) {
+      expect(menuLabels.has(label)).toBe(false);
+    }
   });
 
   it("every chord the menu shows is in the binding table", () => {
@@ -230,6 +104,8 @@ describe("nav reachability", () => {
         `chord: "${item.chord}"`
       );
     }
+    expect(page).toContain('chord: "mod+b"');
+    expect(page).toContain('chord: "mod+k"');
   });
 
   it("NAV_COMMANDS works with filterCommands", () => {
@@ -241,9 +117,10 @@ describe("nav reachability", () => {
     }));
     expect(filterCommands(commands, "theme")[0]?.id).toBe("open-theme");
     expect(filterCommands(commands, "worktree")[0]?.id).toBe("open-worktrees");
-    expect(filterCommands(commands, "update").map((c) => c.id)).toContain(
-      "open-agents"
+    expect(filterCommands(commands, "projects").map((c) => c.id)).toContain(
+      "open-projects"
     );
+    expect(filterCommands(commands, "dispatch")).toEqual([]);
     expect(filterCommands(commands, "").map((c) => c.id)).toEqual(
       NAV_COMMANDS.map((c) => c.id)
     );

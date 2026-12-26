@@ -552,6 +552,7 @@ export function useTerminalConnection({
         sendResize: wsManager.sendResize,
       });
     };
+    const terminalElement = terminalRef.current;
     rafId = requestAnimationFrame(init);
 
     return () => {
@@ -561,9 +562,9 @@ export function useTerminalConnection({
 
       // Save scroll state before unmount
       const term = xtermRef.current;
-      if (term && callbacksRef.current.onBeforeUnmount && terminalRef.current) {
+      if (term && callbacksRef.current.onBeforeUnmount && terminalElement) {
         const buffer = term.buffer.active;
-        const viewport = terminalRef.current.querySelector(
+        const viewport = terminalElement.querySelector(
           ".xterm-viewport"
         ) as HTMLElement;
         callbacksRef.current.onBeforeUnmount({

@@ -1,16 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   dialogAutoApprove,
-  getProvider,
   getProviderDefinition,
   type AgentType,
 } from "@/lib/providers";
 import {
   resolveModelForAgent,
   getDefaultModelForAgent,
-  nextModelOnAgentChange,
 } from "@/lib/model-catalog";
-import type { ProjectWithDevServers } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 import { findProjectForDirectory } from "@/lib/project-folder";
 import { setPendingPrompt } from "@/stores/initialPrompt";
 import { useCreateSession } from "@/data/sessions";
@@ -24,7 +22,10 @@ import {
   AGENT_OPTIONS,
   generateFeatureName,
 } from "../NewSessionDialog.types";
-import { isNewSessionWorktreeSelectionValid } from "../worktree-validation";
+import {
+  effectiveWorktreeMode,
+  isNewSessionWorktreeSelectionValid,
+} from "../worktree-validation";
 import {
   DEFAULT_SETTINGS_FILE,
   isDefaultSettingsFile,
@@ -32,7 +33,7 @@ import {
 
 interface UseNewSessionFormOptions {
   open: boolean;
-  projects: ProjectWithDevServers[];
+  projects: Project[];
   selectedProjectId?: string;
   onCreated: (sessionId: string) => void;
   onClose: () => void;
@@ -54,12 +55,16 @@ export function useNewSessionForm({
   const [workingDirectory, setWorkingDirectoryRaw] = useState("~");
   // A pasted path often carries surrounding spaces, which the server would
   // treat as part of the folder name.
-  const trimmedDirectory = workingDirectory.trim() || "~";
+  const trimmedDirectory =
+    (typeof workingDirectory === "string" ? workingDirectory.trim() : "") ||
+    "~";
+  // projectId === null means Automatic (from working folder): the server infers
+  // the deepest containing project (and registers an uncovered agent folder)
+  // without rewriting the requested cwd.
   const [projectId, setProjectId] = useState<string | null>(null);
   const [agentType, setAgentType] = useState<AgentType>("claude");
-  // Per-session model. Defaults from the selected project / agent; the picker
-  // overrides it. Blank selects Stoa's provider default when one exists (Hermes
-  // is explicitly `kimi-k3`), otherwise the provider's configured default.
+  // Per-session model. Defaults from the selected agent; the picker overrides
+  // it. Blank selects Stoa's/provider's default for free-text agents.
   const [model, setModelState] = useState<string>(() =>
     getDefaultModelForAgent("claude")
   );
@@ -91,16 +96,6 @@ export function useNewSessionForm({
   };
   const [gitInfo, setGitInfo] = useState<GitInfo | null>(null);
   const [checkingGit, setCheckingGit] = useState(false);
-  // Multi-repo workspace: which discovered sub-repos (by path) to spin a worktree
-  // for. Active only when the chosen root is NOT a git repo but holds sub-repos.
-  const [selectedSubRepos, setSelectedSubRepos] = useState<string[]>([]);
-  const toggleSubRepo = useCallback((repoPath: string) => {
-    setSelectedSubRepos((prev) =>
-      prev.includes(repoPath)
-        ? prev.filter((p) => p !== repoPath)
-        : [...prev, repoPath]
-    );
-  }, []);
 
   // UI state
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -114,16 +109,12 @@ export function useNewSessionForm({
   // Recent directories
   const [recentDirs, setRecentDirs] = useState<string[]>([]);
 
-  // The selected project's default model — the per-session model's starting point.
-  const defaultModel = resolveModelForAgent(
-    agentType,
-    projects.find((p) => p.id === projectId)?.default_model
-  );
+  // The selected agent's default model — the per-session model's starting point.
+  const defaultModel = getDefaultModelForAgent(agentType);
 
-  // The model follows the agent/project default until the user picks one. A
-  // pick survives edits to the working folder, which can change the project;
-  // choosing an agent, choosing a project from the menu, or closing the dialog
-  // returns to the default.
+  // The model follows the agent default until the user picks one. A pick
+  // survives edits to the working folder; choosing an agent or closing the
+  // dialog returns to the default.
   useEffect(() => {
     setModelState(pickedModel ?? defaultModel);
   }, [agentType, defaultModel, pickedModel]);
@@ -163,14 +154,8 @@ export function useNewSessionForm({
         if (data.defaultBranch) {
           setBaseBranch(data.defaultBranch);
         }
-        setSelectedSubRepos([]); // reset selection whenever the directory changes
         if (data.isGitRepo) {
           setUseWorktree(true);
-          setFeatureName(generateFeatureName());
-        } else if (Array.isArray(data.subRepos) && data.subRepos.length > 0) {
-          // A non-git root holding sibling repos → a multi-repo workspace. Seed a
-          // feature name (used for every repo's branch); the user picks the repos.
-          setUseWorktree(false);
           setFeatureName(generateFeatureName());
         } else {
           setUseWorktree(false);
@@ -181,9 +166,8 @@ export function useNewSessionForm({
         setGitInfo(null);
         setUseWorktree(false);
         setFeatureName("");
-        setSelectedSubRepos([]);
       } finally {
-        setCheckingGit(false);
+        if (!signal.aborted) setCheckingGit(false);
       }
     },
     []
@@ -217,37 +201,47 @@ export function useNewSessionForm({
     try {
       const saved = localStorage.getItem(RECENT_DIRS_KEY);
       if (saved) {
-        setRecentDirs(JSON.parse(saved));
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          setRecentDirs(
+            parsed.filter((entry): entry is string => typeof entry === "string")
+          );
+        }
       }
     } catch {
       // Ignore parse errors
     }
   }, []);
 
-  // Seed the form once per open: the project the caller asked for, else the
-  // first one. Later list refreshes must not overwrite what the user picks.
+  // Seed the form once per open: the explicit project the caller asked for,
+  // else Automatic with the first project's folder pre-filled (or `~`).
+  // Later list refreshes must not overwrite what the user picks.
   const seededRef = useRef(false);
+  const userEditedDirRef = useRef(false);
   useEffect(() => {
     if (!open) {
       seededRef.current = false;
+      userEditedDirRef.current = false;
       return;
     }
-    // An empty list is still loading: seed once real projects arrive.
+    // An empty list is still loading: seed once real projects arrive, unless
+    // the user already picked or typed a folder in the meantime.
     if (seededRef.current || projects.length === 0) return;
-    const requested = selectedProjectId
-      ? projects.find((p) => p.id === selectedProjectId)
-      : projects[0];
     seededRef.current = true;
-    // A requested id that is gone is no project.
+    if (userEditedDirRef.current) return;
+    const requested = selectedProjectId
+      ? (projects.find((p) => p.id === selectedProjectId) ?? null)
+      : null;
+    const fallbackDir = projects[0]?.directory || "~";
+    seededRef.current = true;
     if (requested) {
       setProjectId(requested.id);
-      setWorkingDirectoryRaw(requested.working_directory);
-      // A project may name an agent Stoa no longer has (Cline): fall back
-      // to Claude, since every provider lookup below throws on it.
-      setPickedModel(null);
-      setAgentType(getProvider(requested.agent_type).id);
+      setWorkingDirectoryRaw(requested.directory || fallbackDir);
+    } else {
+      setProjectId(null);
+      setWorkingDirectoryRaw(fallbackDir);
     }
-  }, [open, selectedProjectId, projects]);
+  }, [open, selectedProjectId, projects, userEditedDirRef]);
 
   useEffect(() => {
     if (!skipPermissions) {
@@ -266,7 +260,8 @@ export function useNewSessionForm({
   const addRecentDirectory = useCallback((dir: string) => {
     if (!dir || dir === "~") return;
     setRecentDirs((prev) => {
-      const filtered = prev.filter((d) => d !== dir);
+      const list = Array.isArray(prev) ? prev : [];
+      const filtered = list.filter((d) => d !== dir);
       const updated = [dir, ...filtered].slice(0, MAX_RECENT_DIRS);
       localStorage.setItem(RECENT_DIRS_KEY, JSON.stringify(updated));
       return updated;
@@ -276,31 +271,36 @@ export function useNewSessionForm({
   // Handlers
   const handleProjectChange = useCallback(
     (newProjectId: string | null) => {
-      // A project chosen here brings its own default model along.
-      setPickedModel(null);
+      userEditedDirRef.current = true;
       setProjectId(newProjectId);
       if (newProjectId) {
         const project = projects.find((p) => p.id === newProjectId);
-        if (project) {
-          setWorkingDirectoryRaw(project.working_directory);
-          // A project may name an agent Stoa no longer has (Cline): fall back
-          // to Claude, since every provider lookup below throws on it.
-          setAgentType(getProvider(project.agent_type).id);
+        if (project?.directory) {
+          // Choosing an explicit project pre-fills its folder (PRJ-5). Picking
+          // Automatic (null) leaves the typed working directory untouched.
+          setWorkingDirectoryRaw(project.directory);
         }
       }
     },
     [projects]
   );
 
-  // The project is the registered folder the working directory sits in, so
-  // editing the directory re-derives it: the server rejects a project-bound
-  // session whose folder lies outside that project.
+  // An explicit project stays selected while the edited folder is inside its
+  // root; leaving that root (or Automatic mode) keeps projectId null so the
+  // server derives grouping from the folder (deepest containing project).
   const setWorkingDirectory = useCallback(
     (dir: string) => {
+      userEditedDirRef.current = true;
       setWorkingDirectoryRaw(dir);
-      setProjectId(
-        findProjectForDirectory(dir, projects, homePath)?.id ?? null
-      );
+      const target = (dir || "").trim() || "~";
+      setProjectId((currentId) => {
+        if (!currentId) return null;
+        const current = projects.find((p) => p.id === currentId);
+        if (!current?.directory) return null;
+        return findProjectForDirectory(target, [current], homePath)
+          ? current.id
+          : null;
+      });
     },
     [projects, homePath]
   );
@@ -315,25 +315,25 @@ export function useNewSessionForm({
     setPickedModel(null);
     setAgentType(value);
     localStorage.setItem(AGENT_TYPE_KEY, value);
+    if (value === "shell") {
+      // Plain shells default to Unfiled and never use worktree/auto-approve.
+      setProjectId(null);
+      setSkipPermissions(false);
+      localStorage.setItem(SKIP_PERMISSIONS_KEY, "false");
+    }
   };
 
-  // Multi-repo workspace: a non-git root with sibling repos, and the user picked
-  // at least one. The chosen repos each get a worktree under one workspace dir.
-  const subRepos = gitInfo?.subRepos ?? [];
-  const isWorkspace =
-    !gitInfo?.isGitRepo && subRepos.length > 0 && selectedSubRepos.length > 0;
-  // Bulk select/clear — the motivating case is a folder of many (e.g. 16) repos.
-  const allSubReposSelected =
-    subRepos.length > 0 && selectedSubRepos.length === subRepos.length;
-  const toggleAllSubRepos = () =>
-    setSelectedSubRepos(allSubReposSelected ? [] : subRepos.map((r) => r.path));
+  // Worktrees are for agent sessions in a git repo; plain shells default to None.
+  const effectiveUseWorktree =
+    agentType !== "shell" && useWorktree && Boolean(gitInfo?.isGitRepo);
+  const resolvedWorktreeMode = effectiveWorktreeMode(worktreeMode, gitInfo);
+
   const worktreeSelectionValid = isNewSessionWorktreeSelectionValid({
-    useWorktree,
+    useWorktree: effectiveUseWorktree,
     worktreeMode,
     featureName,
     existingWorktreePath,
     gitInfo,
-    isWorkspace,
   });
 
   useEffect(() => {
@@ -359,9 +359,9 @@ export function useNewSessionForm({
 
     setCreationStep("creating");
 
-    // Worktree + workspace sessions show step progression (worktrees are created).
-    let stepTimer: NodeJS.Timeout | undefined;
-    if (useWorktree || isWorkspace) {
+    // Worktree sessions show step progression (worktrees are created).
+    let stepTimer: ReturnType<typeof setTimeout> | undefined;
+    if (effectiveUseWorktree) {
       setCreationStep("worktree");
       // Progress to "setup" step after 2s (worktree creation is usually fast)
       stepTimer = setTimeout(() => {
@@ -370,39 +370,38 @@ export function useNewSessionForm({
     }
 
     const resolvedModel = resolveModelForAgent(agentType, model);
-    // Resolve the picked repo paths to { path, name } for the workspace builder.
-    const workspaceRepos = isWorkspace
-      ? subRepos
-          .filter((r) => selectedSubRepos.includes(r.path))
-          .map((r) => ({ path: r.path, name: r.name }))
-      : null;
 
     createSession.mutate(
       {
         name: name.trim() || undefined,
         workingDirectory: trimmedDirectory,
         // Only a project the list still holds: the server rejects any other id.
+        // null = Automatic (deepest containing project from workingDirectory).
         projectId: projects.find((p) => p.id === projectId)?.id ?? null,
         model: resolvedModel,
         agentType,
-        settingsFile: agentType === "claude" ? settingsFile.trim() : null,
-        useWorktree: isWorkspace ? false : useWorktree,
+        settingsFile:
+          agentType === "claude" ? settingsFile.trim() || null : null,
+        useWorktree: effectiveUseWorktree,
         featureName:
-          isWorkspace || (useWorktree && worktreeMode === "new")
+          effectiveUseWorktree && resolvedWorktreeMode === "new"
             ? featureName.trim()
             : null,
-        baseBranch: useWorktree && worktreeMode === "new" ? baseBranch : null,
+        baseBranch:
+          effectiveUseWorktree && resolvedWorktreeMode === "new"
+            ? baseBranch
+            : null,
         existingWorktreePath:
-          useWorktree && worktreeMode === "existing"
+          effectiveUseWorktree && resolvedWorktreeMode === "existing"
             ? existingWorktreePath
             : null,
         existingWorktreeBranch:
-          useWorktree && worktreeMode === "existing"
+          effectiveUseWorktree && resolvedWorktreeMode === "existing"
             ? existingWorktreeBranch || null
             : null,
-        workspaceRepos,
         // Same rule the Advanced Settings box shows: only an agent with a bypass
-        // flag can launch with auto-approve on.
+        // flag can launch with auto-approve on. Interactive New Session sends no
+        // initial prompt field and no multi-repo or orchestration options.
         autoApprove: dialogAutoApprove(agentType, skipPermissions),
       },
       {
@@ -428,6 +427,7 @@ export function useNewSessionForm({
   };
 
   const resetForm = () => {
+    userEditedDirRef.current = false;
     setName("");
     setWorkingDirectoryRaw("~");
     setProjectId(null);
@@ -436,9 +436,10 @@ export function useNewSessionForm({
     setUseWorktree(false);
     setWorktreeMode("new");
     setFeatureName("");
-    setSelectedSubRepos([]);
     setExistingWorktreePath("");
     setExistingWorktreeBranch("");
+    setGitInfo(null);
+    setAdvancedOpen(false);
     setCreationStep("creating");
     createSession.reset();
   };
@@ -467,6 +468,7 @@ export function useNewSessionForm({
     // Worktree
     useWorktree,
     setUseWorktree,
+    effectiveUseWorktree,
     worktreeMode,
     setWorktreeMode,
     featureName,
@@ -478,20 +480,13 @@ export function useNewSessionForm({
     worktreeSelectionValid,
     gitInfo,
     checkingGit,
-    // Multi-repo workspace
-    subRepos,
-    selectedSubRepos,
-    toggleSubRepo,
-    isWorkspace,
-    allSubReposSelected,
-    toggleAllSubRepos,
     // UI
     advancedOpen,
     setAdvancedOpen,
     showDirectoryPicker,
     setShowDirectoryPicker,
     // Submission
-    isLoading: createSession.isPending || createSession.isSuccess,
+    isLoading: createSession.isPending || Boolean(createSession.isSuccess),
     creationStep,
     error: createSession.error?.message ?? null,
     // Recent

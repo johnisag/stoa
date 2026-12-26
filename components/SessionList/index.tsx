@@ -1,51 +1,30 @@
 "use client";
 
 import { useState, useMemo, useRef } from "react";
-import { ServerLogsModal } from "@/components/DevServers";
-import {
-  ProjectsSection,
-  NewProjectDialog,
-  ProjectSettingsDialog,
-} from "@/components/Projects";
+import { ProjectsSection, ProjectSettingsDialog } from "@/components/Projects";
 import { FolderPicker } from "@/components/FolderPicker";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { SidebarTop } from "./SidebarTop";
-import { KillAllConfirm } from "./KillAllConfirm";
 import { useSessionListMutations } from "./hooks/useSessionListMutations";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
 import { ProjectSectionSkeleton } from "@/components/ui/skeleton";
-import {
-  Plus,
-  FolderPlus,
-  Loader2,
-  AlertCircle,
-  RefreshCw,
-} from "lucide-react";
+import { Plus, FolderPlus, AlertCircle, RefreshCw } from "lucide-react";
 import { useViewport } from "@/hooks/useViewport";
 import { usePullToRefresh } from "@/hooks/usePullToRefresh";
 import { cn } from "@/lib/utils";
-import type { ProjectWithRepositories } from "@/lib/projects";
+import type { Project } from "@/lib/projects";
 import { baseName } from "@/lib/path-display";
 import { detectSharedCheckouts } from "@/lib/worktree-conflict";
+import { toast } from "sonner";
 
 // Data hooks
 import { useSessionsQuery } from "@/data/sessions";
 import { useProjectsQuery, useCreateProject } from "@/data/projects";
-import { useDevServersQuery } from "@/data/dev-servers";
 
 import type { SessionListProps } from "./SessionList.types";
 
 export type { SessionListProps } from "./SessionList.types";
-
-/** The primary-destination rows (V3 §3.2) SidebarTop renders above the sessions
- * section. Declared beside the component (not in SessionList.types.ts) so the
- * shell change stays local to this packet. */
-interface DestinationProps {
-  onOpenTasks?: () => void;
-  onOpenRuns?: () => void;
-  onOpenProjects?: () => void;
-}
 
 export function SessionList({
   activeSessionId,
@@ -54,18 +33,17 @@ export function SessionList({
   onOpenInTab,
   onNewSessionInProject,
   onOpenTerminal,
-  onStartDevServer,
-  onCreateDevServer,
   onCollapse,
   collapseLabel,
   onNewSession,
   onQuickSwitch,
-  onOpenWorkflows,
-  onOpenTasks,
-  onOpenRuns,
+  onOpenSessions,
   onOpenProjects,
-}: SessionListProps & DestinationProps) {
-  // Fetch data directly with loading states
+  onOpenTasks,
+  onOpenSearch,
+  onOpenFiles,
+  onOpenGit,
+}: SessionListProps) {
   const {
     data: sessionsData,
     isPending: isSessionsPending,
@@ -77,22 +55,21 @@ export function SessionList({
     isPending: isProjectsPending,
     isError: isProjectsError,
   } = useProjectsQuery();
-  const { data: devServers = [] } = useDevServersQuery();
 
-  // Combined loading state for initial load
   const isInitialLoading = isSessionsPending || isProjectsPending;
   const hasError = isSessionsError || isProjectsError;
 
-  const sessions = sessionsData?.sessions ?? [];
+  const sessions = useMemo(
+    () => sessionsData?.sessions ?? [],
+    [sessionsData?.sessions]
+  );
 
-  // All mutations via custom hook
   const mutations = useSessionListMutations({
     onSelectSession: onSelect,
     activeSessionId,
   });
 
-  // #41: pull-to-refresh (mobile only). Reuses the list's existing refresh
-  // (invalidate of the sessions query) and reads scrollTop off the ScrollArea's
+  // #41: pull-to-refresh (mobile only). Reads scrollTop off the ScrollArea's
   // real scroll viewport so it only arms at the very top and never fights scroll.
   const { isMobile } = useViewport();
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -102,25 +79,17 @@ export function SessionList({
     scrollRef: scrollViewportRef,
   });
 
-  // Project creation mutation for folder picker
   const createProject = useCreateProject();
 
   // Local UI state
-  const [showCloneDialog, setShowCloneDialog] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
-  const [editingProject, setEditingProject] =
-    useState<ProjectWithRepositories | null>(null);
-  const [showKillAllConfirm, setShowKillAllConfirm] = useState(false);
-  const [logsServerId, setLogsServerId] = useState<string | null>(null);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
 
   // Flatten all session IDs for bulk operations
   const allSessionIds = useMemo(() => sessions.map((s) => s.id), [sessions]);
 
   // Worktree-conflict map: session id → how many LIVE sessions share its working
-  // directory (≥2 = clobber risk). Computed once over the full list so a card in
-  // any project/group sees collisions across the whole fleet, not just its own.
-  // Only sessions with a live pty (status known and not "dead") count — a dead
-  // session can't clobber anything, so it must not false-flag a live co-occupant.
+  // directory (≥2 = clobber risk). Only sessions with a live pty count.
   const conflictCounts = useMemo(
     () =>
       detectSharedCheckouts(sessions, {
@@ -128,18 +97,11 @@ export function SessionList({
           const st = sessionStatuses?.[id]?.status;
           return st != null && st !== "dead";
         },
-        // The server knows the home dir + OS case-sensitivity; the browser
-        // doesn't. These let path equality match the server's normalizePathForCompare.
         homeDir: sessionsData?.homeDir,
         caseInsensitive: sessionsData?.isWindows,
       }),
     [sessions, sessionStatuses, sessionsData?.homeDir, sessionsData?.isWindows]
   );
-
-  // Find server for logs modal
-  const logsServer = logsServerId
-    ? devServers.find((s) => s.id === logsServerId)
-    : null;
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -149,36 +111,20 @@ export function SessionList({
         collapseLabel={collapseLabel}
         onNewSession={onNewSession}
         onQuickSwitch={onQuickSwitch}
-        onOpenTasks={onOpenTasks}
-        onOpenWorkflows={onOpenWorkflows}
-        onOpenRuns={onOpenRuns}
+        onOpenSessions={onOpenSessions}
         onOpenProjects={onOpenProjects}
+        onOpenTasks={onOpenTasks}
+        onOpenSearch={onOpenSearch}
+        onOpenFiles={onOpenFiles}
+        onOpenGit={onOpenGit}
         onOpenProject={() => setShowFolderPicker(true)}
-        onCloneFromGithub={() => setShowCloneDialog(true)}
-        onKillAll={() => setShowKillAllConfirm(true)}
       />
-
-      {/* Kill All Confirmation */}
-      {showKillAllConfirm && (
-        <KillAllConfirm
-          onCancel={() => setShowKillAllConfirm(false)}
-          onComplete={() => setShowKillAllConfirm(false)}
-        />
-      )}
 
       {/* Selection Toolbar */}
       <SelectionToolbar
         allSessionIds={allSessionIds}
         onDeleteSessions={mutations.handleBulkDelete}
       />
-
-      {/* Summarizing indicator */}
-      {mutations.summarizingSessionId && (
-        <div className="bg-muted mx-4 mb-2 flex items-center gap-2 rounded-lg p-2 text-sm">
-          <Loader2 className="text-muted-foreground h-4 w-4 animate-spin" />
-          <span className="text-muted-foreground">Generating summary...</span>
-        </div>
-      )}
 
       {/* Session list */}
       <ScrollArea
@@ -189,9 +135,6 @@ export function SessionList({
         onTouchEnd={pull.bind.onTouchEnd}
         onTouchCancel={pull.bind.onTouchEnd}
       >
-        {/* #41: pull-to-refresh indicator (mobile). Overlays the top of the
-            list; height tracks the live pull distance so it feels attached to
-            the finger, and the icon spins while the refresh is in flight. */}
         {isMobile && pull.distance > 0 && (
           <div
             className="text-muted-foreground pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-center overflow-hidden"
@@ -213,10 +156,8 @@ export function SessionList({
           </div>
         )}
         <div className="max-w-full space-y-0.5 px-1.5 py-1">
-          {/* Loading state */}
           {isInitialLoading && <ProjectSectionSkeleton count={2} />}
 
-          {/* Error state */}
           {hasError && !isInitialLoading && (
             <div className="flex flex-col items-center justify-center px-4 py-12">
               <AlertCircle className="text-destructive/50 mb-3 h-10 w-10" />
@@ -236,7 +177,6 @@ export function SessionList({
             </div>
           )}
 
-          {/* Empty state */}
           {!isInitialLoading &&
             !hasError &&
             sessions.length === 0 &&
@@ -264,9 +204,6 @@ export function SessionList({
                 activeSessionId={activeSessionId}
                 sessionStatuses={sessionStatuses}
                 conflictCounts={conflictCounts}
-                summarizingSessionId={mutations.summarizingSessionId}
-                devServers={devServers}
-                onToggleProject={mutations.handleToggleProject}
                 onEditProject={(projectId) => {
                   const project = projects.find((p) => p.id === projectId);
                   if (project) setEditingProject(project);
@@ -279,34 +216,12 @@ export function SessionList({
                 onOpenSessionInTab={onOpenInTab}
                 onMoveSession={mutations.handleMoveSessionToProject}
                 onForkSession={mutations.handleForkSession}
-                onSummarize={mutations.handleSummarize}
                 onDeleteSession={mutations.handleDeleteSession}
                 onRenameSession={mutations.handleRenameSession}
-                onStartDevServer={onStartDevServer}
-                onStopDevServer={mutations.handleStopDevServer}
-                onRestartDevServer={mutations.handleRestartDevServer}
-                onRemoveDevServer={mutations.handleRemoveDevServer}
-                onViewDevServerLogs={setLogsServerId}
               />
             )}
         </div>
       </ScrollArea>
-
-      {/* Server Logs Modal */}
-      {logsServer && (
-        <ServerLogsModal
-          serverId={logsServer.id}
-          serverName={logsServer.name}
-          onClose={() => setLogsServerId(null)}
-        />
-      )}
-
-      {/* Clone from GitHub Dialog */}
-      <NewProjectDialog
-        open={showCloneDialog}
-        onClose={() => setShowCloneDialog(false)}
-        onCreated={() => setShowCloneDialog(false)}
-      />
 
       {/* Folder Picker for Open Project */}
       {showFolderPicker && (
@@ -314,18 +229,21 @@ export function SessionList({
           initialPath="~"
           onClose={() => setShowFolderPicker(false)}
           onSelect={(path) => {
-            // Derive project name from folder path
             const name = baseName(path) || "project";
 
             createProject.mutate(
               {
                 name,
-                workingDirectory: path,
+                directory: path,
               },
               {
                 onSuccess: () => setShowFolderPicker(false),
                 onError: (err) => {
-                  console.error("Failed to create project:", err);
+                  toast.error(
+                    err instanceof Error
+                      ? err.message
+                      : "Failed to open project folder"
+                  );
                   setShowFolderPicker(false);
                 },
               }

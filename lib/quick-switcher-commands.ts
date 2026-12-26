@@ -1,11 +1,9 @@
 /**
  * Command lane for the ⌘/Ctrl-K QuickSwitcher.
  *
- * Beyond attaching to a session or opening a file, the palette can surface a
- * small set of *commands* — open Dispatch / Workflows / Verdict Inbox / Fleet
- * Board / Insight, start a new session, jump to the next session needing
- * attention — so the keyboard can reach views and actions that were otherwise
- * mouse-only.
+ * Beyond attaching to a session or opening a file, the palette surfaces commands
+ * for the retained Stoa destinations (Sessions, Projects, Tasks, Search, Files,
+ * Git), starting a new session, and app help/theme utilities.
  *
  * This module is pure (no React/DOM/IO) so the matching logic is unit-testable.
  * It reuses the same fuzzy matcher as the session lane (`fuzzyScore`) so a query
@@ -69,20 +67,15 @@ export function filterCommands(
 
 /** A destination the palette can open; QuickSwitcher adds the handler and icon. */
 export interface NavCommandSpec {
-  /** Palette command id, e.g. "open-dispatch". */
+  /** Palette command id, e.g. "open-projects". */
   id: string;
   label: string;
   keywords: readonly string[];
-  /** What it opens: "new-session", a FLEET_NAV id, or "theme" | "shortcuts" | "worktrees" | "agents". */
+  /** What it opens: a retained destination or utility target. */
   target: string;
 }
 
-/**
- * Every destination command, in palette order: the twelve the palette always
- * had (same ids, labels and keywords), then the seven that were reachable only
- * by mouse. `as const satisfies` keeps each target a literal, so a target that
- * QuickSwitcher has no handler for is a compile error.
- */
+/** Retained palette destination/utility commands, in display order. */
 export const NAV_COMMANDS = [
   {
     id: "new-session",
@@ -91,106 +84,40 @@ export const NAV_COMMANDS = [
     target: "new-session",
   },
   {
-    id: "open-dispatch",
-    label: "Open Dispatch",
-    keywords: ["fleet", "issues", "github", "agents", "control"],
-    target: "dispatch",
+    id: "open-sessions",
+    label: "Open Sessions",
+    keywords: ["sessions", "terminal", "terminals"],
+    target: "terminal",
   },
   {
-    id: "open-verdict-inbox",
-    label: "Open Verdict Inbox",
-    keywords: ["review", "queue", "verdict", "approve"],
-    target: "verdict-inbox",
+    id: "open-projects",
+    label: "Open Projects",
+    keywords: ["projects", "folders", "repos", "repositories"],
+    target: "projects",
   },
   {
-    id: "open-fleet-board",
-    label: "Open Runs",
-    keywords: ["kanban", "lifecycle", "board", "stages", "runs", "fleet"],
-    target: "fleet-board",
+    id: "open-tasks",
+    label: "Open Tasks",
+    keywords: ["tasks", "schedule", "scheduled", "cron"],
+    target: "tasks",
   },
   {
-    id: "open-fleet-management",
-    label: "Open Fleet Management",
-    keywords: ["fleet", "management", "plan", "agents", "orchestration"],
-    target: "fleet-management",
+    id: "open-search",
+    label: "Open Search",
+    keywords: ["search", "find", "lookup", "code"],
+    target: "search",
   },
   {
-    id: "open-insight",
-    label: "Open Insight",
-    keywords: ["analytics", "ledger", "metrics", "stats", "cost"],
-    target: "insight",
+    id: "open-files",
+    label: "Open Files",
+    keywords: ["files", "explorer", "browse", "folder"],
+    target: "files",
   },
   {
-    id: "open-workflows",
-    label: "Open Workflows",
-    keywords: ["pipeline", "run"],
-    target: "workflows",
-  },
-  {
-    id: "open-notes",
-    label: "Open Notes",
-    keywords: ["note", "notes", "knowledge", "doc", "markdown", "scratchpad"],
-    target: "notes",
-  },
-  {
-    id: "open-commands",
-    label: "Open Commands",
-    keywords: ["command", "skill", "slash", "macro", "snippet"],
-    target: "commands",
-  },
-  {
-    id: "open-live-wall",
-    label: "Open Live Wall",
-    keywords: [
-      "wall",
-      "grid",
-      "terminals",
-      "monitor",
-      "live",
-      "fleet",
-      "watch",
-    ],
-    target: "live-wall",
-  },
-  {
-    id: "open-agent-monitor",
-    label: "Open Agent Monitor",
-    keywords: [
-      "monitor",
-      "telemetry",
-      "metrics",
-      "tokens",
-      "context",
-      "cost",
-      "htop",
-    ],
-    target: "agent-monitor",
-  },
-  {
-    id: "open-activity",
-    label: "Open Activity",
-    keywords: [
-      "activity",
-      "audit",
-      "timeline",
-      "events",
-      "log",
-      "history",
-      "trail",
-    ],
-    target: "activity",
-  },
-  {
-    id: "open-sharing",
-    label: "Open Sharing",
-    keywords: ["share", "devices", "link", "access", "token"],
-    target: "sharing",
-  },
-  {
-    id: "open-notifications",
-    label: "Open Notifications",
-    keywords: ["notify", "sound", "push", "bell", "quiet"],
-    target: "notifications",
+    id: "open-git",
+    label: "Open Git",
+    keywords: ["git", "changes", "branch", "diff", "commit"],
+    target: "git",
   },
   {
     id: "open-shortcuts",
@@ -213,14 +140,8 @@ export const NAV_COMMANDS = [
   {
     id: "open-worktrees",
     label: "Open Worktrees",
-    keywords: ["worktree", "branch", "reclaim", "git"],
+    keywords: ["worktree", "branch", "reclaim"],
     target: "worktrees",
-  },
-  {
-    id: "open-agents",
-    label: "Agent CLI updates",
-    keywords: ["agents", "update", "version", "cli", "upgrade"],
-    target: "agents",
   },
 ] as const satisfies readonly NavCommandSpec[];
 
