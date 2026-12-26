@@ -11,7 +11,7 @@ Stoa is intentionally focused: the product is **Sessions, Projects, Tasks, Searc
 The primary navigation leads with **Sessions**, **Projects**, **Tasks**, **Search**, **Files**, and **Git**, together with the session list and **New session** action.
 
 - **Collapsible, accessible navigation.** On desktop the sidebar is expanded by default, resizable, and collapses to a narrow labelled icon rail (`Ctrl/Cmd+B` outside terminals and text inputs, or the collapse/expand button); the collapsed state is remembered across reloads. On mobile it opens as a drawer. Every destination and icon control has an accessible label, focus rings are visible, keyboard activation and focus handoff between the collapse and expand toggles work, and disclosures expose `aria-expanded`.
-- **Split panes and tabs.** Split the desktop workspace horizontally or vertically (up to four panes) and keep multiple persistent tabs in each pane, each with its own active session or view. The last pane and a pane's last tab are never closed away to nothing; closing a tab or pane never wipes a neighboring pane's tabs. Closing a browser tab or switching views does not kill the underlying session; reconnecting repaints the terminal from a coherent snapshot plus buffered output. Mobile uses a compact tab bar and session switcher.
+- **Split panes and tabs.** Split the desktop workspace horizontally or vertically (up to four panes; three-pane layouts also work) and keep multiple persistent tabs in each pane, each with its own active session or view. The last pane and a pane's last tab are never closed away to nothing; closing a tab or pane never wipes a neighboring pane's tabs. Non-terminal view tabs stay mounted while hidden; inactive terminal tabs detach their terminal view without killing the session and repaint from a fresh snapshot when reopened. Closing a browser tab or switching views does not kill the underlying session. Mobile uses a compact tab bar and session switcher.
 - **Rendered-terminal status.** Session activity/status dots are computed from the rendered terminal screen, not raw output bytes, so spinners and in-place redraws do not produce false busy/idle flips.
 - **Copy, paste, and Android input.** Selection copy, clipboard paste (with a manual paste fallback where the browser blocks clipboard reads), and multi-line bracketed paste work across desktop and mobile. The soft-keyboard input path handles Android IME composition and Enter without leaking preedit text, duplicating pastes, or double-firing CRs.
 
@@ -36,14 +36,14 @@ Install at least one agent CLI (or use **Terminal** with none) and **sign in onc
 
 ¹ Hermes flushes session data on clean exit, so resume after a hard kill can fall back to a fresh start.
 
-- Blank free-text model fields omit the model flag so the CLI uses its configured default. Auto-approve is opt-in per interactive session and is disabled for providers with no bypass flag.
+- Blank model fields resolve to Stoa's default for that agent (`sonnet` for Claude, `kimi-k3` for Hermes, `kimi-coding/k3.1-pro` for Prime Agent); when Stoa has no default model (Codex, Kilo, Kimi, Qwen, FreeHand) the model flag is omitted so the CLI uses its own default. Free-text non-blank models must pass `isSafeModel` and not start with `-`. Auto-approve is opt-in per interactive session and is disabled for providers with no bypass flag.
 - FreeHand model tokens can select a built-in connection (`kimi:<model>`, `glm:<model>`, or `ali:<model>`). Stoa passes `--api-key-env` names only — never key values — and keys resolve from FreeHand's own credential store when the environment variable is unset. FreeHand's native Windows build is a source-built Preview.
 
 ### Worktree-backed sessions (fail-closed)
 
 Create a session on a fresh isolated Git worktree and branch, or attach to an existing verified worktree, so parallel sessions edit separate checkouts without mixing index or working-tree state. A worktree-backed session runs **with its worktree as its working directory**.
 
-Worktree creation and attachment **fail closed**: if Git worktree creation, base/branch resolution, or repository/worktree ownership validation fails, session creation returns an error — it **never falls back to running in your source checkout**. Cleanup only reclaims Stoa-owned worktrees no longer used by another session and never deletes a source checkout.
+Worktree creation and attachment **fail closed**: if Git worktree creation, base/branch resolution, or repository/worktree ownership validation fails, session creation returns an error — it **never falls back to running in your source checkout**. `POST /api/sessions` persists the session row (with the worktree as its `working_directory`) without spawning a process immediately; the process starts on tmux `/launch` or PTY `attach`/`spawn`. Attaching an existing linked worktree of the same repository works anywhere on disk and records external checkouts as `owned = 0` (never downgrading `owned = 1`). Reclaim is explicit-only — via `DELETE /api/worktrees` or **Settings & tools → Worktrees** (`WorktreesDialog`), never automatic on session/project deletion — reclaims only `owned = 1` worktrees under `~/.stoa/worktrees` with no referencing session after strict cleanliness checks, and never deletes a source checkout.
 
 ## Projects and working directories
 
@@ -59,17 +59,17 @@ Worktree creation and attachment **fail closed**: if Git worktree creation, base
 
 Tasks pair a schedule with **exactly one of two actions**:
 
-1. **`queue_prompt`** — queue a prompt for an **existing session**, delivered through Stoa's prompt queue at an idle terminal boundary (not pasted over an open permission or trust prompt).
-2. **`create_session`** — create a session in a registered project with the chosen agent, model, name, and optional seed prompt. **Auto-approve is always off for task-created sessions** and cannot be enabled by request parameters.
+1. **`queue_prompt`** — queue a prompt for an **existing session** whose database `status` is not `"dead"`, delivered through Stoa's in-memory prompt queue at an idle terminal boundary (not pasted over an open permission or trust prompt).
+2. **`create_session`** — persist a session in a registered project with the chosen agent, model, and required `prompt` (trimmed non-blank, ≤20,000 chars; the action also accepts an optional `name` ≤80 chars, though the session row is currently named `Task <agentType>`). **Auto-approve is always off** (`auto_approve = 0`, `approval_mode = 'prompt'`, enforced on the server and by SQLite `BEFORE INSERT`/`BEFORE UPDATE` triggers on rows with `task_occurrence_id`). The prompt is queued **exactly once to the new session's idle prompt queue** via `enqueuePromptIdempotent` keyed by `occurrenceId` — **never via a launch prompt flag or launch argv** — and the session process starts on attach/launch. `create_session` also never spawns a process itself.
 
 Schedules support **once** (one UTC instant), **interval** (every N minutes), **daily** (wall-clock time in an IANA timezone), and **weekly** (weekdays and wall-clock time in an IANA timezone).
 
-- **Controls and history:** **pause** (stops future timer fires; never kills running work), **resume**, **run now** (runs immediately without changing the cadence or paused/enabled state and refuses overlap with an active occurrence), and **delete** (permanently deletes the task and its occurrence history). Every fire is an immutable occurrence with its status, timestamps, session link when applicable, and bounded failure summary. Overlaps are recorded as skipped rather than stacked.
+- **Delivery and history:** `delivered` means the target handler succeeded (`queue_prompt` accepted the prompt into the in-memory queue, or `create_session` persisted the session and enqueued its prompt) — not that the agent finished a turn. **Pause** stops future timer fires (wire `nextRunAt` is `null` while disabled, though the stored `next_run_at` column is retained; never kills running work), **resume** re-arms future cadence after target preflight, **run now** runs immediately without changing the cadence or enabled state and refuses overlap with an active occurrence, and **delete** permanently deletes the task and its occurrence history. Every fire is an immutable occurrence with its status, timestamps, session link when applicable, and bounded failure summary (≤200 chars). Overlaps are recorded as skipped rather than stacked. `POST /api/tasks` checks target availability even when creating a task with `enabled: false`.
 - **Runtime and conservative recovery:** tasks fire only while the Stoa server process is running. At startup, before new fires, in-flight `queue_prompt` runs whose delivery cannot be proven become `interrupted` (never blindly re-sent), and ambiguous `create_session` runs become `failed` (`RECOVERY_BLOCKED`) **and pause the task for inspection**. Failed or interrupted occurrences are never auto-retried. On downtime, `skip` (default) writes a bounded `missed` record and jumps to the next future time; `catchup_once` runs only the latest missed instant if it is at most 15 minutes old and coalesces older ones into one `missed` record.
 
 ## Search and Files
 
-- **Search** is deterministic repository search, not a chat box: find files by **filename/path** and search file **contents** with the bundled `@vscode/ripgrep` binary (nothing extra to install for runtime search). Searches run with structured argv (`--` before the query), bounded result counts, and root containment checks. Results open directly in **Files**.
+- **Search** is deterministic repository search, not a chat box: the **Search** destination has **Content**, **File names**, **Sessions**, **Projects**, and **Tasks** tabs. Content search runs the bundled `@vscode/ripgrep` binary (nothing extra to install for runtime search) inside a realpath-verified root with structured argv (`--` before the query) and bounded result counts. Result paths are filtered by lexical containment inside that root (ripgrep runs without `--follow`); opening a match in Files re-checks canonical realpath containment. `Cmd/Ctrl+K` separately opens the quick switcher for sessions, bounded code search, and Claude session-output search (not another nav destination).
 - **Files** is a lazy file tree: directories load only their direct children when expanded, so opening a project does not walk your whole checkout. Only pathological dependency/VCS mega-directories (such as `node_modules` and `.git`) are excluded from tree listings, so dotfiles and gitignored files remain visible. Open files in editor tabs to view or edit text; binary and oversized files are reported honestly rather than dumped raw. All reads and writes are confined by canonical realpath checks against authorized roots.
 
 ## Git
@@ -156,7 +156,7 @@ npm install --include=dev --legacy-peer-deps
 npm run dev        # http://localhost:3011 (STOA_PORT overrides)
 ```
 
-Running beside another Stoa instance? Give each instance a distinct `STOA_PORT`, `DB_PATH`, `STOA_PTY_HOST_NAME`, and (for background CLI starts) `STOA_HOME`. `.env.example` leaves `DB_PATH` unset, so the default is `$STOA_HOME/stoa-clean.db`; set an explicit path for each concurrent instance.
+Running beside another Stoa instance? Give each instance a distinct `STOA_PORT`, `DB_PATH`, `STOA_PTY_HOST_NAME`, and (for background CLI starts) `STOA_HOME`. `.env.example` leaves `DB_PATH` unset, so the default is `$STOA_HOME/stoa-clean.db` — a fresh `user_version = 1` database with exactly seven tables (including `session_deletion_tombstones`; `auth_tokens` has no `scope` column because every token is admin-only) that never imports or migrates `stoa.db`. Set an explicit path for each concurrent instance.
 
 ## CLI and configuration
 
@@ -216,12 +216,13 @@ npx prettier --check .                     # CI format check
 
 Before every commit, **`npm run typecheck` (`npx tsc --noEmit`), `npm test`, and `npm run build` must all be green**. Targeted test runs never replace the full gate. Changes to `package.json` scripts, `scripts/`, `.github/`, `.husky/`, agent configuration directories, or other pinned surfaces must also re-pin `security/surface-pins.json` with `node scripts/guard-surfaces.mjs --update` in the same commit and pass CODEOWNERS review.
 
-CI runs unit and PTY tests on Windows, macOS, and Linux, runs typecheck and the production build on Linux, and runs `surface-guard`, `prettier-check`, and `secret-scan`. Tests never require real `tmux` or installed agent binaries.
+CI runs unit and PTY tests on Windows, macOS, and Linux, runs typecheck and the production build on Linux, and runs `surface-guard`, `prettier-check`, and `secret-scan`. Locally the `npm test` script retries the whole `pty` Vitest project up to three times unconditionally (whereas `npm run test:pty` runs it once); in CI `unit` runs once and `pty` retries (up to three attempts total) only on native crash signatures such as `worker exited unexpectedly` or `ERR_IPC_CHANNEL_CLOSED`, not deterministic assertion failures. Tests never require real `tmux` or installed agent binaries.
 
 ## Documentation
 
 - [docs/product.md](docs/product.md) — current product behavior, screens, and user flows
 - [docs/architecture.md](docs/architecture.md) — server/backend/PTY seams, storage, tasks, Git/search/files, and security architecture
+- [docs/api.md](docs/api.md) — HTTP and WebSocket route contracts, fields, and error codes
 - [docs/acceptance.md](docs/acceptance.md) — acceptance criteria and how to verify them
 - [docs/setup/README.md](docs/setup/README.md) — detailed installation, CLI, environment variables, tokens, and troubleshooting
 - [AGENTS.md](AGENTS.md) — engineering invariants, cross-platform rules, testing conventions, and review gates

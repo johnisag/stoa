@@ -22,11 +22,16 @@ a split-pane/tab terminal workspace, and worktree-backed sessions.
 - Keep the product focused on the destinations above. Do not add background
   multi-agent supervision, graph-based runtimes, issue-to-PR automation, extra
   telemetry dashboards, or public network exposure features.
-- **No legacy compatibility.** Do not add compatibility shims, importers, route or
-  action aliases, or dual readers for retired schemas and field names. Change the
-  schema, contracts, server routes, UI, and tests together and delete dead code.
-  Keep living docs and any surviving in-app help accurate in the same commit;
-  completed plans and resolved issue write-ups do not belong in `docs/`.
+- **No legacy compatibility or `stoa.db` import.** Fresh state lives in
+  `$STOA_HOME/stoa-clean.db` (`DB_PATH` override), `user_version = 1`, with
+  **exactly seven tables** including `session_deletion_tombstones` (never
+  `session_deletions`) and `auth_tokens` with **no `scope` column** (all tokens
+  admin-only). Never migrate, copy, or open historical `stoa.db` files. Do not
+  add compatibility shims, importers, route or action aliases, or dual readers
+  for retired schemas and field names. Change the schema, contracts, server
+  routes, UI, and tests together and delete dead code. Keep living docs and any
+  surviving in-app help accurate in the same commit; completed plans and
+  resolved issue write-ups do not belong in `docs/`.
 
 ## Verification and review gate
 
@@ -117,10 +122,16 @@ Cross-platform regressions are the #1 source of bugs.
 - **Status detection reads the RENDERED screen** (`capture()` from the headless
   VT emulator on the PTY path, or `tmux capture-pane` on tmux), never the raw
   output byte stream. Spinners and status lines overwrite cells in place.
-- `queue_prompt` and provider launches that cannot take a prompt flag deliver
-  prompts through the process-wide prompt queue at an **idle terminal boundary
-  with no open permission/trust prompt**. Do not paste over open prompts or
-  synthesize raw Enter keystrokes to force delivery.
+- Interactive `initialPrompt` on providers with `initialPromptFlag` goes in
+  first-launch argv only; providers without `initialPromptFlag` and all task
+  prompts deliver through the process-wide in-memory prompt queue at an
+  **idle terminal boundary** (explicit `idle` status, `prompt == null` with no
+  open permission/trust prompt, and no rate-limit state). Never paste over open
+  prompts or send Enter to force delivery into a running or prompted terminal.
+  Submission pastes via `pasteText(..., { enter: true })` (one bracketed-paste +
+  CR write on PTY, buffer paste + `Enter` on tmux), sets the once-per-idle
+  guard before pasting, and dequeues only after paste resolves (`expectedText`
+  match; failed paste re-arms the guard).
 - **Attach streaming is coherent and gap-free:** an attach sends the reset/snapshot
   and buffered bytes followed by live output exactly once, overlapping attaches
   elect one winner and detach the loser's handle, and socket disconnect detaches
@@ -250,12 +261,22 @@ These are hard product requirements with regression and acceptance tests:
 ### Durable Tasks
 
 - Tasks have **exactly two action kinds**:
-  - `queue_prompt`: queue a prompt for an **existing session** (delivered through
-    the prompt queue at an idle boundary); and
-  - `create_session`: create a session in a registered project with provider,
-    model, name, and optional seed prompt. **Auto-approve is hard-wired off on the
-    server** — never accept or infer a client flag, profile, or settings value
-    that turns bypass on for a task-created session.
+  - `queue_prompt`: enqueue a prompt for an **existing session** whose DB
+    `status !== "dead"` (one `enqueuePrompt` per committed occurrence execution
+    into the transient in-memory queue; `delivered` means queue acceptance, not
+    terminal delivery or agent success); and
+  - `create_session`: persist a session in a registered project with provider,
+    model, required `prompt` (trimmed non-blank ≤20,000 chars), and optional
+    `name` field on the action (`createTaskSession` currently names the row
+    `` `Task ${agentType}` ``). Persist `auto_approve = 0` and
+    `approval_mode = 'prompt'` with `task_occurrence_id` provenance — enforced
+    on the server **and by `BEFORE INSERT`/`BEFORE UPDATE` SQLite triggers**
+    (`trg_sessions_task_approval_insert`/`_update`, not a table `CHECK`) on any
+    row with non-null `task_occurrence_id`. The prompt is queued **exactly once
+    to that new session** via `enqueuePromptIdempotent(session.id, prompt,
+occurrenceId)` into the idle prompt queue — **never via a launch prompt
+    flag or launch argv**. Never accept or infer a client flag, profile, or
+    settings value that turns bypass on for a task-created session.
 
   Do not add other action kinds or aliases.
 
@@ -270,29 +291,41 @@ These are hard product requirements with regression and acceptance tests:
   `enabled` or the cadence and refuses overlap with an active occurrence of the
   same task. Delete removes the task and its occurrence history permanently.
 - Tasks fire only while the Stoa server process is running. At most one active
-  occurrence per task runs at a time; overlapping timer instants are recorded as
-  skipped rather than stacked. Each occurrence records its kind/version, status,
-  timestamps, resulting session id (when any), and a bounded safe error summary
-  (never a full prompt body or secrets).
-- **Conservative recovery runs at startup before new fires.** Reconcile in-flight
-  occurrences by target kind: an unfinished `queue_prompt` whose queue delivery
-  delivery cannot be proven becomes `interrupted` (never blindly re-sent), and an
-  ambiguous `create_session` whose session identity cannot be established is
-  marked `failed` (`RECOVERY_BLOCKED`) **and pauses the task for human inspection**.
-  Failed and interrupted occurrences are never auto-retried. Missed downtime
-  instants follow `skip` (default: one bounded `missed` record, jump to the next
-  future instant) or bounded `catchup_once` (latest missed instant only, at most
-  15 minutes old, older ones coalesced into one `missed` record) — never an
-  unbounded backlog replay.
+  (`dispatching`) occurrence per task runs at a time (partial unique index);
+  overlapping timer instants are recorded as `skipped_overlap` rather than
+  stacked. `task_occurrences` has no `kind` column (wire `kind` comes from
+  joining `tasks.target_kind`) and `session_id` is a soft link (no FK cascade);
+  explicit task delete removes its occurrences. Each occurrence records
+  version, status, timestamps, resulting session id (when known), failure
+  code, and a bounded `error_summary` (`≤200` chars, never a full prompt body
+  or secrets). `POST /api/tasks` preflights target availability even when
+  `enabled: false` (`404 TARGET_UNAVAILABLE`); timer fires on a missing target
+  disable the task without writing a new `dispatching` row.
+- **Conservative recovery runs at startup before new fires.** Reconcile leftover
+  `dispatching` occurrences by the task's action kind: an unfinished
+  `queue_prompt` becomes `interrupted` (`failureCode: "INTERRUPTED"`, prompt
+  queue is transient — never blindly re-sent), and an `create_session` without
+  proven `sessions.task_occurrence_id` provenance is marked `failed`
+  (`RECOVERY_BLOCKED`) **and pauses the task (`enabled = 0`) for human
+  inspection**. Proven `create_session` provenance links `session_id` and marks
+  `delivered` without re-creating or re-enqueuing the prompt. Settlement is CAS
+  on `status = 'dispatching'`, so failed/interrupted occurrences are never
+  auto-retried. Missed downtime instants follow `skip` (default: one bounded
+  `missed` record, jump to the next future instant) or bounded `catchup_once`
+  (latest missed instant only, at most 15 minutes old and within the 200-instant
+  probe cap, older ones coalesced into one `missed` record) — never an unbounded
+  backlog replay.
 
 ## Security and auth boundaries
 
 - Token auth is enabled by default. Loopback callers are trusted unless
   `STOA_REQUIRE_AUTH=1`; non-loopback callers must present a valid token (or
-  explicit Tailscale trust configuration). `STOA_AUTH=off` must never be used on
-  a LAN. Keep `HttpOnly` cookie session establishment, WebSocket Origin/CSWSH
-  checks, and admin authentication on every API and socket surface. Do not expose the
-  server to public networks.
+  explicit `STOA_TRUST_TAILSCALE=1` configuration). `STOA_AUTH=off` must never be
+  used on a LAN. Keep `HttpOnly` cookie establishment, WebSocket Origin/CSWSH
+  checks (always on, even with `STOA_AUTH=off` or trusted loopback), and admin-only
+  scope on every HTTP and socket surface. There are no read-only/observer
+  credentials and no `scope` column on `auth_tokens`. Do not expose the server to
+  public networks.
 - Secrets and API keys never go into logs, error summaries, or argv. FreeHand
   connection args pass environment variable NAMES (`--api-key-env`), never key
   values; Stoa does not read or store those key values.
@@ -337,8 +370,10 @@ Keep every existing provider and plain shell working when adding or changing one
    (`SESSION_AGENT_IDS` or the focused task-target validator that owns it).
    Keep `shell` out of agent-target lists unless task creation of plain shells
    is explicitly implemented and auto-approve semantics are defined for it.
-   Verify how its seed prompt is delivered: launch prompt flag
-   (`initialPromptFlag`) when supported, otherwise idle-boundary prompt queue.
+   Verify how prompts are delivered: task `create_session` prompts are always
+   enqueued once via `enqueuePromptIdempotent` keyed by `occurrenceId` (never a
+   launch prompt flag); interactive `initialPrompt` uses `initialPromptFlag`
+   when supported, otherwise the idle-boundary prompt queue.
 4. **Models and argv:**
    - `buildAgentArgs` emits clean tokens with no shell quoting. Wire only flags
      verified on the interactive command, and set `autoApproveFlag` only when the
@@ -346,9 +381,15 @@ Keep every existing provider and plain shell working when adding or changing one
      leave it unset so the UI disables Auto-approve).
    - Static-catalog agents constrain model values through `lib/model-catalog.ts`
      and `isSafeModel`. Free-text/dynamic-model providers set `modelFlag`, join
-     `FREE_TEXT_MODEL_AGENTS` in `lib/model-catalog.ts`, and drop foreign static
-     models; a blank model passes no flag so the CLI uses its own default.
-     Validate non-empty free-text models with `isSafeModel` at write boundaries.
+     `FREE_TEXT_MODEL_AGENTS` in `lib/model-catalog.ts`, and fall back to their
+     Stoa default for foreign static models (`resolveModelForAgent`). A blank
+     model resolves to `DEFAULT_MODEL_BY_AGENT` when defined (`claude` `sonnet`,
+     `hermes` `kimi-k3`, `prime` `kimi-coding/k3.1-pro`) and otherwise to empty
+     (`null` stored → no flag for Codex, Kilo, Kimi, Qwen, FreeHand). `isSafeModel`
+     is a character allowlist with no trailing `:` — leading `-` is rejected
+     separately at write boundaries (`resolveStoredModel`). Validate non-empty
+     free-text models with `isSafeModel` and leading-`-` checks at write
+     boundaries.
    - A CLI with **no launch model flag** (OpenCode's main TUI switches with
      `/models`) leaves `modelFlag` unset and `picksModelInSession()` hides Stoa's
      model field and records no model.
