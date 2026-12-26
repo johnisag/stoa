@@ -118,6 +118,16 @@ only; `STOA_PTY_HOST=0` Tier 1). The developer's historical `stoa.db` was never
 touched. URL: `http://127.0.0.1:3210` (left running; stop it by killing the
 `tsx server.ts` process, or start your own with the same env pattern).
 
+One env var matters for manual acceptance: `CLAUDE_CONFIG_DIR`. The settings-file
+selector, its masked preview, and the launch-time presence check all resolve
+`$CLAUDE_CONFIG_DIR` or `~/.claude` via `homeDir()` (`lib/claude-settings.ts`), and
+`lib/worktrees.ts` derives the worktrees root from the same `homeDir()`. Redirecting
+`HOME`/`USERPROFILE` for isolation therefore also hides the user's real Claude
+settings, while leaving `HOME` real would share the worktrees root with a live
+instance. Set `CLAUDE_CONFIG_DIR` to the real config dir to test that feature
+under isolation; without it the selector correctly lists the isolated home's
+(empty) `.claude`.
+
 Verified against that deployment:
 
 - A 15-check probe: honest `400` before attach, WS attach spawning a real PTY,
