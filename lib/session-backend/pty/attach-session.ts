@@ -9,6 +9,10 @@ export interface AttachSink {
    *  snapshot REPLACES rather than layers (prevents duplicated scrollback when a
    *  reconnect re-attaches over existing content). */
   reset(): void;
+  /** Fail-safe teardown on an unrecoverable stream desync (e.g. attach backlog
+   *  overflow): close the socket so the client reconnects and repaints from a
+   *  fresh snapshot instead of continuing on a corrupted VT stream. */
+  close?(): void;
 }
 
 /** Synchronous because the production fence is a local SQLite lookup. Checking
@@ -18,6 +22,14 @@ export type AttachFence = (key: string) => boolean;
 
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
+/** Upper bound on live output buffered per in-flight attach before snapshot.
+ * Beyond this we fail closed + close the socket (fresh snapshot on reconnect)
+ * rather than dropping bytes and corrupting the VT byte stream. */
+const MAX_PENDING_ATTACH_BYTES = 4 * 1024 * 1024;
+
+function isPositiveInt(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n > 0;
+}
 
 function attachErrorMessage(err: unknown): string {
   const raw =
@@ -84,7 +96,9 @@ export class AttachSession {
   async attach(
     key: string,
     spawn?: AttachSpawn,
-    observer = false
+    observer = false,
+    cols?: number,
+    rows?: number
   ): Promise<void> {
     const seq = ++this.attachSeq;
     // Detach any FULLY-established prior handle synchronously; the seq guard
@@ -93,8 +107,27 @@ export class AttachSession {
     this.handle = null;
     this.currentKey = key;
     this.observer = observer;
+    if (isPositiveInt(cols) && isPositiveInt(rows)) {
+      this.lastSize = { cols, rows };
+    }
+    const sizeAtStart = this.lastSize;
+
+    // Live subscriptions (e.g. HostClient) deliver onOutput BEFORE attachStream's
+    // promise resolves. Forwarding those straight to the socket puts live bytes
+    // on the wire BEFORE `reset` + `snapshot` — and the subsequent `reset` wipes
+    // them, replacing newer screen state with an older snapshot. Buffer them for
+    // this attach attempt and replay them atomically AFTER the snapshot, in one
+    // synchronous block so no live byte can interleave between snapshot and flush.
+    type AttachPhase = "attaching" | "live" | "closed";
+    let phase: AttachPhase = "attaching";
+    const pendingChunks: string[] = [];
+    let pendingBytes = 0;
+    let overflowed = false;
+    let pendingExit: number | null = null;
+
     try {
       if (this.fenceActive(key)) {
+        phase = "closed";
         if (seq === this.attachSeq) {
           this.currentKey = null;
           this.sink.error("Session deletion is in progress");
@@ -110,15 +143,34 @@ export class AttachSession {
         // Stream only while this attach is the newest one. A superseded handle
         // is detached below, but guard here too in case a byte races detach.
         onOutput: (data) => {
-          if (seq === this.attachSeq) this.sink.output(data);
+          if (seq !== this.attachSeq || phase === "closed") return;
+          if (phase === "live") {
+            this.sink.output(data);
+            return;
+          }
+          if (overflowed) return; // failing closed below — stop accumulating
+          pendingChunks.push(data);
+          pendingBytes += data.length;
+          if (pendingBytes > MAX_PENDING_ATTACH_BYTES) {
+            // Dropping oldest bytes and later replaying a suffix would leave a
+            // mid-sequence head cut off and silently corrupt the VT state. Mark
+            // overflowed; once attach settles we fail closed + close the socket
+            // so the client reconnects and gets a complete fresh snapshot.
+            overflowed = true;
+            pendingChunks.length = 0;
+            pendingBytes = 0;
+          }
         },
         onExit: (code) => {
-          if (seq === this.attachSeq) this.sink.exit(code);
+          if (seq !== this.attachSeq || phase === "closed") return;
+          if (phase === "live") this.sink.exit(code);
+          else pendingExit = code;
         },
       });
       if (seq !== this.attachSeq) {
         // A newer attach (or a detach) started while we awaited — don't leak
         // this subscription, or its onOutput would double every byte.
+        phase = "closed";
         h.detach();
         return;
       }
@@ -127,6 +179,7 @@ export class AttachSession {
       // attached process before exposing its snapshot. Completed deletions retain
       // the backend-key tombstone, so a stale websocket cannot recreate it later.
       if (this.fenceActive(key)) {
+        phase = "closed";
         h.detach();
         this.currentKey = null;
         try {
@@ -138,15 +191,39 @@ export class AttachSession {
         }
         return;
       }
+      if (overflowed) {
+        phase = "closed";
+        h.detach();
+        this.currentKey = null;
+        // Close ONLY — never sink.error here: browser onError sets sessionEnded /
+        // endedRef, which would suppress auto-reconnect. A bare socket close
+        // triggers normal WS backoff reconnect and a fresh snapshot repaint.
+        this.sink.close?.();
+        return;
+      }
       this.handle = h;
-      if (h.snapshot) {
-        // Reset THEN replay, atomically from the server's side: the snapshot
-        // always replaces the client's buffer, so a reconnect can't layer a
-        // second copy of the scrollback on top of stale/raced output.
-        this.sink.reset();
-        this.sink.output(h.snapshot);
+      // A resize that arrived while this.handle was still null only updated
+      // lastSize — apply it now so the pty isn't left at the pre-attach size.
+      if (!observer && this.lastSize !== sizeAtStart) {
+        this.handle.resize(this.lastSize.cols, this.lastSize.rows);
+      }
+      phase = "live";
+      // Reset THEN replay, atomically from the server's side: the snapshot
+      // always replaces the client's buffer, so a reconnect can't layer a
+      // second copy of the scrollback on top of stale/raced output. Reset even
+      // when snapshot === "" — a blank or just-cleared screen serializes to the
+      // empty string and must still wipe stale pre-clear client content.
+      this.sink.reset();
+      if (h.snapshot) this.sink.output(h.snapshot);
+      for (const chunk of pendingChunks) this.sink.output(chunk);
+      pendingChunks.length = 0;
+      pendingBytes = 0;
+      if (pendingExit !== null) {
+        this.sink.exit(pendingExit);
+        pendingExit = null;
       }
     } catch (err) {
+      phase = "closed";
       if (seq === this.attachSeq) {
         console.error("pty attach failed:", err);
         this.sink.error(attachErrorMessage(err));
@@ -162,6 +239,7 @@ export class AttachSession {
 
   resize(cols: number, rows: number): void {
     if (this.observer) return; // observers never resize the watched session
+    if (!isPositiveInt(cols) || !isPositiveInt(rows)) return;
     this.lastSize = { cols, rows };
     this.handle?.resize(cols, rows);
   }

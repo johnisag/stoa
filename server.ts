@@ -1220,6 +1220,13 @@ app.prepare().then(() => {
         exit: (code) => send({ type: "exit", code }),
         error: (message) => send({ type: "error", message }),
         reset: () => send({ type: "reset" }),
+        close: () => {
+          try {
+            ws.close();
+          } catch {
+            /* already closing/closed */
+          }
+        },
       },
       (key) => isSessionDeletionBackendKeyFenced(getDb(), key)
     );
@@ -1244,7 +1251,13 @@ app.prepare().then(() => {
                 break;
               }
             }
-            void session.attach(msg.key, msg.spawn, msg.observer);
+            void session.attach(
+              msg.key,
+              msg.spawn,
+              msg.observer,
+              msg.cols,
+              msg.rows
+            );
             break;
           case "input":
             session.write(msg.data);

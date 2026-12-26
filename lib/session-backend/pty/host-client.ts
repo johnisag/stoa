@@ -83,12 +83,9 @@ export class HostClient {
   // at the browser's real dimensions instead of registering the client at the
   // pty's current size (which can wrongly shrink the pty via applyMinSize).
   private lastSize = new Map<string, { cols: number; rows: number }>();
-  // Per-key count of attaches whose request is IN FLIGHT. resubscribeAll skips
-  // these: an attach already adds the key to outputListeners before its request,
-  // so a (re)connect triggered DURING that request would otherwise resubscribe
-  // the same key — double-attaching it on the daemon and replaying a stray RIS+
-  // snapshot reset. The attach's own request (and its one retry) re-establishes
-  // it instead.
+  // Per-key count of attaches whose request is IN FLIGHT. Maintained under the
+  // CURRENT key (moved by rename()) and cleaned up in attach's finally using
+  // keyRef.key so a rename mid-attach can never leak a stale count.
   private attachingKeys = new Map<string, number>();
   private spawnedThisCycle = false;
   // Mutable key refs for active attaches. rename() updates these so detach()
@@ -105,17 +102,43 @@ export class HostClient {
     else this.sizingCounts.set(key, n);
   }
 
+  /** Deliver data to all current listeners of key, isolating callback throws. */
+  private emitOutput(key: string, data: string): void {
+    const set = this.outputListeners.get(key);
+    if (!set) return;
+    for (const cb of [...set]) {
+      try {
+        cb(data);
+      } catch {
+        // One viewer's callback must never starve sibling viewers or corrupt
+        // request/connection state.
+      }
+    }
+  }
+
   private route(msg: HostMessage) {
     if (msg.t === "res") {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
-      if (msg.ok) p.resolve(msg.value);
-      else p.reject(new Error(msg.error));
+      try {
+        if (msg.ok) p.resolve(msg.value);
+        else p.reject(new Error(msg.error));
+      } catch {
+        // Never let a response handler throw escape into the socket decoder loop.
+      }
     } else if (msg.t === "output") {
-      this.outputListeners.get(msg.key)?.forEach((cb) => cb(msg.data));
+      this.emitOutput(msg.key, msg.data);
     } else if (msg.t === "exit") {
-      this.exitListeners.get(msg.key)?.forEach((cb) => cb(msg.code));
+      const set = this.exitListeners.get(msg.key);
+      if (!set) return;
+      for (const cb of [...set]) {
+        try {
+          cb(msg.code);
+        } catch {
+          // Isolate exit callback errors from other viewers and connection state.
+        }
+      }
     }
   }
 
@@ -168,7 +191,13 @@ export class HostClient {
     this.socket = s;
     this.negotiatedSocket = null;
     const decode = createDecoder<HostMessage>((m) => this.route(m));
-    s.on("data", decode);
+    s.on("data", (chunk: Buffer) => {
+      // Ignore frames on a superseded or torn-down socket (error path clears
+      // this.socket before close): late pre-drop bytes must never paint over a
+      // resubscribed screen on the replacement socket.
+      if (this.socket !== s) return;
+      decode(chunk);
+    });
     // A late socket error (e.g. half-open pipe) must be handled or Node throws
     // an uncaught exception and crashes the process. Treat it like a close.
     s.on("error", () => {
@@ -302,25 +331,36 @@ export class HostClient {
   /** Re-send attach for every subscribed key and repaint from the snapshot. */
   private async resubscribeAll(): Promise<void> {
     for (const key of [...this.outputListeners.keys()]) {
-      // An attach for this key is mid-flight — its own request re-establishes it
-      // on the fresh socket; resubscribing here would double-attach + replay a
-      // stray reset into the live terminal.
-      if (this.attachingKeys.has(key)) continue;
+      // Do NOT skip keys that have an attach in flight: established local viewers
+      // on that key still have pre-drop screens and must be repainted with
+      // reset+snapshot on this reconnect. The push goes through outputListeners
+      // (the per-attach gated wrappers), so only established listeners whose
+      // attach `res` already arrived (gate open) receive RIS+snapshot here; an
+      // overlapping in-flight attach has its gate closed, ignores this replay,
+      // and gets its own fresh snapshot from its own (retried) request. Daemon
+      // attach is idempotent per key on a connection (it reuses the existing
+      // output/exit subscription and sizing slot).
       try {
         const size = this.lastSize.get(key);
-        const res = await this.requestNoRetry<{ snapshot: string }>({
-          t: "attach",
-          key,
-          observer: this.observerForKey(key),
-          cols: size?.cols,
-          rows: size?.rows,
-        });
-        const snap = res?.snapshot;
-        // Prefix a full terminal reset (RIS) so the replayed snapshot REPLACES
-        // the client's buffer rather than layering — the daemon-socket reconnect
-        // equivalent of the WS "reset" frame (else reconnects dup the scrollback).
-        if (snap)
-          this.outputListeners.get(key)?.forEach((cb) => cb(`\x1bc${snap}`));
+        await this.requestNoRetry<{ snapshot: string }>(
+          {
+            t: "attach",
+            key,
+            observer: this.observerForKey(key),
+            cols: size?.cols,
+            rows: size?.rows,
+          },
+          (res) => {
+            // Prefix a full terminal reset (RIS) so the replayed snapshot REPLACES
+            // the client's buffer rather than layering — pushed SYNCHRONOUSLY in
+            // route(res) BEFORE any subsequent `output` frames in the same socket
+            // chunk are delivered to listeners (an await continuation would push
+            // RIS+snapshot after C1/C2 and erase them). Emit RIS even when the
+            // snapshot is "" so stale pre-drop screen state is still cleared.
+            const snap = res?.snapshot ?? "";
+            this.emitOutput(key, `\x1bc${snap}`);
+          }
+        );
       } catch {
         // Session is gone on the daemon (e.g. daemon itself restarted); the
         // caller (server.ts) will respawn on the next browser attach.
@@ -328,7 +368,10 @@ export class HostClient {
     }
   }
 
-  private requestNoRetry<T>(msg: ClientRequest): Promise<T> {
+  private requestNoRetry<T>(
+    msg: ClientRequest,
+    onResolved?: (value: T) => void
+  ): Promise<T> {
     const id = this.nextId++;
     const full = { ...msg, id } as ClientMessage;
     return new Promise<T>((resolve, reject) => {
@@ -344,6 +387,19 @@ export class HostClient {
       this.pending.set(id, {
         resolve: (v) => {
           clearTimeout(timer);
+          // Must ALWAYS settle this request, even if onResolved (or a listener it
+          // calls) throws: throwing out of this wrapper would leave the promise
+          // pending forever with its timer cancelled and pending entry removed,
+          // wedging the single-flight `connecting` promise and all future callers.
+          try {
+            // Runs synchronously in `route()` with the response value before
+            // subsequent frames in the same socket chunk are dispatched and before
+            // await continuations resume.
+            onResolved?.(v as T);
+          } catch (err) {
+            reject(err);
+            return;
+          }
           (resolve as (x: unknown) => void)(v);
         },
         reject: (e) => {
@@ -351,14 +407,23 @@ export class HostClient {
           reject(e);
         },
       });
-      this.socket.write(encode(full));
+      try {
+        this.socket.write(encode(full));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(err);
+      }
     });
   }
 
-  private async request<T>(msg: ClientRequest): Promise<T> {
+  private async request<T>(
+    msg: ClientRequest,
+    onResolved?: (value: T) => void
+  ): Promise<T> {
     await this.ensureConnected();
     try {
-      return await this.requestNoRetry<T>(msg);
+      return await this.requestNoRetry<T>(msg, onResolved);
     } catch (err) {
       // One transparent retry across a dropped socket / daemon restart.
       if (
@@ -366,7 +431,7 @@ export class HostClient {
         (err as Error).message === "not connected"
       ) {
         await this.ensureConnected();
-        return this.requestNoRetry<T>(msg);
+        return this.requestNoRetry<T>(msg, onResolved);
       }
       throw err;
     }
@@ -416,7 +481,17 @@ export class HostClient {
     if (!outSet) this.outputListeners.set(key, (outSet = new Set()));
     let exitSet = this.exitListeners.get(key);
     if (!exitSet) this.exitListeners.set(key, (exitSet = new Set()));
-    outSet.add(onOutput);
+    // Gate on this attach's `res` having been received: the daemon serializes the
+    // snapshot and writes `res` synchronously, so any `output` routed BEFORE this
+    // attach's `res` is already represented in the returned snapshot. Delivering
+    // it here would duplicate it once the caller replays post-snapshot output.
+    // Post-`res` `output` frames (even in the same socket chunk) pass straight to
+    // the caller (AttachSession still buffers them until reset+snapshot is sent).
+    let resReceived = false;
+    const gatedOnOutput = (data: string) => {
+      if (resReceived) onOutput(data);
+    };
+    outSet.add(gatedOnOutput);
     exitSet.add(onExit);
     if (!observer)
       this.sizingCounts.set(key, (this.sizingCounts.get(key) ?? 0) + 1);
@@ -438,25 +513,32 @@ export class HostClient {
     this.attachingKeys.set(key, (this.attachingKeys.get(key) ?? 0) + 1);
 
     try {
-      const res = await this.request<{ snapshot: string }>({
-        t: "attach",
-        key,
-        observer,
-        cols,
-        rows,
-      });
+      const res = await this.request<{ snapshot: string }>(
+        {
+          t: "attach",
+          key,
+          observer,
+          cols,
+          rows,
+        },
+        () => {
+          resReceived = true;
+        }
+      );
       const detach = () => {
         this.attachKeyRefs.delete(keyRef);
         const k = keyRef.key;
-        outSet!.delete(onOutput);
-        exitSet!.delete(onExit);
+        outSet.delete(gatedOnOutput);
+        exitSet.delete(onExit);
         if (!observer) this.decSizing(k);
-        const lastOutput = outSet!.size === 0;
-        const lastExit = exitSet!.size === 0;
+        const lastOutput = outSet.size === 0;
+        const lastExit = exitSet.size === 0;
         // Clean up under the CURRENT key so a rename before detach doesn't leak
         // an empty listener set in the maps.
-        if (lastOutput) this.outputListeners.delete(k);
-        if (lastExit) this.exitListeners.delete(k);
+        if (lastOutput && this.outputListeners.get(k) === outSet)
+          this.outputListeners.delete(k);
+        if (lastExit && this.exitListeners.get(k) === exitSet)
+          this.exitListeners.delete(k);
         if (lastOutput) this.lastSize.delete(k);
         // Only tell the daemon to detach when the LAST local listener for this
         // key is gone. All browser sockets share one daemon connection with a
@@ -467,23 +549,47 @@ export class HostClient {
       };
       return { snapshot: res?.snapshot ?? "", detach };
     } catch (err) {
-      // Roll back listener registration if the attach failed. Drop the keyRef
-      // too — otherwise a rejected/timed-out attach leaks it permanently and
-      // rename() keeps re-keying the orphan.
+      // Roll back listener registration if the attach failed (after any retry).
+      // Use keyRef.key — rename() may have moved the maps and re-keyed this ref
+      // while the request was in flight; cleaning up under the stale closure key
+      // would leak attachingKeys/sizing/listeners on the new key.
+      const k = keyRef.key;
       this.attachKeyRefs.delete(keyRef);
-      outSet.delete(onOutput);
+      outSet.delete(gatedOnOutput);
       exitSet.delete(onExit);
-      if (!observer) this.decSizing(key);
-      if (outSet.size === 0) this.outputListeners.delete(key);
-      if (exitSet.size === 0) this.exitListeners.delete(key);
+      if (!observer) this.decSizing(k);
+      const lastOutput = outSet.size === 0;
+      const lastExit = exitSet.size === 0;
+      if (lastOutput && this.outputListeners.get(k) === outSet)
+        this.outputListeners.delete(k);
+      if (lastExit && this.exitListeners.get(k) === exitSet)
+        this.exitListeners.delete(k);
       // Drop the size we recorded above — there's no detach for a failed attach.
-      if (outSet.size === 0) this.lastSize.delete(key);
+      if (lastOutput) this.lastSize.delete(k);
+      // If this attach was the last local listener for the key, detach the
+      // daemon subscription too: on a timeout the daemon's serializeFlushed()
+      // may still finish later and register a sizing client + output sub for a
+      // caller that no longer exists. Writing synchronously on the CURRENT open
+      // socket (never reconnecting just to detach — a closed socket's subs are
+      // already cleaned daemon-side, and reconnecting could race a fresh attach
+      // from another viewer) queues detach after attach on the daemon's
+      // messageChain so even a late flush completion is cleaned up. Never sent
+      // when other local listeners still share the subscription.
+      if (lastOutput && this.socket && !this.socket.destroyed) {
+        try {
+          this.socket.write(encode({ t: "detach", key: k }));
+        } catch {
+          // Best-effort cleanup; socket failure cleans up daemon-side on close.
+        }
+      }
       throw err;
     } finally {
-      // Clear the in-flight mark (whether the attach succeeded or failed).
-      const n = (this.attachingKeys.get(key) ?? 1) - 1;
-      if (n <= 0) this.attachingKeys.delete(key);
-      else this.attachingKeys.set(key, n);
+      // Clear the in-flight mark (whether the attach succeeded or failed) under
+      // the CURRENT key (rename may have moved attachingKeys to newKey).
+      const k = keyRef.key;
+      const n = (this.attachingKeys.get(k) ?? 1) - 1;
+      if (n <= 0) this.attachingKeys.delete(k);
+      else this.attachingKeys.set(k, n);
     }
   }
 

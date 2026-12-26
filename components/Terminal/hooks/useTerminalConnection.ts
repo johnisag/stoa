@@ -24,6 +24,7 @@ import {
 } from "./terminal-init";
 import { setupTouchScroll } from "./touch-scroll";
 import { createWebSocketConnection } from "./websocket-connection";
+import type { WebSocketManager } from "./websocket-connection";
 import { setupResizeHandlers } from "./resize-handlers";
 import { toast } from "sonner";
 
@@ -75,6 +76,10 @@ export function useTerminalConnection({
   const fitAddonRef = useRef<FitAddon | null>(null);
   const searchAddonRef = useRef<SearchAddon | null>(null);
   const reconnectFnRef = useRef<(() => void) | null>(null);
+  // Live WS manager (once created) so session switch / relaunch / manual
+  // reconnect can synchronously invalidate deferred exit callbacks and any
+  // pending coalesced scroll-guard rAF before resetting the screen.
+  const wsManagerRef = useRef<WebSocketManager | null>(null);
 
   // Reconnection tracking
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -152,6 +157,11 @@ export function useTerminalConnection({
       // and scrollback so the incoming session's snapshot repaints cleanly rather
       // than layering on top of the previous session's output.
       if (prev?.key !== payload.key) {
+        // Invalidate pending deferred exit callbacks + scroll-guard rAF from the
+        // outgoing session BEFORE resetting, so an old session's queued exit
+        // write callback can't mark this new shell ended (or arm retry) and a
+        // stale scroll offset can't be applied to the new screen.
+        wsManagerRef.current?.invalidatePending?.();
         const term = xtermRef.current;
         term?.reset();
         // Switching sessions clears any prior "ended" gate + auto-retry: the new
@@ -181,6 +191,8 @@ export function useTerminalConnection({
             type: "attach",
             key: payload.key,
             spawn: payload.spawn,
+            cols: xtermRef.current?.cols,
+            rows: xtermRef.current?.rows,
           })
         );
       }
@@ -238,6 +250,15 @@ export function useTerminalConnection({
   }, []);
 
   const reconnect = useCallback(() => {
+    // When the agent has already exited (sessionEndedRef doubles as the WS
+    // layer's endedRef, set synchronously on the "exit" frame BEFORE xterm's
+    // async FIFO flushes the [Session ended] write callback), forceReconnect
+    // refuses anyway. Invalidating first would drop the queued onExit callback
+    // with no reconnect — leaving React sessionEnded=false ("Tap to reconnect")
+    // and no Relaunch bar forever. Leave the pending exit callback intact so
+    // draining the FIFO still flips sessionEnded (and arms any auto-retry).
+    if (sessionEndedRef.current) return;
+    wsManagerRef.current?.invalidatePending?.();
     reconnectFnRef.current?.();
   }, []);
 
@@ -262,7 +283,10 @@ export function useTerminalConnection({
   // allowance again rather than inheriting a near-exhausted count.
   const doRelaunch = useCallback(
     (fromAutoRetry: boolean) => {
-      // A relaunch supersedes any pending auto-retry (don't double-fire).
+      // A relaunch supersedes any pending auto-retry (don't double-fire) and any
+      // still-queued exit write callback from the prior run (which would flip
+      // sessionEnded back on / arm another retry on the respawned agent).
+      wsManagerRef.current?.invalidatePending?.();
       cancelAutoRetry();
       if (!fromAutoRetry) autoRetryAttemptRef.current = 0;
       sessionEndedRef.current = false;
@@ -442,6 +466,8 @@ export function useTerminalConnection({
                   type: "attach",
                   key: payload.key,
                   spawn: payload.spawn,
+                  cols: term.cols,
+                  rows: term.rows,
                 })
               );
             }
@@ -484,6 +510,7 @@ export function useTerminalConnection({
           // shows a TRANSIENT failure (rate-limit / network), arm a capped,
           // backed-off auto-retry instead of leaving it dead until noticed.
           onExit: (code?: number) => {
+            if (cancelled) return;
             sessionEndedRef.current = true;
             setSessionEnded(true);
             armAutoRetry(code);
@@ -496,6 +523,7 @@ export function useTerminalConnection({
           // countdown left armed by a prior transient exit is cancelled, so it
           // can't mask the error in the bar nor auto-relaunch a failed attach.
           onError: (message?: string) => {
+            if (cancelled) return;
             clearAttaching();
             cancelAutoRetry();
             sessionEndedRef.current = true;
@@ -512,6 +540,7 @@ export function useTerminalConnection({
         sessionEndedRef
       );
       cleanupWebSocket = wsManager.cleanup;
+      wsManagerRef.current = wsManager;
       reconnectFnRef.current = wsManager.reconnect;
 
       // Setup resize handlers
@@ -547,6 +576,7 @@ export function useTerminalConnection({
       // Cleanup in reverse order
       cleanupResizeHandlers?.();
       cleanupWebSocket?.();
+      wsManagerRef.current = null;
       cleanupTouchScroll?.();
       cleanupTerminal?.();
 

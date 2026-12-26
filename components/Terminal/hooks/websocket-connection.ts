@@ -29,6 +29,9 @@ export interface WebSocketManager {
   sendCommand: (command: string) => void;
   sendResize: (cols: number, rows: number) => void;
   reconnect: () => void;
+  /** Invalidate deferred callbacks (e.g. exit write completion) and cancel any
+   *  pending coalesced scroll-guard rAF — called on session switch / relaunch. */
+  invalidatePending?: () => void;
   cleanup: () => void;
 }
 
@@ -65,8 +68,44 @@ export function createWebSocketConnection(
     }
   };
 
+  // Monotonic lifecycle generation: bumped on socket reconnect/open, server
+  // reset, session-switch invalidation and cleanup so deferred callbacks (the
+  // async term.write completion for "exit") can never fire into a newer session
+  // or socket. `disposed` additionally hard-stops callbacks after cleanup.
+  let generation = 0;
+  let disposed = false;
+
+  // Coalesce the scroll-position guard into ONE pending rAF per animation frame:
+  // a busy Claude Code burst can deliver hundreds of WS frames between frames,
+  // and queueing a rAF (and potential smooth-scroll + full refresh) per message
+  // stalls mobile main threads. Keep the scroll position from BEFORE the burst.
+  let scrollGuardRaf = 0;
+  let scrollGuardGen = 0;
+  let scrollBeforeBurst = 0;
+  let scrollWasAtTop = false;
+  let scrollWasAtBottom = false;
+
+  const cancelScrollGuard = () => {
+    scrollGuardGen++;
+    const pending = scrollGuardRaf;
+    scrollGuardRaf = 0;
+    if (pending) {
+      cancelAnimationFrame(pending);
+    }
+    scrollBeforeBurst = 0;
+    scrollWasAtTop = false;
+    scrollWasAtBottom = false;
+  };
+
+  const invalidatePending = () => {
+    generation++;
+    cancelScrollGuard();
+  };
+
   // Force reconnect - kills any existing connection and creates fresh one
-  // Note: savedHandlers is populated after handlers are defined below
+  // Note: savedHandlers is populated after handlers are defined below.
+  // resetBackoff=true for intentional manual/visibility retries; timer-driven
+  // retries pass false so exponential backoff actually backs off.
   let savedHandlers: {
     onopen: typeof ws.onopen;
     onmessage: typeof ws.onmessage;
@@ -74,7 +113,7 @@ export function createWebSocketConnection(
     onerror: typeof ws.onerror;
   };
 
-  const forceReconnect = () => {
+  const forceReconnect = (resetBackoff = true) => {
     if (intentionalCloseRef.current || endedRef.current) return;
 
     // Clear any pending reconnect
@@ -82,6 +121,10 @@ export function createWebSocketConnection(
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
     }
+
+    // Invalidate deferred exit callbacks + pending scroll-guard rAF from the
+    // socket being torn down.
+    invalidatePending();
 
     // Force close existing socket regardless of state (handles hung sockets)
     const oldWs = wsRef.current;
@@ -100,7 +143,9 @@ export function createWebSocketConnection(
     }
 
     callbacks.onConnectionStateChange("reconnecting");
-    reconnectDelayRef.current = WS_RECONNECT_BASE_DELAY;
+    if (resetBackoff) {
+      reconnectDelayRef.current = WS_RECONNECT_BASE_DELAY;
+    }
 
     // Create fresh connection with saved handlers
     const newWs = new WebSocket(
@@ -113,60 +158,195 @@ export function createWebSocketConnection(
     newWs.onerror = savedHandlers.onerror;
   };
 
-  // Soft reconnect - only if not already connected
+  // A failed term.write on stream output drops a span of PTY bytes. Staying
+  // attached would interleave later live deltas onto a VT stream with a hole in
+  // it. NEVER write raw JSON into the grid — close/reconnect (with cleanup of the
+  // old socket handlers, pending rAF and timers) so a fresh reset+snapshot
+  // restores a known-good screen.
+  const recoverFromWriteFailure = (
+    err: unknown,
+    context = "stream output; reconnecting to resync"
+  ) => {
+    console.error(`[terminal] term.write failed on ${context}`, err);
+    if (intentionalCloseRef.current || endedRef.current) {
+      // Close-only recovery — NO new socket or session is being started.
+      if (intentionalCloseRef.current) {
+        invalidatePending();
+        const currentWs = wsRef.current;
+        if (currentWs) {
+          currentWs.onopen = null;
+          currentWs.onmessage = null;
+          currentWs.onclose = null;
+          currentWs.onerror = null;
+          try {
+            currentWs.close();
+          } catch {
+            /* ignore */
+          }
+        }
+        return;
+      }
+      // Unintentional close-only recovery when the session merely ended
+      // (endedRef): cancel the scroll-guard rAF but do NOT bump `generation` —
+      // bumping it would drop a still-queued exit banner callback's onExit while
+      // auto-reconnect is suppressed. External invalidation (switch/relaunch/
+      // reset) and `disposed` still gate that deferred callback normally.
+      //
+      // Because we detach `onclose` before closing, `ws.onclose` will never run:
+      // mirror its ended branch synchronously (onSetConnected(false) +
+      // onDisconnected + onConnectionStateChange("disconnected")) and clear wsRef
+      // ONLY if it still points at the socket we just closed. Otherwise hook
+      // state stays connected/"connected" on a dead socket and a subsequent
+      // switch to a new session shows a blank grid with neither Relaunch nor
+      // Tap-to-reconnect.
+      cancelScrollGuard();
+      const currentWs = wsRef.current;
+      if (currentWs) {
+        currentWs.onopen = null;
+        currentWs.onmessage = null;
+        currentWs.onclose = null;
+        currentWs.onerror = null;
+        try {
+          currentWs.close();
+        } catch {
+          /* ignore */
+        }
+        if (wsRef.current === currentWs) wsRef.current = null;
+      }
+      callbacks.onSetConnected(false);
+      callbacks.onDisconnected?.();
+      callbacks.onConnectionStateChange("disconnected");
+      return;
+    }
+    invalidatePending();
+    forceReconnect(false);
+  };
+
+  // Soft reconnect - only if not already connected. Timer-driven retry must NOT
+  // reset reconnectDelayRef back to base or every retry fires after 1s forever.
   const attemptReconnect = () => {
     if (intentionalCloseRef.current || endedRef.current) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
-    forceReconnect();
+    forceReconnect(false);
   };
 
   ws.onopen = () => {
+    if (disposed) return;
+    // New live socket generation: drop any callbacks queued against prior sockets.
+    invalidatePending();
     callbacks.onSetConnected(true);
     callbacks.onConnectionStateChange("connected");
     reconnectDelayRef.current = WS_RECONNECT_BASE_DELAY;
-    callbacks.onConnected?.();
+    // Send our viewport size BEFORE onConnected (which immediately re-attaches)
+    // so the server binds the session to this client's real cols/rows.
     sendResize(term.cols, term.rows);
+    callbacks.onConnected?.();
     term.focus();
   };
 
   // Fight against Claude Code's forced top-scrolling bug
   // See: https://github.com/anthropics/claude-code/issues/826
   ws.onmessage = (event) => {
+    if (disposed) return;
+    let msg: Record<string, unknown>;
     try {
-      const msg = JSON.parse(event.data);
+      msg = JSON.parse(event.data);
+    } catch {
+      // Non-JSON raw passthrough only — never reached by handler errors.
+      if (typeof event.data === "string") {
+        try {
+          term.write(event.data);
+        } catch (err) {
+          recoverFromWriteFailure(err);
+        }
+      }
+      return;
+    }
+    try {
       if (msg.type === "reset") {
-        // Server is about to replay the snapshot — clear first so it replaces.
+        // Server is about to replay the snapshot — cancel any pre-reset scroll
+        // guard rAF and invalidate pre-reset deferred exit callbacks, then clear
+        // the screen first so the snapshot replaces it.
+        invalidatePending();
         callbacks.onReset?.();
       } else if (msg.type === "output") {
-        const buffer = term.buffer.active;
-        const scrollYBefore = buffer.viewportY;
-        const wasAtTop = scrollYBefore <= 0;
-        const wasAtBottom = scrollYBefore >= buffer.baseY;
-
-        term.write(msg.data);
+        if (!scrollGuardRaf) {
+          const buffer = term.buffer.active;
+          scrollBeforeBurst = buffer.viewportY;
+          scrollWasAtTop = scrollBeforeBurst <= 0;
+          scrollWasAtBottom = scrollBeforeBurst >= buffer.baseY;
+        }
+        try {
+          term.write(msg.data as string);
+        } catch (err) {
+          recoverFromWriteFailure(err);
+          return;
+        }
         // Signal the first real output arrived (clears any "attaching" overlay).
         callbacks.onOutput?.();
 
-        // After write, check if scroll jumped to top unexpectedly
-        // Give it a moment for the write to complete
-        requestAnimationFrame(() => {
-          const scrollYAfter = term.buffer.active.viewportY;
-          const isNowAtTop = scrollYAfter <= 0;
-
-          // If we jumped to top but weren't at top before, and weren't at bottom
-          // (at bottom means we want to follow output), restore position
-          if (isNowAtTop && !wasAtTop && !wasAtBottom && scrollYBefore > 5) {
-            term.scrollToLine(scrollYBefore);
-          }
-        });
+        // If a burst jumps us to the top unexpectedly (Claude Code #826), restore
+        // position once per frame after writes flush — not once per WS message.
+        if (!scrollGuardRaf) {
+          const gen = scrollGuardGen;
+          scrollGuardRaf = requestAnimationFrame(() => {
+            // Stale rAF (cancelled via a no-op mock, or superseded by a newer
+            // burst/reset/switch) must never touch the current screen.
+            if (gen !== scrollGuardGen || disposed) return;
+            scrollGuardRaf = 0;
+            const scrollYAfter = term.buffer.active.viewportY;
+            const isNowAtTop = scrollYAfter <= 0;
+            if (
+              isNowAtTop &&
+              !scrollWasAtTop &&
+              !scrollWasAtBottom &&
+              scrollBeforeBurst > 5
+            ) {
+              term.scrollToLine(scrollBeforeBurst);
+            }
+          });
+        }
       } else if (msg.type === "exit") {
-        // Fire onExit from the write-completion callback so the FIFO write queue
-        // has flushed the agent's final output into the buffer BEFORE the auto-
-        // retry classifier reads the screen (term.write parses asynchronously).
-        // Pass the exit code so a clean exit (0) is never auto-retried.
-        term.write("\r\n\x1b[33m[Session ended]\x1b[0m\r\n", () =>
-          callbacks.onExit?.(msg.code)
-        );
+        // Mark ended SYNCHRONOUSLY so an immediate close/visibility reconnect
+        // can't slip in before xterm's async FIFO write queue drains and respawn
+        // the dead agent. The visible marker + onExit still fire from the write
+        // callback so final output flushes before the auto-retry classifier reads
+        // the screen — gated on this socket/session generation.
+        endedRef.current = true;
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+          reconnectTimeoutRef.current = null;
+        }
+        const code = msg.code as number | undefined;
+        // `fired` + generation guard together prevent double onExit even if a
+        // pathological writer both enqueues the callback AND throws (or flushes
+        // callbacks after a write-failure recovery). `exitGen` is re-anchored
+        // after our own recovery's internal invalidatePending so the fallback
+        // survives that bump, while any LATER external invalidation (session
+        // switch, relaunch, reset, reconnect, cleanup) still suppresses it.
+        let fired = false;
+        let exitGen = generation;
+        const fireExit = () => {
+          if (fired || disposed || exitGen !== generation) return;
+          fired = true;
+          callbacks.onExit?.(code);
+        };
+        try {
+          term.write("\r\n\x1b[33m[Session ended]\x1b[0m\r\n", fireExit);
+        } catch (err) {
+          // Synchronous banner write failure (e.g. WriteBuffer watermark from
+          // queued output): without this fallback the throw is swallowed by the
+          // outer catch after endedRef was set, onExit never runs, and the UI
+          // is stranded with no Relaunch. endedRef is already true, so
+          // recoverFromWriteFailure closes the broken socket WITHOUT
+          // reconnecting/respawning. Never write raw JSON into the grid.
+          recoverFromWriteFailure(
+            err,
+            "exit banner; closing without reconnect"
+          );
+          exitGen = generation;
+          fireExit();
+        }
       } else if (msg.type === "error") {
         // Attach/spawn failed. Print the reason inline (mirrors MiniTerminal),
         // then let the hook mark the session ended so the Relaunch affordance
@@ -174,21 +354,41 @@ export function createWebSocketConnection(
         // native pty path the server does NOT close the socket after this frame,
         // so without handling it the screen just hangs (a session-switch leaves
         // the "Switching…" overlay stuck forever).
-        term.write(
-          `\r\n\x1b[31m[${msg.message || "Failed to start the session"}]\x1b[0m\r\n`
-        );
-        callbacks.onError?.(msg.message);
+        //
+        // Set endedRef synchronously BEFORE writing the banner: if term.write
+        // throws on a backed-up xterm buffer, a dropped socket (or the write
+        // failure recovery itself) must never auto-reconnect-respawn the failed
+        // session, and recovery takes its close-without-reconnect branch.
+        endedRef.current = true;
+        try {
+          term.write(
+            `\r\n\x1b[31m[${msg.message || "Failed to start the session"}]\x1b[0m\r\n`
+          );
+        } catch (err) {
+          recoverFromWriteFailure(
+            err,
+            "error banner; closing without reconnect"
+          );
+        }
+        // Surface the error to the hook exactly once whether or not the inline
+        // banner write succeeded (clears attaching overlay + auto-retry, sets
+        // sessionEnded + attachError -> Relaunch bar). Synchronous, so there is
+        // no deferred generation race; raw event.data is never written.
+        callbacks.onError?.(msg.message as string | undefined);
       }
-    } catch {
-      term.write(event.data);
+    } catch (err) {
+      // NEVER write raw `event.data` (JSON) into the grid on a handler error —
+      // dumping raw protocol frames corrupts the VT state and cursor position.
+      console.error("[terminal] error handling socket message:", err);
     }
   };
 
   ws.onclose = () => {
+    if (disposed) return;
     callbacks.onSetConnected(false);
     callbacks.onDisconnected?.();
 
-    if (intentionalCloseRef.current) {
+    if (intentionalCloseRef.current || endedRef.current) {
       callbacks.onConnectionStateChange("disconnected");
       return;
     }
@@ -223,6 +423,17 @@ export function createWebSocketConnection(
   // Handle Shift+Enter for multi-line input
   term.attachCustomKeyEventHandler((event) => {
     if (event.type === "keydown" && event.key === "Enter" && event.shiftKey) {
+      // Never overtake an active IME composition (isComposing, or keyCode 229
+      // used by Android/IME keyboards): let xterm's CompositionHelper finalize
+      // and commit the composed text first instead of cancelling it.
+      if (event.isComposing || event.keyCode === 229) {
+        return true;
+      }
+      // xterm returns early without preventDefault when custom handler returns
+      // false. Without preventDefault the browser still inserts a newline into
+      // the helper textarea, firing beforeinput insertLineBreak — which mobile's
+      // Enter normalizer would turn into a SECOND send ("\r", accidental submit).
+      event.preventDefault();
       sendInput("\n");
       return false;
     }
@@ -286,6 +497,8 @@ export function createWebSocketConnection(
   document.addEventListener("visibilitychange", handleVisibilityChange);
 
   const cleanup = () => {
+    disposed = true;
+    invalidatePending();
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
@@ -306,7 +519,8 @@ export function createWebSocketConnection(
     sendInput,
     sendCommand,
     sendResize,
-    reconnect: forceReconnect,
+    reconnect: () => forceReconnect(true),
+    invalidatePending,
     cleanup,
   };
 }
