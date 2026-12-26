@@ -1,10 +1,10 @@
 /**
  * SessionBackend — the abstraction that decouples Stoa from tmux.
  *
- * Today the only implementation is `TmuxBackend`, which reproduces the exact
- * tmux commands the codebase used inline. A future `PtyBackend` (ConPTY on
- * Windows) will implement the same interface against an in-process pty registry
- * + headless VT emulator — see migration-plan.md, Phases 1–2.
+ * Two implementations satisfy it: `TmuxBackend`, which reproduces the exact tmux
+ * commands, and `PtyBackend` (ConPTY on Windows), which drives a pty registry +
+ * headless VT emulator through a PtyTransport — in-process (Tier 1) or the
+ * out-of-process pty-host daemon (Tier 2).
  *
  * All methods are async so a shell-based backend (tmux) and an in-process
  * backend (pty) can both satisfy the contract; existing call sites already

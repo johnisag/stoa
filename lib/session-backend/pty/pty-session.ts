@@ -14,7 +14,6 @@
  * rendered VT state); a small bounded raw byte buffer is kept only as a fallback
  * for the rare case serialize() throws.
  *
- * See migration-plan.md, Phase 2.
  */
 
 import type { IPty } from "node-pty";
@@ -413,8 +412,8 @@ export class PtySession {
       // node-pty's kill stops only the conpty wrapper (cmd.exe — agent CLIs are
       // `.cmd` shims), orphaning the shim → node → agent child tree. A plain
       // process.kill(pid) on the wrapper has the same gap. Reap the whole tree
-      // with `taskkill /T /F` (mirrors lib/ask), falling back to a
-      // single-process kill if taskkill is missing.
+      // with `taskkill /T /F`, falling back to a single-process kill if taskkill
+      // is missing.
       await this.forceKillTree(pid);
       return this.waitForExit(1000);
     }
@@ -433,8 +432,8 @@ export class PtySession {
         }
       };
       if (!argv) {
-        // Defensive: mirrors lib/ask killChildTree's null-argv path. Unreachable
-        // here (we always pass onWindows=true) but kept for symmetry/safety.
+        // Defensive: killTreeArgs' null-argv path. Unreachable here (we always
+        // pass onWindows=true) but kept for symmetry/safety.
         fallback();
         resolve();
         return;

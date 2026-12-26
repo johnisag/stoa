@@ -8,8 +8,8 @@
  */
 
 // On globalThis: the route bundles and server.ts each load their own copy of
-// this module, and the ticker must see what the routes queued
-// (pattern: lib/fleet/recovery-gate.ts).
+// this module, and the ticker must see what the routes queued. Same pattern as
+// the pty registry and the /ws/events broadcaster.
 const shared = globalThis as typeof globalThis & {
   __stoaPromptQueues?: Map<string, string[]>;
 };
