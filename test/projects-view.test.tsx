@@ -8,13 +8,7 @@ import {
   it,
   vi,
 } from "vitest";
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 beforeAll(() => {
   // Radix measures its scroll/anchor elements; jsdom has no ResizeObserver.
@@ -28,15 +22,14 @@ beforeAll(() => {
   );
 });
 
-// The Projects destination hosts ProjectsSection in a full pane, with Open
-// project and Clone from GitHub actions — projects come from folders, never a
-// New-project dialog.
+// The Projects destination hosts ProjectsSection in a full pane, with an Open
+// project action — projects come from folders, never a New-project or clone
+// dialog.
 const { captured, mocks, data } = vi.hoisted(() => {
   const captured: {
     projects: Record<string, unknown> | null;
-    cloneDialog: Record<string, unknown> | null;
     folderPicker: Record<string, unknown> | null;
-  } = { projects: null, cloneDialog: null, folderPicker: null };
+  } = { projects: null, folderPicker: null };
   const mocks = {
     createProjectMutate: vi.fn(),
     createProjectMock: vi.fn(),
@@ -111,10 +104,6 @@ vi.mock("@/components/Projects", () => ({
     captured.projects = props;
     return <div data-testid="projects-section" />;
   },
-  NewProjectDialog: (props: Record<string, unknown>) => {
-    captured.cloneDialog = props;
-    return null;
-  },
   ProjectSettingsDialog: () => null,
 }));
 vi.mock("@/components/FolderPicker", () => ({
@@ -149,7 +138,6 @@ describe("ProjectsView", () => {
   afterEach(() => {
     cleanup();
     captured.projects = null;
-    captured.cloneDialog = null;
     captured.folderPicker = null;
   });
 
@@ -187,20 +175,15 @@ describe("ProjectsView", () => {
     expect(typeof select).toBe("function");
   });
 
-  it("offers Open project and Clone from GitHub (never New project) and closes", () => {
+  it("offers Open project (never New project or Clone) and closes", () => {
     const onClose = vi.fn();
     render(
       <ProjectsView sessions={[]} onSelectSession={vi.fn()} onClose={onClose} />
     );
     expect(screen.queryByRole("button", { name: "New project" })).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Clone from GitHub" }));
-    expect(captured.cloneDialog?.open).toBe(true);
-    expect(captured.cloneDialog).not.toHaveProperty("mode");
-    act(() => {
-      (captured.cloneDialog?.onCreated as (id: string) => void)("p-clone");
-    });
-    expect(captured.cloneDialog?.open).toBe(false);
+    expect(
+      screen.queryByRole("button", { name: "Clone from GitHub" })
+    ).toBeNull();
 
     expect(screen.queryByTestId("folder-picker")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open project" }));
@@ -210,7 +193,7 @@ describe("ProjectsView", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("Open project POSTs only name and folder so server agent/model defaults apply", () => {
+  it("Open project POSTs only name and directory so server agent/model defaults apply", () => {
     render(<ProjectsView sessions={[]} onSelectSession={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Open project" }));
     (captured.folderPicker?.onSelect as (path: string) => void)(
@@ -223,7 +206,7 @@ describe("ProjectsView", () => {
     >;
     expect(payload).toEqual({
       name: "new-repo",
-      workingDirectory: "/work/new-repo",
+      directory: "/work/new-repo",
     });
     expect(payload).not.toHaveProperty("agentType");
     expect(payload).not.toHaveProperty("defaultModel");
@@ -233,11 +216,7 @@ describe("ProjectsView", () => {
     render(
       <ProjectsView sessions={[]} onSelectSession={vi.fn()} onClose={vi.fn()} />
     );
-    for (const name of [
-      "Close Projects",
-      "Open project",
-      "Clone from GitHub",
-    ]) {
+    for (const name of ["Close Projects", "Open project"]) {
       const tokens = screen
         .getByRole("button", { name })
         .className.split(/\s+/);
