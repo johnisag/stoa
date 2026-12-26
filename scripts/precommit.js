@@ -10,7 +10,10 @@ const { execFileSync, spawnSync } = require("node:child_process");
 
 /** Run a Node script (absolute .js/.cjs path) with inherited stdio. */
 function runNode(jsPath, args) {
-  return spawnSync(process.execPath, [jsPath, ...args], { stdio: "inherit" });
+  return spawnSync(process.execPath, [jsPath, ...args], {
+    stdio: "inherit",
+    windowsHide: true,
+  });
 }
 
 function fail(step, result) {
@@ -41,7 +44,10 @@ if (staged.length > 0) {
   fail("prettier", runNode(prettierBin, ["--write", ...staged]));
   fail(
     "git add",
-    spawnSync("git", ["add", "--", ...staged], { stdio: "inherit" })
+    spawnSync("git", ["add", "--", ...staged], {
+      stdio: "inherit",
+      windowsHide: true,
+    })
   );
 }
 

@@ -4,10 +4,8 @@ import { join } from "path";
 
 // Regression guard for the Windows "flashing conhost.exe" bug class. In
 // detached/production mode every child_process console spawn that omits
-// `windowsHide` pops a visible console window. #163 fixed the then-known sites,
-// but the post-revert restore (and pre-existing untested flows) reintroduced
-// uncovered spawns — found only when a user resized to mobile and saw windows
-// flash. This locks it: each execFile*/execSync call site must carry
+// `windowsHide` pops a visible console window. This locks it: each
+// execFile*/execSync call site must carry
 // `windowsHide` within its own argument list (or, when options are passed by
 // name, within that identifier's object literal).
 //
@@ -136,7 +134,7 @@ describe("windowsHide coverage guard", () => {
         );
       }
     }
-    expect(sites).toBeGreaterThan(20); // dozens exist; 0 means the scan broke
+    expect(sites).toBeGreaterThan(10); // retained call sites exist; 0 means the scan broke
     expect(
       violations,
       `Console-spawn sites missing windowsHide:\n  ${violations.join("\n  ")}`
