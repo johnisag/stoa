@@ -47,9 +47,6 @@ vi.mock("@/components/PaneLayout", () => ({
 vi.mock("@/components/FleetBar/FleetBar", () => ({
   FleetBar: () => null,
 }));
-vi.mock("@/components/OnboardingChecklist", () => ({
-  OnboardingChecklist: () => null,
-}));
 vi.mock("@/components/QuickSwitcher", () => ({
   QuickSwitcher: capture("QuickSwitcher"),
 }));

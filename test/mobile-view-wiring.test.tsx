@@ -30,9 +30,6 @@ vi.mock("@/components/NewSessionDialog", () => ({
 }));
 vi.mock("@/components/PaneLayout", () => ({ PaneLayout: () => null }));
 vi.mock("@/components/FleetBar/FleetBar", () => ({ FleetBar: () => null }));
-vi.mock("@/components/OnboardingChecklist", () => ({
-  OnboardingChecklist: () => null,
-}));
 vi.mock("@/components/mobile/SwipeSidebar", async () => {
   const React = await import("react");
   return {
