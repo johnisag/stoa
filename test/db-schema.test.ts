@@ -1,10 +1,20 @@
 /**
- * Fresh DB schema integrity — locks the indexes/columns that the rest of the
- * app assumes exist when createSchema runs on a brand-new database.
+ * Fresh DB retained-schema integrity — locks the tables, columns, indexes, and
+ * triggers created by createSchema on a clean database (user_version = 1).
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import Database from "better-sqlite3";
-import { createSchema } from "@/lib/db/schema";
+import { createSchema, SCHEMA_USER_VERSION } from "@/lib/db/schema";
+
+const RETAINED_TABLES = [
+  "projects",
+  "worktrees",
+  "sessions",
+  "tasks",
+  "task_occurrences",
+  "auth_tokens",
+  "session_deletion_tombstones",
+] as const;
 
 let db: InstanceType<typeof Database>;
 
@@ -14,22 +24,18 @@ beforeAll(() => {
 });
 
 function hasIndex(name: string): boolean {
-  return (
-    (
-      db
-        .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name=?")
-        .all(name) as { name: string }[]
-    ).length > 0
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?")
+      .get(name)
   );
 }
 
 function hasTable(name: string): boolean {
-  return (
-    (
-      db
-        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
-        .all(name) as { name: string }[]
-    ).length > 0
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+      .get(name)
   );
 }
 
@@ -41,240 +47,258 @@ function hasTrigger(name: string): boolean {
   );
 }
 
-function hasColumn(table: string, column: string): boolean {
+function columnsOf(table: string): string[] {
   return db
     .prepare(`PRAGMA table_info(${table})`)
     .all()
-    .some((c) => (c as { name: string }).name === column);
+    .map((c) => (c as { name: string }).name);
 }
 
-describe("fresh schema indexes", () => {
-  it("has the dev_servers project_id index", () => {
-    expect(hasIndex("idx_dev_servers_project")).toBe(true);
+describe("retained tables only", () => {
+  it("stamps user_version=1 and creates exactly the seven retained tables", () => {
+    expect(Number(db.pragma("user_version", { simple: true }))).toBe(
+      SCHEMA_USER_VERSION
+    );
+    const tables = (
+      db
+        .prepare(
+          `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`
+        )
+        .all() as Array<{ name: string }>
+    ).map((row) => row.name);
+    expect(tables).toEqual([...RETAINED_TABLES].sort());
+    expect(() => createSchema(db)).not.toThrow();
   });
 
-  it("has the sessions group/conductor/project indexes", () => {
-    expect(hasIndex("idx_sessions_group")).toBe(true);
-    expect(hasIndex("idx_sessions_conductor")).toBe(true);
-    expect(hasIndex("idx_sessions_project")).toBe(true);
-    expect(hasIndex("idx_sessions_fleet_ownership")).toBe(true);
-  });
-});
-
-describe("fresh schema sessions columns", () => {
-  it("has the orchestration columns referenced by indexes", () => {
-    expect(hasColumn("sessions", "conductor_session_id")).toBe(true);
-    expect(hasColumn("sessions", "project_id")).toBe(true);
-    expect(hasColumn("sessions", "fleet_ownership_key")).toBe(true);
-  });
-
-  it("has the fork_cost_baseline column (#1 — schema/migration parity)", () => {
-    // schema.ts must carry it too, so migration 44's guarded ALTER is a no-op on a
-    // fresh DB (and the cost path can read s.fork_cost_baseline).
-    expect(hasColumn("sessions", "fork_cost_baseline")).toBe(true);
-  });
-});
-
-describe("fresh schema session deletion claims", () => {
-  it("has the durable claim/tombstone tables and relationship guards", () => {
-    expect(hasTable("session_deletion_claims")).toBe(true);
-    expect(hasTable("session_deletion_claim_members")).toBe(true);
-    for (const trigger of [
-      "trg_sessions_deletion_claim_insert_guard",
-      "trg_sessions_deletion_claim_attach_guard",
-      "trg_sessions_deletion_claim_member_update_guard",
-      "trg_sessions_deletion_claim_member_delete_guard",
-    ]) {
-      expect(hasTrigger(trigger)).toBe(true);
-    }
-  });
-});
-
-describe("fresh schema checkpoints (#44 — schema/migration parity)", () => {
-  it("has the checkpoints table with its pin + lineage columns", () => {
-    for (const col of [
-      "id",
-      "session_id",
-      "seq",
-      "snapshot_sha",
-      "summary",
-      "transcript_session_id",
-      "kind",
-      "created_by",
-      "parent_checkpoint_id",
-      "created_at",
-    ]) {
-      expect(hasColumn("checkpoints", col)).toBe(true);
-    }
-  });
-
-  it("has the checkpoints session + parent indexes (mirrors migration 52)", () => {
-    expect(hasIndex("idx_checkpoints_session")).toBe(true);
-    expect(hasIndex("idx_checkpoints_parent")).toBe(true);
-  });
-});
-
-describe("fresh schema fleet management tables", () => {
-  it("has the Phase 1 durable run graph tables", () => {
+  it("omits excluded orchestration, dev-server, checkpoint, and claim tables", () => {
     for (const table of [
+      "dev_servers",
+      "checkpoints",
+      "session_deletion_claims",
+      "session_deletion_claim_members",
       "fleet_runs",
       "fleet_tasks",
       "fleet_workers",
       "fleet_events",
       "fleet_artifacts",
-      "fleet_action_authorizations",
-      "fleet_reviews",
-      "fleet_capabilities",
-      "fleet_capability_audit",
     ]) {
-      expect(hasTable(table)).toBe(true);
+      expect(hasTable(table)).toBe(false);
     }
   });
 
-  it("has the run, task, worker, and event columns Phase 1 queries rely on", () => {
+  it("refuses non-clean or unsupported databases without altering them", () => {
+    const legacy = new Database(":memory:");
+    legacy.exec("CREATE TABLE dev_servers (id TEXT PRIMARY KEY)");
+    expect(() => createSchema(legacy)).toThrow(/non-clean schema/i);
+
+    const future = new Database(":memory:");
+    createSchema(future);
+    future.pragma("user_version = 2");
+    expect(() => createSchema(future)).toThrow(/user_version=2/);
+
+    const extraTable = new Database(":memory:");
+    createSchema(extraTable);
+    extraTable.exec("CREATE TABLE checkpoints (id TEXT PRIMARY KEY)");
+    expect(() => createSchema(extraTable)).toThrow(
+      /unexpected: \[checkpoints\]/
+    );
+    expect(
+      extraTable
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='checkpoints'"
+        )
+        .get()
+    ).toBeTruthy();
+
+    legacy.close();
+    future.close();
+    extraTable.close();
+  });
+});
+
+describe("sessions and worktrees retained shape", () => {
+  it("has retained sessions columns and none of the excluded orchestration columns", () => {
+    const cols = columnsOf("sessions");
     for (const col of [
       "id",
       "name",
-      "goal",
-      "repo_id",
+      "tmux_name",
+      "status",
+      "working_directory",
+      "current_directory",
       "project_id",
-      "status",
-      "budget_usd",
-      "provider",
+      "worktree_id",
+      "worktree_path",
+      "branch_name",
+      "agent_type",
       "model",
-      "max_concurrency",
-      "review_policy",
-      "approval_state",
-      "plan_hash",
-      "approved_plan_hash",
-      "approved_by",
-      "approved_at",
-      "desired_state",
-      "automation_policy_version",
-      "automation_policy_json",
-      "automation_policy_hash",
-      "automation_base_sha",
-      "source_kind",
-      "source_id",
-      "source_name",
-      "settings_json",
+      "auto_approve",
+      "approval_mode",
+      "settings_file",
+      "launch_options_json",
+      "parent_session_id",
+      "claude_session_id",
+      "task_occurrence_id",
     ]) {
-      expect(hasColumn("fleet_runs", col)).toBe(true);
+      expect(cols).toContain(col);
     }
     for (const col of [
-      "id",
-      "fleet_run_id",
-      "parent_task_id",
-      "title",
-      "status",
-      "task_type",
-      "sort_order",
-      "file_claims_json",
-      "source_ref",
-      "source_step_id",
-      "source_issue_id",
-      "source_issue_number",
+      "conductor_session_id",
+      "fleet_ownership_key",
+      "fork_cost_baseline",
+      "session_role",
+      "dev_server_port",
+      "base_branch",
     ]) {
-      expect(hasColumn("fleet_tasks", col)).toBe(true);
-    }
-    for (const col of [
-      "id",
-      "fleet_run_id",
-      "task_id",
-      "session_id",
-      "status",
-      "attempt",
-      "last_heartbeat_at",
-      "session_ownership_key",
-    ]) {
-      expect(hasColumn("fleet_workers", col)).toBe(true);
-    }
-    for (const col of [
-      "id",
-      "fleet_run_id",
-      "event_type",
-      "actor",
-      "payload",
-    ]) {
-      expect(hasColumn("fleet_events", col)).toBe(true);
-    }
-    for (const col of [
-      "id",
-      "fleet_run_id",
-      "task_id",
-      "plan_hash",
-      "artifact_type",
-      "title",
-      "body",
-      "severity",
-      "actor",
-      "created_at",
-    ]) {
-      expect(hasColumn("fleet_artifacts", col)).toBe(true);
+      expect(cols).not.toContain(col);
     }
   });
 
-  it("has the fleet management query indexes", () => {
-    expect(hasIndex("idx_fleet_runs_status")).toBe(true);
-    expect(hasIndex("idx_fleet_runs_updated")).toBe(true);
-    expect(hasIndex("idx_fleet_runs_source")).toBe(true);
-    expect(hasIndex("idx_fleet_tasks_run")).toBe(true);
-    expect(hasIndex("idx_fleet_tasks_source")).toBe(true);
-    expect(hasIndex("idx_fleet_tasks_source_issue")).toBe(true);
-    expect(hasIndex("idx_fleet_workers_run")).toBe(true);
-    expect(hasIndex("idx_fleet_workers_session_ownership")).toBe(true);
-    expect(hasIndex("idx_fleet_events_run")).toBe(true);
-    expect(hasIndex("idx_fleet_artifacts_run")).toBe(true);
-    expect(hasIndex("idx_fleet_action_authorizations_run")).toBe(true);
-    expect(hasIndex("idx_fleet_reviews_subject")).toBe(true);
-    expect(hasIndex("idx_fleet_capabilities_token_hash")).toBe(true);
-    expect(hasIndex("idx_fleet_capability_audit_capability")).toBe(true);
+  it("has retained sessions/worktrees indexes and omits excluded indexes", () => {
+    for (const index of [
+      "idx_sessions_tmux_name",
+      "idx_sessions_project",
+      "idx_sessions_worktree",
+      "idx_sessions_task_occurrence",
+      "idx_worktrees_project",
+    ]) {
+      expect(hasIndex(index)).toBe(true);
+    }
+    for (const index of [
+      "idx_sessions_group",
+      "idx_sessions_conductor",
+      "idx_sessions_fleet_ownership",
+      "idx_dev_servers_project",
+      "idx_checkpoints_session",
+    ]) {
+      expect(hasIndex(index)).toBe(false);
+    }
   });
 
-  it("enforces unique immutable ownership keys and tolerates orphan evidence on replay", () => {
-    const firstKey = "a".repeat(64);
-    const secondKey = "b".repeat(64);
+  it("links sessions to worktrees with worktree_id and owned flag", () => {
     db.prepare(
-      `INSERT INTO fleet_runs (id, name, goal) VALUES ('ownership-run', 'Run', 'Goal')`
+      "INSERT INTO worktrees (id, path, repository_path, owned, created_at, updated_at) VALUES ('wt1', '/tmp/wt1', '/tmp/repo', 1, '2026-01-01', '2026-01-01')"
     ).run();
     db.prepare(
-      `INSERT INTO fleet_workers
-       (id, fleet_run_id, status, session_ownership_key)
-       VALUES ('ownership-worker', 'ownership-run', 'spawning', ?)`
-    ).run(firstKey);
-    db.prepare(
-      `INSERT INTO sessions (id, name, fleet_ownership_key)
-       VALUES ('ownership-session', 'Session', ?)`
-    ).run(firstKey);
+      "INSERT INTO sessions (id, name, tmux_name, worktree_id, worktree_path) VALUES ('s-wt', 'WT session', 'claude-s-wt', 'wt1', '/tmp/wt1')"
+    ).run();
+    expect(
+      db.prepare("SELECT worktree_id FROM sessions WHERE id = 's-wt'").get()
+    ).toEqual({ worktree_id: "wt1" });
+    // ON DELETE SET NULL keeps the session row when the worktree record is removed.
+    db.prepare("DELETE FROM worktrees WHERE id = 'wt1'").run();
+    expect(
+      db.prepare("SELECT worktree_id FROM sessions WHERE id = 's-wt'").get()
+    ).toEqual({ worktree_id: null });
+  });
+});
 
-    expect(() =>
-      db
-        .prepare(
-          `UPDATE fleet_workers SET session_ownership_key = ? WHERE id = 'ownership-worker'`
-        )
-        .run(secondKey)
-    ).toThrow(/immutable/i);
-    expect(() =>
-      db
-        .prepare(
-          `UPDATE sessions SET fleet_ownership_key = ? WHERE id = 'ownership-session'`
-        )
-        .run(secondKey)
-    ).toThrow(/immutable/i);
-    expect(() =>
-      db
-        .prepare(
-          `INSERT INTO sessions (id, name, fleet_ownership_key)
-           VALUES ('ownership-duplicate', 'Duplicate', ?)`
-        )
-        .run(firstKey)
-    ).toThrow();
-    expect(hasTrigger("trg_sessions_fleet_ownership_immutable")).toBe(true);
-    expect(hasTrigger("trg_fleet_workers_session_ownership_immutable")).toBe(
+describe("session deletion tombstones and task guards", () => {
+  it("has session_deletion_tombstones columns, index, and guard triggers", () => {
+    expect(columnsOf("session_deletion_tombstones").sort()).toEqual([
+      "backend_key",
+      "created_at",
+      "session_id",
+    ]);
+    expect(hasIndex("idx_session_deletion_tombstones_backend")).toBe(true);
+    expect(hasTrigger("trg_sessions_deletion_tombstone_insert_guard")).toBe(
       true
     );
+    expect(hasTrigger("trg_sessions_deletion_tombstone_update_guard")).toBe(
+      true
+    );
+  });
 
-    db.prepare(`DELETE FROM fleet_workers WHERE id = 'ownership-worker'`).run();
-    expect(() => createSchema(db)).not.toThrow();
+  it("blocks re-inserting or renaming a session into a tombstoned identity", () => {
+    db.prepare(
+      "INSERT INTO sessions (id, name, tmux_name) VALUES ('tombstone-victim', 'Victim', 'claude-tombstone-victim')"
+    ).run();
+    db.prepare(
+      "INSERT INTO session_deletion_tombstones (session_id, backend_key) VALUES ('tombstone-victim', 'claude-tombstone-victim')"
+    ).run();
+
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO sessions (id, name, tmux_name) VALUES ('tombstone-victim', 'Respawn', 'claude-other-id')"
+        )
+        .run()
+    ).toThrow(/session deletion is in progress/i);
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO sessions (id, name, tmux_name) VALUES ('tombstone-other', 'Respawn', 'claude-tombstone-victim')"
+        )
+        .run()
+    ).toThrow(/session deletion is in progress/i);
+    db.prepare(
+      "INSERT INTO sessions (id, name, tmux_name) VALUES ('tombstone-other', 'Other', 'claude-fresh-other')"
+    ).run();
+    expect(() =>
+      db
+        .prepare(
+          "UPDATE sessions SET tmux_name = 'claude-tombstone-victim' WHERE id = 'tombstone-other'"
+        )
+        .run()
+    ).toThrow(/session deletion is in progress/i);
+
+    db.prepare("DELETE FROM session_deletion_tombstones").run();
+    db.prepare(
+      "DELETE FROM sessions WHERE id IN ('tombstone-victim', 'tombstone-other')"
+    ).run();
+  });
+
+  it("has tasks/task_occurrences tables and enforces safe task-session approval", () => {
+    for (const col of [
+      "id",
+      "target_kind",
+      "target_json",
+      "schedule_json",
+      "action_hash",
+    ]) {
+      expect(columnsOf("tasks")).toContain(col);
+    }
+    for (const col of [
+      "id",
+      "task_id",
+      "idempotency_key",
+      "status",
+      "session_id",
+    ]) {
+      expect(columnsOf("task_occurrences")).toContain(col);
+    }
+    expect(hasIndex("idx_tasks_due")).toBe(true);
+    expect(hasIndex("idx_task_occurrences_idempotency")).toBe(true);
+    expect(hasIndex("idx_task_occurrences_one_active")).toBe(true);
+
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO sessions (id, name, task_occurrence_id, auto_approve, approval_mode) VALUES ('task-unsafe', 'Unsafe', 'occ-1', 1, 'full-bypass')"
+        )
+        .run()
+    ).toThrow(/task-created sessions require auto_approve=0/i);
+    expect(() =>
+      db
+        .prepare(
+          "INSERT INTO sessions (id, name, task_occurrence_id) VALUES ('task-safe', 'Safe', 'occ-1')"
+        )
+        .run()
+    ).not.toThrow();
+    db.prepare("DELETE FROM sessions WHERE id = 'task-safe'").run();
+  });
+
+  it("stores only token hashes in auth_tokens", () => {
+    const cols = columnsOf("auth_tokens");
+    for (const col of [
+      "id",
+      "name",
+      "token_hash",
+      "created_at",
+      "revoked_at",
+    ]) {
+      expect(cols).toContain(col);
+    }
+    expect(cols).not.toContain("token");
   });
 });
