@@ -307,9 +307,7 @@ describe("daemon input lifecycle FIFO ordering (finding 1)", () => {
     ).toBe(true);
     expect(await waitFor(() => ptyHarness.created.length === 1)).toBe(true);
     const fake = ptyHarness.created[0];
-    expect(await waitFor(() => fake.written.length >= 1)).toBe(true);
-    // Allow any trailing microtasks to settle before asserting exact order.
-    await new Promise((r) => setTimeout(r, 50));
+    expect(await waitFor(() => fake.written.length === 2)).toBe(true);
 
     expect(fake.written).toEqual(["C1", "C2"]);
     expect(ptyHarness.spawnLog).toEqual(["spawn", "input:C1", "input:C2"]);
@@ -374,8 +372,7 @@ describe("daemon input lifecycle FIFO ordering (finding 1)", () => {
       ).toBe(true);
       expect(await waitFor(() => ptyHarness.created.length === 3)).toBe(true);
       const fakeTarget = ptyHarness.created[2];
-      expect(await waitFor(() => fakeTarget.written.length >= 2)).toBe(true);
-      await new Promise((r) => setTimeout(r, 50));
+      expect(await waitFor(() => fakeTarget.written.length === 2)).toBe(true);
 
       expect(fakeTarget.written).toEqual(["C1", "C2"]);
       expect(getSession(oldKey)).toBeUndefined();
@@ -472,10 +469,31 @@ describe("daemon input lifecycle FIFO ordering (finding 1)", () => {
         return gate.promise.then(() => p);
       });
 
+    // Observe actual SERVER-side detach cleanup: host cleanup() unsubscribes the
+    // attached session's output/exit listeners on server socket close. Resolving
+    // this inside the daemon's wrapped offOutput disposer guarantees the server
+    // close event already ran (conn.socket.destroyed === true server-side).
+    const serverDetached = deferred();
+    const realOnOutput = psSlow.onOutput.bind(psSlow);
+    const onOutputSpy = vi
+      .spyOn(psSlow, "onOutput")
+      .mockImplementation((cb) => {
+        const off = realOnOutput(cb);
+        let disposed = false;
+        return () => {
+          off();
+          if (!disposed) {
+            disposed = true;
+            serverDetached.resolve();
+          }
+        };
+      });
+
     const c = await connectRaw();
     try {
       c.send({ t: "attach", id: 60, key: "slow-close", cols: 80, rows: 24 });
       expect(await waitFor(() => flushSpy.mock.calls.length > 0)).toBe(true);
+      expect(onOutputSpy).toHaveBeenCalledTimes(1);
 
       c.write(
         Buffer.concat([
@@ -491,11 +509,19 @@ describe("daemon input lifecycle FIFO ordering (finding 1)", () => {
       const closed = c.closed();
       c.socket.destroy();
       await closed;
+      // POSIX timing: client `close` only means the local socket closed; the
+      // daemon's server-side socket `close` (where cleanup() sets socket.destroyed
+      // and detaches listeners) can arrive on a later event-loop turn. Releasing
+      // `gate` before server-side cleanup let handleMessage see a not-yet-
+      // destroyed server socket and legitimately run spawnShell. Waiting for the
+      // daemon's own unsubscribe makes conn.socket.destroyed true before release.
+      await serverDetached.promise;
 
       gate.resolve();
-      // Give messageChain ample time to drain attach + skipped spawnShell + spliced input.
-      await new Promise((r) => setTimeout(r, 100));
-      // Dead socket: handleMessage skips spawnShell and spliced input drops its write.
+      // Once server-side close cleanup has run, handleMessage skips spawnShell
+      // and spliced input drops its write regardless of drain timing. Allow the
+      // microtask chain to drain before verifying the next connection works.
+      await new Promise((r) => setTimeout(r, 50));
       expect(ptyHarness.created.length).toBe(1);
 
       // A fresh connection's lifecycle + input path is unaffected.
@@ -519,6 +545,7 @@ describe("daemon input lifecycle FIFO ordering (finding 1)", () => {
     } finally {
       gate.resolve();
       flushSpy.mockRestore();
+      onOutputSpy.mockRestore();
     }
   });
 });
