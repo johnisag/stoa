@@ -9,10 +9,6 @@ interface GitDrawerProps {
   workingDirectory: string;
   onOpenFile?: (file: GitFile) => void;
   contextLabel?: string;
-  // Ignored multi-repo metadata kept optional for host call-site compatibility.
-  projectId?: string;
-  repositories?: readonly unknown[];
-  repoPaths?: string[];
 }
 
 /**

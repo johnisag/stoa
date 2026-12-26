@@ -7,8 +7,6 @@ export interface NewSessionWorktreeSelection {
   featureName: string;
   existingWorktreePath: string;
   gitInfo: GitInfo | null;
-  /** Present only while multi-repo folder selection is wired by the form. */
-  isWorkspace?: boolean;
 }
 
 /**
@@ -30,7 +28,6 @@ export function effectiveWorktreeMode(
 export function isNewSessionWorktreeSelectionValid(
   input: NewSessionWorktreeSelection
 ): boolean {
-  if (input.isWorkspace) return input.featureName.trim().length > 0;
   if (!input.useWorktree) return true;
   if (!input.gitInfo?.isGitRepo) return false;
   if (effectiveWorktreeMode(input.worktreeMode, input.gitInfo) === "new") {

@@ -67,7 +67,6 @@ describe("toDisplayStatuses", () => {
       status: "waiting",
       hasPrompt: false,
       lastLine: "Done.",
-      verifyStatus: "pass",
     };
     const out = toDisplayStatuses({ a: entry });
     expect(out.a).toEqual({ ...entry, status: "idle" });
