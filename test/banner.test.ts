@@ -4,8 +4,9 @@
  * a temp-file read), so this runs on the ubuntu/macos/windows CI matrix without
  * bash or tmux.
  */
-import { describe, it, expect, afterEach } from "vitest";
-import { readFileSync, existsSync, rmSync } from "fs";
+import { describe, it, expect, afterEach, vi } from "vitest";
+import { readFileSync, existsSync, rmSync, statSync } from "fs";
+import { dirname, basename } from "path";
 import {
   generateInitScript,
   writeInitScript,
@@ -83,8 +84,14 @@ function parsePosixWords(line: string): string[] {
 describe("session banner (lib/banner.ts) — single source of truth", () => {
   const written: string[] = [];
   afterEach(() => {
+    vi.restoreAllMocks();
     for (const p of written.splice(0)) {
       if (existsSync(p)) rmSync(p, { force: true });
+      // Only the private per-launch directory this test created — never a sweep.
+      const dir = dirname(p);
+      if (basename(dir).startsWith("stoa-init-") && existsSync(dir)) {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
   });
 
@@ -167,5 +174,53 @@ describe("session banner (lib/banner.ts) — single source of truth", () => {
     expect(execLineOf(readFileSync(scriptPath, "utf-8"))).toBe(
       "exec claude --model opus"
     );
+  });
+
+  it("two launches in the same millisecond never share a script path", () => {
+    // The old name was `stoa-init-${Date.now()}.sh`: freezing the clock made two
+    // launches write the SAME file, so one session could exec the other's argv.
+    vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    const a = writeInitScript({ binary: "claude", args: ["--model", "opus"] });
+    const b = writeInitScript({ binary: "codex", args: ["--yolo"] });
+    written.push(a.scriptPath, b.scriptPath);
+
+    expect(a.scriptPath).not.toBe(b.scriptPath);
+    expect(execLineOf(readFileSync(a.scriptPath, "utf-8"))).toBe(
+      "exec claude --model opus"
+    );
+    expect(execLineOf(readFileSync(b.scriptPath, "utf-8"))).toBe(
+      "exec codex --yolo"
+    );
+  });
+
+  it("keeps the prompt-bearing script in an unpredictable private directory", () => {
+    const prompt = "SECRET_PROMPT_CANARY";
+    const { scriptPath } = writeInitScript({
+      binary: "claude",
+      args: [prompt],
+    });
+    written.push(scriptPath);
+    const dir = dirname(scriptPath);
+
+    // Not a guessable timestamp name directly in the shared tmp dir.
+    expect(basename(dir)).toMatch(/^stoa-init-.+/);
+    expect(basename(dir)).not.toBe(`stoa-init-${Date.now()}`);
+    expect(readFileSync(scriptPath, "utf-8")).toContain(prompt);
+
+    if (process.platform !== "win32") {
+      // POSIX: owner-only directory and file, so no other local account can read
+      // the prompt out of a world-writable /tmp.
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(scriptPath).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it("the script removes itself and its directory before exec", () => {
+    const script = generateInitScript({ binary: "claude", args: [] });
+    const rmAt = script.indexOf('rm -f -- "$0"');
+    const execAt = script.indexOf("exec ");
+    expect(rmAt).toBeGreaterThan(-1);
+    expect(script).toContain('rmdir "$(dirname "$0")"');
+    expect(rmAt).toBeLessThan(execAt);
   });
 });

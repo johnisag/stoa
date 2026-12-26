@@ -26,6 +26,12 @@ export function generateInitScript(spawn: AgentSpawn): string {
 # Stoa Session Init Script
 # Auto-generated - do not edit manually
 
+# Delete this script and its private directory before doing anything else: the
+# body carries the launch argv, including the session's initial prompt. bash
+# keeps reading from the already-open inode, so unlinking is safe.
+rm -f -- "$0"
+rmdir "$(dirname "$0")" 2>/dev/null || true
+
 # ANSI Colors (purple theme)
 C_RESET=$'\\033[0m'
 C_PURPLE=$'\\033[38;5;141m'
@@ -72,16 +78,25 @@ ${execLine}
 }
 
 /**
- * Write the init script to a temp file. Returns its path and the command that
- * runs it (`bash <path>`).
+ * Write the init script to a private temp file. Returns its path and the command
+ * that runs it (`bash <path>`).
+ *
+ * The script embeds the launch argv — including the session's initial prompt —
+ * so it must not be world-readable in a shared tmp directory, and its name must
+ * not be guessable. A `Date.now()` name gave both problems: two launches in the
+ * same millisecond wrote the SAME path (one session exec'ing another's argv),
+ * and a local process could pre-create the next name as a symlink to redirect
+ * the write. mkdtempSync gives an unpredictable 0700 directory; the script is
+ * 0600 inside it and removes itself once bash starts.
  */
 export function writeInitScript(spawn: AgentSpawn): {
   scriptPath: string;
   command: string;
 } {
   const scriptContent = generateInitScript(spawn);
-  const scriptPath = path.join(tmpDir(), `stoa-init-${Date.now()}.sh`);
-  fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
+  const dir = fs.mkdtempSync(path.join(tmpDir(), "stoa-init-"));
+  const scriptPath = path.join(dir, "init.sh");
+  fs.writeFileSync(scriptPath, scriptContent, { mode: 0o600 });
   return { scriptPath, command: `bash ${scriptPath}` };
 }
 
