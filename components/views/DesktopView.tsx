@@ -16,7 +16,6 @@ import { SidebarFooter } from "@/components/SidebarFooter";
 import { SidebarRail } from "@/components/SidebarRail";
 import { PaneLayout } from "@/components/PaneLayout";
 import { FleetBar } from "@/components/FleetBar/FleetBar";
-import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { QuickSwitcher } from "@/components/QuickSwitcher";
 import { PrimaryNavProvider } from "@/components/nav/primary-nav";
 import type { ViewKind } from "@/lib/panes";
@@ -497,14 +496,6 @@ export function DesktopView({
             activeSessionId={focusedActiveTab?.sessionId || undefined}
             onSelect={handleSelect}
           />
-
-          {sessions.length === 0 && (
-            <OnboardingChecklist
-              sessionCount={sessions.length}
-              hasProjects={projects.length > 0}
-              onCreateSession={handleNewSessionClick}
-            />
-          )}
 
           <div className="min-h-0 flex-1">
             <PaneLayout renderPane={renderPane} />

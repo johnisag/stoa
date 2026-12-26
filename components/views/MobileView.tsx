@@ -6,7 +6,6 @@ import { NewSessionDialog } from "@/components/NewSessionDialog";
 import { SidebarFooter } from "@/components/SidebarFooter";
 import { PaneLayout } from "@/components/PaneLayout";
 import { FleetBar } from "@/components/FleetBar/FleetBar";
-import { OnboardingChecklist } from "@/components/OnboardingChecklist";
 import { SwipeSidebar } from "@/components/mobile/SwipeSidebar";
 import { QuickSwitcher } from "@/components/QuickSwitcher";
 import { PrimaryNavProvider } from "@/components/nav/primary-nav";
@@ -209,14 +208,6 @@ export function MobileView({
           activeSessionId={focusedActiveTab?.sessionId || undefined}
           onSelect={handleSelect}
         />
-
-        {sessions.length === 0 && (
-          <OnboardingChecklist
-            sessionCount={sessions.length}
-            hasProjects={projects.length > 0}
-            onCreateSession={() => setShowNewSessionDialog(true)}
-          />
-        )}
 
         <div className="min-h-0 w-full flex-1">
           <PaneLayout renderPane={renderPane} />
