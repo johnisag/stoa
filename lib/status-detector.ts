@@ -583,4 +583,20 @@ class SessionStatusDetector {
   }
 }
 
-export const statusDetector = new SessionStatusDetector();
+/**
+ * One detector per Node process.
+ *
+ * On globalThis (pattern: lib/prompt-queue.ts, pty/registry.ts, server-events.ts):
+ * `server.ts` runs through tsx while the API routes are compiled into their own
+ * module graph, so each side would otherwise build its own detector. Two
+ * detectors means double `capture()` work per tick over Tier 2 IPC, and — the
+ * real cost — the Hermes/Kimi name maps are pruned only by `cleanup()`, which
+ * the status route calls in the API graph, so the server graph's copy grew for
+ * the life of the process.
+ */
+const shared = globalThis as typeof globalThis & {
+  __stoaStatusDetector?: SessionStatusDetector;
+};
+
+export const statusDetector = (shared.__stoaStatusDetector ??=
+  new SessionStatusDetector());
