@@ -31,6 +31,49 @@ function sleepSync(ms: number): void {
   Atomics.wait(arr, 0, 0, ms);
 }
 
+/**
+ * Whether the process recorded in a lock file still exists. `signal 0` performs
+ * existence checks only; EPERM means it exists but belongs to another user, so
+ * it counts as alive. A garbage/empty value counts as dead.
+ */
+function pidIsAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Reclaim a lock left behind by a process that died before its `finally` ran
+ * (SIGKILL, OOM, power loss). Without this the dead file blocks every later
+ * start for the full 15s deadline and then refuses to open — and the lock path
+ * is inside the protected state directory, so the app cannot clear it either.
+ * Returns true only when the stale file was actually removed.
+ */
+function reclaimStaleLock(lockPath: string): boolean {
+  let recorded: string;
+  try {
+    recorded = fs.readFileSync(lockPath, "utf8").trim();
+  } catch {
+    return false; // unreadable: assume a live holder and keep waiting
+  }
+  if (pidIsAlive(Number(recorded))) return false;
+  try {
+    fs.unlinkSync(lockPath);
+  } catch {
+    // Windows keeps an unlinked-but-open file around; keep waiting instead of
+    // spinning. The deadline still bounds the total wait.
+    return false;
+  }
+  console.warn(
+    `[db] reclaimed a stale initialization lock (pid ${recorded || "?"} is gone)`
+  );
+  return true;
+}
+
 /** Serialize cross-process schema bootstrap with an exclusive lock file. */
 function withInitLock<T>(fn: () => T): T {
   if (DB_PATH === ":memory:") return fn();
@@ -50,6 +93,8 @@ function withInitLock<T>(fn: () => T): T {
           `Timed out waiting for database initialization lock at ${lockPath}`
         );
       }
+      // Retry immediately when the holder is provably dead; otherwise wait.
+      if (reclaimStaleLock(lockPath)) continue;
       sleepSync(50);
     }
   }
