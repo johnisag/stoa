@@ -11,7 +11,6 @@ import {
   normalizeWorktreePath,
   type AnnotatedWorktree,
 } from "@/lib/worktrees";
-import { findGitReposUnder } from "@/lib/repo-scan";
 import { getDb, queries, type Session } from "@/lib/db";
 import {
   parseJsonBody,
@@ -74,20 +73,13 @@ export async function POST(request: NextRequest) {
     const isRepo = await isGitRepo(resolved);
 
     if (!isRepo) {
-      // Not a git repo itself — but it may be a ROOT holding several sibling
-      // repos (≤2 deep), e.g. ~/my-projects/pocs. Surface them so the New Session
-      // dialog can offer a multi-repo "workspace" (one worktree per picked repo).
-      const subRepos = await findGitReposUnder(resolved, 2);
+      // Focused single-checkout Git: a non-repository path is simply not a repo.
+      // There is no multi-repo workspace discovery.
       return NextResponse.json({
         isGitRepo: false,
         branches: [],
         defaultBranch: null,
         currentBranch: null,
-        subRepos: subRepos.map((r) => ({
-          path: r.path,
-          name: r.name,
-          depth: r.depth,
-        })),
       });
     }
 
