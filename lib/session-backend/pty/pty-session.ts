@@ -120,6 +120,10 @@ export class PtySession {
     });
 
     this.pty.onExit(({ exitCode }) => {
+      // node-pty is contracted to fire this once, but a duplicate callback must
+      // not fan a second `exit` frame to every viewer: clients toast and offer
+      // relaunch on it, so a double exit reads as two process deaths.
+      if (!this._alive) return;
       this._alive = false;
       PtySession.fanOut(this.exitListeners, { exitCode });
     });

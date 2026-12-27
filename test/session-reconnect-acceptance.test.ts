@@ -129,6 +129,16 @@ class FakeIPty {
     for (const cb of [...this.exitCbs]) cb({ exitCode });
   }
 
+  /**
+   * Fire the exit callback repeatedly, BYPASSING this fake's own once-guard, so
+   * a test proves the product deduplicates rather than the harness doing it.
+   */
+  emitExitTwice(exitCode: number): void {
+    for (let i = 0; i < 2; i++) {
+      for (const cb of [...this.exitCbs]) cb({ exitCode });
+    }
+  }
+
   dispose(): void {
     this.dataCbs.clear();
     this.exitCbs.clear();
@@ -797,8 +807,17 @@ describe("exit handling", () => {
     s1.write("input-after-exit");
     expect(fake.writes).toEqual([]);
 
-    fake.emitExit(42);
+    // A duplicate node-pty callback must not reach viewers a second time.
+    fake.emitExitTwice(42);
     expect(rec1.exits).toEqual([42]);
+
+    // Double-firing on a still-live session also delivers exactly one exit.
+    const recDouble = makeRecorder();
+    const { fake: fakeDouble } = putSession("ex-double", 80, 24);
+    const sDouble = makeClient(t, recDouble);
+    await sDouble.attach("ex-double");
+    fakeDouble.emitExitTwice(9);
+    expect(recDouble.exits).toEqual([9]);
 
     const recOther = makeRecorder();
     const { fake: fake2 } = putSession("ex-clean-0", 80, 24);
