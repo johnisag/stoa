@@ -7,6 +7,12 @@ interface RawWsRecord {
   opened: boolean;
   sent: string[];
   received: string[];
+  /**
+   * Non-string (ArrayBuffer/Blob) messages received. Counted, not dropped: the
+   * terminal protocol is JSON text only, and a silent `typeof === "string"`
+   * filter would let a binary frame pass the suite unnoticed.
+   */
+  binaryReceived: number;
 }
 
 export interface TerminalSocketSummary {
@@ -45,7 +51,8 @@ export const WEBSOCKET_CAPTURE_INIT_SCRIPT = `
         closed: false,
         opened: false,
         sent: [],
-        received: []
+        received: [],
+        binaryReceived: 0
       };
       records.push(rec);
       byInstance.set(ws, rec);
@@ -53,6 +60,7 @@ export const WEBSOCKET_CAPTURE_INIT_SCRIPT = `
       ws.addEventListener("close", () => { rec.closed = true; });
       ws.addEventListener("message", (ev) => {
         if (typeof ev.data === "string") rec.received.push(ev.data);
+        else rec.binaryReceived++;
       });
       const nativeSend = ws.send.bind(ws);
       Object.defineProperty(ws, "send", {
@@ -96,6 +104,38 @@ export class WsCapture {
         .__stoaE2eWsRecords;
       return Array.isArray(recs) ? (recs as RawWsRecord[]) : [];
     });
+  }
+
+  /**
+   * Parsed INCOMING frames on one socket, in arrival order. Frames that are not
+   * JSON objects appear as `{ type: "__unparsed" }` so ordering stays intact.
+   */
+  async incomingFrames(wsId: number): Promise<Array<Record<string, unknown>>> {
+    const all = await this.rawRecords();
+    const rec = all.find((r) => r.id === wsId);
+    if (!rec) return [];
+    return rec.received.map(
+      (raw) => parseJsonSafe(raw) ?? { type: "__unparsed" }
+    );
+  }
+
+  /**
+   * Non-text frames received on sockets whose URL contains `urlIncludes`
+   * (the Stoa protocol is JSON text only). Scoped deliberately: in development
+   * Next.js opens its own HMR websocket, which legitimately carries binary
+   * frames and must not be counted against Stoa's contract.
+   */
+  async binaryFramesReceived(urlIncludes = "/ws/"): Promise<number> {
+    const all = await this.rawRecords();
+    return all
+      .filter((rec) => rec.url.includes(urlIncludes))
+      .reduce((sum, rec) => sum + (rec.binaryReceived || 0), 0);
+  }
+
+  /** Every socket URL the page opened (used to prove the scope above). */
+  async socketUrls(): Promise<string[]> {
+    const all = await this.rawRecords();
+    return all.map((rec) => rec.url);
   }
 
   async socketSummaries(): Promise<TerminalSocketSummary[]> {
