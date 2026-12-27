@@ -37,7 +37,9 @@ describe("buildSearchArgs honors search options", () => {
       maxResults: 50,
       contextLines: 4,
     });
-    expect(args).toContain(`--max-count=${Math.ceil(50 / 10)}`);
+    // The per-file bound is the caller's whole budget, so one busy file cannot
+    // under-report silently (the old /10 divisor could).
+    expect(args).toContain("--max-count=50");
     expect(args).toContain("--context=4");
   });
 

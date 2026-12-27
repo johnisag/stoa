@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   searchCode,
   formatSearchResults,
+  CodeSearchRejectedError,
   MAX_QUERY_LENGTH,
   MAX_FILE_PATTERN_LENGTH,
 } from "@/lib/code-search";
@@ -131,11 +132,19 @@ export async function GET(request: NextRequest) {
       path: rootAbs,
       count: results.length,
       maxResults,
+      // Honest "there may be more": the budget was filled, so this list is a
+      // prefix of the matches, not the whole answer.
+      truncated: rawMatches.length >= maxResults,
     });
   } catch (error) {
     console.error("Code search error:", error);
     const message =
       error instanceof Error ? error.message : "Failed to search code";
+    // A pattern or glob ripgrep refused is the caller's fault, and saying so
+    // beats a 200 that reads as "nothing matched".
+    if (error instanceof CodeSearchRejectedError) {
+      return NextResponse.json({ error: message }, { status: 400 });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

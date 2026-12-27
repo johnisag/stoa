@@ -672,14 +672,20 @@ path check and still refuses Stoa authority files). `FileNode` is
   Results are filtered by lexical containment (`path.resolve`/`path.relative`)
   inside the realpath-verified searched root and returned relative to it.
   Response:
-  `{ results: [{ file, line, column, matchText, lineText }], query, path, count, maxResults }`
+  `{ results: [{ file, line, column, matchText, lineText }], query, path, count, maxResults, truncated }`
   (`line` is 1-based; `column` is a 0-based character index in the cleaned
   `lineText` window; `lineText`/`matchText` are control-stripped and windowed to
   ≤600 chars). Errors: `400` missing/blank query, query >500 chars, `filePattern`
   > 200 chars, or NUL in params; `403` `path` outside allowed roots; `500`
   > missing ripgrep binary, search timeout/output-limit kill, or other search
-  > failure (never disguised as `count: 0`). Ripgrep non-match (exit 1) or regex
-  > error (exit 2) returns `200` with `count: 0` and `results: []`. Query parameters:
+  > failure (never disguised as `count: 0`). Ripgrep non-match (exit 1) returns
+  > `200` with `count: 0` and `results: []`. Ripgrep rejecting the query or glob
+  > (exit 2) returns `400` with a classified message (`Search pattern is not a
+valid regular expression`, `File glob is not valid`) — an unsearched workspace
+  > is never reported as an empty result set, and ripgrep's stderr (which carries
+  > in-tree absolute paths) is never echoed. `truncated` is `true` when the match
+  > budget was filled, so a short list is not presented as complete; the per-file
+  > `--max-count` bound equals `maxResults` rather than a fraction of it. Query parameters:
   - `query` (required, non-blank, ≤500 chars, no NUL), `path` (required root);
   - `maxResults` (1–1000, default 100), `contextLines` (0–10, default 2);
   - `caseSensitive=true`, `fixedStrings=true` (literal string instead of regex);

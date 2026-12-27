@@ -299,7 +299,7 @@ describe("content search within approved roots", () => {
     expect(searchCode(root, "postNulSecretNeedle")).toEqual([]);
   });
 
-  it("handles no-match and invalid-pattern queries without failing the route", async () => {
+  it("answers 200 for no matches and 400 for a pattern ripgrep rejects", async () => {
     const root = makeTempDir("stoa-search-root-");
     securityState.roots = [root];
     writeFileSync(join(root, "a.txt"), "ordinary content\n");
@@ -313,15 +313,14 @@ describe("content search within approved roots", () => {
       count: 0,
     });
 
-    // Unbalanced regex metacharacter: ripgrep exits with an error status, which
-    // searchCode maps to an empty result rather than throwing or matching broadly.
+    // Unbalanced regex metacharacter: ripgrep exits 2, meaning the workspace was
+    // never searched. That is a client error, not an empty result set.
     const invalidRegex = await codeSearchGet(
       adminRequest(codeSearchUrl(root, { query: "[" }))
     );
-    expect(invalidRegex.status).toBe(200);
-    await expect(invalidRegex.json()).resolves.toMatchObject({
-      results: [],
-      count: 0,
+    expect(invalidRegex.status).toBe(400);
+    await expect(invalidRegex.json()).resolves.toEqual({
+      error: "Search pattern is not a valid regular expression",
     });
   });
 });
@@ -424,7 +423,7 @@ describe("bounded content search results", () => {
 
   it("buildSearchArgs bounds per-file max-count and context into flag=value tokens", () => {
     const args = buildSearchArgs("q", { maxResults: 45, contextLines: 6 });
-    expect(args).toContain(`--max-count=${Math.ceil(45 / 10)}`);
+    expect(args).toContain("--max-count=45");
     expect(args).toContain("--context=6");
     expect(isRipgrepAvailable()).toBe(true);
   });
