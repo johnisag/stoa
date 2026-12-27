@@ -118,9 +118,10 @@ values, and recorded worktree paths (`worktrees.path`).
   checkout. Optional branch deletion (`deleteBranch` defaults to `true` on this
   route) only tries non-force `git branch -d` on merged `feature/` branches.
 - **Git discard** (`POST /api/git/discard`) is a single-file operation only:
-  `confirm` must be omitted or literal `true` (any other value, including
-  `false` or `"true"`, is `400`). Discarding unstaged work cannot be undone
-  (tracked files are restored from the index via `git checkout -- <file>`).
+  `confirm` must be the literal `true` — an omitted `confirm`, `false`, `"true"`,
+  `1`, or `null` is `400` and discards nothing (the gate fails closed, so leaving
+  the field out is never authorization). Discarding unstaged work cannot be
+  undone (tracked files are restored from the index via `git checkout -- <file>`).
 - **Task deletion** (`DELETE /api/tasks/[id]`) permanently deletes the task and
   all of its occurrence history. Pause a task instead to stop future runs while
   keeping the task and history.
@@ -752,9 +753,10 @@ pathspecs and containment checks on per-file paths.
   `git reset HEAD -- <file>` sequentially; a failing git command aborts the
   loop and returns a non-200 error (`500 { error }`, `success` never `true`) —
   earlier per-file operations in the same loop are not rolled back.
-- **`POST /api/git/discard`** body `{ path, file, confirm? }` → `{ success: true }`.
-  Explicit destructive single-file discard. `confirm` must be omitted or literal
-  `true` (`400` otherwise). `file` is required and validated in `discardChanges`
+- **`POST /api/git/discard`** body `{ path, file, confirm }` → `{ success: true }`.
+  Explicit destructive single-file discard. `confirm` must be the literal `true`;
+  omitted or any other value is `400` (`confirm !== true` refuses before any path
+  resolution or git call). `file` is required and validated in `discardChanges`
   as one literal file strictly inside the checkout (rejects NUL, trailing slash,
   globs `*?[`, pathspec magic `:(`/`!:`, `.`/checkout root, directories on disk,
   and outside paths) before any command or unlink runs. Tracked files restore

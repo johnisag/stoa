@@ -117,7 +117,13 @@ export async function discardGitFile(
   file: string,
   fallbackError = "Failed to discard changes"
 ): Promise<Record<string, unknown>> {
-  return postJson("/api/git/discard", { path, file }, fallbackError);
+  // Callers reach this only from the Git surface's explicit discard dialog, so
+  // the confirmation the route demands is the confirmation the user just gave.
+  return postJson(
+    "/api/git/discard",
+    { path, file, confirm: true },
+    fallbackError
+  );
 }
 
 export interface CommitResult {
