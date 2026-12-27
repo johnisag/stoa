@@ -38,7 +38,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "File is required" }, { status: 400 });
   }
 
-  if (confirm !== undefined && confirm !== true) {
+  // Fail closed: an ABSENT `confirm` is not confirmation. Only the literal
+  // boolean true authorizes a permanent discard, so a caller that simply omits
+  // the field cannot destroy uncommitted work.
+  if (confirm !== true) {
     return NextResponse.json(
       { error: "Explicit confirmation is required to discard changes" },
       { status: 400 }

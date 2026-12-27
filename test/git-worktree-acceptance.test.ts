@@ -785,10 +785,42 @@ describe("confirmed discard path validation & checkout scoping", () => {
     }
   });
 
+  it("POST /api/git/discard refuses anything but a literal confirm:true, leaving bytes intact", async () => {
+    // The destructive route must fail CLOSED: an omitted `confirm` used to pass
+    // the gate, so any caller that simply left the field out discarded work.
+    const file = "confirm-gate.txt";
+    writeAt(fx.worktree, file, "uncommitted work\n");
+
+    for (const body of [
+      { path: fx.worktree, file },
+      { path: fx.worktree, file, confirm: false },
+      { path: fx.worktree, file, confirm: "true" },
+      { path: fx.worktree, file, confirm: 1 },
+      { path: fx.worktree, file, confirm: null },
+    ]) {
+      const res = await postJson(discardRoutePOST, "/api/git/discard", body);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        error: "Explicit confirmation is required to discard changes",
+      });
+    }
+
+    // Nothing was discarded by any of the five attempts.
+    expect(readAt(fx.worktree, file)).toBe("uncommitted work\n");
+
+    const allowed = await postJson(discardRoutePOST, "/api/git/discard", {
+      path: fx.worktree,
+      file,
+      confirm: true,
+    });
+    expect(allowed.status).toBe(200);
+  });
+
   it("POST /api/git/discard confirms valid discards and reports failures honestly", async () => {
     const okTracked = await postJson(discardRoutePOST, "/api/git/discard", {
       path: fx.worktree,
       file: "shared.txt",
+      confirm: true,
     });
     expect(okTracked.status).toBe(200);
     expect(okTracked.body).toEqual({ success: true });
@@ -797,6 +829,7 @@ describe("confirmed discard path validation & checkout scoping", () => {
     const okUntracked = await postJson(discardRoutePOST, "/api/git/discard", {
       path: fx.worktree,
       file: "wt-only.txt",
+      confirm: true,
     });
     expect(okUntracked.status).toBe(200);
     expect(existsSync(join(fx.worktree, "wt-only.txt"))).toBe(false);
@@ -807,6 +840,7 @@ describe("confirmed discard path validation & checkout scoping", () => {
     const missing = await postJson(discardRoutePOST, "/api/git/discard", {
       path: fx.worktree,
       file: "never-existed-xyz.txt",
+      confirm: true,
     });
     expect(missing.status).toBe(500);
     expect(typeof missing.body.error).toBe("string");
@@ -861,6 +895,7 @@ describe("confirmed discard path validation & checkout scoping", () => {
       const r = await postJson(discardRoutePOST, "/api/git/discard", {
         path: fx.worktree,
         file,
+        confirm: true,
       });
       expect(r.status).toBe(500);
       expect(r.body.error).toMatch(/outside the repository/);
