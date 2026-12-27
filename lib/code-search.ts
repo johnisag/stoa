@@ -26,6 +26,18 @@ export function isRipgrepAvailable(): boolean {
   }
 }
 
+/**
+ * Ripgrep rejected the QUERY or GLOB itself (exit 2 with a parse error). The
+ * caller's input is at fault, so the route answers 400 instead of pretending the
+ * workspace was searched and found nothing.
+ */
+export class CodeSearchRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CodeSearchRejectedError";
+  }
+}
+
 export const MAX_QUERY_LENGTH = 500;
 export const MAX_FILE_PATTERN_LENGTH = 200;
 export const MAX_CONTENT_RESULTS = 1000;
@@ -121,7 +133,11 @@ export function buildSearchArgs(
 
   const args = [
     "--json",
-    `--max-count=${Math.ceil(safeMax / 10)}`,
+    // Per-file bound = the whole caller budget. Dividing it (the old /10) made a
+    // single busy file under-report silently: 40 hits in one file with
+    // maxResults=100 returned 10 and claimed the answer was complete. The global
+    // cap is applied by the caller, which also reports `truncated`.
+    `--max-count=${safeMax}`,
     `--context=${safeContext}`,
     "--max-columns=2000",
   ];
@@ -242,8 +258,25 @@ export function searchCode(
   }
 
   // ripgrep exits 0 on match, 1 on no match, 2 on error (e.g. invalid regex).
+  // An errored search must never be reported as "no matches": the caller has no
+  // way to tell an empty workspace from a query ripgrep refused.
   if (result.status !== 0 && result.status !== 1) {
-    return [];
+    const detail = typeof result.stderr === "string" ? result.stderr : "";
+    // Classified, never echoed: rg's own lines carry absolute paths from inside
+    // the searched tree.
+    if (/glob/i.test(detail)) {
+      throw new CodeSearchRejectedError("File glob is not valid");
+    }
+    if (
+      /regex parse error|look-around|invalid escape|unexpected|repetition/i.test(
+        detail
+      )
+    ) {
+      throw new CodeSearchRejectedError(
+        "Search pattern is not a valid regular expression"
+      );
+    }
+    throw new Error("Code search failed");
   }
 
   const output = typeof result.stdout === "string" ? result.stdout : "";
