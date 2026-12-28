@@ -89,7 +89,9 @@ The worktrees parent directory is not a blanket approved root.
   import or open historical `stoa.db` files.
 - **Symlink and traversal resistance:** existing-path listings, file reads,
   searches, and Git paths resolve `realpath` and must land inside a canonical
-  allowed root (`resolveRealSandboxedPath`); writes also canonicalize the nearest
+  allowed root (`resolveRealSandboxedPath` — a nonexistent target fails this
+  `realpath` check and returns `403`, while directory/read failures on an
+  existing contained path return `500`); writes also canonicalize the nearest
   existing parent directory (`resolveRealSandboxedWritePath`) so `../` traversal,
   absolute paths outside roots, shared-prefix sibling names, and symlink/junction
   aliases cannot escape or overwrite state outside the sandbox.
@@ -97,7 +99,8 @@ The worktrees parent directory is not a blanket approved root.
   children per expansion, skips only `node_modules`, `.git`, `.venv`, and `venv`
   (so dotfiles and `.env` files inside the workspace stay visible), never recurses
   into symlink/junction children, and caps recursion at depth 8 (plus per-directory
-  and total entry budgets). File content reads and text writes are capped at
+  and total entry budgets). File content reads and text writes (both `GET` and
+  `POST /api/files/content` also call `requireAdmin` in-route) are capped at
   1 MiB; binary (NUL-containing) and oversized reads return size notices rather
   than raw/garbled bytes, and oversized writes fail before touching the file.
   Content search runs bundled `@vscode/ripgrep` with `shell: false` and `--`
@@ -106,13 +109,21 @@ The worktrees parent directory is not a blanket approved root.
   containment; returned file paths are filtered by lexical containment
   (`path.resolve(root, file)` inside the resolved root spelling), not per-result
   realpath resolution, and ripgrep is bounded by a 10 s timeout, a 16 MiB output
-  buffer, a per-file `--max-count` bound (`ceil(maxResults / 10)`), and a 1000-result
-  cap. Timeout/spawn failure returns an error (`500`), never a fabricated empty
-  success. Opening a match in Files re-checks canonical realpath containment.
+  buffer, a per-file `--max-count` bound equal to the full requested `maxResults`
+  (not a fraction), and a 1000-result cap (results sliced to `maxResults` with a
+  `truncated` flag when the budget is filled). Timeout/spawn failure returns an
+  error (`500`), never a fabricated empty success. Ripgrep exit `1` is a genuine
+  non-match (`200` `count: 0`); non-`0`/`1` exits (e.g. exit `2` for a bad regex
+  or glob) never return `200` empty — classified pattern/glob rejections
+  (`CodeSearchRejectedError`) return `400` with a classified message and other
+  ripgrep failures return `500`, without echoing stderr's absolute paths.
+  Opening a match in Files re-checks canonical realpath containment.
 - **Folder picker browse mode:** `GET /api/files?browse=true` intentionally relaxes
   the root check for navigation so you can pick a new project folder. It requires
   full-access admin authorization (`requireAdmin`), is always shallow (recursive
-  forced off, protected Stoa state still refused), and returns a shallow listing of
+  forced off, and the route explicitly re-applies `isProtectedStoaAuthorityPath`
+  returning `403` on protected Stoa state such as `$STOA_HOME` outside exempt
+  `repo`/`worktrees` subtrees), and returns a shallow listing of
   entry names, paths, and types only — **never file contents**. File content reads,
   writes, and code search never relax their root or auth checks for `browse=true`.
   Do not treat directory names exposed by browse mode as secret.
@@ -155,9 +166,11 @@ container, or VM) — not Stoa's file API sandbox — confines those commands.
   cross-repository ownership mismatches. It **refuses dirty worktrees of every
   kind** — staged, unstaged, untracked, or ignored-only changes (`git status
 --porcelain=v1 -z --untracked-files=all --ignored` must be empty), nested git
-  repositories, walk-size overflow (>100,000 entries), ahead/unmerged `HEAD` not an
-  ancestor of a known base branch ref (`origin/<default>`, `main`, `master`; any
-  merge-base error other than exit 1 also refuses), locked/prunable/missing-main
+  repositories, walk-size overflow (>100,000 entries), unproven ancestry of `HEAD`
+  to a known base branch ref (`origin/<default>`, `main`, `master` — `merge-base
+--is-ancestor` exit `0` on at least one base proves merged, exit `1` on all
+  bases refuses, and any other/uncertain exit or error code also refuses),
+  locked/prunable/missing-main
   worktrees, or running inside the target. It also refuses (`409`) whenever any
   session references the worktree (via `worktree_id`, `worktree_path`,
   `working_directory`, or `current_directory` equal to or inside it). Clean removal
@@ -184,7 +197,8 @@ admin` on admitted HTTP requests (routes with an in-route `requireAdmin` check
   loops process requested files sequentially without cross-file rollback (`git add
 -A` / `git reset HEAD` for all-files), so a mid-list failure returns non-200 after
   earlier files may already be staged/unstaged. Discard requires `path` and `file`
-  (and `confirm` omitted or literal `true`), verifies the target path is inside the
+  (and `confirm` literal `true` — omitted `confirm` or any other value returns
+  `400`), verifies the target path is inside the
   checkout, and fails honestly (non-200) on nonexistent untracked files or git
   errors. Discarding tracked (`git checkout -- <file>`, which restores from the
   **index**, not `HEAD`) or untracked (`unlinkSync` after checking the parent

@@ -17,6 +17,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { ConfirmProvider, useConfirm } from "@/components/ConfirmProvider";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 function Canvas() {
   const confirm = useConfirm();
@@ -137,5 +143,80 @@ describe("ConfirmProvider focus return", () => {
       vi.useRealTimers();
       outside.remove();
     }
+  });
+
+  it("opened from a menu item, Cancel returns focus to the menu trigger", async () => {
+    function FromMenu() {
+      const confirm = useConfirm();
+      return (
+        <DropdownMenu>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem
+              onClick={() => {
+                void confirm({ title: "Delete item?" });
+              }}
+            >
+              Delete item
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      );
+    }
+    render(
+      <ConfirmProvider>
+        <FromMenu />
+      </ConfirmProvider>
+    );
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    const item = await screen.findByRole("menuitem", { name: "Delete item" });
+    fireEvent.click(item);
+    await screen.findByRole("dialog");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it("opened from a menu item, Confirm also returns focus to the trigger when it survives", async () => {
+    function FromMenu() {
+      const confirm = useConfirm();
+      return (
+        <DropdownMenu>
+          <DropdownMenuTrigger>Actions</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem
+              onClick={() => {
+                void confirm({ title: "Do item action?" });
+              }}
+            >
+              Do item action
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      );
+    }
+    render(
+      <ConfirmProvider>
+        <FromMenu />
+      </ConfirmProvider>
+    );
+    const trigger = screen.getByRole("button", { name: "Actions" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+    fireEvent.click(trigger);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Do item action" })
+    );
+    await screen.findByRole("dialog");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });

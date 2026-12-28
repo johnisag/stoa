@@ -80,6 +80,15 @@ export function useTerminalConnection({
   // reconnect can synchronously invalidate deferred exit callbacks and any
   // pending coalesced scroll-guard rAF before resetting the screen.
   const wsManagerRef = useRef<WebSocketManager | null>(null);
+  // Active mobile touch-scroll attachment (null on desktop). Kept separate from
+  // the main mount effect so crossing the 768px breakpoint never rebuilds the
+  // xterm instance or WebSocket.
+  const touchScrollRef = useRef<{
+    term: XTerm;
+    cleanup: () => void;
+  } | null>(null);
+  const isMobileRef = useRef(isMobile);
+  isMobileRef.current = isMobile;
 
   // Reconnection tracking
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -201,6 +210,24 @@ export function useTerminalConnection({
   );
 
   const focus = useCallback(() => xtermRef.current?.focus(), []);
+
+  // Attach/detach mobile touch-scroll for the current isMobile value. Idempotent
+  // when already attached to this term in mobile mode, so mount + breakpoint
+  // effect never stack duplicate touch listeners or overwrite saved styles.
+  const syncTouchScroll = useCallback((mobile: boolean) => {
+    const term = xtermRef.current;
+    const current = touchScrollRef.current;
+    if (current && (!term || current.term !== term || !mobile)) {
+      current.cleanup();
+      touchScrollRef.current = null;
+    }
+    if (term && mobile && !touchScrollRef.current) {
+      touchScrollRef.current = {
+        term,
+        cleanup: setupTouchScroll({ term, selectModeRef, isMobile: true }),
+      };
+    }
+  }, []);
 
   // Paste via xterm so bracketed-paste mode is honored: a multi-line paste goes
   // in as ONE paste (wrapped in ESC[200~/201~ when the app supports it) instead
@@ -395,7 +422,6 @@ export function useTerminalConnection({
     let cancelled = false;
     // Reset intentional close flag (may be true from previous cleanup)
     intentionalCloseRef.current = false;
-    let cleanupTouchScroll: (() => void) | null = null;
     let cleanupResizeHandlers: (() => void) | null = null;
     let cleanupWebSocket: (() => void) | null = null;
     let cleanupTerminal: (() => void) | null = null;
@@ -440,8 +466,8 @@ export function useTerminalConnection({
         setIsAtBottom(buffer.viewportY >= buffer.baseY);
       });
 
-      // Setup touch scroll
-      cleanupTouchScroll = setupTouchScroll({ term, selectModeRef, isMobile });
+      // Setup touch scroll (reads latest isMobile in case it flipped before rAF)
+      syncTouchScroll(isMobileRef.current);
 
       // Setup WebSocket
       const wsManager = createWebSocketConnection(
@@ -578,7 +604,8 @@ export function useTerminalConnection({
       cleanupResizeHandlers?.();
       cleanupWebSocket?.();
       wsManagerRef.current = null;
-      cleanupTouchScroll?.();
+      touchScrollRef.current?.cleanup();
+      touchScrollRef.current = null;
       cleanupTerminal?.();
 
       // Dispose the transient attach-overlay timer.
@@ -622,6 +649,8 @@ export function useTerminalConnection({
 
   // Handle isMobile changes dynamically
   useEffect(() => {
+    syncTouchScroll(isMobile);
+
     const term = xtermRef.current;
     const fitAddon = fitAddonRef.current;
     if (!term || !fitAddon) return;
@@ -631,7 +660,7 @@ export function useTerminalConnection({
         wsRef.current.send(JSON.stringify({ type: "resize", cols, rows }));
       }
     });
-  }, [isMobile]);
+  }, [isMobile, syncTouchScroll]);
 
   // Handle theme changes dynamically
   useEffect(() => {

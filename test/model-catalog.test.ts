@@ -60,6 +60,68 @@ describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection d
       expect(isSafeModel(m)).toBe(false);
     }
   });
+
+  it("rejects NUL, every C0/DEL control byte, whitespace-padded values, and non-allowlist characters", () => {
+    for (let code = 0; code <= 31; code++) {
+      const ch = String.fromCharCode(code);
+      expect(isSafeModel(ch)).toBe(false);
+      expect(isSafeModel(`opus${ch}sonnet`)).toBe(false);
+    }
+    expect(isSafeModel("opus\x7f")).toBe(false);
+    expect(isSafeModel("a\x7fb")).toBe(false);
+    for (const m of [
+      "a\0b",
+      "\0",
+      "\0opus",
+      "opus\0",
+      " leading",
+      "trailing ",
+      "o pus",
+      "",
+      ":",
+      "model[1m]:",
+      "a+b",
+      "a=b",
+      "a@b",
+      "a#b",
+      "a%b",
+      "a^b",
+      "a!b",
+      "a~b",
+      "a?b",
+      "a*b",
+      "a<b",
+      "a,b",
+      "a\\b",
+      "a(b)",
+      "a{1m}",
+      "mödel",
+      "模型",
+      "model🚀",
+    ]) {
+      expect(
+        isSafeModel(m),
+        `expected isSafeModel(${JSON.stringify(m)}) to be false`
+      ).toBe(false);
+    }
+  });
+
+  it("lets a leading dash pass isSafeModel itself (refused separately at the write boundary)", () => {
+    for (const m of [
+      "-",
+      "-opus",
+      "--model",
+      "--dangerously-skip-permissions",
+      "-provider/model[1m]",
+    ]) {
+      expect(
+        isSafeModel(m),
+        `expected leading-dash model ${m} to pass isSafeModel`
+      ).toBe(true);
+    }
+    // Padded leading dash contains a space, so it fails the allowlist directly.
+    expect(isSafeModel(" -opus")).toBe(false);
+  });
 });
 
 describe("model catalog — static agent (claude)", () => {

@@ -290,12 +290,16 @@ export const Pane = memo(function Pane({
   // Watch for keyboard pane-commands (view/drawer/tab nav) aimed at the focused pane.
   const { request: paneCommand } = useSnapshot(paneCommandStore);
 
-  // Reset view mode and file editor when session changes, keeping unsaved edits
+  // Reset view mode and file editor when the active tab or its session changes,
+  // keeping unsaved edits. Keying on activeTabId (not only activeSession?.id)
+  // also clears a Files overlay when switching between session-less view tabs
+  // (e.g. Search result -> Files overlay -> Projects/Tasks/Search), while never
+  // re-running on same-tab overlay state changes.
   useEffect(() => {
     setViewMode("terminal");
     if (!fileEditor.hasUnsavedChanges) fileEditor.reset();
     setFilesOverlayRoot(undefined);
-  }, [activeSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [paneData.activeTabId, activeSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Persist drawer states (per pane, storage-denial safe)
   useEffect(() => {
@@ -594,18 +598,18 @@ export const Pane = memo(function Pane({
 
   const handleTouchStart = useCallback(
     (e: React.TouchEvent) => {
-      if (viewMode !== "terminal") return;
+      if (!isMobile || viewMode !== "terminal") return;
       const { clientX: x, clientY: y } = e.touches[0];
       touchStart.current = x < EDGE_ZONE ? null : { x, y };
     },
-    [viewMode]
+    [isMobile, viewMode]
   );
 
   const handleTouchEnd = useCallback(
     (e: React.TouchEvent) => {
       const start = touchStart.current;
-      if (viewMode !== "terminal" || !start) return;
       touchStart.current = null;
+      if (!isMobile || viewMode !== "terminal" || !start) return;
       const dx = e.changedTouches[0].clientX - start.x;
       const dy = e.changedTouches[0].clientY - start.y;
       if (Math.abs(dx) <= SWIPE_THRESHOLD || Math.abs(dy) >= Math.abs(dx))
@@ -617,7 +621,7 @@ export const Pane = memo(function Pane({
         onSelectSession?.(switchOrder[nextIndex]);
       }
     },
-    [viewMode, currentIndex, switchOrder, onSelectSession]
+    [isMobile, viewMode, currentIndex, switchOrder, onSelectSession]
   );
 
   const openDestination = useCallback(
@@ -801,6 +805,7 @@ export const Pane = memo(function Pane({
   return (
     <div
       className="flex h-full w-full flex-col overflow-hidden"
+      data-pane-id={paneId}
       // Capture: a click anywhere in the pane focuses it, even one a child
       // stops (a tab in the tab bar).
       onClickCapture={handleFocus}
@@ -889,73 +894,70 @@ export const Pane = memo(function Pane({
         />
       )}
 
-      {/* Content Area - Mobile: simple flex, Desktop: resizable panels */}
-      {isMobile ? (
-        <div
-          className="relative min-h-0 w-full flex-1"
-          onTouchStart={handleTouchStart}
-          onTouchEnd={handleTouchEnd}
-        >
-          {content}
-        </div>
-      ) : (
-        <ResizablePanelGroup
-          orientation="horizontal"
-          className="min-h-0 flex-1"
-        >
-          {/* Left column: Main content + Shell drawer */}
-          <ResizablePanel defaultSize={rightDrawer ? 70 : 100} minSize={20}>
-            <ResizablePanelGroup orientation="vertical" className="h-full">
-              {/* Main content */}
-              <ResizablePanel
-                defaultSize={shellDrawerOpen ? 70 : 100}
-                minSize={10}
+      {/* Content Area — one stable ResizablePanelGroup/panel path on BOTH phone and
+          desktop so {content} (and every mounted Terminal, xterm and WebSocket)
+          never unmounts or changes DOM ancestors when crossing the 768px
+          breakpoint. Drawer panels are conditional siblings around the keyed
+          main content panel (desktop only). */}
+      <ResizablePanelGroup orientation="horizontal" className="min-h-0 flex-1">
+        {/* Left column: Main content + Shell drawer */}
+        <ResizablePanel defaultSize={rightDrawer ? 70 : 100} minSize={20}>
+          <ResizablePanelGroup orientation="vertical" className="h-full">
+            {/* Main content */}
+            <ResizablePanel
+              defaultSize={shellDrawerOpen ? 70 : 100}
+              minSize={10}
+            >
+              <div
+                className="relative h-full"
+                onTouchStart={handleTouchStart}
+                onTouchEnd={handleTouchEnd}
               >
-                <div className="relative h-full">{content}</div>
-              </ResizablePanel>
+                {content}
+              </div>
+            </ResizablePanel>
 
-              {/* Shell drawer - under main content */}
-              {shellDrawerOpen && filesRoot && (
-                <>
-                  <ResizablePanelHandle className="bg-border/30 hover:bg-primary/30 active:bg-primary/50 h-px cursor-row-resize transition-colors" />
-                  <ResizablePanel defaultSize={30} minSize={10}>
-                    <ShellDrawer
-                      key={`${paneId}:${filesRoot}`}
-                      paneId={paneId}
-                      onOpenChange={setShellDrawerOpen}
-                      workingDirectory={filesRoot}
-                    />
-                  </ResizablePanel>
-                </>
-              )}
-            </ResizablePanelGroup>
-          </ResizablePanel>
-
-          {/* Right drawer - Git OR Files (mutually exclusive), full height */}
-          {rightDrawer && filesRoot && (
-            <>
-              <ResizablePanelHandle className="bg-border/30 hover:bg-primary/30 active:bg-primary/50 w-px cursor-col-resize transition-colors" />
-              <ResizablePanel defaultSize={30} minSize={10}>
-                {rightDrawer === "git" && gitRoot ? (
-                  <GitDrawer
-                    // Remount on a repo switch (see GitPanel above).
-                    key={gitRoot}
-                    onOpenChange={(o) => !o && setRightDrawer(null)}
-                    workingDirectory={gitRoot}
-                    onOpenFile={handleGitFileOpen}
-                  />
-                ) : (
-                  <FileExplorerDrawer
-                    key={filesRoot}
-                    onOpenChange={(o) => !o && setRightDrawer(null)}
+            {/* Shell drawer - under main content (desktop drawer surface) */}
+            {!isMobile && shellDrawerOpen && filesRoot && (
+              <>
+                <ResizablePanelHandle className="bg-border/30 hover:bg-primary/30 active:bg-primary/50 h-px cursor-row-resize transition-colors" />
+                <ResizablePanel defaultSize={30} minSize={10}>
+                  <ShellDrawer
+                    key={`${paneId}:${filesRoot}`}
+                    paneId={paneId}
+                    onOpenChange={setShellDrawerOpen}
                     workingDirectory={filesRoot}
                   />
-                )}
-              </ResizablePanel>
-            </>
-          )}
-        </ResizablePanelGroup>
-      )}
+                </ResizablePanel>
+              </>
+            )}
+          </ResizablePanelGroup>
+        </ResizablePanel>
+
+        {/* Right drawer - Git OR Files (mutually exclusive), full height */}
+        {!isMobile && rightDrawer && filesRoot && (
+          <>
+            <ResizablePanelHandle className="bg-border/30 hover:bg-primary/30 active:bg-primary/50 w-px cursor-col-resize transition-colors" />
+            <ResizablePanel defaultSize={30} minSize={10}>
+              {rightDrawer === "git" && gitRoot ? (
+                <GitDrawer
+                  // Remount on a repo switch (see GitPanel above).
+                  key={gitRoot}
+                  onOpenChange={(o) => !o && setRightDrawer(null)}
+                  workingDirectory={gitRoot}
+                  onOpenFile={handleGitFileOpen}
+                />
+              ) : (
+                <FileExplorerDrawer
+                  key={filesRoot}
+                  onOpenChange={(o) => !o && setRightDrawer(null)}
+                  workingDirectory={filesRoot}
+                />
+              )}
+            </ResizablePanel>
+          </>
+        )}
+      </ResizablePanelGroup>
 
       {/* Full-screen composer — sends the prompt straight to the active
           terminal, then closes. Uses xterm BRACKETED paste (not sendCommand,

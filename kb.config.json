@@ -1,0 +1,14 @@
+{
+  "docsRoot": "kb",
+  "vocab": "kb/_meta/vocab.json",
+  "baseline": "kb/_meta/baseline.json",
+  "conceptRegistry": "kb/_meta/concepts.yaml",
+  "projections": [
+    "status-index",
+    "id-registry",
+    "xref-map",
+    "impact-map",
+    "sessions-index"
+  ],
+  "kbCommand": "node tools/kb/bin/kb.mjs"
+}

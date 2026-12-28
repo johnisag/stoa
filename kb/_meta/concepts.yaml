@@ -1,0 +1,50 @@
+# Concept-ownership registry — ONE canonical home per concept.
+#
+# Rules enforced by the impact-map invariants (gen and check alike):
+#   - home must be a tracked doc; an anchor (#...) must resolve to a heading
+#   - no two entries may share a concept, an alias, or a home
+#   - a concept name must not appear as an H1/H2 heading outside its home
+#
+# Seed the unambiguous core; record contested concepts here as comments until
+# one home is made canonical (registering them early just blocks the gate).
+#
+# An entry (home is a repo-relative path, like every path kb-kit reads):
+#   concepts:
+#     - concept: Retry policy
+#       home: kb/specs/retries.md#retry-policy
+#       aliases: [backoff]
+
+concepts:
+  - concept: System architecture
+    home: kb/specs/system-overview.md#system-architecture
+    aliases: [runtime topology, module map]
+  - concept: Terminal streaming
+    home: kb/specs/terminal-sessions.md#terminal-streaming-and-session-ownership
+    aliases: [session ownership, attach streaming]
+  - concept: Clean persistence
+    home: kb/specs/data-auth.md#clean-database-and-admin-only-authentication
+    aliases: [clean database, admin-only authentication]
+  - concept: Checkout isolation
+    home: kb/specs/projects-worktrees-git.md#folder-grouping-and-checkout-isolation
+    aliases: [folder grouping, worktree safety, focused Git]
+  - concept: Durable scheduling
+    home: kb/specs/durable-tasks.md#durable-tasks
+    aliases: [task recovery, occurrence history]
+  - concept: Terminal input
+    home: kb/specs/terminal-input.md#terminal-input-and-mobile-composition
+    aliases: [clipboard handling, Android IME]
+  - concept: Files and Search
+    home: kb/specs/files-search.md#files-and-search
+    aliases: [containment, deterministic search]
+  - concept: Workspace layout
+    home: kb/specs/panes-navigation.md#workspace-layout-and-navigation
+    aliases: [pane tree, primary navigation]
+  - concept: API surface
+    home: kb/reference/api-surface.md#api-surface-map
+    aliases: [HTTP routes, WebSocket routes]
+  - concept: Verification workflow
+    home: kb/runbooks/verification.md#local-development-and-verification
+    aliases: [commit gate, test isolation]
+  - concept: Clean-slate scope
+    home: kb/decisions/2026-12-27-clean-slate-scope.md#clean-slate-product-and-runtime-scope
+    aliases: [product boundary, no legacy compatibility]

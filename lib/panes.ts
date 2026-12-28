@@ -483,34 +483,9 @@ const defineOwn = (
 const isDirection = (value: unknown): value is "horizontal" | "vertical" =>
   value === "horizontal" || value === "vertical";
 
-// A leaf names its pane; a split has a direction, >=2 child layouts, and one
-// positive finite size per child.
-const isLayout = (value: unknown): value is PaneLayout =>
-  isObject(value) &&
-  (value.type === "leaf"
-    ? typeof value.paneId === "string" && value.paneId.length > 0
-    : value.type === "split" &&
-      isDirection(value.direction) &&
-      Array.isArray(value.children) &&
-      value.children.length >= 2 &&
-      value.children.every(isLayout) &&
-      Array.isArray(value.sizes) &&
-      value.sizes.length === value.children.length &&
-      value.sizes.every(
-        (size) => typeof size === "number" && Number.isFinite(size) && size > 0
-      ));
-
-function sanitizeLayoutSizes(layout: PaneLayout): PaneLayout {
-  if (layout.type === "leaf") return layout;
-  const children = layout.children.map(sanitizeLayoutSizes);
-  const normalized =
-    normalizeSizes(layout.sizes, children.length) ?? layout.sizes;
-  const childrenSame = children.every(
-    (child, index) => child === layout.children[index]
-  );
-  if (childrenSame && sameSizes(normalized, layout.sizes)) return layout;
-  return { ...layout, children, sizes: normalized };
-}
+// Salvage recursion cap: a valid <=MAX_PANES tree is <=3 levels deep; bound
+// pathological nesting so hostile persisted data can never overflow the stack.
+const MAX_SALVAGE_DEPTH = 32;
 
 const isPersistedTab = (
   value: unknown
@@ -542,59 +517,154 @@ function sanitizeTab(tab: Record<string, unknown> & { id: string }): TabData {
   };
 }
 
+/**
+ * Keep every well-formed tab in a modern pane, repairing duplicate tab ids
+ * deterministically (`<id>~2`, ...) so no tab's session binding is dropped.
+ * Returns null when the array holds no usable tab at all.
+ */
+function salvagePaneTabs(rawPane: Record<string, unknown>): TabData[] | null {
+  if (!Array.isArray(rawPane.tabs)) return null;
+  const persisted = rawPane.tabs.filter(isPersistedTab);
+  if (persisted.length === 0) return null;
+
+  const rawIds = new Set(persisted.map((tab) => tab.id));
+  const used = new Set<string>();
+  // Monotonic next-suffix cursor per base id: each candidate `<id>~N` is
+  // generated and tested at most once across the whole pane (O(N) total work,
+  // never restarting at ~2 for every duplicate).
+  const nextSuffix = new Map<string, number>();
+  const tabs: TabData[] = [];
+  for (const tab of persisted) {
+    let id = tab.id;
+    if (used.has(id)) {
+      let suffix = nextSuffix.get(id) ?? 2;
+      let candidate = `${id}~${suffix}`;
+      while (used.has(candidate) || rawIds.has(candidate)) {
+        suffix += 1;
+        candidate = `${id}~${suffix}`;
+      }
+      nextSuffix.set(id, suffix + 1);
+      id = candidate;
+    }
+    used.add(id);
+    tabs.push(sanitizeTab({ ...tab, id }));
+  }
+  return tabs;
+}
+
+interface LayoutSalvageContext {
+  /** Salvageable pane records keyed by paneId (Map is __proto__-safe). */
+  panes: Map<string, Record<string, unknown>>;
+  seenPaneIds: Set<string>;
+  count: number;
+}
+
+/**
+ * Deterministic partial tree salvage:
+ * - keeps only leaves with a salvageable pane record and unique paneId, capped
+ *   at MAX_PANES (first kept leaves in tree order win);
+ * - prunes malformed subtrees and collapses splits left with 0 or 1 child;
+ * - repairs missing/invalid direction and normalizes surviving child sizes.
+ */
+function salvageLayoutNode(
+  value: unknown,
+  ctx: LayoutSalvageContext,
+  depth: number
+): PaneLayout | null {
+  if (!isObject(value) || depth > MAX_SALVAGE_DEPTH) return null;
+  if (value.type === "leaf") {
+    const paneId = value.paneId;
+    if (
+      typeof paneId !== "string" ||
+      paneId.length === 0 ||
+      ctx.seenPaneIds.has(paneId) ||
+      ctx.count >= MAX_PANES ||
+      !ctx.panes.has(paneId)
+    ) {
+      return null;
+    }
+    ctx.seenPaneIds.add(paneId);
+    ctx.count += 1;
+    return { type: "leaf", paneId };
+  }
+
+  if (!Array.isArray(value.children)) return null;
+  const rawChildren: unknown[] = value.children;
+
+  const children: PaneLayout[] = [];
+  const keptIndices: number[] = [];
+  rawChildren.forEach((child, index) => {
+    const salvaged = salvageLayoutNode(child, ctx, depth + 1);
+    if (salvaged) {
+      children.push(salvaged);
+      keptIndices.push(index);
+    }
+  });
+
+  if (children.length === 0) return null;
+  if (children.length === 1) return children[0]; // Collapse one-child splits
+
+  const direction = isDirection(value.direction)
+    ? value.direction
+    : "horizontal";
+  const rawSizes: unknown = value.sizes;
+  const sizes =
+    normalizeSizes(
+      keptIndices.map((index) =>
+        Array.isArray(rawSizes) ? rawSizes[index] : undefined
+      ),
+      children.length
+    ) ?? equalSizes(children.length);
+
+  return { type: "split", direction, children, sizes };
+}
+
+/**
+ * Load persisted pane state with partial salvage. Valid subtrees, tabs, and
+ * session bindings survive localized corruption (duplicate ids, >MAX_PANES
+ * leaves, malformed panes/splits/tabs, bad active/focused ids or sizes).
+ * Returns null only when nothing is salvageable (or on corrupt JSON / storage
+ * failure), so PaneProvider leaves its createInitialPaneState seed standing.
+ */
 export function loadPaneState(): PaneState | null {
   try {
     const saved = localStorage.getItem(PANE_STATE_KEY);
     if (!saved) return null;
     const parsed: unknown = JSON.parse(saved);
-    if (
-      !isObject(parsed) ||
-      !isLayout(parsed.layout) ||
-      !isObject(parsed.panes)
-    ) {
+    if (!isObject(parsed) || !isObject(parsed.panes)) {
       return null;
     }
     const rawPanes = parsed.panes;
 
-    const layout = sanitizeLayoutSizes(parsed.layout);
-    const paneIds = getAllPaneIds(layout);
-    if (
-      paneIds.length === 0 ||
-      paneIds.length > MAX_PANES ||
-      new Set(paneIds).size !== paneIds.length ||
-      !paneIds.every((id) => hasOwn(rawPanes, id) && isObject(rawPanes[id])) ||
-      !Object.values(rawPanes).every(isObject)
-    ) {
-      return null;
-    }
-
-    // Validate modern tab arrays before normalizing them. Session-only pane
-    // records (no `tabs` array) pass through for PaneContext's structural load.
-    for (const id of paneIds) {
-      const pane = rawPanes[id] as Record<string, unknown>;
-      if (Array.isArray(pane.tabs)) {
-        if (
-          pane.tabs.length === 0 ||
-          !pane.tabs.every(isPersistedTab) ||
-          new Set(pane.tabs.map((tab) => tab.id)).size !== pane.tabs.length
-        ) {
-          return null;
-        }
+    // Salvage pane records up front so leaf selection and the panes map agree
+    // on exactly which panes are usable. Non-array `tabs` records pass through
+    // unchanged for PaneContext's legacy session-only structural migration.
+    const salvagedPanes = new Map<string, Record<string, unknown>>();
+    for (const [paneId, rawPane] of Object.entries(rawPanes)) {
+      if (!isObject(rawPane)) continue;
+      if (Array.isArray(rawPane.tabs)) {
+        const tabs = salvagePaneTabs(rawPane);
+        if (!tabs) continue;
+        const activeTabId = tabs.some((tab) => tab.id === rawPane.activeTabId)
+          ? (rawPane.activeTabId as string)
+          : tabs[0].id;
+        salvagedPanes.set(paneId, { ...rawPane, tabs, activeTabId });
+      } else {
+        salvagedPanes.set(paneId, rawPane);
       }
     }
+
+    const layout = salvageLayoutNode(
+      parsed.layout,
+      { panes: salvagedPanes, seenPaneIds: new Set(), count: 0 },
+      0
+    );
+    if (!layout) return null;
+    const paneIds = getAllPaneIds(layout);
 
     const panes: Record<string, unknown> = {};
-    for (const [paneId, rawPane] of Object.entries(rawPanes)) {
-      const pane = rawPane as Record<string, unknown>;
-      if (Array.isArray(pane.tabs)) {
-        const tabs = pane.tabs.filter(isPersistedTab).map(sanitizeTab);
-        const activeTabId = tabs.some((tab) => tab.id === pane.activeTabId)
-          ? (pane.activeTabId as string)
-          : tabs[0].id;
-        defineOwn(panes, paneId, { ...pane, tabs, activeTabId });
-      } else {
-        defineOwn(panes, paneId, pane);
-      }
+    for (const [paneId, pane] of salvagedPanes) {
+      defineOwn(panes, paneId, pane);
     }
 
     const focusedPaneId =

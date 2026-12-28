@@ -168,8 +168,8 @@ export function updateTask(
     next.enabled &&
     next.action.kind === "queue_prompt" &&
     (row.enabled !== 1 ||
-      (currentAction.kind === "queue_prompt" &&
-        next.action.sessionId !== currentAction.sessionId))
+      currentAction.kind !== "queue_prompt" ||
+      next.action.sessionId !== currentAction.sessionId)
   ) {
     capPromptTasks(next.action.sessionId);
   }
@@ -221,6 +221,9 @@ export function resumeTask(
   const action = actionFromTaskRecord(row);
   if (!rule || !action) fieldError("stored task definition is invalid");
   requireAvailableTarget(action);
+  if (row.enabled !== 1 && action.kind === "queue_prompt") {
+    capPromptTasks(action.sessionId);
+  }
   const nextRunAt = firstRunForSchedule(rule, row.timezone, nowMs);
   q.resumeTask(db).run(nextRunAt !== null ? 1 : 0, nextRunAt, iso(nowMs), id);
   notifyTaskChanged(id);

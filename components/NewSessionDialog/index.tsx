@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { FolderPicker } from "@/components/FolderPicker";
 import { useHomePath } from "@/hooks/useHomePath";
 import { useViewport } from "@/hooks/useViewport";
+import { useDialogOpenerFocus } from "@/hooks/useDialogOpenerFocus";
 
 import { useNewSessionForm } from "./hooks/useNewSessionForm";
 import { AgentSelector } from "./AgentSelector";
@@ -45,6 +46,7 @@ export function NewSessionDialog({
     onClose,
   });
   const isShell = form.agentType === "shell";
+  const onCloseAutoFocus = useDialogOpenerFocus(open);
 
   return (
     <>
@@ -55,6 +57,7 @@ export function NewSessionDialog({
         onOpenChange={(o) => !o && !form.isLoading && form.handleClose()}
       >
         <DialogContent
+          onCloseAutoFocus={onCloseAutoFocus}
           sheet={isMobile}
           className="max-h-[85vh] overflow-y-auto"
           onKeyDown={(e) => {

@@ -32,7 +32,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --project unit && (vitest run --project pty || vitest run --project pty || vitest run --project pty)",
+    "test": "vitest run --project unit && vitest run --project pty",
     "test:unit": "vitest run --project unit",
     "test:pty": "vitest run --project pty",
     "test:changed": "vitest run --project unit --changed",

@@ -47,7 +47,12 @@ vi.mock("@/lib/api-security", () => ({
 }));
 
 import { spawnSync } from "child_process";
-import { searchCode, CodeSearchRejectedError } from "@/lib/code-search";
+import {
+  searchCode,
+  formatSearchResults,
+  CodeSearchRejectedError,
+  type SearchMatch,
+} from "@/lib/code-search";
 import { GET } from "@/app/api/code-search/route";
 
 const spawnMock = vi.mocked(spawnSync);
@@ -180,5 +185,167 @@ describe("match budget is the caller's, not one tenth of it", () => {
 
     expect(body.count).toBe(1);
     expect(body.truncated).toBe(false);
+  });
+});
+
+describe("formatSearchResults windowing contract (<=600 UTF-16 units, safe slices)", () => {
+  function makeMatch(line: string, matchText: string): SearchMatch {
+    return {
+      type: "match",
+      data: {
+        path: { text: "big.txt" },
+        lines: { text: line },
+        line_number: 7,
+        absolute_offset: 0,
+        submatches: [
+          { match: { text: matchText }, start: 0, end: matchText.length },
+        ],
+      },
+    };
+  }
+
+  function expectNoLoneSurrogates(str: string): void {
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = str.charCodeAt(i + 1);
+        expect(
+          next >= 0xdc00 && next <= 0xdfff,
+          `lone high surrogate at index ${i}`
+        ).toBe(true);
+        i++; // consume paired low surrogate
+      } else {
+        expect(
+          code >= 0xdc00 && code <= 0xdfff,
+          `lone low surrogate at index ${i}`
+        ).toBe(false);
+      }
+    }
+  }
+
+  it("keeps short lines and matches unchanged with an exact 0-based column", () => {
+    const match = "uniqueNeedle";
+    const line = `const x = '${match}';`;
+    const [row] = formatSearchResults([makeMatch(line, match)]);
+
+    expect(row.lineText).toBe(line);
+    expect(row.matchText).toBe(match);
+    expect(row.column).toBe(line.indexOf(match));
+    expect(
+      row.lineText.slice(row.column, row.column + row.matchText.length)
+    ).toBe(match);
+  });
+
+  it("windows a long mid-line match to exactly 600 units including both ellipses", () => {
+    const match = "needle-at-center";
+    const before = "a".repeat(1300);
+    const after = "b".repeat(1300);
+    const line = before + match + after;
+    const [row] = formatSearchResults([makeMatch(line, match)]);
+
+    expect(row.matchText).toBe(match);
+    expect(row.lineText.length).toBe(600);
+    expect(row.lineText.startsWith("…")).toBe(true);
+    expect(row.lineText.endsWith("…")).toBe(true);
+    expect(row.column).toBeGreaterThan(1);
+    expect(row.column).toBeLessThan(row.lineText.length - 1);
+    expect(
+      row.lineText.slice(row.column, row.column + row.matchText.length)
+    ).toBe(match);
+  });
+
+  it("windows line start and end to 600 units with only the needed ellipsis", () => {
+    const match = "edge-needle";
+
+    const nearStartLine = `${match}${"z".repeat(2000)}`;
+    const [startRow] = formatSearchResults([makeMatch(nearStartLine, match)]);
+    expect(startRow.lineText.length).toBe(600);
+    expect(startRow.lineText.startsWith("…")).toBe(false);
+    expect(startRow.lineText.endsWith("…")).toBe(true);
+    expect(startRow.column).toBe(0);
+    expect(
+      startRow.lineText.slice(
+        startRow.column,
+        startRow.column + startRow.matchText.length
+      )
+    ).toBe(match);
+
+    const nearEndLine = `${"z".repeat(2000)}${match}`;
+    const [endRow] = formatSearchResults([makeMatch(nearEndLine, match)]);
+    expect(endRow.lineText.length).toBe(600);
+    expect(endRow.lineText.startsWith("…")).toBe(true);
+    expect(endRow.lineText.endsWith("…")).toBe(false);
+    expect(endRow.column).toBeGreaterThan(0);
+    expect(
+      endRow.lineText.slice(
+        endRow.column,
+        endRow.column + endRow.matchText.length
+      )
+    ).toBe(match);
+  });
+
+  it("bounds an oversized matchText to <=600 units with ellipsis and aligns column", () => {
+    const fullMatch = "M".repeat(1490) + "MATCH-END";
+    const line = `${"p".repeat(1000)}${fullMatch}${"q".repeat(1000)}`;
+    const [row] = formatSearchResults([makeMatch(line, fullMatch)]);
+
+    expect(row.matchText.length).toBe(600);
+    expect(row.matchText.endsWith("…")).toBe(true);
+    expect(row.matchText.slice(0, 599)).toBe(fullMatch.slice(0, 599));
+
+    expect(row.lineText.length).toBeLessThanOrEqual(600);
+    expect(row.lineText.startsWith("…")).toBe(true);
+    expect(row.lineText.endsWith("…")).toBe(true);
+    // Column points at the match start inside the returned lineText window.
+    expect(row.column).toBeGreaterThan(0);
+    expect(row.lineText.slice(row.column, row.column + 100)).toBe(
+      row.matchText.slice(0, 100)
+    );
+    expect(row.lineText.slice(row.column, row.column + 100)).toBe(
+      fullMatch.slice(0, 100)
+    );
+  });
+
+  it("never splits surrogate pairs when cutting long emoji lines or long matches", () => {
+    const fullMatch = "🚀".repeat(350); // 700 UTF-16 units (>600)
+    const filler = "λ🚀a".repeat(600); // mixed BMP + astral filler
+    const line = `${filler}${fullMatch}${filler}`;
+    const [row] = formatSearchResults([makeMatch(line, fullMatch)]);
+
+    expect(row.lineText.length).toBeLessThanOrEqual(600);
+    expect(row.lineText.startsWith("…")).toBe(true);
+    expect(row.lineText.endsWith("…")).toBe(true);
+    expect(row.matchText.length).toBeLessThanOrEqual(600);
+    expect(row.matchText.endsWith("…")).toBe(true);
+    expectNoLoneSurrogates(row.lineText);
+    expectNoLoneSurrogates(row.matchText);
+
+    expect(row.column).toBeGreaterThan(0);
+    // Column lands on the high surrogate of the match's first rocket emoji.
+    expect(row.lineText.slice(row.column, row.column + 20)).toBe(
+      fullMatch.slice(0, 20)
+    );
+
+    // Also guard the internal 4000-unit clean cut leaving a lone high surrogate
+    // (high surrogate at index 3999, low surrogate cut off at index 4000).
+    const boundaryMatch = "BOUNDARY_MATCH";
+    const boundaryLine =
+      "a".repeat(1000) +
+      boundaryMatch +
+      "a".repeat(3999 - 1000 - boundaryMatch.length) +
+      "😀" +
+      "tail".repeat(100);
+    const [boundaryRow] = formatSearchResults([
+      makeMatch(boundaryLine, boundaryMatch),
+    ]);
+    expect(boundaryRow.lineText.length).toBeLessThanOrEqual(600);
+    expect(
+      boundaryRow.lineText.slice(
+        boundaryRow.column,
+        boundaryRow.column + boundaryMatch.length
+      )
+    ).toBe(boundaryMatch);
+    expectNoLoneSurrogates(boundaryRow.lineText);
+    expectNoLoneSurrogates(boundaryRow.matchText);
   });
 });

@@ -59,10 +59,38 @@ describe("documentation-only CI", () => {
     expect(guard).toContain(
       "docs_only: ${{ steps.classify.outputs.docs_only }}"
     );
-    expect(guard).toContain("docs/*|README.md|AGENTS.md|CLAUDE.md) ;;");
+    expect(guard).toContain(
+      "docs/*|kb/*|README.md|AGENTS.md|CLAUDE.md|kb.config.json) ;;"
+    );
     expect(guard).toContain("*) docs_only=false; break ;;");
     expect(guard).toContain('[[ "$base" =~ ^0+$ ]]');
     expect(guard).toContain('[[ "$count" -eq 0 ]]');
+  });
+
+  it("runs the same strict KB gate in CI and both pre-push hooks", () => {
+    const kb = workflow.split("\n  kb:\n")[1].split("\n  secrets:\n")[0];
+    expect(kb).toContain("name: kb-gate");
+    expect(kb).toContain('[[ -z "$base" || "$base" =~ ^0+$ ]]');
+    expect(kb).toContain("node tools/kb/bin/kb.mjs check --strict\n");
+    expect(kb).toContain(
+      'node tools/kb/bin/kb.mjs check --strict --since "$base"'
+    );
+
+    const huskyHook = readFileSync(
+      resolve(process.cwd(), ".husky/pre-push"),
+      "utf8"
+    ).replace(/\r\n/g, "\n");
+    const templateHook = readFileSync(
+      resolve(process.cwd(), "templates/hooks/pre-push"),
+      "utf8"
+    ).replace(/\r\n/g, "\n");
+    expect(huskyHook).toBe(templateHook);
+    expect(huskyHook).toContain(
+      'if [ -n "$since" ] && [ -z "$fallback" ]; then set -- --strict --since "$since"; else set -- --strict; fi'
+    );
+    expect(huskyHook).toContain("git merge-base origin/main");
+    expect(huskyHook).toContain('"$zero") continue ;; esac');
+    expect(huskyHook).toContain('node tools/kb/bin/kb.mjs check "$@"');
   });
 
   it("keeps formatting and secret scanning independent of classification", () => {
@@ -144,9 +172,7 @@ describe("documentation-only CI", () => {
     );
     const [unitPart, ptyPart, ...rest] = pkg.scripts.test.split("&&");
     expect(unitPart.trim()).toBe("vitest run --project unit");
-    expect(ptyPart.trim()).toBe(
-      "(vitest run --project pty || vitest run --project pty || vitest run --project pty)"
-    );
+    expect(ptyPart.trim()).toBe("vitest run --project pty");
     expect(rest).toEqual([]);
   });
 });

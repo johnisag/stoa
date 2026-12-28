@@ -26,8 +26,12 @@ export function setupTouchScroll(config: TouchScrollConfig): () => void {
   let handleTouchEnd: (() => void) | null = null;
   let handleTouchCancel: (() => void) | null = null;
   let setupTimeout: NodeJS.Timeout | null = null;
+  let cleanedUp = false;
+
+  let restoreStyles: (() => void) | null = null;
 
   const setupTouchScrollInner = () => {
+    if (cleanedUp) return;
     const xtermScreen = term.element?.querySelector(
       ".xterm-screen"
     ) as HTMLElement | null;
@@ -36,29 +40,71 @@ export function setupTouchScroll(config: TouchScrollConfig): () => void {
       return;
     }
 
-    xtermScreen.style.touchAction = "none";
-    xtermScreen.style.userSelect = "none";
-    (
-      xtermScreen.style as CSSStyleDeclaration & { webkitUserSelect?: string }
-    ).webkitUserSelect = "none";
+    // Snapshot prior inline values BEFORE mutating so cleanup restores desktop
+    // text selection, touch-action and the native scrollbar exactly as they were.
+    const screenStyle = xtermScreen.style as CSSStyleDeclaration & {
+      webkitUserSelect?: string;
+    };
+    const prevScreenStyle = {
+      touchAction: screenStyle.touchAction,
+      userSelect: screenStyle.userSelect,
+      webkitUserSelect: screenStyle.webkitUserSelect ?? "",
+    };
 
-    const canvases = xtermScreen.querySelectorAll("canvas");
-    canvases.forEach((canvas) => {
-      (canvas as HTMLElement).style.touchAction = "none";
-    });
+    const canvasElements = Array.from(
+      xtermScreen.querySelectorAll("canvas")
+    ) as HTMLElement[];
+    const prevCanvasTouchActions = canvasElements.map(
+      (canvas) => canvas.style.touchAction
+    );
 
     // Prevent native scroll on the xterm-viewport and scrollable-element wrappers
     // which can intercept touch events on mobile before they reach .xterm-screen
     const viewport = term.element?.querySelector(
       ".xterm-viewport"
     ) as HTMLElement | null;
+    const prevViewportStyle = viewport
+      ? {
+          touchAction: viewport.style.touchAction,
+          overflowY: viewport.style.overflowY,
+        }
+      : null;
+
+    const scrollableEl = term.element?.querySelector(
+      ".xterm-scrollable-element"
+    ) as HTMLElement | null;
+    const prevScrollableTouchAction = scrollableEl
+      ? scrollableEl.style.touchAction
+      : null;
+
+    restoreStyles = () => {
+      screenStyle.touchAction = prevScreenStyle.touchAction;
+      screenStyle.userSelect = prevScreenStyle.userSelect;
+      screenStyle.webkitUserSelect = prevScreenStyle.webkitUserSelect;
+      canvasElements.forEach((canvas, i) => {
+        canvas.style.touchAction = prevCanvasTouchActions[i];
+      });
+      if (viewport && prevViewportStyle) {
+        viewport.style.touchAction = prevViewportStyle.touchAction;
+        viewport.style.overflowY = prevViewportStyle.overflowY;
+      }
+      if (scrollableEl && prevScrollableTouchAction !== null) {
+        scrollableEl.style.touchAction = prevScrollableTouchAction;
+      }
+    };
+
+    screenStyle.touchAction = "none";
+    screenStyle.userSelect = "none";
+    screenStyle.webkitUserSelect = "none";
+
+    canvasElements.forEach((canvas) => {
+      canvas.style.touchAction = "none";
+    });
+
     if (viewport) {
       viewport.style.touchAction = "none";
       viewport.style.overflowY = "hidden";
     }
-    const scrollableEl = term.element?.querySelector(
-      ".xterm-scrollable-element"
-    ) as HTMLElement | null;
     if (scrollableEl) {
       scrollableEl.style.touchAction = "none";
     }
@@ -68,19 +114,41 @@ export function setupTouchScroll(config: TouchScrollConfig): () => void {
     let lastY = 0;
     let scrollDirection: "vertical" | "horizontal" | null = null;
     let scrollAccumulator = 0;
+    // Single-finger gesture latch. Once a multi-touch frame or select-mode touch
+    // is seen, scrolling stays latched OFF until a fresh one-finger touchstart —
+    // even if finger 2 lifts on an outside target (e.g. toolbar) whose touchend
+    // never reaches .xterm-screen and finger 1 keeps moving with 1 touch left.
+    let active = false;
+
+    const resetGesture = () => {
+      active = false;
+      startX = 0;
+      startY = 0;
+      lastY = 0;
+      scrollDirection = null;
+      scrollAccumulator = 0;
+    };
 
     handleTouchStart = (e: TouchEvent) => {
-      if (selectModeRef.current || e.touches.length === 0) return;
+      if (selectModeRef.current || e.touches.length !== 1) {
+        resetGesture();
+        return;
+      }
       const touch = e.touches[0];
       startX = touch.clientX;
       startY = touch.clientY;
       lastY = touch.clientY;
       scrollDirection = null;
       scrollAccumulator = 0;
+      active = true;
     };
 
     handleTouchMove = (e: TouchEvent) => {
-      if (selectModeRef.current || e.touches.length === 0) return;
+      if (selectModeRef.current || e.touches.length !== 1) {
+        resetGesture();
+        return;
+      }
+      if (!active) return;
       if (scrollDirection === null && startX === 0 && startY === 0) return;
 
       const touch = e.touches[0];
@@ -135,13 +203,9 @@ export function setupTouchScroll(config: TouchScrollConfig): () => void {
     };
 
     handleTouchEnd = () => {
-      startX = 0;
-      startY = 0;
-      lastY = 0;
-      scrollDirection = null;
-      scrollAccumulator = 0;
+      resetGesture();
     };
-    handleTouchCancel = handleTouchEnd;
+    handleTouchCancel = resetGesture;
 
     xtermScreen.addEventListener("touchstart", handleTouchStart, {
       passive: true,
@@ -158,6 +222,8 @@ export function setupTouchScroll(config: TouchScrollConfig): () => void {
   setupTouchScrollInner();
 
   return () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
     if (setupTimeout) clearTimeout(setupTimeout);
     if (touchElement) {
       if (handleTouchStart)
@@ -169,5 +235,7 @@ export function setupTouchScroll(config: TouchScrollConfig): () => void {
       if (handleTouchCancel)
         touchElement.removeEventListener("touchcancel", handleTouchCancel);
     }
+    restoreStyles?.();
+    restoreStyles = null;
   };
 }

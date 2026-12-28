@@ -29,6 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useDialogOpenerFocus } from "@/hooks/useDialogOpenerFocus";
 
 type Item = { icon: LucideIcon; title: string; blurb: string };
 
@@ -190,9 +191,13 @@ export function StoaGuide({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const onCloseAutoFocus = useDialogOpenerFocus(open);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85vh] flex-col gap-0 overflow-hidden sm:max-w-lg">
+      <DialogContent
+        className="flex max-h-[85vh] flex-col gap-0 overflow-hidden sm:max-w-lg"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader className="space-y-1 text-left">
           <DialogTitle className="flex items-center gap-2">
             <Compass className="h-5 w-5" /> What Stoa can do

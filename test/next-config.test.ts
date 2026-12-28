@@ -10,4 +10,17 @@ describe("next.config.ts", () => {
     const src = readFileSync(join(process.cwd(), "next.config.ts"), "utf8");
     expect(src).toMatch(/turbopackFileSystemCacheForBuild:\s*false/);
   });
+
+  it("allows the browser harness to isolate Next's dev-server lock", () => {
+    const src = readFileSync(join(process.cwd(), "next.config.ts"), "utf8");
+    const playwright = readFileSync(
+      join(process.cwd(), "playwright.config.ts"),
+      "utf8"
+    );
+    expect(src).toContain('distDir: process.env.STOA_DIST_DIR || ".next"');
+    expect(playwright).toContain(
+      "STOA_DIST_DIR: path.relative(__dirname, DIST_DIR)"
+    );
+    expect(playwright).toContain("process.env.STOA_E2E_DIST_DIR = DIST_DIR");
+  });
 });

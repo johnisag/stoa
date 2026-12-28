@@ -69,7 +69,7 @@ jobs:
             [[ -z "$file" ]] && continue
             count=$((count + 1))
             case "$file" in
-              docs/*|README.md|AGENTS.md|CLAUDE.md) ;;
+              docs/*|kb/*|README.md|AGENTS.md|CLAUDE.md|kb.config.json) ;;
               *) docs_only=false; break ;;
             esac
           done < <(git diff --name-only "$base...HEAD")
@@ -104,6 +104,27 @@ jobs:
         run: npm install --legacy-peer-deps
       - name: Prettier check
         run: npx prettier --check .
+
+  kb:
+    name: kb-gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0 # --since and drift relations need full history
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 24.18.0
+      - name: KB source and relation gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            node tools/kb/bin/kb.mjs check --strict
+          else
+            node tools/kb/bin/kb.mjs check --strict --since "$base"
+          fi
 
   # Secret scanning: catch committed credentials / tokens (the incident's goal).
   # Free for public + personal-account repos; orgs need a GITLEAKS_LICENSE.

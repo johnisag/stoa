@@ -25,6 +25,29 @@ import {
   type NavHandlerProps,
 } from "./settings-menu";
 
+/** Mounted, enabled element in a visible subtree that is neither inert nor hidden from AT. */
+function canRestoreFocus(el: HTMLElement | null): el is HTMLElement {
+  if (!el || !el.isConnected) return false;
+  if (el === document.body || el === document.documentElement) return false;
+  if (el.hasAttribute("disabled")) return false;
+  if (el.closest("[inert], [hidden], [aria-hidden='true']")) return false;
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
+/** Fallback when the trigger's host (e.g. the phone drawer) closed while the dialog was open. */
+function findFallbackOpener(): HTMLElement | null {
+  for (const el of document.querySelectorAll<HTMLElement>(
+    "button[aria-label='Open sessions sidebar'], [data-drawer-trigger]"
+  )) {
+    if (canRestoreFocus(el)) return el;
+  }
+  return null;
+}
+
 /**
  * The one "Settings & tools" menu: Theme, Keyboard shortcuts, and Guide.
  * `row` is the sidebar's last row, `rail` the collapsed rail's icon button.
@@ -44,10 +67,16 @@ export function SettingsMenu({
   const isMac = isMacPlatform();
   const label = "Settings & tools";
 
-  // Bring focus back to the trigger when a locally opened dialog closes.
+  // Bring focus back to the trigger when a locally opened dialog closes — but
+  // only if the trigger is still visible and outside inert/hidden subtrees.
+  // Otherwise fall back to a visible opener outside those subtrees.
   const returnFocus = (event: Event) => {
+    const target = canRestoreFocus(triggerRef.current)
+      ? triggerRef.current
+      : findFallbackOpener();
+    if (!target) return;
     event.preventDefault();
-    triggerRef.current?.focus();
+    target.focus();
   };
 
   const trigger =

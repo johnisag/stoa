@@ -97,6 +97,21 @@ vi.mock("node-pty", () => ({
   },
 }));
 
+vi.mock("@/lib/session-backend/pty/pty-session", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/lib/session-backend/pty/pty-session")
+    >();
+  // node-pty is faked with synthetic PIDs (10000+): stub the OS tree-reap step so
+  // _resetRegistryForTests can never spawn real `taskkill` / signal real PIDs or
+  // process groups that merely share a number with a fake child.
+  actual.PtySession.prototype.killAndWait = async function (this: unknown) {
+    (this as import("@/lib/session-backend/pty/pty-session").PtySession).kill();
+    return true;
+  };
+  return actual;
+});
+
 import {
   spawnSession,
   getSession,
@@ -165,6 +180,28 @@ describe("daemon input lifecycle FIFO ordering (finding 1)", () => {
 
   afterAll(async () => {
     await stopHost();
+  });
+
+  it("spawn IPC with >1000 / invalid cols or rows falls back to default 80x24 without huge allocation", async () => {
+    const key = "spawn-dim-bound";
+    const c = await connectRaw();
+    try {
+      c.send({
+        t: "spawn",
+        id: 1,
+        key,
+        spec: { ...spawnSpec(), cols: 50000, rows: 0 },
+      });
+      expect(
+        await waitFor(() =>
+          c.received.some((m) => m.t === "res" && m.id === 1 && m.ok === true)
+        )
+      ).toBe(true);
+      expect(getSession(key)?.cols).toBe(80);
+      expect(getSession(key)?.rows).toBe(24);
+    } finally {
+      c.socket.destroy();
+    }
   });
 
   it("coalesced [spawn, input, input] in ONE socket write preserves FIFO and delivers both inputs once", async () => {

@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { SwipeSidebar } from "@/components/mobile/SwipeSidebar";
+import { SelectionToolbar } from "@/components/SessionList/SelectionToolbar";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { selectionActions, selectionStore } from "@/stores/sessionSelection";
 
 // Stands in for a menu or dialog opened from the drawer: those are portaled to
 // <body>, outside the drawer's own DOM.
@@ -15,6 +24,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   outside.remove();
+  selectionActions.clear();
   vi.restoreAllMocks();
 });
 
@@ -42,6 +52,26 @@ function renderSidebar(isOpen: boolean) {
 const touch = (clientX: number, clientY: number) => ({
   touches: [{ clientX, clientY }],
 });
+
+// Drawer Escape closes on a microtask after the event finishes dispatching so
+// window-bubble consumers (e.g. SelectionToolbar) get their turn first.
+async function pressEscapeAsync(
+  target: Element,
+  init: KeyboardEventInit = {}
+): Promise<KeyboardEvent> {
+  const event = new KeyboardEvent("keydown", {
+    key: "Escape",
+    code: "Escape",
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  });
+  await act(async () => {
+    target.dispatchEvent(event);
+    await Promise.resolve();
+  });
+  return event;
+}
 
 describe("SwipeSidebar", () => {
   it("a left swipe that starts on the drawer drags it and closes it", () => {
@@ -195,3 +225,272 @@ describe("SwipeSidebar", () => {
     }
   });
 });
+
+describe("SwipeSidebar keyboard ownership and focus restore", () => {
+  const mountDialogOutside = () => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("data-state", "open");
+    const first = document.createElement("button");
+    first.type = "button";
+    first.textContent = "Dialog A";
+    const last = document.createElement("button");
+    last.type = "button";
+    last.textContent = "Dialog B";
+    dialog.append(first, last);
+    outside.appendChild(dialog);
+    return { dialog, first, last };
+  };
+
+  it("yields Tab from portaled dialog controls and never pulls focus into the drawer", () => {
+    const { aside, inside } = renderSidebar(true);
+    const { dialog, first } = mountDialogOutside();
+    act(() => first.focus());
+
+    const notPrevented = fireEvent.keyDown(first, {
+      key: "Tab",
+      code: "Tab",
+    });
+
+    expect(notPrevented, "drawer must not preventDefault dialog Tab").toBe(
+      true
+    );
+    expect(document.activeElement).toBe(first);
+    expect(aside.contains(document.activeElement)).toBe(false);
+    expect(inside.isConnected).toBe(true);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
+  it("yields Tab and Escape even to body targets while an outside modal dialog is open", () => {
+    const { aside, onClose } = renderSidebar(true);
+    mountDialogOutside();
+
+    act(() => (document.activeElement as HTMLElement)?.blur());
+    const tabNotPrevented = fireEvent.keyDown(document.body, {
+      key: "Tab",
+      code: "Tab",
+    });
+    expect(tabNotPrevented).toBe(true);
+
+    const escapeNotPrevented = fireEvent.keyDown(document.body, {
+      key: "Escape",
+      code: "Escape",
+    });
+    expect(escapeNotPrevented).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(aside.hasAttribute("inert")).toBe(false);
+  });
+
+  it("one Escape that a capture-phase modal consumes (defaultPrevented) closes only that modal, not the drawer", async () => {
+    const { aside, onClose } = renderSidebar(true);
+    const { dialog, first } = mountDialogOutside();
+    act(() => first.focus());
+
+    // Like Radix DismissableLayer: Escape is handled on document in the capture
+    // phase, closing the dialog and calling preventDefault before bubbling.
+    const onCaptureEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      dialog.remove();
+      first.remove();
+    };
+    document.addEventListener("keydown", onCaptureEscape, { capture: true });
+    try {
+      fireEvent.keyDown(first, { key: "Escape", code: "Escape" });
+    } finally {
+      document.removeEventListener("keydown", onCaptureEscape, {
+        capture: true,
+      });
+    }
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(aside.hasAttribute("inert")).toBe(false);
+
+    // With the dialog gone, Escape inside the drawer closes the drawer itself.
+    const insideButton = screenButton("Inside");
+    await pressEscapeAsync(insideButton);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not trap Tab or close on Escape for non-modal outside targets", () => {
+    const { aside, onClose } = renderSidebar(true);
+    const external = document.createElement("button");
+    external.type = "button";
+    external.textContent = "Outside control";
+    outside.appendChild(external);
+    act(() => external.focus());
+
+    const tabNotPrevented = fireEvent.keyDown(external, {
+      key: "Tab",
+      code: "Tab",
+    });
+    expect(tabNotPrevented).toBe(true);
+    expect(document.activeElement).toBe(external);
+
+    const escapeNotPrevented = fireEvent.keyDown(external, {
+      key: "Escape",
+      code: "Escape",
+    });
+    expect(escapeNotPrevented).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(aside.hasAttribute("inert")).toBe(false);
+  });
+
+  it("traps Tab and closes on Escape inside the drawer, honoring defaultPrevented Tab from inner controls", async () => {
+    const { aside, inside, onClose } = renderSidebar(true);
+    act(() => inside.focus());
+    inside.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") e.preventDefault();
+    });
+
+    const notPrevented = fireEvent.keyDown(inside, { key: "Tab" });
+    expect(notPrevented).toBe(false); // inner handler prevented it
+    expect(aside.contains(document.activeElement)).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await pressEscapeAsync(inside);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("a capture-phase tooltip-style preventDefault still lets ordinary drawer Escape close the drawer", async () => {
+    const { inside, onClose } = renderSidebar(true);
+    const onTooltipEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") e.preventDefault();
+    };
+    document.addEventListener("keydown", onTooltipEscape, { capture: true });
+    try {
+      await pressEscapeAsync(inside);
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      document.removeEventListener("keydown", onTooltipEscape, {
+        capture: true,
+      });
+    }
+  });
+
+  it("ignores IME composition Escape (isComposing or keyCode 229) inside the drawer", async () => {
+    const { inside, onClose } = renderSidebar(true);
+    const composing = await pressEscapeAsync(inside, { isComposing: true });
+    const ime229 = await pressEscapeAsync(inside, { keyCode: 229 });
+    expect(composing.defaultPrevented).toBe(false);
+    expect(ime229.defaultPrevented).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not fire a deferred Escape close after the drawer unmounted or closed first", async () => {
+    const onClose = vi.fn();
+    const view = render(
+      <SwipeSidebar isOpen onClose={onClose} onOpen={vi.fn()}>
+        <button type="button">Inside</button>
+      </SwipeSidebar>
+    );
+    const inside = screen.getByText("Inside");
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    inside.dispatchEvent(event);
+    view.unmount(); // closes/unmounts before the microtask runs
+    await Promise.resolve();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("one Escape clears an active multi-selection via real SelectionToolbar without closing the drawer; second Escape closes it", async () => {
+    selectionActions.selectAll(["s1", "s2"]);
+    const onClose = vi.fn();
+    render(
+      <TooltipProvider>
+        <SwipeSidebar isOpen onClose={onClose} onOpen={vi.fn()}>
+          <SelectionToolbar
+            allSessionIds={["s1", "s2"]}
+            onDeleteSessions={vi.fn(async () => {})}
+          />
+          <button type="button">Row button</button>
+        </SwipeSidebar>
+      </TooltipProvider>
+    );
+    expect(screen.getByText("2 selected")).toBeTruthy();
+
+    const rowButton = screen.getByText("Row button");
+    act(() => rowButton.focus());
+
+    const first = await pressEscapeAsync(rowButton);
+    expect(selectionStore.selectedIds.size).toBe(0);
+    expect(first.defaultPrevented).toBe(true); // SelectionToolbar claimed it
+    expect(onClose).not.toHaveBeenCalled();
+
+    const second = await pressEscapeAsync(rowButton);
+    expect(second.defaultPrevented).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("on close, falls back from a now-inert saved opener to a visible drawer opener outside inert/hidden subtrees", () => {
+    const hiddenHost = document.createElement("div");
+    hiddenHost.setAttribute("inert", "");
+    const hiddenOpener = document.createElement("button");
+    hiddenOpener.type = "button";
+    hiddenOpener.setAttribute("aria-label", "Open sessions sidebar");
+    hiddenHost.appendChild(hiddenOpener);
+
+    const displayNoneHost = document.createElement("div");
+    displayNoneHost.style.display = "none";
+    const displayNoneOpener = document.createElement("button");
+    displayNoneOpener.type = "button";
+    displayNoneOpener.setAttribute("aria-label", "Open sessions sidebar");
+    displayNoneHost.appendChild(displayNoneOpener);
+
+    const visibleOpener = document.createElement("button");
+    visibleOpener.type = "button";
+    visibleOpener.setAttribute("aria-label", "Open sessions sidebar");
+    visibleOpener.textContent = "Visible opener";
+
+    document.body.append(hiddenHost, displayNoneHost, visibleOpener);
+    try {
+      const openerHost = document.createElement("div");
+      const savedOpener = document.createElement("button");
+      savedOpener.type = "button";
+      savedOpener.textContent = "Original opener";
+      openerHost.appendChild(savedOpener);
+      document.body.appendChild(openerHost);
+
+      try {
+        act(() => savedOpener.focus());
+        const { setOpen, aside } = renderSidebar(false);
+        act(() => setOpen(true));
+        expect(aside.contains(document.activeElement)).toBe(true);
+
+        // The opener's container became inert while the drawer was open.
+        openerHost.setAttribute("inert", "");
+        act(() => setOpen(false));
+
+        expect(document.activeElement).toBe(visibleOpener);
+        expect(document.activeElement).not.toBe(savedOpener);
+      } finally {
+        openerHost.remove();
+      }
+    } finally {
+      hiddenHost.remove();
+      displayNoneHost.remove();
+      visibleOpener.remove();
+    }
+  });
+
+  it("does not pull focus out of an open outside dialog when the drawer closes underneath it", () => {
+    const { setOpen, onClose } = renderSidebar(true);
+    const { first } = mountDialogOutside();
+    act(() => first.focus());
+
+    act(() => setOpen(false));
+    expect(document.activeElement).toBe(first);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+function screenButton(text: string): HTMLButtonElement {
+  const buttons = Array.from(document.querySelectorAll("button"));
+  const match = buttons.find((b) => b.textContent === text);
+  if (!match) throw new Error(`button "${text}" not found`);
+  return match;
+}

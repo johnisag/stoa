@@ -34,8 +34,7 @@ import type { Session } from "@/lib/db";
 import type { TerminalHandle } from "@/components/Terminal";
 import { getProvider, shellQuoteArg } from "@/lib/providers";
 import { sessionKey } from "@/lib/providers/registry";
-import { DesktopView } from "@/components/views/DesktopView";
-import { MobileView } from "@/components/views/MobileView";
+import { AppShell } from "@/components/views/AppShell";
 import { getPendingPrompt, clearPendingPrompt } from "@/stores/initialPrompt";
 import { paneCommandActions } from "@/stores/paneCommands";
 import { getSwitchableSessionOrder } from "@/lib/session-navigation";
@@ -167,6 +166,13 @@ function HomeContent() {
     if (typeof window === "undefined" || window.innerWidth < 768) return false;
     return readStoredDesktopSidebarOpen();
   });
+  const [sidebarViewportMode, setSidebarViewportMode] = useState<
+    "mobile" | "desktop"
+  >(() =>
+    typeof window !== "undefined" && window.innerWidth < 768
+      ? "mobile"
+      : "desktop"
+  );
   const [showNewSessionDialog, setShowNewSessionDialog] = useState(false);
   const [newSessionProjectId, setNewSessionProjectId] = useState<string | null>(
     null
@@ -455,12 +461,17 @@ function HomeContent() {
   useStatusEventStream();
 
   // Keep desktop collapse/expand and mobile drawer open state in sync with
-  // viewport changes; persist only the desktop collapsed boolean locally.
-  useEffect(() => {
-    if (!isHydrated) return;
-    if (isMobile) setSidebarOpen(false);
-    else setSidebarOpen(readStoredDesktopSidebarOpen());
-  }, [isMobile, isHydrated]);
+  // viewport crossings BEFORE children commit (adjust state during render).
+  // Doing this in a post-commit effect would mount phone SwipeSidebar once with
+  // desktop's sidebarOpen=true, whose focus trap steals focus from the terminal
+  // and ends open IME composition via xterm's textarea blur handler.
+  const nextSidebarMode = isMobile ? "mobile" : "desktop";
+  if (isHydrated && sidebarViewportMode !== nextSidebarMode) {
+    setSidebarViewportMode(nextSidebarMode);
+    setSidebarOpen(
+      nextSidebarMode === "mobile" ? false : readStoredDesktopSidebarOpen()
+    );
+  }
 
   useEffect(() => {
     if (!isHydrated || isMobile) return;
@@ -657,7 +668,7 @@ function HomeContent() {
         sessionStatuses={sessionStatuses}
         onNewSessionInProject={handleNewSessionInProject}
         onOpenTerminal={handleOpenTerminal}
-        onMenuClick={isMobile ? handleOpenMobileSidebar : undefined}
+        onMenuClick={handleOpenMobileSidebar}
         onQuickSwitchClick={handleOpenQuickSwitcher}
         onSelectSession={(id) => handleSelectSession(id, paneId)}
         onOpenSessionInNewTab={(id) => handleOpenSessionFromView(id, paneId)}
@@ -668,7 +679,6 @@ function HomeContent() {
       projects,
       sessionStatuses,
       registerTerminalRef,
-      isMobile,
       handleOpenMobileSidebar,
       handleOpenQuickSwitcher,
       handleSelectSession,
@@ -747,16 +757,15 @@ function HomeContent() {
 
   return (
     <>
-      {/* Gate the view on isHydrated so phones never flash DesktopView; exactly
-          one of DesktopView / MobileView is ever mounted at a time. */}
+      {/* Gate on isHydrated so phones never flash desktop chrome. After that a
+          single AppShell + PaneLayout stays mounted across 768px crossings so
+          the same Pane/Terminal/xterm/WebSocket subtree survives resizing. */}
       {!isHydrated ? (
         <div className="bg-background flex h-screen w-screen items-center justify-center">
           <div className="border-muted-foreground/30 border-t-foreground h-6 w-6 animate-spin rounded-full border-2" />
         </div>
-      ) : isMobile ? (
-        <MobileView {...viewProps} />
       ) : (
-        <DesktopView {...viewProps} />
+        <AppShell {...viewProps} />
       )}
       <ShortcutsHelp
         bindings={NAV_KEYBINDINGS}

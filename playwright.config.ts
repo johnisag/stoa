@@ -80,6 +80,8 @@ const nodeDirOnPath = `${path.dirname(process.execPath)}${path.delimiter}${
 // Per-run output directory OUTSIDE runtimeRoot so failure traces survive the
 // post-exit cleanup of runtimeRoot and never collide across concurrent runs.
 const RUN_ID = path.basename(RUNTIME_ROOT).replace(/^stoa-e2e-server-/, "");
+const DIST_DIR = path.join(__dirname, ".next", `e2e-${RUN_ID}`);
+process.env.STOA_E2E_DIST_DIR = DIST_DIR;
 
 // Android-sized Chromium emulation ONLY. This approximates viewport, touch
 // input, mobile viewport meta handling and an Android Chrome UA; it is NOT a
@@ -168,6 +170,9 @@ export default defineConfig({
       STOA_PORT: String(PORT),
       PORT: String(PORT),
       DB_PATH,
+      // Next's dev-server single-instance lock lives under distDir. Use an
+      // exact per-run child of ignored `.next/`, never the developer's own dir.
+      STOA_DIST_DIR: path.relative(__dirname, DIST_DIR),
       STOA_HOME: STOA_HOME_DIR,
       STOA_PTY_HOST_NAME: PTY_HOST_NAME,
       HOME: HOME_DIR,

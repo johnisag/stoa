@@ -30,6 +30,8 @@ import type { Project } from "@/lib/projects";
 interface ProjectCardProps {
   project: Project;
   expanded?: boolean;
+  /** Id of the collapsible session panel this card's disclosure controls. */
+  contentId?: string;
   sessionCount: number;
   onToggleExpanded?: (expanded: boolean) => void;
   onEdit?: () => void;
@@ -42,6 +44,7 @@ interface ProjectCardProps {
 export function ProjectCard({
   project,
   expanded = true,
+  contentId,
   sessionCount,
   onToggleExpanded,
   onEdit,
@@ -159,7 +162,8 @@ export function ProjectCard({
           onBlur={handleRename}
           onKeyDown={(e) => {
             if (e.key === "Enter") handleRename();
-            if (e.key === "Escape") {
+            if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
               setEditName(project.name);
               setIsEditing(false);
             }
@@ -172,6 +176,7 @@ export function ProjectCard({
           type="button"
           onClick={handleClick}
           aria-expanded={expanded}
+          aria-controls={contentId}
           title={summary}
           className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full min-w-0 flex-1 items-center gap-1 rounded-md text-left text-xs transition-colors outline-none focus-visible:ring-2"
         >
@@ -203,6 +208,7 @@ export function ProjectCard({
             <button
               type="button"
               aria-label="Project actions"
+              data-project-actions=""
               className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />

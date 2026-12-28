@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { isEditableTarget, type TargetLike } from "@/lib/keybindings";
 
 interface SwipeSidebarProps {
   isOpen: boolean;
@@ -18,6 +19,25 @@ const COMMIT_THRESHOLD = 50;
  * scroll, not a swipe (the terminal's touch scroll uses the same 8px rule). */
 const AXIS_SLOP = 8;
 
+/** Whether `el` is displayed (neither itself nor an ancestor is display/visibility hidden). */
+function isDisplayed(el: HTMLElement): boolean {
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
+/** Mounted, enabled element outside inert/hidden/aria-hidden subtrees that can take focus. */
+function canRestoreFocus(el: Element | null): el is HTMLElement {
+  if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+  if (el === document.body || el === document.documentElement) return false;
+  if (el.hasAttribute("disabled") || (el as HTMLButtonElement).disabled)
+    return false;
+  if (el.closest("[inert], [hidden], [aria-hidden='true']")) return false;
+  return isDisplayed(el);
+}
+
 /** Visible, enabled focusable controls inside the drawer, in tab order. */
 function drawerFocusables(root: HTMLElement): HTMLElement[] {
   return Array.from(
@@ -31,7 +51,52 @@ function drawerFocusables(root: HTMLElement): HTMLElement[] {
       !(el instanceof HTMLInputElement && el.type === "hidden") &&
       !el.hidden &&
       !el.closest("[hidden], [inert]") &&
-      getComputedStyle(el).display !== "none"
+      isDisplayed(el)
+  );
+}
+
+/** A visible drawer-opener button outside inert/hidden subtrees, if one exists. */
+function findDrawerOpener(): HTMLElement | null {
+  for (const el of document.querySelectorAll<HTMLElement>(
+    "button[aria-label='Open sessions sidebar'], [data-drawer-trigger]"
+  )) {
+    if (canRestoreFocus(el)) return el;
+  }
+  return null;
+}
+
+/** Whether a portaled modal dialog, alertdialog, or open menu outside the
+ * drawer is open and owns keyboard interaction (Tab and Escape). */
+function hasOpenLayerOutside(drawer: HTMLElement): boolean {
+  const layers = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"][data-state="open"], [role="dialog"][aria-modal="true"], [role="alertdialog"], [role="menu"][data-state="open"]'
+  );
+  for (const el of layers) {
+    if (
+      el === drawer ||
+      drawer.contains(el) ||
+      el.closest("[inert], [hidden]") ||
+      !isDisplayed(el)
+    ) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/** True for key events originating from a specific node outside the drawer
+ * (e.g. a portaled dialog button or popover control), excluding document/body. */
+function isOutsideTarget(
+  target: EventTarget | null,
+  drawer: HTMLElement
+): boolean {
+  return (
+    target instanceof Node &&
+    target !== document &&
+    target !== document.body &&
+    target !== document.documentElement &&
+    !drawer.contains(target)
   );
 }
 
@@ -152,6 +217,8 @@ export function SwipeSidebar({
       if (wasOpenRef.current) {
         wasOpenRef.current = false;
         const active = document.activeElement;
+        const saved = openerRef.current;
+        openerRef.current = null;
         // Leave focus alone if a dialog opened from the drawer already owns it.
         if (
           !active ||
@@ -159,14 +226,7 @@ export function SwipeSidebar({
           !drawer ||
           drawer.contains(active)
         ) {
-          const saved = openerRef.current;
-          const fallback = document.querySelector<HTMLElement>(
-            "button[aria-label='Open sessions sidebar']"
-          );
-          const target =
-            saved && saved.isConnected && saved !== document.body
-              ? saved
-              : fallback;
+          const target = canRestoreFocus(saved) ? saved : findDrawerOpener();
           target?.focus();
         }
       }
@@ -180,36 +240,71 @@ export function SwipeSidebar({
           : null;
     }
     wasOpenRef.current = true;
-    (drawerFocusables(drawer)[0] ?? drawer).focus();
+    if (!hasOpenLayerOutside(drawer)) {
+      (drawerFocusables(drawer)[0] ?? drawer).focus();
+    }
+
+    let cancelled = false;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        // Radix tooltips preventDefault Escape; an open menu closes itself first.
-        const openMenu = document.querySelector(
-          '[role="menu"][data-state="open"]'
-        );
-        if (openMenu && !drawer.contains(openMenu)) return;
-        e.preventDefault();
-        onCloseRef.current();
+        // An IME composition owns its Escape, and inline text fields (rename,
+        // search) cancel their own edit rather than closing the drawer.
+        if (
+          e.isComposing ||
+          e.keyCode === 229 ||
+          isEditableTarget(e.target as TargetLike | null)
+        ) {
+          return;
+        }
+        // Portaled dialogs/menus outside the drawer and any outside target own
+        // their own Escape — never close the drawer along with them.
+        if (hasOpenLayerOutside(drawer) || isOutsideTarget(e.target, drawer)) {
+          return;
+        }
+        // Decide after the whole event has dispatched: a later bubble consumer
+        // on window (e.g. SelectionToolbar clearing multi-selection) prevents
+        // default on its turn, and then only that inner layer acts. Radix
+        // tooltips preventDefault on document capture BEFORE we run, so an
+        // already-prevented event on entry (tooltip) still closes the drawer.
+        const preventedOnEntry = e.defaultPrevented;
+        queueMicrotask(() => {
+          if (cancelled || !drawer.isConnected) return;
+          if (!preventedOnEntry && e.defaultPrevented) return;
+          onCloseRef.current();
+        });
         return;
       }
-      if (e.key === "Tab" && !e.defaultPrevented) {
-        e.preventDefault();
-        const items = drawerFocusables(drawer);
-        if (items.length === 0) return drawer.focus();
-        const idx = items.indexOf(document.activeElement as HTMLElement);
-        const next = e.shiftKey
-          ? idx <= 0
-            ? items.length - 1
-            : idx - 1
-          : idx === -1 || idx === items.length - 1
-            ? 0
-            : idx + 1;
-        items[next].focus();
+      if (
+        e.key !== "Tab" ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey
+      ) {
+        return;
       }
+      if (hasOpenLayerOutside(drawer) || isOutsideTarget(e.target, drawer)) {
+        return;
+      }
+      e.preventDefault();
+      const items = drawerFocusables(drawer);
+      if (items.length === 0) return drawer.focus();
+      const idx = items.indexOf(document.activeElement as HTMLElement);
+      const next = e.shiftKey
+        ? idx <= 0
+          ? items.length - 1
+          : idx - 1
+        : idx === -1 || idx === items.length - 1
+          ? 0
+          : idx + 1;
+      items[next].focus();
     };
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [isOpen]);
 
   return (

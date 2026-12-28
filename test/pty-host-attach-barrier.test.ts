@@ -404,4 +404,141 @@ describe("daemon attach barrier hardening (round 3)", () => {
     expect(clientSizesCount(psA)).toBe(0);
     expect(listenerCounts(psA)).toEqual({ out: 0, exit: 0 });
   });
+
+  it("(7) IPC resize gate: >1000, 0, float, string, Infinity sizes never reach pty.resize or poison sizing", async () => {
+    const key = "ipc-resize-dim-gate";
+    const fake = new FakeIPty();
+    const ps = makeRealSession(key, fake);
+    const fakeResizeSpy = vi.spyOn(fake, "resize");
+
+    const c = await connectRaw();
+    try {
+      c.send({ t: "attach", id: 1, key, cols: 90, rows: 30 });
+      expect(
+        await waitFor(
+          () =>
+            c.received.some(
+              (m) => m.t === "res" && m.id === 1 && m.ok === true
+            ) && ps.cols === 90
+        )
+      ).toBe(true);
+      await new Promise((r) => setTimeout(r, 20));
+      fakeResizeSpy.mockClear();
+
+      for (const bad of [
+        1001,
+        50000,
+        0,
+        -1,
+        90.5,
+        "100",
+        Number.POSITIVE_INFINITY, // JSON wire serializes Infinity to null
+      ]) {
+        c.send({
+          t: "resize",
+          key,
+          cols: bad as number,
+          rows: 30,
+        } as ClientMessage);
+        c.send({
+          t: "resize",
+          key,
+          cols: 90,
+          rows: bad as number,
+        } as ClientMessage);
+      }
+      // Valid follow-up resize proves min-size cache was not poisoned by a 0.
+      c.send({ t: "resize", key, cols: 120, rows: 40 });
+
+      expect(await waitFor(() => ps.cols === 120 && ps.rows === 40)).toBe(true);
+      expect(fakeResizeSpy).toHaveBeenCalledTimes(1);
+      expect(fakeResizeSpy).toHaveBeenCalledWith(120, 40);
+    } finally {
+      const closeP = c.closed();
+      c.socket.destroy();
+      await closeP;
+    }
+  });
+
+  it("(8) IPC initial attach dims and gated lastResize reject >1000 / invalid values", async () => {
+    const key = "ipc-attach-dim-gate";
+    const fake = new FakeIPty();
+    const ps = makeRealSession(key, fake);
+    const addSpy = vi.spyOn(ps, "addClient");
+    const resizeClientSpy = vi.spyOn(ps, "resizeClient");
+
+    // A) Fresh attach with invalid initial dims falls back to session's 80x24.
+    const c1 = await connectRaw();
+    try {
+      c1.send({
+        t: "attach",
+        id: 1,
+        key,
+        cols: 50000,
+        rows: 0,
+      } as ClientMessage);
+      expect(
+        await waitFor(() =>
+          c1.received.some((m) => m.t === "res" && m.id === 1 && m.ok === true)
+        )
+      ).toBe(true);
+      expect(addSpy).toHaveBeenCalledTimes(1);
+      expect(addSpy).toHaveBeenCalledWith(80, 24);
+      expect(ps.cols).toBe(80);
+      expect(ps.rows).toBe(24);
+    } finally {
+      const closeP = c1.closed();
+      c1.socket.destroy();
+      await closeP;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+
+    // B) While an attach flush gate is armed with valid 70x25, invalid resizes on
+    // the wire must NOT write into gate.lastResize (pre-fix `cols: 5000` passed
+    // host.ts's `>0` check and overwrote gate.lastResize to 5000x25).
+    const realFlush = ps.serializeFlushed.bind(ps);
+    const gate = deferred();
+    const flushSpy = vi.spyOn(ps, "serializeFlushed").mockImplementation(() => {
+      const p = realFlush();
+      return gate.promise.then(() => p);
+    });
+    addSpy.mockClear();
+    resizeClientSpy.mockClear();
+
+    const c2 = await connectRaw();
+    try {
+      c2.send({ t: "attach", id: 2, key, cols: 70, rows: 25 });
+      expect(await waitFor(() => flushSpy.mock.calls.length > 0)).toBe(true);
+
+      for (const bad of [1001, 50000, 0, 70.5, Number.POSITIVE_INFINITY]) {
+        c2.send({
+          t: "resize",
+          key,
+          cols: bad as number,
+          rows: 25,
+        } as ClientMessage);
+      }
+
+      gate.resolve();
+      expect(
+        await waitFor(() =>
+          c2.received.some((m) => m.t === "res" && m.id === 2 && m.ok === true)
+        )
+      ).toBe(true);
+
+      expect(addSpy).toHaveBeenCalledTimes(1);
+      expect(addSpy).toHaveBeenCalledWith(70, 25);
+      for (const call of resizeClientSpy.mock.calls) {
+        expect(call[1]).toBeLessThanOrEqual(1000);
+        expect(call[2]).toBeLessThanOrEqual(1000);
+      }
+    } finally {
+      gate.resolve();
+      flushSpy.mockRestore();
+      const closeP = c2.closed();
+      c2.socket.destroy();
+      await closeP;
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  });
 });

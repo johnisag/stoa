@@ -21,6 +21,9 @@ export interface SessionListProps {
   onCollapse?: () => void;
   /** The collapse button's name (default "Collapse sidebar"). */
   collapseLabel?: string;
+  /** Optional disclosure attributes for the desktop Collapse sidebar button. */
+  collapseAriaExpanded?: boolean;
+  collapseAriaControls?: string;
   /** Open the New session dialog. */
   onNewSession?: () => void;
   /** Open the Ctrl/Cmd+K palette (fallback for Search when onOpenSearch is absent). */

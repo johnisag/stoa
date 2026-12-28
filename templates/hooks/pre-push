@@ -1,0 +1,41 @@
+#!/bin/sh
+# kb pre-push gate — run the strict KB gates (check --strict, warnings fail like CI).
+# With a known diff base the gates also fail on docs whose covered code or depends_on
+# docs changed without them (--strict --since). Fails closed: no base → check --strict still runs.
+
+# Git and Claude Code run hooks in a non-interactive shell, where a version manager (nvm, fnm,
+# Volta) may not have put node on PATH: look where they keep it. The last found wins.
+if ! command -v node >/dev/null 2>&1; then
+  for d in /usr/local/bin /opt/homebrew/bin "${HOME:-}/.volta/bin" "${HOME:-}"/.local/share/fnm/node-versions/*/installation/bin \
+    "${HOME:-}"/Library/Application\ Support/fnm/node-versions/*/installation/bin "${HOME:-}"/.nvm/versions/node/*/bin; do
+    [ -x "$d/node" ] && PATH="$d:$PATH"
+  done
+  export PATH
+fi
+
+# Git runs this hook from the top of the repository; kb-kit's config may sit in a folder below it.
+cd "$(git rev-parse --show-toplevel)/" || exit 1
+
+zero='0000000000000000000000000000000000000000'
+since=''
+fallback=''
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [ -z "$local_sha" ] && continue
+  # Deletion push (zero local sha): nothing is pushed for this ref.
+  case "$local_sha" in "$zero") continue ;; esac
+  if [ "$remote_sha" = "$zero" ] || [ -z "$remote_sha" ]; then
+    # New branch/tag on the remote: diff against its merge-base with origin/main.
+    base="$(git merge-base origin/main "$local_sha" 2>/dev/null || true)"
+  else
+    base="$remote_sha"
+  fi
+  if [ -n "$base" ]; then since="$base"; else fallback=1; fi
+done
+
+if [ -n "$since" ] && [ -z "$fallback" ]; then set -- --strict --since "$since"; else set -- --strict; fi
+if ! node tools/kb/bin/kb.mjs check "$@"; then
+  echo "" >&2
+  echo "pre-push BLOCKED: KB gates failing — fix the reported sources, then push again." >&2
+  exit 1
+fi
+exit 0

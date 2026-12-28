@@ -369,6 +369,7 @@ export function FileExplorer({
       openFiles={openFiles}
       activeFilePath={activeFilePath}
       activeFile={activeFile}
+      saving={saving}
       refreshKey={refreshKey}
       onRefresh={handleRefresh}
       onFileClick={handleFileClick}
@@ -409,6 +410,7 @@ interface DesktopFileExplorerProps extends FileSearchProps {
   openFiles: OpenFile[];
   activeFilePath: string | null;
   activeFile: OpenFile | undefined;
+  saving: boolean;
   /** Tree refresh signal + manual refresh handler (header button). */
   refreshKey: number;
   onRefresh: () => void;
@@ -436,6 +438,7 @@ function DesktopFileExplorer({
   openFiles,
   activeFilePath,
   activeFile,
+  saving,
   refreshKey,
   onRefresh,
   onFileClick,
@@ -486,6 +489,14 @@ function DesktopFileExplorer({
     document.addEventListener("mousemove", handleMouseMove);
     document.addEventListener("mouseup", handleMouseUp);
   }, []);
+
+  const isCurrentDirty = Boolean(
+    activeFilePath &&
+    activeFile &&
+    !activeFile.isBinary &&
+    !activeFile.oversized &&
+    isDirty(activeFilePath)
+  );
 
   return (
     <div ref={containerRef} className="bg-background flex h-full w-full">
@@ -569,16 +580,30 @@ function DesktopFileExplorer({
 
       {/* Editor panel */}
       <div className="bg-muted/20 flex h-full min-w-0 flex-1 flex-col">
-        {/* Tabs */}
+        {/* Tabs + dirty-gated desktop Save (same onSave path as Mod+S/mobile) */}
         {openFiles.length > 0 && (
-          <div className="bg-background/50">
-            <FileTabs
-              files={openFiles}
-              activeFilePath={activeFilePath}
-              onSelect={onSelectTab}
-              onClose={onCloseTab}
-              isDirty={isDirty}
-            />
+          <div className="bg-background/50 flex items-center gap-2 pr-2">
+            <div className="min-w-0 flex-1">
+              <FileTabs
+                files={openFiles}
+                activeFilePath={activeFilePath}
+                onSelect={onSelectTab}
+                onClose={onCloseTab}
+                isDirty={isDirty}
+              />
+            </div>
+            {isCurrentDirty && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={onSave}
+                disabled={saving}
+                className="flex-shrink-0"
+              >
+                <Save className="mr-1 h-4 w-4" />
+                Save
+              </Button>
+            )}
           </div>
         )}
 
@@ -622,7 +647,6 @@ function DesktopFileExplorer({
 
 // Mobile: Full-screen tree OR full-screen editor
 interface MobileFileExplorerProps extends DesktopFileExplorerProps {
-  saving: boolean;
   onBack: () => void;
 }
 

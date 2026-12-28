@@ -1073,5 +1073,40 @@ describe("Terminal component Android IME acceptance — clipboard and rotation",
       // (empty command submitted first, composed word stranded unexecuted after).
       expect(inputFrames(ws).join("")).toBe("konnichiwa\r");
     });
+
+    it("blur-canceling composition while the normalizer is detached clears deferred Enter state", () => {
+      const { container, ws } = mountMobileTerminal(390);
+      const ta = helperTextarea(container);
+      ta.focus();
+
+      act(() => {
+        fireComposition(ta, "compositionstart", "");
+        ta.value = "cancelled";
+        ta.setSelectionRange(9, 9);
+        fireComposition(ta, "compositionupdate", "cancelled");
+        flushImeTimers(5);
+        expect(fireSoftEnter(ta, true).defaultPrevented).toBe(true);
+      });
+      expect(inputFrames(ws)).toEqual([]);
+
+      rotateTo(900);
+      act(() => {
+        ta.blur();
+        flushImeTimers();
+      });
+      expect(document.activeElement).not.toBe(ta);
+      rotateTo(390);
+      expect(helperTextarea(container)).toBe(ta);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+
+      ws.sent = [];
+      act(() => {
+        ta.focus();
+        expect(fireSoftEnter(ta, false).defaultPrevented).toBe(true);
+        fireTextInsert(ta, "next");
+        flushImeTimers();
+      });
+      expect(inputFrames(ws)).toEqual(["\r", "next"]);
+    });
   });
 });

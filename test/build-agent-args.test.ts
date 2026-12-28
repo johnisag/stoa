@@ -322,6 +322,222 @@ describe("buildAgentArgs — FreeHand connection routing (kimi:/glm:/ali: prefix
   });
 });
 
+describe("buildAgentArgs — newline/metachar prompts & models stay ONE argv element (acceptance §27)", () => {
+  const COMPLEX_PROMPT =
+    "  first line; $(touch PWN) \"dq\" 'sq' `tick` | & * ?\nsecond line with spaces  ";
+  const TRIMMED = COMPLEX_PROMPT.trim();
+
+  it.each([
+    [
+      "claude",
+      "opus",
+      ["--dangerously-skip-permissions", "--model", "opus", TRIMMED],
+    ],
+    [
+      "codex",
+      "o3",
+      ["--dangerously-bypass-approvals-and-sandbox", "--model", "o3", TRIMMED],
+    ],
+    ["opencode", undefined, ["--auto", "--prompt", TRIMMED]],
+    [
+      "qwen",
+      "qwen3-coder-plus",
+      ["--yolo", "-m", "qwen3-coder-plus", "--prompt-interactive", TRIMMED],
+    ],
+  ] as const)(
+    "%s: multiline/metachar initialPrompt rides as ONE verbatim argv element with zero extra tokens",
+    (id, model, expectedArgs) => {
+      const spawn = buildAgentArgs(
+        id as "claude" | "codex" | "opencode" | "qwen",
+        {
+          model,
+          autoApprove: true,
+          initialPrompt: COMPLEX_PROMPT,
+        }
+      );
+      expect(spawn).toEqual({
+        binary: id,
+        args: [...expectedArgs],
+      });
+      // Exact occurrence count: the whole multiline prompt appears once as a
+      // single element — never split on \n, quotes, ; or $(...).
+      expect(spawn.args.filter((a) => a === TRIMMED)).toHaveLength(1);
+      expect(
+        spawn.args.some((a) => a.includes("$(touch PWN)") && a !== TRIMMED)
+      ).toBe(false);
+    }
+  );
+
+  it("providers without initialPromptFlag omit the prompt from argv entirely (queue delivery owns it)", () => {
+    for (const id of ["hermes", "kilo", "kimi", "prime", "freehand"] as const) {
+      const { args } = buildAgentArgs(id, {
+        model: "provider/model-x",
+        initialPrompt: COMPLEX_PROMPT,
+      });
+      expect(args).not.toContain(TRIMMED);
+      expect(args.some((a) => a.includes("first line"))).toBe(false);
+    }
+  });
+
+  it("model containing spaces, quotes, `;`, `$(...)`, and newlines stays ONE raw model token", () => {
+    const model = "prov/raw model $(x) 'q' \"d\"\nline-two; rm -rf /tmp/nope";
+    for (const [id, flag] of [
+      ["claude", "--model"],
+      ["codex", "--model"],
+      ["hermes", "-m"],
+      ["kilo", "--model"],
+      ["kimi", "-m"],
+      ["prime", "--model"],
+      ["qwen", "-m"],
+    ] as const) {
+      const { binary, args } = buildAgentArgs(id, { model });
+      expect(binary).not.toBe("");
+      expect(args).toEqual([flag, model]);
+      expect(args).toHaveLength(2);
+      expect(args[1]).toBe(model);
+    }
+    // FreeHand strips only its routing prefix and keeps the rest ONE token.
+    expect(
+      buildAgentArgs("freehand", { model: `kimi:${model}` }).args.at(-1)
+    ).toBe(model);
+  });
+});
+
+describe("buildAgentArgs — OpenCode emits NO --model (model picked in-session via /models)", () => {
+  it("ignores model on fresh launch, auto-approve, prompt, resume, and fork options", () => {
+    expect(
+      buildAgentArgs("opencode", { model: "anthropic/claude-opus-4.8" })
+    ).toEqual({ binary: "opencode", args: [] });
+    const spawn = buildAgentArgs("opencode", {
+      model: "opus",
+      autoApprove: true,
+      initialPrompt: "refactor this",
+      sessionId: "sess-1",
+      parentSessionId: "parent-1",
+    });
+    expect(spawn).toEqual({
+      binary: "opencode",
+      args: ["--auto", "--prompt", "refactor this"],
+    });
+    expect(spawn.args).not.toContain("--model");
+    expect(spawn.args).not.toContain("opus");
+  });
+});
+
+describe("buildAgentArgs — FreeHand passes env var NAMES, never secret values in argv", () => {
+  const ENV_KEYS = [
+    "KIMI_API_KEY",
+    "GLM_API_KEY",
+    "ALI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENAI_API_KEY",
+  ] as const;
+
+  it("never emits API key values even when key env vars are set in the environment", () => {
+    const saved = new Map<string, string | undefined>();
+    const canaryFor = (k: string) => `sk-secret-CANARY-VALUE-${k}-9f8e7d6c5b`;
+    const secrets = ENV_KEYS.map(canaryFor);
+    for (const k of ENV_KEYS) {
+      saved.set(k, process.env[k]);
+      process.env[k] = canaryFor(k);
+    }
+    try {
+      const cases: Array<[string, string[], string]> = [
+        [
+          "kimi:k3.1-pro[1m]",
+          [
+            "--provider",
+            "anthropic",
+            "--api-base",
+            "https://api.kimi.ai/coding/",
+            "--api-key-env",
+            "KIMI_API_KEY",
+            "--model",
+            "k3.1-pro[1m]",
+          ],
+          "KIMI_API_KEY",
+        ],
+        [
+          "glm:glm-5.4[1m]",
+          [
+            "--provider",
+            "anthropic",
+            "--api-base",
+            "https://api.z.ai/api/anthropic",
+            "--api-key-env",
+            "GLM_API_KEY",
+            "--model",
+            "glm-5.4[1m]",
+          ],
+          "GLM_API_KEY",
+        ],
+        [
+          "ali:auto",
+          [
+            "--provider",
+            "anthropic",
+            "--api-base",
+            "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic",
+            "--api-key-env",
+            "ALI_API_KEY",
+            "--model",
+            "auto",
+          ],
+          "ALI_API_KEY",
+        ],
+        [
+          "glm-5.4",
+          [
+            "--provider",
+            "openai-chat",
+            "--api-base",
+            "https://api.z.ai/api/coding/paas/v4",
+            "--api-key-env",
+            "GLM_API_KEY",
+            "--model",
+            "glm-5.4",
+          ],
+          "GLM_API_KEY",
+        ],
+      ];
+      for (const [model, expectedArgs, envName] of cases) {
+        const spawn = buildAgentArgs("freehand", {
+          model,
+          initialPrompt: secrets[0],
+        });
+        expect(spawn).toEqual({ binary: "freehand", args: expectedArgs });
+        expect(spawn.args).not.toContain("KIMI_API_KEY=");
+        for (const arg of spawn.args) {
+          expect(arg).not.toContain("--api-key=");
+          for (const secret of secrets) {
+            expect(arg).not.toContain(secret);
+          }
+          expect(arg.includes("=")).toBe(false); // env NAME only, never NAME=value
+        }
+        const flagIdx = spawn.args.indexOf("--api-key-env");
+        expect(flagIdx).toBeGreaterThanOrEqual(0);
+        expect(spawn.args[flagIdx + 1]).toBe(envName);
+        expect(spawnToShellCommand(spawn)).not.toContain(canaryFor(envName));
+      }
+
+      // Stoa does not read key values at all: clearing the env vars yields
+      // byte-identical argv (names stay, values never enter the builder).
+      for (const k of ENV_KEYS) delete process.env[k];
+      for (const [model, expectedArgs] of cases) {
+        expect(buildAgentArgs("freehand", { model }).args).toEqual(
+          expectedArgs
+        );
+      }
+    } finally {
+      for (const k of ENV_KEYS) {
+        const v = saved.get(k);
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+});
+
 describe("shellQuoteArg — tmux exec quoting for conductor tokens", () => {
   it("passes word-safe tokens through unquoted", () => {
     expect(shellQuoteArg("-c")).toBe("-c");

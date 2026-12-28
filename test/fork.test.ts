@@ -80,6 +80,50 @@ describe("buildForkSeed", () => {
     expect(seed).toContain("RECENT-TAIL"); // the end is kept
     expect(seed).not.toContain("OLDOLD"); // the start is dropped
   });
+
+  // True when any UTF-16 surrogate appears without its pair.
+  function hasLoneSurrogate(s: string): boolean {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff) {
+        const next = s.charCodeAt(i + 1);
+        if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+        i++;
+      } else if (c >= 0xdc00 && c <= 0xdfff) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  it.each(["a", "parent", "a-parent-with-a-longer-name"])(
+    "caps the COMPLETE seed including wrapper at %s FORK_SEED_MAX_LENGTH UTF-16 units (long ASCII)",
+    (parentName) => {
+      const huge =
+        "OLD-BLOCK\n".repeat(2000) + "x".repeat(40_000) + "RECENT-END";
+      const seed = buildForkSeed(huge, parentName);
+      expect(seed.length).toBeLessThanOrEqual(FORK_SEED_MAX_LENGTH);
+      expect(seed.length).toBe(FORK_SEED_MAX_LENGTH); // tight tail budget for ASCII
+      expect(seed).toContain("RECENT-END");
+      expect(seed).not.toContain("OLD-BLOCK");
+      expect(seed.startsWith("This session was forked from")).toBe(true);
+      expect(seed.endsWith("----- end transcript -----")).toBe(true);
+    }
+  );
+
+  it("caps emoji-heavy scrollback by UTF-16 units without splitting surrogate pairs", () => {
+    // 12,000 emoji = 12,000 code points but 24,000 UTF-16 code units: a naive
+    // code-point slice of -16,000 keeps all 24,000 UTF-16 units and overflows.
+    const emojiScrollback =
+      "OLD-START\n" + "🚀".repeat(12_000) + "RECENT🚀TAIL";
+    const seed = buildForkSeed(emojiScrollback, "parent");
+    expect(seed.length).toBeLessThanOrEqual(FORK_SEED_MAX_LENGTH);
+    expect(seed.length).toBeGreaterThan(FORK_SEED_MAX_LENGTH - 100); // used the budget
+    expect(hasLoneSurrogate(seed)).toBe(false);
+    expect(seed).toContain("RECENT🚀TAIL");
+    expect(seed).not.toContain("OLD-START");
+    expect(seed.endsWith("----- end transcript -----")).toBe(true);
+  });
 });
 
 describe("resolveNativeForkParentId (#8 — re-attach before first turn)", () => {

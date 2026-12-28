@@ -123,10 +123,10 @@ export function defaultInteractiveShell(): string {
  * single process suffices. On Windows an agent CLI is launched through a `.cmd`
  * shim under a `cmd.exe` (or conpty) wrapper — killing only the wrapper orphans
  * the shim → node → agent descendants, which keep running. `taskkill /T` reaps the
- * whole tree, `/F` forces it (SIGTERM is unreliable for `.cmd` shims). POSIX kills
- * the process group via a plain kill, so it returns null. The SINGLE source for
- * the tree-kill argv — used by the pty session and other server callers so they
- * can't drift. Pure → tested.
+ * whole tree, `/F` forces it (SIGTERM is unreliable for `.cmd` shims). POSIX has
+ * no taskkill equivalent (PtySession handles group + descendant kill directly),
+ * so it returns null. Used by the pty session so Windows tree-kill argv stays in
+ * one place. Pure → tested.
  */
 export function killTreeArgs(pid: number, onWindows: boolean): string[] | null {
   return onWindows ? ["taskkill", "/PID", String(pid), "/T", "/F"] : null;

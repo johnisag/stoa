@@ -196,8 +196,10 @@ Creating a fresh worktree or attaching to an existing one happens through
   inside Stoa's managed worktrees directory (`~/.stoa/worktrees`) and returns
   enriched rows:
   `{ path, branch, projectId, projectName, attached, sessionId, sessionName, dirty, ahead, behind, owned }`.
-  `projectId`/`projectName` here identify the main repository root path (or `""`)
-  and its basename; `owned` is a boolean (`true` only when backed by an
+  `projectId` here is the main repository root path (or `""`) and `projectName`
+  its basename, falling back to the worktrees-root directory entry name
+  (`entry.name`) when `getMainRepoPath` cannot resolve a main repository;
+  `owned` is a boolean (`true` only when backed by an
   `owned = 1` DB row); `attached` is true when any session references the
   worktree by `worktree_id`, `worktree_path`, `working_directory`, or
   `current_directory` (including subdirectories). `dirty` is an advisory
@@ -229,9 +231,10 @@ Creating a fresh worktree or attaching to an existing one happens through
     non-file/non-dir entries, or >100,000 walk entries; non-detached branch HEAD
     on safe branch name with `rev-parse` SHA and at least one resolvable base
     commit (`main`/`master`/default branch refs and `origin/` refs) and HEAD
-    proven ancestor of a base via `merge-base --is-ancestor` (exit 0; any exit
-    code other than 1 refuses `409`). Refusals return `400` or `409`; unexpected
-    errors return `500`.
+    proven ancestor of at least one base via `merge-base --is-ancestor`: exit `0`
+    on any base proves merged, exit `1` on every base refuses `409`, and any
+    other/uncertain exit or error code also refuses `409`. Refusals return `400`
+    or `409`; unexpected errors return `500`.
   - Runs non-force `git worktree remove -- <canonicalPath>` (`409` and keeps
     worktree on failure), refuses if directory remains (`409`), runs best-effort
     `git worktree prune`, and deletes the DB `worktrees` row. If `deleteBranch`
@@ -315,9 +318,12 @@ and only applies to providers with a verified bypass flag.
     `projectId` moves it to an existing project whose root contains the
     session's cwd and worktree path (`400` unknown/non-string project, `403`
     outside it), without auto-registering.
-  - `workingDirectory` must exist as a directory (`400`) and is realpath-contained
-    against the target project root (or home when unfiled/unfiling → `403`
-    outside). Changing only `workingDirectory` on a non-worktree agent session
+  - `workingDirectory` must be a non-empty NUL-free string (`400` otherwise) and
+    is realpath-contained against the target project root (or home when
+    unfiled/unfiling). A nonexistent `workingDirectory` fails `realpath` in
+    `resolveRealSandboxedPath` and returns `403` (as does a path outside that
+    root); an existing path that is not a directory returns `400`. Changing only
+    `workingDirectory` on a non-worktree agent session
     (not `shell`) can re-file it to the destination folder's project while
     keeping the requested folder as cwd. `404` unknown session, `409` while a
     deletion is in progress.
@@ -497,10 +503,13 @@ never host-local ad-hoc offsets. Unknown fields inside `schedule` are rejected.
   `task.nextRunAt` is `null` whenever `enabled` is false (`wireTask` maps
   disabled rows to `nextRunAt: null`), while the stored `next_run_at` column is
   left as-is until resume or cadence advance.
-- **Resume** preflights target availability (`404 TARGET_UNAVAILABLE` if gone)
-  and re-arms the next future instant from now without replaying missed
-  backlog. A spent `once` rule has no future instant and stays disabled
-  (`enabled: false`, `nextRunAt: null`).
+- **Resume** preflights target availability (`404 TARGET_UNAVAILABLE` if gone),
+  and when resuming a disabled `queue_prompt` task enforces the same
+  100-enabled-per-session cap before any write (`422 INVALID_SCHEDULE` above
+  cap with zero mutation; an already-enabled task's idempotent resume skips the
+  cap check and is allowed). It re-arms the next future instant from now
+  without replaying missed backlog. A spent `once` rule has no future instant
+  and stays disabled (`enabled: false`, `nextRunAt: null`).
 - **Run now** creates a manual occurrence at the current version without
   changing `enabled` or the cadence (`next_run_at` column unchanged; works while
   paused). It refuses overlap with an active (`dispatching`) occurrence of the
@@ -577,17 +586,17 @@ List endpoints accept `?limit=&offset=` (default limit 50, max 100) and return
 `ScheduleValidationError` / `ScheduleConflictError` follows the codes in
 [Errors](#errors).
 
-| Endpoint                                         | Body                                                                                                                                 | Response                                                                                                              |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/tasks`                                 | —                                                                                                                                    | `200 { tasks: TaskDefinition[], nextOffset: number \| null }` — enabled first, then soonest `nextRunAt`               |
-| `POST /api/tasks`                                | `{ name?, enabled?, action, schedule, timezone?, missedPolicy? }`                                                                    | `201 { task: TaskDefinition }`                                                                                        |
-| `GET /api/tasks/[id]`                            | —                                                                                                                                    | `200 { task }`; `404 { error: "not found" }`                                                                          |
-| `PATCH /api/tasks/[id]`                          | Any of `{ name?, enabled?, action?, schedule?, timezone?, missedPolicy?, version? }` (merged over current definition; no other keys) | `200 { task }`; `404` unknown                                                                                         |
-| `DELETE /api/tasks/[id]`                         | —                                                                                                                                    | `200 { removed: true }` — permanently deletes task and cascades its occurrence history; `404` unknown                 |
-| `POST /api/tasks/[id]/pause`                     | Optional `{ version? }`                                                                                                              | `200 { task }` — `enabled: false`, wire `nextRunAt: null`, future timer fires stop; running work is untouched         |
-| `POST /api/tasks/[id]/resume`                    | Optional `{ version? }`                                                                                                              | `200 { task }` — re-arms next future instant from now; `404 TARGET_UNAVAILABLE` if target session/project is gone     |
-| `POST /api/tasks/[id]/run`                       | Optional `{ idempotencyKey?, version? }`                                                                                             | `201 { occurrence, created: true }`; `200 { occurrence, created: false }` on replay                                   |
-| `GET /api/tasks/[id]/occurrences?limit=&offset=` | —                                                                                                                                    | `200 { occurrences: TaskOccurrence[], nextOffset: number \| null }` — newest `scheduledFor` first; `404` unknown task |
+| Endpoint                                         | Body                                                                                                                                 | Response                                                                                                                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/tasks`                                 | —                                                                                                                                    | `200 { tasks: TaskDefinition[], nextOffset: number \| null }` — enabled first, then soonest `nextRunAt`                                                                                                           |
+| `POST /api/tasks`                                | `{ name?, enabled?, action, schedule, timezone?, missedPolicy? }`                                                                    | `201 { task: TaskDefinition }`                                                                                                                                                                                    |
+| `GET /api/tasks/[id]`                            | —                                                                                                                                    | `200 { task }`; `404 { error: "not found" }`                                                                                                                                                                      |
+| `PATCH /api/tasks/[id]`                          | Any of `{ name?, enabled?, action?, schedule?, timezone?, missedPolicy?, version? }` (merged over current definition; no other keys) | `200 { task }`; `404` unknown                                                                                                                                                                                     |
+| `DELETE /api/tasks/[id]`                         | —                                                                                                                                    | `200 { removed: true }` — permanently deletes task and cascades its occurrence history; `404` unknown                                                                                                             |
+| `POST /api/tasks/[id]/pause`                     | Optional `{ version? }`                                                                                                              | `200 { task }` — `enabled: false`, wire `nextRunAt: null`, future timer fires stop; running work is untouched                                                                                                     |
+| `POST /api/tasks/[id]/resume`                    | Optional `{ version? }`                                                                                                              | `200 { task }` — re-arms next future instant from now; `404 TARGET_UNAVAILABLE` if target session/project is gone; `422 INVALID_SCHEDULE` when enabling a disabled `queue_prompt` task at the 100-per-session cap |
+| `POST /api/tasks/[id]/run`                       | Optional `{ idempotencyKey?, version? }`                                                                                             | `201 { occurrence, created: true }`; `200 { occurrence, created: false }` on replay                                                                                                                               |
+| `GET /api/tasks/[id]/occurrences?limit=&offset=` | —                                                                                                                                    | `200 { occurrences: TaskOccurrence[], nextOffset: number \| null }` — newest `scheduledFor` first; `404` unknown task                                                                                             |
 
 Route specifics:
 
@@ -601,7 +610,12 @@ Route specifics:
   while the 100-enabled-`queue_prompt`-tasks-per-target-session cap (`422` above
   cap) applies only when `enabled: true`. `PATCH` preflights target when enabling
   or changing action on an enabled task (`next.enabled && (row.enabled !== 1 ||
-next.actionChanged)`) and applies the cap on enable or target-session change.
+next.actionChanged)`) and applies the cap on enable, on switching an already-enabled task from another action kind into `queue_prompt`, or on target-session change while enabled and `queue_prompt`.
+  `resume` (`resumeTask`) enforces the same cap only when resuming a disabled
+  task (`row.enabled !== 1`) with a `queue_prompt` action — after version and
+  target checks and before the SQL update, so a cap refusal throws
+  `422 INVALID_SCHEDULE` with zero mutation; resuming an already-enabled task
+  is idempotent and skips the cap check.
   Note `pause`/`resume`/`run` ignore unknown extra keys in their optional body
   (they read only `version` and, for `run`, `idempotencyKey`).
 - **`pause` / `resume` / `run`:** `version` in the body is optional (`422` if
@@ -628,26 +642,32 @@ path check and still refuses Stoa authority files). `FileNode` is
   children only, with **no preloaded `children` arrays** on directories.
   Only `node_modules`, `.git`, `.venv`, and `venv` are excluded — dotfiles,
   `.env` files, and build output remain visible. Response:
-  `{ files: FileNode[], path }`. Errors: `400` missing `path`, `403` outside
-  allowed roots. Optional query params:
+  `{ files: FileNode[], path }`. Errors: `400` missing `path`; `403` outside
+  allowed roots, protected Stoa state, or nonexistent target (realpath `ENOENT`
+  in `resolveRealSandboxedPath`); `500` on root permission/read failures after
+  realpath containment succeeds. Optional query params:
   - `recursive=true` and `depth` (integer 1–8, default 2): bounded recursion
     for filename/path search; recursion never follows directory symlinks or
     junctions and is entry-capped.
   - `browse=true` (admin `requireAdmin`): shallow folder-picker listing mode
     (`recursive` forced false even if `recursive=true` is sent) that relaxes the
     workspace-root check to navigate to a new project folder using lexical
-    `resolveSandboxedPath` (protected Stoa authority files still refused);
-    returns directory listings only — never file contents. Root `ENOENT`
-    returns `{ files: [], path }` after realpath checks; root permission/read
-    errors surface `500` rather than a fake empty `200` (except browse paths
-    where `listDirectory` ENOENT yields `[]`).
+    `resolveSandboxedPath`, while explicitly re-applying
+    `isProtectedStoaAuthorityPath(resolved)` in the route (`403` `Path is inside
+Stoa's own state` for Stoa's authority store, including `$STOA_HOME` outside
+    exempt `repo`/`worktrees` subtrees — protected state is not relaxed);
+    returns directory listings only — never file contents. Here root `ENOENT`
+    in `listDirectory` yields `{ files: [], path }`, and root permission/read
+    errors surface `500` rather than a fake empty `200`.
 - **`GET /api/files/content?path=...`** (admin `requireAdmin`) — read a UTF-8 text file inside
   allowed roots (1 MiB cap). Response `{ content, isBinary, size, path }`:
   binary files return `isBinary: true` and a short placeholder notice, and
   files above 1 MiB return a size-limit notice with `isBinary: false` and no
   partial file bytes. Errors: `400` missing/NUL `path`, `403` outside allowed
-  roots or protected state, `500` missing file/directory/non-regular file read.
-- **`POST /api/files/content`** — write or create a UTF-8 text file (the only
+  roots, protected state, or a nonexistent file (`realpath` `ENOENT` in
+  `resolveRealSandboxedPath`), `500` directory/non-regular file or read failure
+  after realpath containment succeeds.
+- **`POST /api/files/content`** (admin `requireAdmin`) — write or create a UTF-8 text file (the only
   workspace file mutation; no rename, delete, or mkdir endpoints). Body
   `{ path, content }` (`content` string, max 1 MiB UTF-8 bytes). New targets are
   checked via `resolveRealSandboxedWritePath` (nearest existing realpath
@@ -655,15 +675,20 @@ path check and still refuses Stoa authority files). `FileNode` is
   `path` or non-string `content`, `403` outside allowed roots/protected state,
   `500` oversized (`>1 MiB`) content or write failure — size is checked before
   `writeFileSync`, so oversized writes never touch the target file and missing
-  parent directories are never created. (Server auth gate applies; this handler
-  relies on server auth rather than an in-route `requireAdmin` call.)
+  parent directories are never created. This handler calls `requireAdmin`
+  in-route (returning `403` without admin scope) in addition to `server.ts`
+  token auth.
 - **`GET /api/files/roots`** (admin) → `{ roots, separator }`: filesystem roots
   for the folder picker (existing drive letters like `C:\` on Windows, `["/"]`
   on POSIX) and the OS path separator.
 - **`POST /api/files/upload-temp`** (admin) — terminal image paste/drop temp
-  sink. Body `{ base64, mimeType, filename? }`: allowlisted image MIME types
-  only, at most 5 MiB decoded (`413` above cap). Writes with exclusive-create
-  into the OS temp `stoa-screenshots` directory and returns `{ path }`.
+  sink. Body `{ base64, mimeType?, filename? }`: `mimeType` is optional — omitted
+  or empty defaults to `png` (`validateUploadMimeType`); non-empty values must be
+  allowlisted image MIME types (`image/png`, `image/jpeg`, `image/webp`,
+  `image/gif`, lowercased and trimmed). Missing, empty, or non-string `base64` or a
+  disallowed non-empty `mimeType` returns `400`; over 5 MiB decoded (or above the
+  base64 length pre-check) returns `413`. Writes with exclusive-create into the
+  OS temp `stoa-screenshots` directory and returns `{ path }`.
 
 ### Code search (`/api/code-search`)
 
@@ -676,17 +701,20 @@ path check and still refuses Stoa authority files). `FileNode` is
   `{ results: [{ file, line, column, matchText, lineText }], query, path, count, maxResults, truncated }`
   (`line` is 1-based; `column` is a 0-based character index in the cleaned
   `lineText` window; `lineText`/`matchText` are control-stripped and windowed to
-  ≤600 chars). Errors: `400` missing/blank query, query >500 chars, `filePattern`
-  > 200 chars, or NUL in params; `403` `path` outside allowed roots; `500`
-  > missing ripgrep binary, search timeout/output-limit kill, or other search
-  > failure (never disguised as `count: 0`). Ripgrep non-match (exit 1) returns
-  > `200` with `count: 0` and `results: []`. Ripgrep rejecting the query or glob
-  > (exit 2) returns `400` with a classified message (`Search pattern is not a
-valid regular expression`, `File glob is not valid`) — an unsearched workspace
-  > is never reported as an empty result set, and ripgrep's stderr (which carries
-  > in-tree absolute paths) is never echoed. `truncated` is `true` when the match
-  > budget was filled, so a short list is not presented as complete; the per-file
-  > `--max-count` bound equals `maxResults` rather than a fraction of it. Query parameters:
+  ≤600 chars). Errors: `400` missing/blank query, missing `path`, query >500
+  chars, `filePattern` over 200 chars, or NUL in params; `403` `path` outside
+  allowed roots, protected state, or nonexistent (`realpath` `ENOENT`); `500`
+  missing ripgrep binary, search timeout/signal/output-limit kill, spawn error,
+  or any other unclassified search failure. Ripgrep non-match (exit `1`) returns
+  `200` with `count: 0` and `results: []`. Ripgrep errors never return `200`
+  empty: classified pattern/glob rejections (`CodeSearchRejectedError` thrown on
+  non-`0`/`1` exits such as exit `2` when stderr indicates an invalid regex or
+  glob) return `400` with a classified message (`Search pattern is not a valid
+regular expression` or `File glob is not valid`), and ripgrep's stderr (which
+  carries in-tree absolute paths) is never echoed. `truncated` is `true` when
+  the match budget was filled (`rawMatches.length >= maxResults`), so a short
+  list is not presented as complete; the per-file `--max-count` bound equals
+  `maxResults` rather than a fraction of it. Query parameters:
   - `query` (required, non-blank, ≤500 chars, no NUL), `path` (required root);
   - `maxResults` (1–1000, default 100), `contextLines` (0–10, default 2);
   - `caseSensitive=true`, `fixedStrings=true` (literal string instead of regex);

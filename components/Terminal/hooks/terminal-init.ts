@@ -10,6 +10,7 @@ import { setupMobileEnterKey } from "./mobile-enter";
 import type { MobileCompositionSharedState } from "./mobile-enter";
 import { imageFilesFromClipboard } from "./terminal-image-paste";
 import { extractFileLineLinks } from "@/lib/terminal-links";
+import { copyTextWithFallback } from "../copy-selection";
 
 export interface TerminalInstance {
   term: XTerm;
@@ -40,6 +41,15 @@ const mobileInputTeardowns = new WeakMap<XTerm, () => void>();
 
 /** Open-composition state shared with `setupMobileEnterKey` across rotation. */
 type CompositionTrackingState = MobileCompositionSharedState;
+
+function setCompositionOpen(
+  state: CompositionTrackingState,
+  isOpen: boolean
+): void {
+  state.isComposing = isOpen;
+  state.pendingComposingEnter = false;
+  state.compositionCommitNewline = false;
+}
 
 const compositionTrackingByTerm = new WeakMap<
   XTerm,
@@ -116,7 +126,7 @@ function reconcileCompositionBeforePaste(
   }
   helper._compositionPosition = { start: 0, end: 0 };
   helper._dataAlreadySent = "";
-  state.isComposing = false;
+  setCompositionOpen(state, false);
 }
 
 /**
@@ -130,14 +140,21 @@ function setupCompositionPasteBridge(
 ): () => void {
   const root = term.element ?? container;
   const onCompositionStart = () => {
-    state.isComposing = true;
+    setCompositionOpen(state, true);
   };
   const onCompositionEnd = (event: Event) => {
     const helper = getCompositionHelper(term);
-    state.isComposing = false;
+    setCompositionOpen(state, false);
     // compositionend on an already-closed xterm composition must not queue a
     // deferred substring read over whatever was typed afterwards.
     if (helper && !helper.isComposing) event.stopPropagation();
+  };
+  const onBlur = (event: FocusEvent) => {
+    if (event.target !== findHelperTextarea(term, container)) return;
+    // Blur can implicitly cancel composition without compositionend. This
+    // persistent bridge must reconcile even while the mobile normalizer is
+    // detached on the desktop side of a responsive crossing.
+    setCompositionOpen(state, false);
   };
   const onPaste = (event: ClipboardEvent) => {
     if (
@@ -159,6 +176,7 @@ function setupCompositionPasteBridge(
 
   root.addEventListener("compositionstart", onCompositionStart, true);
   root.addEventListener("compositionend", onCompositionEnd, true);
+  root.addEventListener("blur", onBlur, true);
   root.addEventListener("paste", onPaste, true);
 
   const hadOwnPaste = Object.prototype.hasOwnProperty.call(term, "paste");
@@ -180,12 +198,13 @@ function setupCompositionPasteBridge(
   return () => {
     root.removeEventListener("compositionstart", onCompositionStart, true);
     root.removeEventListener("compositionend", onCompositionEnd, true);
+    root.removeEventListener("blur", onBlur, true);
     root.removeEventListener("paste", onPaste, true);
     if (term.paste === wrappedPaste) {
       if (hadOwnPaste) term.paste = originalPaste;
       else delete (term as unknown as { paste?: unknown }).paste;
     }
-    state.isComposing = false;
+    setCompositionOpen(state, false);
   };
 }
 
@@ -233,12 +252,12 @@ function syncMobileInput(
 
     // term.input sends data straight to the pty; term.paste applies xterm's
     // bracketed-paste/newline semantics for multi-line IME commits.
-    // Seed from xterm's own CompositionHelper so composition events that ended
-    // while the normalizer was detached on the desktop side of a rotation are
-    // not resurrected into a stale `true` (or missed) shared flag.
+    // The persistent bridge observes composition start/end/blur even while this
+    // normalizer is detached. Xterm may close a tracked composition, but its
+    // stale blur state must never resurrect one the bridge already closed.
     const tracking = getCompositionTracking(term);
     tracking.isComposing =
-      getCompositionHelper(term)?.isComposing ?? tracking.isComposing;
+      tracking.isComposing && (getCompositionHelper(term)?.isComposing ?? true);
     const cleanupEnter = setupMobileEnterKey(
       textarea,
       (data) => term.input(data),
@@ -346,30 +365,6 @@ export function createTerminal(
 
   fitAddon.fit();
 
-  // Helper to copy text to clipboard with fallback
-  const copyToClipboard = (text: string) => {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => {
-        // Fallback if clipboard API fails
-        execCommandCopy(text);
-      });
-    } else {
-      // Fallback for non-secure contexts
-      execCommandCopy(text);
-    }
-  };
-
-  const execCommandCopy = (text: string) => {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    document.execCommand("copy");
-    document.body.removeChild(textarea);
-  };
-
   // Handle Cmd+A and Cmd+C via document event listener (more reliable than attachCustomKeyEventHandler)
   const handleKeyDown = (event: KeyboardEvent) => {
     // Only handle when terminal is focused (xterm creates its textarea inside the container)
@@ -385,13 +380,15 @@ export function createTerminal(
       return;
     }
 
-    // Cmd+C (macOS) / Ctrl+C for copy when text is selected
+    // Cmd+C (macOS) / Ctrl+C for copy when text is selected. Non-empty selection
+    // copies once with ZERO pty bytes; empty selection is left untouched so
+    // xterm's own key handler sends Ctrl+C (\x03 interrupt) as usual.
     if ((event.metaKey || event.ctrlKey) && key === "c") {
       const selection = term.getSelection();
       if (selection) {
         event.preventDefault();
         event.stopPropagation();
-        copyToClipboard(selection);
+        void copyTextWithFallback(selection);
       }
     }
   };

@@ -95,7 +95,6 @@ test.describe("terminal stream, read route, and multiple viewers", () => {
     browser,
     sandbox,
     wsCapture,
-    api,
     baseURL,
   }) => {
     assertIsolatedConfig(baseURL);

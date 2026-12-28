@@ -11,7 +11,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ViewKind } from "@/lib/panes";
-import { formatChord, isMacPlatform } from "@/lib/keybindings";
 import { cn } from "@/lib/utils";
 
 /**
@@ -111,7 +110,6 @@ export function PrimaryNav({
   fallbackHandlers?: PrimaryNavHandlers;
 }) {
   const { handlers: ctxHandlers, activeView } = usePrimaryNav();
-  const isMac = isMacPlatform();
 
   return (
     <nav
@@ -136,14 +134,6 @@ export function PrimaryNav({
           >
             <Icon className="text-muted-foreground h-4 w-4 shrink-0" />
             {item.label}
-            {item.id === "search" && (
-              <span
-                aria-hidden="true"
-                className="text-muted-foreground ml-auto hidden text-xs md:inline"
-              >
-                {formatChord("mod+k", isMac)}
-              </span>
-            )}
           </button>
         );
       })}

@@ -829,3 +829,109 @@ describe("client overflow close (no error/exit frame) — reconnects instead of 
     expect(attaches2.some((m) => m.spawn?.cwd === "C:/work-b")).toBe(true);
   });
 });
+
+describe("post-exit socket reconnect sends no spawn; explicit relaunch sends one attach with spawn", () => {
+  let OrigWS: unknown;
+  let cleanupHook: (() => void) | null = null;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    term.reset.mockReset();
+    term.write.mockReset();
+    term.write.mockImplementation((_d: string, cb?: () => void) => cb?.());
+    term.buffer.active.getLine = () => null;
+    OrigWS = (globalThis as { WebSocket?: unknown }).WebSocket;
+    (globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket;
+  });
+
+  afterEach(() => {
+    cleanupHook?.();
+    cleanupHook = null;
+    (globalThis as { WebSocket?: unknown }).WebSocket = OrigWS;
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("after process exit, close/backoff/manual reconnect create zero sockets and send zero spawn; relaunch spawns once via one attach frame", () => {
+    const terminalRef = { current: document.createElement("div") };
+    const hook = renderHook(() =>
+      useTerminalConnection({ terminalRef, isMobile: false, theme: "dark" })
+    );
+    cleanupHook = () => {
+      try {
+        hook.unmount();
+      } catch {
+        /* already unmounted */
+      }
+    };
+    act(() => {
+      vi.advanceTimersByTime(200); // rAF init + effects
+    });
+    const ws1 = FakeWebSocket.instances[0];
+    act(() => {
+      ws1.readyState = FakeWebSocket.OPEN;
+      ws1.onopen?.();
+    });
+
+    const spawn = {
+      binary: "claude",
+      args: ["--dangerously-skip-permissions", "--model", "opus"],
+      cwd: "work-dir",
+    };
+    act(() => {
+      hook.result.current.attachSession({ key: "session-exit", spawn });
+    });
+    const framesOn = (ws: FakeWebSocket) => ws.sent.map((s) => JSON.parse(s));
+    expect(framesOn(ws1).filter((m) => m.type === "attach")).toHaveLength(1);
+
+    // Process exits and exit frame flushes: ended gate is set.
+    act(() => {
+      ws1.onmessage?.({ data: JSON.stringify({ type: "exit", code: 1 }) });
+    });
+    expect(hook.result.current.sessionEnded).toBe(true);
+
+    // (a) Manual reconnect tap on the still-open socket: no new attach/spawn.
+    act(() => {
+      hook.result.current.reconnect();
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    // (b) Socket drops AFTER exit: close handler + backoff timer + manual tap
+    // all stay suppressed — no new WebSocket, no attach/spawn frames sent.
+    act(() => {
+      ws1.readyState = FakeWebSocket.CLOSED;
+      ws1.onclose?.();
+      vi.advanceTimersByTime(60_000);
+      hook.result.current.reconnect();
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const ws1AttachesAfterExit = framesOn(ws1).filter(
+      (m) => m.type === "attach"
+    );
+    expect(ws1AttachesAfterExit).toHaveLength(1); // still ONLY the pre-exit attach
+    expect(hook.result.current.sessionEnded).toBe(true);
+
+    // (c) Explicit relaunch with socket closed: opens ONE fresh socket and, once
+    // open, sends EXACTLY ONE attach frame carrying the exact launch spawn.
+    act(() => {
+      hook.result.current.relaunch();
+    });
+    expect(hook.result.current.sessionEnded).toBe(false);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const ws2 = FakeWebSocket.instances[1];
+    act(() => {
+      ws2.readyState = FakeWebSocket.OPEN;
+      ws2.onopen?.();
+    });
+    const ws2Attaches = framesOn(ws2).filter((m) => m.type === "attach");
+    expect(ws2Attaches).toHaveLength(1);
+    expect(ws2Attaches[0]).toMatchObject({
+      type: "attach",
+      key: "session-exit",
+    });
+    expect(ws2Attaches[0].spawn).toEqual(spawn);
+  });
+});

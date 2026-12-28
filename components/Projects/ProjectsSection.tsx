@@ -1,6 +1,13 @@
 "use client";
 
-import { useMemo, useCallback, useState, useEffect, useRef } from "react";
+import {
+  useMemo,
+  useCallback,
+  useState,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
 import { useSnapshot } from "valtio";
 import { Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -13,6 +20,121 @@ import type { Project } from "@/lib/projects";
 import type { RateLimitState } from "@/lib/rate-limit";
 
 const UNFILED_CAP_KEY = "__unfiled__";
+const HIDDEN_ANCESTOR = "[inert], [hidden], [aria-hidden='true']";
+const RECOVERY_RETRY_MS = 50;
+const RECOVERY_MAX_ATTEMPTS = 20; // 20 * 50ms = 1s window, well past 200ms exit.
+
+// Radix dialogs keep their DOM (and focus) mounted during their 200ms exit
+// animation, and hidden view panes use CSS `hidden` (display: none), not the
+// hidden attribute. Check computed display up the tree so focus never lands in
+// a hidden pane.
+function isHiddenFocusTarget(el: HTMLElement): boolean {
+  if (el.closest(HIDDEN_ANCESTOR)) return true;
+  if (typeof window.getComputedStyle !== "function") return false;
+  for (let node: HTMLElement | null = el; node; node = node.parentElement) {
+    if (window.getComputedStyle(node).display === "none") return true;
+  }
+  return false;
+}
+
+/**
+ * Moves focus to the next neighbor's Actions trigger (or the previous one when
+ * the tail was deleted, or the list container when none remain) after a focused
+ * project's row was removed. Retries while a closing dialog's exit animation
+ * still holds focus; stops immediately once focus lands or another owner takes
+ * it. Returns a cancel function.
+ */
+function startProjectFocusRecovery(
+  sectionRef: React.RefObject<HTMLDivElement | null>,
+  rowRefs: React.RefObject<Map<string, HTMLDivElement>>,
+  currentIdsRef: React.RefObject<string[]>,
+  removedId: string,
+  prevIds: string[]
+): () => void {
+  let cancelled = false;
+  let attempts = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const cancel = () => {
+    cancelled = true;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+  const scheduleNextCheck = () => {
+    if (attempts++ >= RECOVERY_MAX_ATTEMPTS) {
+      cancel();
+      return;
+    }
+    timer = setTimeout(run, RECOVERY_RETRY_MS);
+  };
+
+  const run = () => {
+    if (cancelled) return;
+    const active = document.activeElement;
+    const activeDialogContent = active?.closest('[data-slot="dialog-content"]');
+    if (activeDialogContent) {
+      if (activeDialogContent.getAttribute("data-state") === "open") {
+        // An open dialog owns focus — never pull focus out of it.
+        cancel();
+        return;
+      }
+      // A closing dialog keeps focus until its exit animation unmounts it.
+      scheduleNextCheck();
+      return;
+    }
+    const focusIsUnsettled =
+      !active ||
+      active === document.body ||
+      active === document.documentElement;
+    if (!focusIsUnsettled && active !== sectionRef.current) {
+      // Another control took focus meanwhile — leave it alone.
+      cancel();
+      return;
+    }
+    if (
+      document.querySelector('[data-slot="dialog-content"][data-state="open"]')
+    ) {
+      scheduleNextCheck();
+      return;
+    }
+
+    const section = sectionRef.current;
+    if (!section || isHiddenFocusTarget(section)) {
+      cancel();
+      return;
+    }
+
+    // Nearest surviving neighbors in original order (next first, then previous
+    // walking backwards), falling back to the list container. Read currentIdsRef
+    // at each attempt so neighbors removed during the dialog exit don't mislead.
+    const removedIndex = prevIds.indexOf(removedId);
+    const neighborIds = [
+      ...prevIds.slice(removedIndex + 1),
+      ...prevIds.slice(0, removedIndex).reverse(),
+    ];
+    const currentIds = new Set(currentIdsRef.current);
+    const candidates: (HTMLElement | null | undefined)[] = neighborIds.map(
+      (id) =>
+        currentIds.has(id)
+          ? rowRefs.current
+              .get(id)
+              ?.querySelector<HTMLElement>("button[data-project-actions]")
+          : null
+    );
+    candidates.push(section);
+    for (const target of candidates) {
+      if (!target || isHiddenFocusTarget(target)) continue;
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) {
+        cancel();
+        return;
+      }
+    }
+    scheduleNextCheck();
+  };
+
+  run();
+  return cancel;
+}
 
 interface SessionStatus {
   sessionName: string;
@@ -154,6 +276,45 @@ export function ProjectsSection({
   const isPinned = (session: Session) =>
     session.id === focusPin || pinnedByState(session);
 
+  // Focus fallback when a project row that owned focus is deleted (its confirm
+  // opener and Actions trigger both unmount). Unrelated confirms or focus another
+  // control already took are never touched.
+  const panelIdPrefix = `project-sessions-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const sectionRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLDivElement>());
+  const lastFocusedProjectId = useRef<string | null>(null);
+  const prevProjectIdsRef = useRef<string[]>(projects.map((p) => p.id));
+  const currentIdsRef = useRef<string[]>(prevProjectIdsRef.current);
+  const recoveryCancelRef = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      recoveryCancelRef.current?.();
+      recoveryCancelRef.current = null;
+    },
+    []
+  );
+  useEffect(() => {
+    const prevIds = prevProjectIdsRef.current;
+    const nextIds = projects.map((p) => p.id);
+    prevProjectIdsRef.current = nextIds;
+    currentIdsRef.current = nextIds;
+    const nextSet = new Set(nextIds);
+    const removedIds = new Set(prevIds.filter((id) => !nextSet.has(id)));
+    const focusedId = lastFocusedProjectId.current;
+    if (removedIds.size === 0 || !focusedId || !removedIds.has(focusedId)) {
+      return;
+    }
+
+    recoveryCancelRef.current?.();
+    recoveryCancelRef.current = startProjectFocusRecovery(
+      sectionRef,
+      rowRefs,
+      currentIdsRef,
+      focusedId,
+      prevIds
+    );
+  });
+
   const renderSessionRows = (listSessions: Session[], sectionKey: string) => {
     const capped = capIdleSessions(listSessions, isPinned);
     for (const session of capped.visible) {
@@ -221,16 +382,52 @@ export function ProjectsSection({
   };
 
   return (
-    <div>
+    <div
+      ref={sectionRef}
+      role="group"
+      aria-label="Projects"
+      tabIndex={-1}
+      className="focus-visible:ring-ring/60 outline-none focus-visible:ring-2"
+    >
       {projects.map((project) => {
         const projectSessions = sessionsByProject[project.id] || [];
         const expanded = !collapsedIds.has(project.id);
+        // Instance-unique prefix: SessionList and ProjectsView can both mount
+        // ProjectsSection with the same projects at once.
+        const contentId = `${panelIdPrefix}-project-${project.id}`;
 
         return (
-          <div key={project.id} className="mt-2 first:mt-0">
+          <div
+            key={project.id}
+            ref={(el) => {
+              if (el) rowRefs.current.set(project.id, el);
+              else rowRefs.current.delete(project.id);
+            }}
+            className="mt-2 first:mt-0"
+            onFocus={() => {
+              lastFocusedProjectId.current = project.id;
+            }}
+            onPointerDownCapture={() => {
+              lastFocusedProjectId.current = project.id;
+            }}
+            onBlur={(event) => {
+              const next = event.relatedTarget;
+              if (!next || event.currentTarget.contains(next)) return;
+              // Focus crossing into a portal menu or dialog from this row still
+              // belongs to it; an unrelated control elsewhere releases it.
+              if (
+                next instanceof Element &&
+                next.closest('[role="menu"], [role="dialog"]')
+              ) {
+                return;
+              }
+              lastFocusedProjectId.current = null;
+            }}
+          >
             <ProjectCard
               project={project}
               expanded={expanded}
+              contentId={contentId}
               sessionCount={projectSessions.length}
               onToggleExpanded={() => toggleProjectCollapsed(project.id)}
               onEdit={
@@ -253,6 +450,7 @@ export function ProjectsSection({
             />
 
             <div
+              id={contentId}
               className={cn(
                 "grid transition-[grid-template-rows] duration-200 ease-out",
                 expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]"

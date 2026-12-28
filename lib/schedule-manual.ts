@@ -8,7 +8,10 @@
  *  - Works while PAUSED without changing `enabled`, `next_run_at` or `version`.
  *  - Refuses overlap with an active occurrence of the same task (409
  *    OVERLAP_CONFLICT with `activeOccurrenceId`), writing NO row.
- *  - Same `idempotencyKey` retry returns the existing row (`created: false`).
+ *  - Same `idempotencyKey` retry returns the existing row (`created: false`)
+ *    without target preflight or side effects, even if target later died.
+ *  - Tampered `target_json` (`actionHash` mismatch) never executes: commits ONE
+ *    terminal failed `ACTION_HASH_MISMATCH` occurrence and runs no side effect.
  */
 import { randomUUID } from "node:crypto";
 import { db } from "./db";
@@ -23,6 +26,7 @@ import {
 } from "./schedule-contract";
 import {
   actionFromTaskRecord,
+  computeActionHash,
   wireOccurrence,
   type TaskRecord,
 } from "./schedule-definition";
@@ -34,6 +38,7 @@ import {
   type ScheduleDispatchDeps,
 } from "./schedule-targets";
 import { executePlanned, insertOccurrence } from "./schedule-tick";
+import { broadcastServerEvent } from "./server-events";
 import {
   ScheduleConflictError,
   ScheduleOverlapError,
@@ -79,6 +84,17 @@ export interface RunTaskNowOptions {
   deps?: Partial<ScheduleDispatchDeps>;
 }
 
+function occurrenceResult(
+  occurrenceId: string,
+  created: boolean
+): { occurrence: TaskOccurrence; created: boolean } {
+  const finalRow = q.getOccurrence(db).get(occurrenceId) as
+    Parameters<typeof wireOccurrence>[0] | undefined;
+  const wire = finalRow ? wireOccurrence(finalRow) : null;
+  if (!wire) throw new ScheduleValidationError("occurrence not found", 404);
+  return { occurrence: wire, created };
+}
+
 export async function runTaskNow(
   id: string,
   opts: RunTaskNowOptions = {}
@@ -100,18 +116,21 @@ export async function runTaskNow(
     }
   }
 
+  const key = parseIdempotencyKey(opts.idempotencyKey);
+
+  // Replay of a committed manual run never re-preflights target availability or
+  // executes effects: the target session/project may have died or been deleted
+  // since the original run. Version conflict rules above still apply; brand-new
+  // runs (no matching key) preflight target availability inside the transaction
+  // AFTER the hash-mismatch guard.
+  const replay = q.getOccurrenceByKey(db).get(row.id, key) as
+    { id: string } | undefined;
+  if (replay) return occurrenceResult(replay.id, false);
+
   const action = actionFromTaskRecord(row);
   if (!action || !getTaskTargetHandler(action.kind)) {
     fieldError("task action is unknown or invalid");
   }
-  if (!isTargetAvailable(action)) {
-    throw new ScheduleValidationError(
-      targetUnavailableSummary(action),
-      404,
-      "TARGET_UNAVAILABLE"
-    );
-  }
-  const key = parseIdempotencyKey(opts.idempotencyKey);
 
   const planned = db.transaction(() => {
     const fresh = (q.getTask(db).get(id) as TaskRecord | undefined) ?? null;
@@ -139,13 +158,64 @@ export async function runTaskNow(
       if (Number.isFinite(maxMs) && maxMs >= scheduledMs)
         scheduledMs = maxMs + 1;
     }
+    const scheduledFor = iso(scheduledMs);
+
+    // Fail closed on tampered stored target just like timer dispatch: record ONE
+    // terminal failed occurrence, never run the handler or touch cadence/enabled.
+    if (
+      fresh.actionHash !== null &&
+      computeActionHash(action) !== fresh.actionHash
+    ) {
+      const occurrenceId = randomUUID();
+      insertOccurrence({
+        id: occurrenceId,
+        taskId: fresh.id,
+        version: fresh.version,
+        scheduledFor,
+        idempotencyKey: key,
+        status: "failed",
+        sessionId: action.kind === "queue_prompt" ? action.sessionId : null,
+        failureCode: "ACTION_HASH_MISMATCH",
+        errorSummary: "stored action hash does not match the definition",
+        actor: "operator",
+        nowMs,
+      });
+      q.touchTaskLastRun(db).run(
+        occurrenceId,
+        iso(nowMs),
+        iso(nowMs),
+        fresh.id
+      );
+      q.setTaskLastError(db).run(
+        "action hash mismatch — dispatch blocked",
+        iso(nowMs),
+        fresh.id
+      );
+      return {
+        created: true as const,
+        occurrenceId,
+        scheduledFor,
+        dispatch: false as const,
+      };
+    }
+
+    // New runs preflight target availability only AFTER the hash-mismatch guard
+    // so a tampered sessionId/projectId to a missing target still records one
+    // failed ACTION_HASH_MISMATCH row with zero effects rather than 404ing early.
+    if (!isTargetAvailable(action)) {
+      throw new ScheduleValidationError(
+        targetUnavailableSummary(action),
+        404,
+        "TARGET_UNAVAILABLE"
+      );
+    }
 
     const occurrenceId = randomUUID();
     insertOccurrence({
       id: occurrenceId,
       taskId: fresh.id,
       version: fresh.version,
-      scheduledFor: iso(scheduledMs),
+      scheduledFor,
       idempotencyKey: key,
       status: "dispatching",
       sessionId: action.kind === "queue_prompt" ? action.sessionId : null,
@@ -157,27 +227,32 @@ export async function runTaskNow(
     return {
       created: true as const,
       occurrenceId,
-      scheduledFor: iso(scheduledMs),
+      scheduledFor,
+      dispatch: true as const,
     };
   })();
 
   if (planned.created) {
-    await executePlanned(
-      row,
-      {
+    if (planned.dispatch) {
+      await executePlanned(
+        row,
+        {
+          occurrenceId: planned.occurrenceId,
+          action,
+          scheduledFor: planned.scheduledFor,
+        },
+        { ...realDeps(opts.nowMs), ...opts.deps }
+      );
+    } else {
+      broadcastServerEvent({
+        type: "task_changed",
+        taskId: id,
         occurrenceId: planned.occurrenceId,
-        action,
-        scheduledFor: planned.scheduledFor,
-      },
-      { ...realDeps(opts.nowMs), ...opts.deps }
-    );
+      });
+    }
   }
 
-  const finalRow = q.getOccurrence(db).get(planned.occurrenceId) as
-    Parameters<typeof wireOccurrence>[0] | undefined;
-  const wire = finalRow ? wireOccurrence(finalRow) : null;
-  if (!wire) throw new ScheduleValidationError("occurrence not found", 404);
-  return { occurrence: wire, created: planned.created };
+  return occurrenceResult(planned.occurrenceId, planned.created);
 }
 
 export function listTaskOccurrences(

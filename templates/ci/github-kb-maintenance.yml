@@ -1,0 +1,44 @@
+# KB maintenance — copy into .github/workflows/. Nightly + on demand: strict gates,
+# docs older than what they cover (--drift), and doctor (decay, outdated scaffolding,
+# retired leftovers). Red → ONE tracked issue, closed again on the first green night.
+name: kb-maintenance
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  kb-maintenance:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITLE: "KB maintenance: gates red"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: install kb-kit
+        run: |
+          echo "kb-kit is part of this repository: nothing to install"
+      - name: strict gates + drift + doctor
+        id: gates
+        continue-on-error: true
+        run: node tools/kb/bin/kb.mjs check --strict --drift && node tools/kb/bin/kb.mjs doctor
+      - name: open, update or close the maintenance issue
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          n="$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number')"
+          if [ "${{ steps.gates.outcome }}" = "success" ]; then
+            if [ -n "$n" ]; then gh issue close "$n" --comment "Green again on $(date -u +%F): $url"; fi
+          elif [ -n "$n" ]; then
+            gh issue comment "$n" --body "Still red on $(date -u +%F): $url"
+          else
+            gh issue create --title "$TITLE" --body "kb check --strict --drift / kb doctor failed on $(date -u +%F): $url — outdated scaffolding: run init --force with the project's kb-kit command; gate failures: fix the sources; drift: review each doc against what it covers, then update it."
+          fi
+      - if: steps.gates.outcome == 'failure'
+        run: exit 1

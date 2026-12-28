@@ -51,7 +51,12 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error("Error getting commit history:", error);
     return NextResponse.json(
-      { error: "Failed to get commit history" },
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Failed to get commit history",
+      },
       { status: 500 }
     );
   }

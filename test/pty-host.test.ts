@@ -1,12 +1,24 @@
-// Isolated daemon socket so this file's daemon doesn't collide with other
-// daemon-using test files running in parallel workers (global pipe/socket).
-process.env.STOA_PTY_HOST_NAME = "stoa-pty-host-test-host";
+// Unique per-process daemon socket so this suite never collides with another
+// worker, a parallel run, or a developer's running Stoa instance.
+import fs from "fs";
+import os from "os";
+import path from "path";
+import net from "net";
+import { execFileSync } from "child_process";
+
+process.env.STOA_PTY_HOST_NAME = "stoa-pty-h-" + process.pid;
 // Force the pty backend so the Tier-2→Tier-1 fallback contract below resolves a
 // pty backend on the POSIX CI runners too (default is tmux on macOS/Linux).
 process.env.STOA_BACKEND = "pty";
 // Disable the audit decorator so getSessionBackend() returns the raw backend
 // (the fallback test asserts the transport type directly, not through a wrapper).
 process.env.STOA_AUDIT = "0";
+
+const originalStoaHome = process.env.STOA_HOME;
+const isolatedStoaHome = fs.mkdtempSync(
+  path.join(os.tmpdir(), "stoa-pty-host-home-")
+);
+process.env.STOA_HOME = isolatedStoaHome;
 
 import {
   describe,
@@ -27,12 +39,18 @@ import { HostClient } from "@/lib/session-backend/pty/host-client";
 import {
   _resetRegistryForTests,
   getSession,
+  listSessions,
 } from "@/lib/session-backend/pty/registry";
 import {
   getSessionBackend,
   resetSessionBackend,
   usePtyHost,
 } from "@/lib/session-backend";
+import { getHostClient } from "@/lib/session-backend/pty/host-client";
+import { hostAddress } from "@/lib/session-backend/pty/protocol";
+import { isWindows } from "@/lib/platform";
+
+const trackedPids = new Set<number>();
 
 // The host runs in-process here; each HostClient connects over the real socket,
 // so this exercises the true IPC path. A fresh client simulates the web server
@@ -49,6 +67,7 @@ afterAll(async () => {
 });
 
 afterEach(async () => {
+  for (const s of listSessions()) trackedPids.add(s.pid);
   await _resetRegistryForTests();
 });
 
@@ -458,3 +477,181 @@ describe("Tier-2 daemon process guards (keep-alive)", () => {
 function client_close(c: HostClient) {
   c.close();
 }
+
+// ── Line 98: orphan-free daemon + PTY teardown and isolation assertions ───────
+
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const rparen = stat.lastIndexOf(")");
+      if (rparen >= 0 && /^\s*[ZX]/.test(stat.slice(rparen + 1))) return false;
+    } catch {
+      // Fall through.
+    }
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+async function waitForExitOfPids(pids: number[], ms: number): Promise<boolean> {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    if (pids.every((p) => !pidAlive(p))) return true;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return pids.every((p) => !pidAlive(p));
+}
+
+function killPidBestEffort(pid: number): void {
+  try {
+    if (isWindows) {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+        timeout: 5000,
+      });
+    } else {
+      process.kill(pid, "SIGKILL");
+    }
+  } catch {
+    // Already gone.
+  }
+}
+
+function persistentWorkerChildren(): Promise<number[]> {
+  const ppid = process.pid;
+  if (isWindows) {
+    const script = `Get-CimInstance Win32_Process -Filter "ParentProcessId = ${ppid}" | ForEach-Object { $_.ProcessId }`;
+    const sample = () => {
+      const out = execFileSync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", script],
+        {
+          encoding: "utf8",
+          windowsHide: true,
+          timeout: 8000,
+          maxBuffer: 1024 * 1024,
+        }
+      );
+      return new Set(
+        out
+          .split(/\r?\n/)
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isInteger(n) && n > 1 && n !== process.pid)
+      );
+    };
+    return (async () => {
+      const a = sample();
+      await new Promise((r) => setTimeout(r, 150));
+      const b = sample();
+      return [...a].filter((p) => b.has(p));
+    })();
+  }
+  const sample = () => {
+    const out = execFileSync("ps", ["-A", "-o", "pid=,ppid="], {
+      encoding: "utf8",
+      timeout: 3000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const set = new Set<number>();
+    for (const line of out.split(/\r?\n/)) {
+      const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+      if (!m) continue;
+      const pid = Number(m[1]);
+      const parent = Number(m[2]);
+      if (parent === ppid && pid > 1 && pid !== process.pid) set.add(pid);
+    }
+    return set;
+  };
+  return (async () => {
+    const a = sample();
+    await new Promise((r) => setTimeout(r, 120));
+    const b = sample();
+    return [...a].filter((p) => b.has(p));
+  })();
+}
+
+function canConnect(address: string, timeoutMs = 1500): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.createConnection(address);
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    timer.unref?.();
+    sock.once("connect", () => {
+      clearTimeout(timer);
+      finish(true);
+    });
+    sock.once("error", () => {
+      clearTimeout(timer);
+      finish(false);
+    });
+    sock.once("close", () => {
+      clearTimeout(timer);
+      finish(false);
+    });
+  });
+}
+
+describe("Daemon/PTY orphan teardown and isolation (line 98)", () => {
+  it("after full teardown: zero registry sessions, zero surviving PTY PIDs, zero worker child processes, daemon socket closed", async () => {
+    for (const s of listSessions()) trackedPids.add(s.pid);
+    await _resetRegistryForTests();
+    getHostClient().close();
+    await stopHost();
+
+    expect(listSessions()).toHaveLength(0);
+    expect(listSessions().some((s) => s.alive)).toBe(false);
+
+    const tracked = [...trackedPids];
+    await waitForExitOfPids(tracked, 5000);
+    const survivors = tracked.filter((p) => pidAlive(p));
+    for (const pid of survivors) killPidBestEffort(pid);
+    expect(survivors).toEqual([]);
+
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await persistentWorkerChildren()).toEqual([]);
+    expect(await canConnect(hostAddress())).toBe(false);
+
+    // Unique per-process STOA_PTY_HOST_NAME and isolated temp DB_PATH/STOA_HOME.
+    expect(process.env.STOA_PTY_HOST_NAME).toBe("stoa-pty-h-" + process.pid);
+    expect(process.env.STOA_HOME).toBe(isolatedStoaHome);
+    expect(
+      path
+        .relative(os.tmpdir(), path.resolve(isolatedStoaHome))
+        .startsWith("..")
+    ).toBe(false);
+    expect(process.env.DB_PATH).toBeTruthy();
+    expect(
+      path
+        .relative(os.tmpdir(), path.resolve(process.env.DB_PATH!))
+        .startsWith("..")
+    ).toBe(false);
+  }, 45_000);
+});
+
+afterAll(() => {
+  if (originalStoaHome === undefined) delete process.env.STOA_HOME;
+  else process.env.STOA_HOME = originalStoaHome;
+  try {
+    fs.rmSync(isolatedStoaHome, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  } catch {
+    // Best-effort temp cleanup.
+  }
+});

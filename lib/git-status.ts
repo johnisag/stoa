@@ -424,10 +424,11 @@ export function discardChanges(workingDir: string, filePath: string): void {
     // Missing on disk (e.g. a deleted tracked file) — git probe below decides.
   }
 
-  // Check if file is tracked by git
+  // Check if file is tracked by git (`--` so a leading-dash filename is a
+  // literal pathspec, never a git option that would misroute it to unlink).
   let tracked = false;
   try {
-    git(["ls-files", "--error-unmatch", filePath], workingDir);
+    git(["ls-files", "--error-unmatch", "--", filePath], workingDir);
     tracked = true;
   } catch {
     tracked = false;

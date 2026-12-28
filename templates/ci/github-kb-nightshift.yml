@@ -1,0 +1,100 @@
+# KB nightshift — NOT installed until you copy it into .github/workflows/, add the
+# repository secret ANTHROPIC_API_KEY, and allow "GitHub Actions to create pull requests"
+# (Settings → Actions → General). Nightly + on demand. When the KB owes consolidation (a
+# gate is red, or a doc was last committed before something it covers), an agent repairs
+# the KB SOURCES and this workflow opens ONE draft pull request for a person to review.
+# A night with nothing owed starts no agent. Nothing is pushed to the default branch or merged.
+name: kb-nightshift
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: kb-nightshift
+jobs:
+  kb-nightshift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BRANCH: nightshift/kb-${{ github.run_id }}
+    # The write token is given only to the steps that call GitHub, and checkout does not
+    # store it: the agent, and anything it installs or runs, never holds it.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: install kb-kit
+        run: |
+          echo "kb-kit is part of this repository: nothing to install"
+      - name: what does the KB owe?
+        id: owed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # kb-kit must run at all before an exit 1 can mean "a gate failed".
+          node tools/kb/bin/kb.mjs help >/dev/null || { echo "kb-kit does not run here: see the install step."; exit 2; }
+          node tools/kb/bin/kb.mjs check --strict --drift && code=0 || code=$?
+          if [ "$code" -eq 0 ]; then
+            echo "Nothing owed: no agent tonight."
+            exit 0
+          elif [ "$code" -ne 1 ]; then
+            echo "kb-kit could not run the gates (exit $code): not the nightshift's to repair."
+            exit "$code"
+          fi
+          open="$(gh pr list --state open --limit 1000 --json headRefName --jq 'map(select(.headRefName | startswith("nightshift/kb-"))) | length')"
+          # A branch left by a run whose pull request was never opened blocks the next run too.
+          with_pr="$(gh pr list --state all --limit 1000 --json headRefName --jq '.[].headRefName')"
+          orphans="$(gh api "repos/$GITHUB_REPOSITORY/branches?per_page=100" --paginate --jq '.[].name | select(startswith("nightshift/kb-"))' | grep -vxF -e "$with_pr" -e '' || true)"
+          if [ "$open" != "0" ]; then
+            echo "A nightshift pull request is still open: review it first. No agent tonight."
+          elif [ -n "$orphans" ]; then
+            echo "A nightshift branch has no pull request (was creating it refused?): $orphans — open one or delete the branch. No agent tonight."
+          else
+            echo "work=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: install the agent (a pinned version — raise it on purpose)
+        if: steps.owed.outputs.work == 'true'
+        run: npm install -g @anthropic-ai/claude-code@2.1.334
+      - name: the agent repairs the KB sources
+        if: steps.owed.outputs.work == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          PROMPT: "Follow .claude/skills/kb-nightshift/SKILL.md exactly. You are running unattended: nobody can answer a question."
+          TOOLS: "Read,Glob,Grep,Edit,Write,Bash(node tools/kb/bin/kb.mjs *),Bash(git log *),Bash(git diff *),Bash(git show *)"
+        run: |
+          set -o pipefail  # an agent that failed must fail the run, not hide behind tee
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "Add the repository secret ANTHROPIC_API_KEY."; exit 1; }
+          claude -p "$PROMPT" --max-turns 60 --permission-mode acceptEdits --allowedTools "$TOOLS" | tee "$RUNNER_TEMP/nightshift-report.md"
+      - name: the wall — KB sources only, no status note rewritten, gates green
+        if: steps.owed.outputs.work == 'true'
+        run: |
+          git add -A
+          outside="$(git diff --cached --name-only -- . ':(exclude)kb')"
+          if [ -n "$outside" ]; then echo "The nightshift changed files outside kb/:"; echo "$outside"; exit 1; fi
+          rewritten="$(git diff --cached --name-status -- 'kb/status' | grep -v '^A' || true)"
+          if [ -n "$rewritten" ]; then echo "The nightshift rewrote status notes, which are append-only:"; echo "$rewritten"; exit 1; fi
+          if git diff --cached --quiet; then echo "The agent repaired nothing: see its report in the step above."; exit 1; fi
+          node tools/kb/bin/kb.mjs check
+      - name: open the draft pull request
+        if: steps.owed.outputs.work == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Git hooks off: the agent could write files under .git/, and this step holds the token.
+          g() { git -c core.hooksPath=/dev/null -c user.name=kb-nightshift -c user.email=kb-nightshift@users.noreply.github.com "$@"; }
+          g checkout -q -b "$BRANCH"
+          g commit -q -m "docs(kb): nightshift $(date -u +%F)"
+          g push -q "https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" "$BRANCH"
+          # A refused pull request must not leave a branch behind that no one sees.
+          gh pr create --draft --head "$BRANCH" --title "KB nightshift $(date -u +%F)" --body-file "$RUNNER_TEMP/nightshift-report.md" || {
+            g push -q "https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git" --delete "$BRANCH"
+            echo "Could not open the pull request: allow GitHub Actions to create pull requests (Settings → Actions → General)."
+            exit 1
+          }

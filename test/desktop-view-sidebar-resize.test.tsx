@@ -372,7 +372,8 @@ describe("DesktopView shell", () => {
     }
     vi.clearAllMocks();
     handler("SessionList", "onOpenSearch")();
-    expect(props.setShowQuickSwitcher).toHaveBeenCalledWith(true);
+    expect(props.onOpenSearch).toHaveBeenCalledTimes(1);
+    expect(props.setShowQuickSwitcher).not.toHaveBeenCalled();
     expect(typeof list.onOpenInTab).toBe("function");
   });
 
@@ -427,9 +428,9 @@ describe("DesktopView shell", () => {
     await waitFor(() => expect(document.activeElement).toBe(collapse));
   });
 
-  it("a mouse click on a toggle leaves focus alone", async () => {
-    // A click focuses the button but not :focus-visible. Moving focus then
-    // would pop the other toggle's tooltip open.
+  it("moves focus to the surviving toggle on explicit mouse activation (not gated on :focus-visible, never body)", async () => {
+    // A mouse click focuses the button without :focus-visible; explicit toggle
+    // activation still returns focus to the surviving toggle.
     stubFocusVisible(false);
     const props = viewProps();
     render(createElement(DesktopView, props));
@@ -439,19 +440,36 @@ describe("DesktopView shell", () => {
     expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
     clicked.remove();
     const other = appendButton(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(document.activeElement).not.toBe(other);
+    await waitFor(() => expect(document.activeElement).toBe(other));
+    expect(document.activeElement).not.toBe(document.body);
   });
 
-  it("leaves focus alone when the toggle was not focused", async () => {
-    stubFocusVisible(true);
+  it("moves focus to the surviving toggle even when focus was on another control", async () => {
     render(createElement(DesktopView, viewProps()));
     const plain = appendButton(false);
     plain.focus();
     handler("SessionList", "onCollapse")();
-    appendButton(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(document.activeElement).toBe(plain);
+    const other = appendButton(true);
+    await waitFor(() => expect(document.activeElement).toBe(other));
+    expect(document.activeElement).not.toBe(plain);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("wires Collapse/Expand disclosure aria-expanded and aria-controls to the stable labelled sidebar id", () => {
+    render(createElement(DesktopView, viewProps()));
+    const aside = screen.getByRole("complementary", { name: "Sessions" });
+    expect(aside.id).toBeTruthy();
+    expect(captured.SessionList.collapseAriaExpanded).toBe(true);
+    expect(captured.SessionList.collapseAriaControls).toBe(aside.id);
+    cleanup();
+    clearCaptured();
+
+    render(createElement(DesktopView, viewProps({ sidebarOpen: false })));
+    const collapsedAside = screen.getByRole("complementary", {
+      name: "Sessions",
+    });
+    expect(collapsedAside.id).toBe(aside.id);
+    expect(captured.SidebarRail.expandAriaControls).toBe(aside.id);
   });
 
   it("the sidebar and the pane area are landmarks", () => {

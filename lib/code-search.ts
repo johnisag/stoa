@@ -182,12 +182,34 @@ const ANSI_CSI = /\x1b\[[0-9;?]*[\x20-\x2f]*[@-~]/g;
 
 const UNSAFE_CONTROL_CHARS = /[\x00-\x08\x0b-\x1f\x7f]/g;
 
+function isHighSurrogateCode(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogateCode(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/** True when cutting at `index` would separate a surrogate pair. */
+function splitsSurrogatePair(str: string, index: number): boolean {
+  return (
+    index > 0 &&
+    index < str.length &&
+    isHighSurrogateCode(str.charCodeAt(index - 1)) &&
+    isLowSurrogateCode(str.charCodeAt(index))
+  );
+}
+
 function cleanLineText(raw: string): string {
-  return raw
+  const cleaned = raw
     .replace(ANSI_CSI, "")
     .replace(/[\r\n]+/g, " ")
     .replace(UNSAFE_CONTROL_CHARS, "")
     .slice(0, 4000);
+  // Never leave a dangling high surrogate from the 4000-unit slice.
+  return isHighSurrogateCode(cleaned.charCodeAt(cleaned.length - 1))
+    ? cleaned.slice(0, -1)
+    : cleaned;
 }
 
 function isPathInside(childAbs: string, rootAbs: string): boolean {
@@ -351,8 +373,10 @@ export function searchCode(
 
 /**
  * Convert ripgrep match events into clean display rows. `lineText` and
- * `matchText` are stripped of ANSI/control bytes and long lines are windowed
- * around the match so a huge line cannot flood the client bundle or DOM.
+ * `matchText` are stripped of ANSI/control bytes and windowed to at most
+ * MAX_LINE_TEXT_CHARS (600) UTF-16 units each, INCLUDING any `…` ellipsis
+ * markers, without splitting UTF-16 surrogate pairs. `column` is a 0-based
+ * index into the returned `lineText` pointing at the start of the match.
  */
 export function formatSearchResults(
   matches: SearchMatch[],
@@ -369,39 +393,61 @@ export function formatSearchResults(
       : rawFile.replace(/^\.[\\/]/, "");
     const lineTextClean = cleanLineText(match.data.lines.text);
     const sub = match.data.submatches[0];
-    const rawMatchText = sub ? cleanLineText(sub.match.text) : "";
+    const cleanMatch = sub ? cleanLineText(sub.match.text) : "";
 
     // Locate the match in the CLEANED UTF-16 string (rg's `start` is a byte
     // offset into the raw line, which is wrong after multibyte chars or ANSI).
     const lowerLine = lineTextClean.toLowerCase();
-    const lowerMatch = rawMatchText.toLowerCase();
+    const lowerMatch = cleanMatch.toLowerCase();
     const foundIdx = lowerMatch ? lowerLine.indexOf(lowerMatch) : -1;
     const matchIdx = foundIdx >= 0 ? foundIdx : 0;
+
+    // Window the match to <=600 UTF-16 units including any trailing ellipsis.
+    let matchText = cleanMatch;
+    if (cleanMatch.length > MAX_LINE_TEXT_CHARS) {
+      let matchEnd = MAX_LINE_TEXT_CHARS - 1; // reserve one unit for `…`
+      if (splitsSurrogatePair(cleanMatch, matchEnd)) matchEnd -= 1;
+      matchText = `${cleanMatch.slice(0, matchEnd)}…`;
+    }
+
     let windowStart = 0;
+    let windowEnd = lineTextClean.length;
     if (lineTextClean.length > MAX_LINE_TEXT_CHARS) {
       windowStart = Math.max(0, matchIdx - 120);
       windowStart = Math.min(
         windowStart,
-        Math.max(0, lineTextClean.length - MAX_LINE_TEXT_CHARS)
+        Math.max(0, lineTextClean.length - (MAX_LINE_TEXT_CHARS - 1))
       );
+      const contentBudget = MAX_LINE_TEXT_CHARS - (windowStart > 0 ? 1 : 0);
+      windowEnd = Math.min(lineTextClean.length, windowStart + contentBudget);
+      if (windowEnd < lineTextClean.length) {
+        // Reserve one unit for the trailing `…` when the window has one.
+        windowEnd = Math.min(
+          lineTextClean.length,
+          windowStart + contentBudget - 1
+        );
+      }
+      // Both adjustments only shrink the content slice, never past 600 total.
+      if (splitsSurrogatePair(lineTextClean, windowStart)) windowStart += 1;
+      if (splitsSurrogatePair(lineTextClean, windowEnd)) windowEnd -= 1;
+      if (windowStart > windowEnd) windowStart = windowEnd;
     }
-    const windowEnd = Math.min(
-      lineTextClean.length,
-      windowStart + MAX_LINE_TEXT_CHARS
-    );
+
     const prefix = windowStart > 0 ? "…" : "";
     const suffix = windowEnd < lineTextClean.length ? "…" : "";
     const lineText = `${prefix}${lineTextClean.slice(windowStart, windowEnd)}${suffix}`;
-    const column = Math.min(
-      lineText.length,
-      prefix.length + Math.max(0, matchIdx - windowStart)
+    const contentEnd = lineText.length - suffix.length;
+    let column = Math.max(
+      prefix.length,
+      Math.min(contentEnd, prefix.length + Math.max(0, matchIdx - windowStart))
     );
+    if (splitsSurrogatePair(lineText, column)) column -= 1;
 
     out.push({
       file,
       line: Math.max(1, Math.floor(match.data.line_number)),
       column,
-      matchText: rawMatchText,
+      matchText,
       lineText,
     });
   }

@@ -21,6 +21,10 @@ import { execFile } from "child_process";
 import { Terminal } from "@xterm/headless";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { isWindows, killTreeArgs } from "../../platform";
+import {
+  isValidTerminalDimension,
+  isValidTerminalSize,
+} from "../../terminal-dimensions";
 
 /**
  * Max raw bytes retained for client replay. This is only a FALLBACK for when
@@ -42,9 +46,62 @@ const RAW_BUFFER_HIGH_WATER = RAW_BUFFER_LIMIT * 2;
  * the old 5000. It also shrinks every serialize() snapshot (repaint payload).
  */
 const HEADLESS_SCROLLBACK = 1000;
+const DEFAULT_COLS = 80;
+const DEFAULT_ROWS = 24;
+/** Bounded `taskkill` / `ps` execution so tree teardown can never hang forever. */
+const TASKKILL_EXEC_TIMEOUT_MS = 5000;
+const PS_EXEC_TIMEOUT_MS = 3000;
+const EXEC_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 
 export type OutputListener = (data: string) => void;
 export type ExitListener = (info: { exitCode: number }) => void;
+
+/** PIDs we may ever pass to process.kill: never 0/1 (group/system), never self
+ * or our own parent — a fake, zero, or recycled self pid must never broadcast a
+ * signal to our process group or kill the test/server runner itself. */
+function isSafeTargetPid(pid: number): boolean {
+  return (
+    Number.isInteger(pid) &&
+    pid > 1 &&
+    pid !== process.pid &&
+    pid !== process.ppid
+  );
+}
+
+/** Parse `ps -A -o pid=,ppid=` rows and walk rootPid's parent-child closure.
+ * Deepest-first ordering reduces the chance of a parent spawning replacements
+ * while we signal its children. Only PIDs in this snapshot's descendant chain
+ * are ever returned — never arbitrary external PIDs. */
+function parseDescendantPidsDeepestFirst(
+  stdout: string,
+  rootPid: number
+): number[] {
+  const childrenByPpid = new Map<number, number[]>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const ppid = Number(m[2]);
+    if (!isSafeTargetPid(pid) || pid === ppid) continue;
+    const list = childrenByPpid.get(ppid);
+    if (list) list.push(pid);
+    else childrenByPpid.set(ppid, [pid]);
+  }
+
+  const seen = new Set<number>([rootPid]);
+  const bfsOrder: number[] = [];
+  const queue: number[] = [rootPid];
+  for (let head = 0; head < queue.length; head++) {
+    const parent = queue[head];
+    for (const child of childrenByPpid.get(parent) ?? []) {
+      if (seen.has(child)) continue;
+      seen.add(child);
+      bfsOrder.push(child);
+      queue.push(child);
+    }
+  }
+  return bfsOrder.reverse();
+}
 
 export interface PtySessionInit {
   key: string;
@@ -80,10 +137,16 @@ export class PtySession {
     this.cwd = init.cwd;
     this.pty = init.pty;
     this._lastActivity = Date.now();
-    this._size = { cols: init.cols, rows: init.rows };
+    const initCols = isValidTerminalDimension(init.cols)
+      ? init.cols
+      : DEFAULT_COLS;
+    const initRows = isValidTerminalDimension(init.rows)
+      ? init.rows
+      : DEFAULT_ROWS;
+    this._size = { cols: initCols, rows: initRows };
     this.term = new Terminal({
-      cols: init.cols,
-      rows: init.rows,
+      cols: initCols,
+      rows: initRows,
       scrollback: HEADLESS_SCROLLBACK,
       allowProposedApi: true,
     });
@@ -293,7 +356,7 @@ export class PtySession {
 
   /** Resize the pty (and the headless emulator). */
   resize(cols: number, rows: number): void {
-    if (cols <= 0 || rows <= 0) return;
+    if (!isValidTerminalSize(cols, rows)) return;
     // Skip a no-op resize: re-applying the same size still raises SIGWINCH and
     // triggers a full TUI repaint (see _size). This is the guard that stops the
     // Android typing-lag redraw storm.
@@ -316,13 +379,22 @@ export class PtySession {
   /** Register a viewing client; returns an id to update/remove it. */
   addClient(cols: number, rows: number): number {
     const id = this.nextClientId++;
-    this.clientSizes.set(id, { cols, rows });
+    // Never store invalid sizes in clientSizes: substitute the current effective
+    // size so this viewer still gets a real, removable sizing slot (preserving
+    // attach/detach symmetry) without changing the min-size calculation.
+    this.clientSizes.set(
+      id,
+      isValidTerminalSize(cols, rows) ? { cols, rows } : { ...this._size }
+    );
     this.applyMinSize();
     return id;
   }
 
   resizeClient(id: number, cols: number, rows: number): void {
     if (!this.clientSizes.has(id)) return;
+    // Reject invalid direct handle sizes BEFORE mutating clientSizes — otherwise
+    // a 0/NaN/oversized entry stays in the map and poisons applyMinSize.
+    if (!isValidTerminalSize(cols, rows)) return;
     this.clientSizes.set(id, { cols, rows });
     this.applyMinSize();
   }
@@ -409,19 +481,36 @@ export class PtySession {
   }
 
   async killAndWait(timeoutMs = 5000): Promise<boolean> {
+    // Mark dying up front so concurrent attaches refuse while async tree-kill runs.
+    this._dying = true;
     const pid = this.pty.pid;
-    this.kill();
-    const exited = await this.waitForExit(timeoutMs);
-    if (isWindows && pid > 0 && this.processExists(pid)) {
-      // node-pty's kill stops only the conpty wrapper (cmd.exe — agent CLIs are
-      // `.cmd` shims), orphaning the shim → node → agent child tree. A plain
-      // process.kill(pid) on the wrapper has the same gap. Reap the whole tree
-      // with `taskkill /T /F`, falling back to a single-process kill if taskkill
-      // is missing.
-      await this.forceKillTree(pid);
-      return this.waitForExit(1000);
+
+    if (isWindows) {
+      // Run `taskkill /T /F` BEFORE root pty.kill(): taskkill walks live parent
+      // links from the root PID, so killing the root first can orphan a detached
+      // grandchild. Never gate on the root still being alive (processExists) —
+      // taskkill on an already-gone root simply exits non-zero and we still run
+      // root termination + bounded exit wait below.
+      if (isSafeTargetPid(pid)) await this.forceKillTree(pid);
+      this.kill();
+      return this.waitForExit(timeoutMs);
     }
-    return exited;
+
+    // POSIX: node-pty's pty.kill() signals only the root pid (SIGHUP). Snapshot
+    // descendants BEFORE killing root (root exit reparents children to init/
+    // launchd and hides them from a PPID walk), then signal descendants by PID
+    // (catches `detached: true` grandchildren in their own sessions too) and
+    // signal the root process group. ESRCH = already gone, tolerated everywhere.
+    if (isSafeTargetPid(pid)) {
+      const descendants = await this.collectDescendantPids(pid);
+      for (const childPid of descendants) {
+        this.signalKillSafe(childPid);
+      }
+      this.signalGroupKillSafe(pid);
+      this.signalKillSafe(pid);
+    }
+    this.kill();
+    return this.waitForExit(timeoutMs);
   }
 
   /** Windows-only: tear down the whole pty process tree via `taskkill /T /F`. */
@@ -429,36 +518,88 @@ export class PtySession {
     return new Promise((resolve) => {
       const argv = killTreeArgs(pid, true);
       const fallback = () => {
+        if (!isSafeTargetPid(pid)) return;
         try {
           process.kill(pid);
         } catch {
           // already gone
         }
       };
-      if (!argv) {
-        // Defensive: killTreeArgs' null-argv path. Unreachable here (we always
-        // pass onWindows=true) but kept for symmetry/safety.
+      if (!argv || !isSafeTargetPid(pid)) {
         fallback();
         resolve();
         return;
       }
-      execFile(argv[0], argv.slice(1), { windowsHide: true }, (err) => {
-        // taskkill not on PATH / failed → degrade to a single-process kill.
-        if (err) fallback();
+      try {
+        execFile(
+          argv[0],
+          argv.slice(1),
+          {
+            windowsHide: true,
+            timeout: TASKKILL_EXEC_TIMEOUT_MS,
+            maxBuffer: EXEC_MAX_BUFFER_BYTES,
+          },
+          (err) => {
+            // taskkill missing/failed/timed out → degrade to root-only kill.
+            if (err) fallback();
+            resolve();
+          }
+        );
+      } catch {
+        fallback();
         resolve();
-      });
+      }
     });
   }
 
-  private processExists(pid: number): boolean {
+  /** POSIX-only: structured `ps` snapshot (no shell, bounded timeout/buffer).
+   * Resolves to [] on failure (caller still kills the root process group). */
+  private collectDescendantPids(rootPid: number): Promise<number[]> {
+    if (!isSafeTargetPid(rootPid)) return Promise.resolve([]);
+    return new Promise((resolve) => {
+      try {
+        execFile(
+          "ps",
+          ["-A", "-o", "pid=,ppid="],
+          {
+            encoding: "utf8",
+            timeout: PS_EXEC_TIMEOUT_MS,
+            maxBuffer: EXEC_MAX_BUFFER_BYTES,
+            windowsHide: true,
+          },
+          (_err, stdout) => {
+            // Even on a non-zero ps exit (e.g. a process vanished mid-scan),
+            // parse whatever rows were produced rather than dropping all.
+            resolve(
+              typeof stdout === "string"
+                ? parseDescendantPidsDeepestFirst(stdout, rootPid)
+                : []
+            );
+          }
+        );
+      } catch {
+        resolve([]);
+      }
+    });
+  }
+
+  private signalKillSafe(pid: number): void {
+    if (!isSafeTargetPid(pid)) return;
     try {
-      process.kill(pid, 0);
-      return true;
-    } catch (e) {
-      // ESRCH = no such process (gone). EPERM = the process EXISTS but is owned by
-      // another user (common on Windows for a foreign/recycled pid) — treat that as
-      // "still exists" rather than misreading it as dead.
-      return (e as NodeJS.ErrnoException).code === "EPERM";
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // ESRCH (already exited) / EPERM — teardown is best-effort, never throws.
+    }
+  }
+
+  private signalGroupKillSafe(pgid: number): void {
+    // isSafeTargetPid guarantees pgid > 1 and pgid !== process.pid, so -pgid can
+    // never be 0, -1 (all processes!), or our own process group.
+    if (!isSafeTargetPid(pgid)) return;
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // group already gone or not signalable — root kill below still runs.
     }
   }
 }

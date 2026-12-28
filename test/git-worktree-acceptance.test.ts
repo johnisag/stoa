@@ -670,6 +670,129 @@ describe("history independence across root and attached worktree", () => {
     expect(missingRes.status).toBe(404);
     expect(await missingRes.json()).toEqual({ error: "Commit not found" });
   });
+
+  it("history detail and file-diff routes return 400 for option-shaped hashes and 404 for unknown hashes", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const adminHeaders = { headers: { "x-stoa-scope": "admin" } };
+    const optionHashes = ["-foo", "--all", "--output=leak", "-"];
+
+    for (const hash of optionHashes) {
+      const detailRes = await historyDetailRouteGET(
+        new NextRequest(
+          `http://localhost${urlFor(`/api/git/history/${encodeURIComponent(hash)}`, { path: fx.worktree })}`,
+          adminHeaders
+        ),
+        { params: Promise.resolve({ hash }) }
+      );
+      expect(detailRes.status).toBe(400);
+      expect(typeof (await detailRes.json()).error).toBe("string");
+
+      const diffRes = await historyDiffRouteGET(
+        new NextRequest(
+          `http://localhost${urlFor(`/api/git/history/${encodeURIComponent(hash)}/diff`, { path: fx.worktree, file: "dual.txt" })}`,
+          adminHeaders
+        ),
+        { params: Promise.resolve({ hash }) }
+      );
+      expect(diffRes.status).toBe(400);
+      const diffBody = (await diffRes.json()) as {
+        error?: unknown;
+        diff?: unknown;
+      };
+      expect(typeof diffBody.error).toBe("string");
+      expect(diffBody.diff).toBeUndefined();
+    }
+
+    // Unknown 40-hex commit hash: honest 404 on BOTH detail and diff routes,
+    // never a 200 with an empty fabricated diff.
+    const unknownHash = "0123456789abcdef0123456789abcdef01234567";
+    const unknownDetail = await historyDetailRouteGET(
+      new NextRequest(
+        `http://localhost${urlFor(`/api/git/history/${unknownHash}`, { path: fx.worktree })}`,
+        adminHeaders
+      ),
+      { params: Promise.resolve({ hash: unknownHash }) }
+    );
+    expect(unknownDetail.status).toBe(404);
+
+    const unknownDiff = await historyDiffRouteGET(
+      new NextRequest(
+        `http://localhost${urlFor(`/api/git/history/${unknownHash}/diff`, { path: fx.worktree, file: "dual.txt" })}`,
+        adminHeaders
+      ),
+      { params: Promise.resolve({ hash: unknownHash }) }
+    );
+    expect(unknownDiff.status).toBe(404);
+    expect(await unknownDiff.json()).toEqual({ error: "Commit not found" });
+
+    // Non-git directory paths refuse 400 on both routes, not fabricated 200s.
+    const nonGitDetail = await historyDetailRouteGET(
+      new NextRequest(
+        `http://localhost${urlFor("/api/git/history/HEAD", { path: fx.nonRepo })}`,
+        adminHeaders
+      ),
+      { params: Promise.resolve({ hash: "HEAD" }) }
+    );
+    expect(nonGitDetail.status).toBe(400);
+    const nonGitDiff = await historyDiffRouteGET(
+      new NextRequest(
+        `http://localhost${urlFor("/api/git/history/HEAD/diff", { path: fx.nonRepo, file: "dual.txt" })}`,
+        adminHeaders
+      ),
+      { params: Promise.resolve({ hash: "HEAD" }) }
+    );
+    expect(nonGitDiff.status).toBe(400);
+
+    // Valid rev names (branch / HEAD) still resolve to the exact same diff.
+    commit(fx.worktree, "worktree feature commit");
+    const byBranchDiff = await historyDiffRouteGET(
+      new NextRequest(
+        `http://localhost${urlFor(`/api/git/history/${encodeURIComponent(WT_BRANCH)}/diff`, { path: fx.worktree, file: "dual.txt" })}`,
+        adminHeaders
+      ),
+      { params: Promise.resolve({ hash: WT_BRANCH }) }
+    );
+    expect(byBranchDiff.status).toBe(200);
+    const byBranchBody = (await byBranchDiff.json()) as { diff: string };
+    expect(byBranchBody.diff).toContain("+dual wt staged");
+    expect(byBranchBody.diff).not.toContain("dual root");
+  });
+
+  it("history route returns structured 500 (never 200 empty commits) when git log fails on an unborn HEAD", async () => {
+    const unbornRepo = join(fx.base, "unborn-repo");
+    mkdirSync(unbornRepo, { recursive: true });
+    gitRaw(unbornRepo, ["init", "-b", "main"]);
+    gitRaw(unbornRepo, ["config", "user.name", "Stoa Git Acceptance"]);
+    gitRaw(unbornRepo, [
+      "config",
+      "user.email",
+      "stoa-git-acceptance@localhost",
+    ]);
+    gitRaw(unbornRepo, [
+      "config",
+      "core.hooksPath",
+      join(fx.base, "no-hooks").replace(/\\/g, "/"),
+    ]);
+    securityState.roots = [...securityState.roots, unbornRepo];
+
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(() => getCommitHistory(unbornRepo)).toThrow();
+
+    const res = await historyRouteGET(
+      new NextRequest(
+        `http://localhost${urlFor("/api/git/history", { path: unbornRepo })}`
+      )
+    );
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as {
+      error?: unknown;
+      commits?: unknown;
+      success?: unknown;
+    };
+    expect(typeof body.error).toBe("string");
+    expect(body.commits).toBeUndefined();
+    expect(body.success).toBeUndefined();
+  });
 });
 
 describe("structured argv failure honesty", () => {
@@ -700,10 +823,13 @@ describe("structured argv failure honesty", () => {
     expect(res.body).toEqual({ error: "Not a git repository" });
     expect(res.body.staged).toBeUndefined();
 
-    // Commit helpers fail honestly (empty history / null detail, no fabricated entry).
+    // Commit helpers fail honestly (history/detail/diff throw on non-zero git
+    // exit; unsafe detail rev returns null before git) — routes resolve hashes
+    // first so unknown commits map to 404 rather than swallowed errors.
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(getCommitHistory(fx.nonRepo)).toEqual([]);
-    expect(getCommitDetail(fx.worktree, "not-a-commit-hash")).toBeNull();
+    expect(() => getCommitHistory(fx.nonRepo)).toThrow();
+    expect(() => getCommitDetail(fx.worktree, "not-a-commit-hash")).toThrow();
+    expect(getCommitDetail(fx.worktree, "-option-shaped")).toBeNull();
   });
 
   it("passes shell-metacharacter and option-shaped filenames as discrete argv tokens after --", () => {

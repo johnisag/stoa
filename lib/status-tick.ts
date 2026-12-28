@@ -10,7 +10,9 @@
  *    mutation, NOT a terminal write) so it flips to "idle" next tick.
  *  - Once-per-idle-period guard (`queueDispatched`) is set SYNCHRONOUSLY before
  *    the fire-and-forget paste starts, so two overlapping ticks can never paste
- *    the same prompt twice while one paste is still in flight.
+ *    the same prompt twice while one paste is still in flight. Observing a
+ *    non-idle state (running, waiting without prompt, prompt, rate limit, error,
+ *    dead, or empty queue) re-arms it for the next idle period.
  *  - Dequeue ONLY after `pasteText` resolves, and only if item 0 is still the
  *    exact text that was pasted (`expectedText` guard in dequeuePrompt).
  *
@@ -121,7 +123,10 @@ export const queueActor: WriteActor = {
       return null;
     }
     if (s.status === "waiting") {
-      // Settled turn with no prompt: flip to idle for next tick's delivery.
+      // Settled turn with no prompt: a non-idle observation, so re-arm the
+      // once-per-idle guard and flip to idle for next tick's delivery. Still
+      // never paste on the waiting tick itself.
+      maps.queueDispatched.delete(s.id);
       deps.acknowledge(s.name);
       return null;
     }

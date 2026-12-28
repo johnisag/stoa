@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -22,6 +24,8 @@ vi.mock("@/lib/api-security", async (importOriginal) => {
 });
 
 import { GET, POST } from "@/app/api/files/content/route";
+import * as contentRouteModule from "@/app/api/files/content/route";
+import * as listRouteModule from "@/app/api/files/route";
 
 function adminGet(url: string): NextRequest {
   return new NextRequest(url, {
@@ -151,5 +155,120 @@ describe("/api/files/content filesystem boundary", () => {
     await expect(response.json()).resolves.toEqual({
       error: "admin token required",
     });
+  });
+
+  it("refuses authority-store files even when an allowed root overlaps Stoa state", async () => {
+    const previousHome = process.env.STOA_HOME;
+    const previousDbPath = process.env.DB_PATH;
+    const stoahome = join(root, ".stoa-custom-state");
+    const adminPost = (target: string, content: string) =>
+      POST(
+        new NextRequest("http://localhost/api/files/content", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-stoa-scope": "admin",
+          },
+          body: JSON.stringify({ path: target, content }),
+        })
+      );
+    const adminGetPath = (target: string) =>
+      GET(
+        adminGet(
+          `http://localhost/api/files/content?path=${encodeURIComponent(target)}`
+        )
+      );
+
+    try {
+      process.env.STOA_HOME = stoahome;
+      mkdirSync(stoahome, { recursive: true });
+      const dbPath = join(stoahome, "custom.db");
+      process.env.DB_PATH = dbPath;
+
+      // All of these live directly inside the allowed workspace `root`.
+      const protectedFiles: Array<[string, string]> = [
+        [join(stoahome, "token"), "MASTER-TOKEN-CANARY"],
+        [join(stoahome, "stoa-clean.db"), "default-db-canary"],
+        [dbPath, "custom-db-canary"],
+        [dbPath + "-wal", "wal-canary"],
+        [dbPath + "-shm", "shm-canary"],
+        [dbPath + "-journal", "journal-canary"],
+        [join(stoahome, "other-state.json"), "other-state-canary"],
+      ];
+      for (const [filePath, bytes] of protectedFiles) {
+        writeFileSync(filePath, bytes);
+      }
+
+      for (const [filePath, original] of protectedFiles) {
+        const readRes = await adminGetPath(filePath);
+        expect(readRes.status, `read ${filePath}`).toBe(403);
+        const body = await readRes.json();
+        expect(body.content).toBeUndefined();
+        expect(JSON.stringify(body)).not.toContain(original);
+
+        const writeRes = await adminPost(filePath, "ATTACKER-OVERWRITE");
+        expect(writeRes.status, `write ${filePath}`).toBe(403);
+        expect(readFileSync(filePath, "utf8")).toBe(original);
+      }
+
+      // Creating a new file inside protected Stoa state is refused as well.
+      const newInsideState = join(stoahome, "brand-new-state.txt");
+      expect((await adminPost(newInsideState, "attacker")).status).toBe(403);
+      expect(existsSync(newInsideState)).toBe(false);
+
+      // A junction inside the allowed root pointing at the authority dir is
+      // refused via realpath identity on both read and write.
+      const stateAlias = join(root, "state-alias");
+      symlinkSync(
+        stoahome,
+        stateAlias,
+        process.platform === "win32" ? "junction" : "dir"
+      );
+      const aliasedToken = join(stateAlias, "token");
+      expect((await adminGetPath(aliasedToken)).status).toBe(403);
+      expect((await adminPost(aliasedToken, "ATTACKER")).status).toBe(403);
+      expect(readFileSync(join(stoahome, "token"), "utf8")).toBe(
+        "MASTER-TOKEN-CANARY"
+      );
+    } finally {
+      if (previousHome === undefined) delete process.env.STOA_HOME;
+      else process.env.STOA_HOME = previousHome;
+      if (previousDbPath === undefined) delete process.env.DB_PATH;
+      else process.env.DB_PATH = previousDbPath;
+    }
+  });
+
+  it("keeps nonexistent-path reads at 403 without creating parent directories", async () => {
+    const missing = join(root, "missing-parent", "nope.txt");
+    const res = await GET(
+      adminGet(
+        `http://localhost/api/files/content?path=${encodeURIComponent(missing)}`
+      )
+    );
+    expect(res.status).toBe(403);
+    expect(existsSync(join(root, "missing-parent"))).toBe(false);
+  });
+
+  it("exposes only supported route handlers and files routes (405 by omission)", () => {
+    expect("GET" in contentRouteModule).toBe(true);
+    expect("POST" in contentRouteModule).toBe(true);
+    for (const method of ["PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]) {
+      expect(method in contentRouteModule, `content ${method}`).toBe(false);
+    }
+    expect("GET" in listRouteModule).toBe(true);
+    for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+      expect(method in listRouteModule, `files ${method}`).toBe(false);
+    }
+
+    const filesApiDir = join(process.cwd(), "app", "api", "files");
+    expect(readdirSync(filesApiDir).sort()).toEqual([
+      "content",
+      "roots",
+      "route.ts",
+      "upload-temp",
+    ]);
+    for (const sub of ["content", "roots", "upload-temp"]) {
+      expect(readdirSync(join(filesApiDir, sub))).toEqual(["route.ts"]);
+    }
   });
 });

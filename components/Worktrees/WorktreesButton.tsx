@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Trash2, Loader2, AlertTriangle } from "lucide-react";
 import {
@@ -22,12 +22,14 @@ function WorktreeRowItem({
   open,
   onToggle,
   disabled,
+  toggleRef,
   children,
 }: {
   wt: StoaWorktree;
   open: boolean;
   onToggle: () => void;
   disabled: boolean;
+  toggleRef?: (el: HTMLButtonElement | null) => void;
   children?: React.ReactNode;
 }) {
   const panelId = useId();
@@ -70,6 +72,7 @@ function WorktreeRowItem({
         </div>
         {!wt.attached && wt.owned !== false && (
           <button
+            ref={toggleRef}
             type="button"
             onClick={onToggle}
             disabled={disabled}
@@ -213,6 +216,22 @@ export function WorktreesDialog({
 }) {
   const queryClient = useQueryClient();
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const toggleRefs = useRef(new Map<string, HTMLButtonElement>());
+  const focusTogglePath = useRef<string | null>(null);
+
+  // Closing WorktreeConfirmPanel unmounts the focused Cancel/submit button.
+  // Restore focus synchronously after commit (before Radix FocusScope's
+  // MutationObserver sees activeElement === body and focuses the container).
+  // Only while this dialog is open, so dialog close still runs onCloseAutoFocus
+  // and returns focus to the Settings & tools opener.
+  useLayoutEffect(() => {
+    const path = focusTogglePath.current;
+    if (path === null) return;
+    focusTogglePath.current = null;
+    if (!open) return;
+    const toggle = toggleRefs.current.get(path);
+    if (toggle && toggle.isConnected) toggle.focus();
+  });
 
   const {
     data: worktrees = [],
@@ -242,7 +261,8 @@ export function WorktreesDialog({
       if (!res.ok) throw new Error(d.error || "Failed to remove worktree");
       return d as { branchDeleted: boolean; warning?: string };
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
+      focusTogglePath.current = variables.path;
       setSelectedPath(null);
     },
     onSettled: () => {
@@ -252,6 +272,7 @@ export function WorktreesDialog({
 
   const handleOpenChange = (next: boolean) => {
     if (!next) {
+      focusTogglePath.current = null;
       setSelectedPath(null);
       remove.reset();
     }
@@ -313,6 +334,10 @@ export function WorktreesDialog({
                 wt={wt}
                 open={isOpen}
                 disabled={remove.isPending}
+                toggleRef={(el) => {
+                  if (el) toggleRefs.current.set(wt.path, el);
+                  else toggleRefs.current.delete(wt.path);
+                }}
                 onToggle={() => {
                   remove.reset();
                   setSelectedPath(isOpen ? null : wt.path);
@@ -322,7 +347,10 @@ export function WorktreesDialog({
                   <WorktreeConfirmPanel
                     wt={wt}
                     removing={remove.isPending}
-                    onCancel={() => setSelectedPath(null)}
+                    onCancel={() => {
+                      focusTogglePath.current = wt.path;
+                      setSelectedPath(null);
+                    }}
                     onConfirm={(input) => remove.mutate(input)}
                   />
                 ) : undefined}

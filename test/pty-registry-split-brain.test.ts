@@ -69,6 +69,20 @@ vi.mock("node-pty", () => ({
   spawn: () => makeFakePty(),
 }));
 
+vi.mock("@/lib/session-backend/pty/pty-session", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/lib/session-backend/pty/pty-session")
+    >();
+  // Fake IPty PIDs (40000+) are synthetic: never run real taskkill / process.kill
+  // on them during registry reset teardown (also after vi.resetModules()).
+  actual.PtySession.prototype.killAndWait = async function (this: unknown) {
+    (this as import("@/lib/session-backend/pty/pty-session").PtySession).kill();
+    return true;
+  };
+  return actual;
+});
+
 import {
   spawnSession,
   hasSession,

@@ -35,6 +35,8 @@ export function SessionList({
   onOpenTerminal,
   onCollapse,
   collapseLabel,
+  collapseAriaExpanded,
+  collapseAriaControls,
   onNewSession,
   onQuickSwitch,
   onOpenSessions,
@@ -109,6 +111,8 @@ export function SessionList({
       <SidebarTop
         onCollapse={onCollapse}
         collapseLabel={collapseLabel}
+        collapseAriaExpanded={collapseAriaExpanded}
+        collapseAriaControls={collapseAriaControls}
         onNewSession={onNewSession}
         onQuickSwitch={onQuickSwitch}
         onOpenSessions={onOpenSessions}

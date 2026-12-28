@@ -3,6 +3,9 @@ import { resolve } from "path";
 import { withSerwist } from "@serwist/turbopack";
 
 const nextConfig: NextConfig = {
+  // Playwright redirects this into a unique ignored per-run directory so its
+  // dev server never contends for the developer checkout's `.next` lock.
+  distDir: process.env.STOA_DIST_DIR || ".next",
   devIndicators: false,
   experimental: {
     // Next 16.4's persistent Turbopack build cache rebuilt a changed

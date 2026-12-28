@@ -1,4 +1,8 @@
 import type { AttachHandle, AttachSpawn, PtyTransport } from "./transport";
+import {
+  isValidTerminalDimension,
+  isValidTerminalSize,
+} from "../../terminal-dimensions";
 
 /** Where a client attachment forwards pty events (a WebSocket, in production). */
 export interface AttachSink {
@@ -27,15 +31,13 @@ const DEFAULT_ROWS = 24;
  * rather than dropping bytes and corrupting the VT byte stream. */
 const MAX_PENDING_ATTACH_BYTES = 4 * 1024 * 1024;
 
-function isPositiveInt(n: unknown): n is number {
-  return typeof n === "number" && Number.isInteger(n) && n > 0;
-}
-
 function attachErrorMessage(err: unknown): string {
   const raw =
     err instanceof Error ? err.message : typeof err === "string" ? err : "";
   const message = raw.trim().replace(/^(Error:\s*)+/, "");
   if (/^Working directory does not exist:/i.test(message)) return message;
+  // A missing agent CLI is actionable as-is — naming the binary is the point.
+  if (message.startsWith('Agent CLI "')) return message;
   if (/no such session/i.test(message)) return "Session is no longer running";
   if (/host closed|socket|ECONN|connection/i.test(message))
     return "Session backend disconnected";
@@ -107,7 +109,7 @@ export class AttachSession {
     this.handle = null;
     this.currentKey = key;
     this.observer = observer;
-    if (isPositiveInt(cols) && isPositiveInt(rows)) {
+    if (isValidTerminalDimension(cols) && isValidTerminalDimension(rows)) {
       this.lastSize = { cols, rows };
     }
     const sizeAtStart = this.lastSize;
@@ -239,7 +241,7 @@ export class AttachSession {
 
   resize(cols: number, rows: number): void {
     if (this.observer) return; // observers never resize the watched session
-    if (!isPositiveInt(cols) || !isPositiveInt(rows)) return;
+    if (!isValidTerminalSize(cols, rows)) return;
     this.lastSize = { cols, rows };
     this.handle?.resize(cols, rows);
   }

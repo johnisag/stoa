@@ -345,6 +345,69 @@ describe("setupMobileEnterKey — beforeinput wiring", () => {
     expect(out[out.length - 1]).toBe("\r");
   });
 
+  it("preserves a deferred soft Enter across normalizer rebuilds while composition stays open", () => {
+    vi.useFakeTimers();
+    const out: string[] = [];
+    installFakeXterm(textarea, out);
+    const shared = { isComposing: false };
+    const onData = (data: string) => out.push(data);
+    const firstCleanup = setupMobileEnterKey(textarea, onData, onData, shared);
+    cleanups.push(firstCleanup);
+
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionstart", { data: "", bubbles: true })
+    );
+    textarea.value = "konnichiwa";
+    textarea.setSelectionRange(10, 10);
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionupdate", {
+        data: "konnichiwa",
+        bubbles: true,
+      })
+    );
+    vi.advanceTimersByTime(5);
+
+    expect(
+      fireBeforeInput(textarea, "insertLineBreak", null, {
+        isComposing: true,
+      }).defaultPrevented
+    ).toBe(true);
+    firstCleanup();
+    cleanups.push(setupMobileEnterKey(textarea, onData, onData, shared));
+
+    // Rebuilding listeners must neither commit preedit nor lose the queued CR.
+    expect(out).toEqual([]);
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionend", {
+        data: "konnichiwa",
+        bubbles: true,
+      })
+    );
+    vi.runAllTimers();
+    expect(out).toEqual(["konnichiwa", "\r"]);
+
+    expect(fireBeforeInput(textarea, "insertLineBreak").defaultPrevented).toBe(
+      true
+    );
+    expect(out).toEqual(["konnichiwa", "\r", "\r"]);
+  });
+
+  it("discards deferred Enter flags when composition closed while detached", () => {
+    const shared = {
+      isComposing: false,
+      pendingComposingEnter: true,
+      compositionCommitNewline: true,
+    };
+    const onData = vi.fn();
+    cleanups.push(setupMobileEnterKey(textarea, onData, onData, shared));
+
+    textarea.value = "next";
+    textarea.dispatchEvent(
+      new CompositionEvent("compositionend", { data: "next", bubbles: true })
+    );
+    expect(onData).not.toHaveBeenCalled();
+  });
+
   it("emits text then CR for cancelable insertText with trailing newline ('hello\\n')", () => {
     const onData = vi.fn();
     const onPaste = vi.fn();
