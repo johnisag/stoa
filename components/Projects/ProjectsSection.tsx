@@ -372,7 +372,7 @@ export function ProjectsSection({
             type="button"
             aria-expanded={expandedAll}
             onClick={() => toggleShowAll(sectionKey)}
-            className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
+            className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
           >
             {expandedAll ? "Show less" : `Show ${capped.hiddenCount} more`}
           </button>
@@ -462,7 +462,7 @@ export function ProjectsSection({
                     onNewSession ? (
                       <button
                         type="button"
-                        className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
+                        className="text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-ring/60 flex h-11 w-full items-center gap-1.5 rounded-md px-2 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-8"
                         onClick={() => onNewSession(project.id)}
                       >
                         <Plus className="h-3 w-3 shrink-0" />
@@ -481,7 +481,7 @@ export function ProjectsSection({
 
       {unfiledSessions.length > 0 && (
         <div className="mt-2">
-          <div className="flex h-11 items-center px-2 text-xs md:h-7">
+          <div className="flex h-11 items-center px-2 text-sm md:h-7">
             <span className="text-foreground min-w-0 flex-1 truncate">
               Unfiled sessions
             </span>

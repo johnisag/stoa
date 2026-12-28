@@ -169,7 +169,7 @@ export function ProjectCard({
             }
           }}
           onClick={(e) => e.stopPropagation()}
-          className="bg-background ring-ring/60 h-6 min-w-0 flex-1 rounded-sm px-1 text-xs ring-1 outline-none"
+          className="bg-background ring-ring/60 h-6 min-w-0 flex-1 rounded-sm px-1 text-sm ring-1 outline-none"
         />
       ) : (
         <button
@@ -178,7 +178,7 @@ export function ProjectCard({
           aria-expanded={expanded}
           aria-controls={contentId}
           title={summary}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full min-w-0 flex-1 items-center gap-1 rounded-md text-left text-xs transition-colors outline-none focus-visible:ring-2"
+          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full min-w-0 flex-1 items-center gap-1 rounded-md text-left text-sm transition-colors outline-none focus-visible:ring-2"
         >
           <ChevronRight
             className={cn(
