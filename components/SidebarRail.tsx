@@ -76,7 +76,7 @@ function RailButton({
 
 /**
  * Collapsed-sidebar rail (48 px): Expand toggle, the New session primary
- * action, the same six primary destinations as the expanded sidebar and phone
+ * action, the same five primary destinations as the expanded sidebar and phone
  * drawer in one <nav>, per-session status dots, and Settings & tools at the
  * bottom.
  */

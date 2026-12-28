@@ -103,17 +103,10 @@ vi.mock("@/components/nav/local-dialogs", () => ({
   LocalDialogHost: () => null,
 }));
 
-const REQUIRED_NAV_LABELS = [
-  "Sessions",
-  "Projects",
-  "Tasks",
-  "Search",
-  "Files",
-  "Git",
-];
+const REQUIRED_NAV_LABELS = ["Projects", "Tasks", "Search", "Files", "Git"];
 
 // Destinations that live behind Search (Ctrl/Cmd+K) or Settings & tools today,
-// not among the six primary sidebar destinations.
+// not among the five primary sidebar destinations.
 const EXCLUDED_DESTINATION_LABELS = [
   "Workflows",
   "Runs",
@@ -734,18 +727,24 @@ describe("desktop sidebar visible focus and keyboard operation", () => {
 });
 
 describe("desktop sidebar final primary navigation labels", () => {
-  it("expanded sidebar exposes exactly Sessions, Projects, Tasks, Search, Files, Git in order", async () => {
+  it("expanded sidebar exposes exactly Projects, Tasks, Search, Files, Git in order and no Sessions button", async () => {
     await renderExpandedHome();
     expect(primaryNavLabels(getSidebar())).toEqual(REQUIRED_NAV_LABELS);
+    expect(
+      within(getSidebar()).queryByRole("button", { name: "Sessions" })
+    ).toBeNull();
   });
 
-  it("collapsed icon rail exposes exactly Sessions, Projects, Tasks, Search, Files, Git in order", async () => {
+  it("collapsed icon rail exposes exactly Projects, Tasks, Search, Files, Git in order and no Sessions button", async () => {
     await renderExpandedHome();
     await collapseViaButton();
     expect(primaryNavLabels(getSidebar())).toEqual(REQUIRED_NAV_LABELS);
+    expect(
+      within(getSidebar()).queryByRole("button", { name: "Sessions" })
+    ).toBeNull();
   });
 
-  it("renders all six destinations as individually labelled focusable controls in both modes", async () => {
+  it("renders all five destinations as individually labelled focusable controls in both modes", async () => {
     await renderExpandedHome();
     for (const label of REQUIRED_NAV_LABELS) {
       const found = primaryNavElements(getSidebar()).filter(

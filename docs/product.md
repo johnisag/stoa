@@ -1,13 +1,13 @@
 # Stoa product specification
 
-Stoa is a self-hosted, mobile-friendly cockpit for AI coding agents and plain shell terminals, running natively on Windows, macOS, and Linux from one custom Node server on `http://127.0.0.1:3011` by default. Its entire product surface is six destinations — **Sessions**, **Projects**, **Tasks**, **Search**, **Files**, **Git** — plus the session list, New session action, and tab/split-pane terminal workspace. Worktrees are created/attached in New session (Sessions) and managed via the **Worktrees** dialog under the **Settings & tools** menu (plus checkout/worktree context in Sessions and Git) — never as a seventh primary navigation destination. Local utility dialogs in **Settings & tools** are **Theme**, **Keyboard shortcuts**, **Guide**, and **Worktrees**.
+Stoa is a self-hosted, mobile-friendly cockpit for AI coding agents and plain shell terminals, running natively on Windows, macOS, and Linux from one custom Node server on `http://127.0.0.1:3011` by default. Its entire product surface is the session list plus five destinations — **Projects**, **Tasks**, **Search**, **Files**, **Git** — along with the New session action and tab/split-pane terminal workspace. Worktrees are created/attached in New session and managed via the **Worktrees** dialog under the **Settings & tools** menu (plus checkout/worktree context in session tabs and Git) — never as a primary navigation destination. Local utility dialogs in **Settings & tools** are **Theme**, **Keyboard shortcuts**, **Guide**, and **Worktrees**.
 
 ## Navigation and accessibility
 
-- Primary navigation renders exactly `Sessions`, `Projects`, `Tasks`, `Search`, `Files`, `Git` in that order from one shared `PRIMARY_NAV_ITEMS` list. Sessions maps to the terminal workspace; the other five open their own view tabs.
-- The same six items and handlers appear in three presentations:
+- Primary navigation renders exactly `Projects`, `Tasks`, `Search`, `Files`, `Git` in that order from one shared `PRIMARY_NAV_ITEMS` list. Sessions are opened from the session list under the `Sessions` section label; the five items open their own view tabs (`terminal` remains the internal view kind for session tabs).
+- The same five items and handlers appear in three presentations:
   - **Expanded desktop sidebar**: session list, New session action, nav rows, and resizable width (220–520px, default 240px).
-  - **Collapsed desktop icon rail**: individually labelled icon buttons for the same six destinations, New session, an explicit expand control, and `Mod+B`.
+  - **Collapsed desktop icon rail**: individually labelled icon buttons for the same five destinations, New session, an explicit expand control, and `Mod+B`.
   - **Mobile drawer** (below 768px): closed initially, opened from a labelled drawer trigger button.
 - Icon-only buttons have accessible names; disclosures expose `aria-expanded` (and `aria-controls` where paired with a panel id); all controls have visible focus rings and logical tab order. The mobile drawer is a custom modal `<aside role="dialog" aria-label="Sessions">` (`aria-modal={true}` only while open, `inert` while closed, translated offscreen rather than unmounted) with body scroll lock, focus moved inside on open, Tab/Shift+Tab focus trap, Escape/backdrop/close-button/swipe-left dismiss, and focus restore on close (deferring when a nested Radix dialog/menu owns focus). The desktop collapse/expand buttons move focus between the two toggles when the clicked button unmounts.
 - Global shortcuts never hijack terminal input: `Mod+B` and global keybindings do not fire as app shortcuts while focus is inside `.xterm` or text inputs.
@@ -136,4 +136,4 @@ None of these surfaces, routes, or navigation entries exist:
 - Usage, token-cost, or spend dashboards/telemetry (`budgetUsd` on session create is rejected with `400 REMOVED_FIELD`).
 - Sharing dialogs, public tunneling, or public network exposure.
 - PR/issue automation or multi-repo orchestration.
-- Other orchestration/admin consoles, dev-server managers, or push notification systems; and never any seventh top-level navigation item (Worktrees lives in New session and the Settings & tools → Worktrees dialog, never in `PRIMARY_NAV_ITEMS`).
+- Other orchestration/admin consoles, dev-server managers, or push notification systems; and never any extra top-level navigation item (Worktrees lives in New session and the Settings & tools → Worktrees dialog, never in `PRIMARY_NAV_ITEMS`).

@@ -5,7 +5,7 @@ import { test, expect, assertIsolatedConfig } from "./fixtures/test";
 import type { ApiClient, SessionRecord, WorktreeRow } from "./support/api";
 import { runGitRaw, samePath, type GitRunnerOptions } from "./support/git";
 import type { TestSandbox } from "./support/sandbox";
-import { SIX_DESTINATIONS } from "./support/constants";
+import { PRIMARY_DESTINATIONS } from "./support/constants";
 import {
   ensureDesktopSidebarExpanded,
   openApp,
@@ -305,7 +305,7 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
     "Worktree removal acceptance flows run on desktop-chromium project"
   );
 
-  test("entry point via Settings & tools menu (Main nav stays six items), owned=1/0 rows, attachment labels, orphan-first order, native no-Remove and real DELETE 409 for attached/unowned", async ({
+  test("entry point via Settings & tools menu (Main nav stays five items), owned=1/0 rows, attachment labels, orphan-first order, native no-Remove and real DELETE 409 for attached/unowned", async ({
     page,
     api,
     sandbox,
@@ -419,7 +419,7 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
           .getByRole("button", { includeHidden: true })
           .allInnerTexts()
       ).map((t) => t.replace(/\s+/g, " ").trim());
-    expect(await mainNavLabels()).toEqual([...SIX_DESTINATIONS]);
+    expect(await mainNavLabels()).toEqual([...PRIMARY_DESTINATIONS]);
     await expect(
       mainNav.getByRole("button", { name: "Worktrees", exact: true })
     ).toHaveCount(0);
@@ -438,7 +438,7 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
       exact: true,
     });
     await expect(dialog).toBeVisible({ timeout: 20_000 });
-    expect(await mainNavLabels()).toEqual([...SIX_DESTINATIONS]);
+    expect(await mainNavLabels()).toEqual([...PRIMARY_DESTINATIONS]);
 
     // Both owned & external attached paths/branches displayed, marked in use.
     const ownedUiRow = worktreeUiRow(dialog, ownedAttached.branch);

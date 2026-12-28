@@ -8,8 +8,8 @@
  *  - While open it exposes modal dialog semantics (role=dialog, aria-modal=true),
  *    traps Tab / Shift+Tab inside itself, and restores focus to the trigger when
  *    closed (Escape, Close control).
- *  - It exposes the SAME six primary navigation destinations as the desktop
- *    sidebar, in order: Sessions, Projects, Tasks, Search, Files, Git — and omits
+ *  - It exposes the SAME five primary navigation destinations as the desktop
+ *    sidebar, in order: Projects, Tasks, Search, Files, Git — and omits
  *    the excluded fleet/workspace destinations and duplicate items.
  *  - Moving between mobile layouts (drawer open/closed, mobile viewport resizes)
  *    and across responsive layout changes never creates duplicate concurrent
@@ -341,10 +341,9 @@ vi.mock("@/lib/client/backend", async (importOriginal) => ({
   })),
 }));
 
-// ── Navigation contract constants (same six as the desktop sidebar) ──────────
+// ── Navigation contract constants (same five as the desktop sidebar) ─────────
 
-const SIX_DESTINATIONS = [
-  "Sessions",
+const FIVE_DESTINATIONS = [
   "Projects",
   "Tasks",
   "Search",
@@ -352,7 +351,7 @@ const SIX_DESTINATIONS = [
   "Git",
 ] as const;
 
-// Fleet / workspace destinations that must not appear in the six-item drawer nav.
+// Fleet / workspace destinations that must not appear in the five-item drawer nav.
 const EXCLUDED_DESTINATION_LABELS = [
   "Workflows",
   "Runs",
@@ -409,7 +408,7 @@ function primaryNavLabels(drawer: HTMLElement): string[] {
   return navItemElements(drawer).map(accessibleName);
 }
 
-/** Finds one of the six destinations inside the drawer by exact accessible name. */
+/** Finds one of the five destinations inside the drawer by exact accessible name. */
 function findDestination(
   drawer: HTMLElement,
   label: string
@@ -913,13 +912,13 @@ describe("mobile responsive drawer: modal semantics, focus trap, Escape", () => 
   });
 });
 
-describe("mobile responsive drawer: six primary destinations, no excluded ones", () => {
-  it("exposes exactly the six shared destinations in order: Sessions, Projects, Tasks, Search, Files, Git", async () => {
+describe("mobile responsive drawer: five primary destinations, no excluded ones", () => {
+  it("exposes exactly the five shared destinations in order: Projects, Tasks, Search, Files, Git, with no Sessions nav item", async () => {
     renderShell(MOBILE_WIDTH);
     const { drawer } = await openDrawerViaTrigger();
-    expect(primaryNavLabels(drawer)).toEqual([...SIX_DESTINATIONS]);
+    expect(primaryNavLabels(drawer)).toEqual([...FIVE_DESTINATIONS]);
 
-    for (const label of SIX_DESTINATIONS) {
+    for (const label of FIVE_DESTINATIONS) {
       const item = findDestination(drawer, label);
       expect(
         item,
@@ -927,20 +926,23 @@ describe("mobile responsive drawer: six primary destinations, no excluded ones",
       ).toBeDefined();
       expect(item!.tabIndex).not.toBe(-1);
     }
+
+    const nav = drawer.querySelector("nav") as HTMLElement;
+    expect(within(nav).queryByRole("button", { name: "Sessions" })).toBeNull();
   });
 
-  it("keeps the same six destinations after closing and reopening the drawer", async () => {
+  it("keeps the same five destinations after closing and reopening the drawer", async () => {
     renderShell(MOBILE_WIDTH);
     const first = await openDrawerViaTrigger();
     const firstLabels = primaryNavLabels(first.drawer);
-    expect(firstLabels).toEqual([...SIX_DESTINATIONS]);
+    expect(firstLabels).toEqual([...FIVE_DESTINATIONS]);
 
     await closeDrawerWithoutEscape(first.drawer);
     expect(isDrawerClosed()).toBe(true);
 
     const second = await openDrawerViaTrigger();
     expect(primaryNavLabels(second.drawer)).toEqual(firstLabels);
-    expect(primaryNavLabels(second.drawer)).toEqual([...SIX_DESTINATIONS]);
+    expect(primaryNavLabels(second.drawer)).toEqual([...FIVE_DESTINATIONS]);
   });
 
   it("omits all excluded fleet and workspace destinations from the drawer", async () => {

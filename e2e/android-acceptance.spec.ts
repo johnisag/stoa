@@ -3,7 +3,7 @@ import { test, expect, assertIsolatedConfig } from "./fixtures/test";
 import {
   EXCLUDED_DESTINATIONS,
   PANE_STATE_KEY,
-  SIX_DESTINATIONS,
+  PRIMARY_DESTINATIONS,
 } from "./support/constants";
 import { TerminalProbe } from "./support/terminal-probe";
 import {
@@ -350,7 +350,7 @@ async function expectDrawerOpen(page: Page): Promise<void> {
     .toBe(true);
 }
 
-async function expectSixNavLabelsInOrder(
+async function expectPrimaryNavLabelsInOrder(
   drawer: ReturnType<typeof drawerContainer>
 ) {
   const nav = drawer.getByRole("navigation", {
@@ -359,15 +359,15 @@ async function expectSixNavLabelsInOrder(
   });
   await expect(nav).toHaveCount(1);
   const navButtons = nav.getByRole("button");
-  await expect(navButtons).toHaveCount(6);
-  for (let i = 0; i < SIX_DESTINATIONS.length; i++) {
-    const label = SIX_DESTINATIONS[i];
+  await expect(navButtons).toHaveCount(5);
+  for (let i = 0; i < PRIMARY_DESTINATIONS.length; i++) {
+    const label = PRIMARY_DESTINATIONS[i];
     await expect(navButtons.nth(i)).toHaveAccessibleName(label);
     await expect(
       nav.getByRole("button", { name: label, exact: true })
     ).toHaveCount(1);
   }
-  expect(await primaryNavLabels(drawer)).toEqual([...SIX_DESTINATIONS]);
+  expect(await primaryNavLabels(drawer)).toEqual([...PRIMARY_DESTINATIONS]);
 
   for (const excluded of EXCLUDED_DESTINATIONS) {
     await expect(
@@ -477,7 +477,7 @@ test.describe("Android EMULATION acceptance (not physical device or physical IME
     "Runs only on android-chromium-emulation (412x915, touch, Android UA)"
   );
 
-  test("EMULATION: drawer starts closed inert/offscreen, modal on .tap() with body lock, backdrop/Escape/Close restore trigger focus, Search nav closes drawer and keeps focus, six exact labels and zero excluded labels", async ({
+  test("EMULATION: drawer starts closed inert/offscreen, modal on .tap() with body lock, backdrop/Escape/Close restore trigger focus, Search nav closes drawer and keeps focus, five exact labels and zero excluded labels", async ({
     page,
     sandbox,
     baseURL,
@@ -525,10 +525,10 @@ test.describe("Android EMULATION acceptance (not physical device or physical IME
       "Open sessions sidebar"
     );
 
-    // 1) Touch .tap() open -> modal semantics, body lock, six labels, no excluded items.
+    // 1) Touch .tap() open -> modal semantics, body lock, five labels, no excluded items.
     await trigger.tap();
     await expectDrawerOpen(page);
-    await expectSixNavLabelsInOrder(drawerContainer(page));
+    await expectPrimaryNavLabelsInOrder(drawerContainer(page));
 
     // Tap decorative backdrop at a point to the right of the 280px drawer panel.
     const backdrop = page.locator("[data-drawer-overlay]");
@@ -605,10 +605,10 @@ test.describe("Android EMULATION acceptance (not physical device or physical IME
     await page.waitForTimeout(400);
     await expect(trigger).toBeFocused();
 
-    // 5) Close and reopen drawer again -> still the exact same six labels in order.
+    // 5) Close and reopen drawer again -> still the exact same five labels in order.
     await trigger.tap();
     await expectDrawerOpen(page);
-    await expectSixNavLabelsInOrder(drawerContainer(page));
+    await expectPrimaryNavLabelsInOrder(drawerContainer(page));
     await drawerContainer(page)
       .getByRole("button", { name: "Close sidebar", exact: true })
       .tap();

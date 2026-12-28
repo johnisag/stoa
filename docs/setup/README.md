@@ -383,7 +383,7 @@ Stoa runs isolated feature work in git worktrees and exposes focused, worktree-a
 
 ### Worktree listing and dialog
 
-- **Settings & tools → Worktrees** (`WorktreesDialog`, also reachable via `GET /api/worktrees` and `DELETE /api/worktrees`) is where worktrees are inspected and explicitly removed. Worktrees is **not** a primary navigation item (primary nav remains Sessions, Projects, Tasks, Search, Files, Git). Worktree creation and attach live in **Sessions → New session**.
+- **Settings & tools → Worktrees** (`WorktreesDialog`, also reachable via `GET /api/worktrees` and `DELETE /api/worktrees`) is where worktrees are inspected and explicitly removed. Worktrees is **not** a primary navigation item (primary nav remains Projects, Tasks, Search, Files, Git). Worktree creation and attach live in **New session**.
 - `GET /api/worktrees` scans directories inside `getWorktreesDir()` (`~/.stoa/worktrees` on disk) and returns rows `{ path, branch, projectId, projectName, owned, attached, sessionId, sessionName, dirty, ahead, behind }` sorted unattached (`attached: false`) first, then `projectName`, then `branch`. `owned` is a **boolean** (`rec?.owned === 1`); `attached` means a session references the worktree; `dirty` is `staged + unstaged + untracked > 0` (ignores ignored-only files — removal guards below are stricter). `projectId` is the resolved main repository path (or `""`) and `projectName` is its basename, falling back to the directory entry name (`entry.name`) when `getMainRepoPath` returns null. Attached external worktrees located **outside** `~/.stoa/worktrees` are attached and usable by their sessions but do **not** appear in this disk-scanned list.
 
 ### Worktree reclaim and deletion guards

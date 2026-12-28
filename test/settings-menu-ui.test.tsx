@@ -439,21 +439,15 @@ describe("SidebarRail", () => {
     return { ...own, ...view };
   }
 
-  it("always exposes exactly the six shared destinations in order inside nav", () => {
+  it("always exposes exactly the five shared destinations in order inside nav", () => {
     const { container } = renderRail();
     const nav = container.querySelector("nav")!;
     const labels = Array.from(nav.querySelectorAll("button")).map((b) =>
       b.getAttribute("aria-label")
     );
-    expect(labels).toEqual([
-      "Sessions",
-      "Projects",
-      "Tasks",
-      "Search",
-      "Files",
-      "Git",
-    ]);
+    expect(labels).toEqual(["Projects", "Tasks", "Search", "Files", "Git"]);
     expect(labels).toEqual(PRIMARY_NAV_ITEMS.map((i) => i.label));
+    expect(screen.queryByRole("button", { name: "Sessions" })).toBeNull();
     for (const label of labels) {
       const button = screen.getByRole("button", { name: label! });
       expect(button.getAttribute("tabindex")).not.toBe("-1");

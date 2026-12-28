@@ -21,7 +21,7 @@ Stoa is a self-hosted cockpit for agent CLIs and plain shells. The runtime is No
 
 ## Process and product boundaries
 
-The [browser entry point](../../app/page.tsx) composes the shared pane provider, the persistent [AppShell](../../components/views/AppShell.tsx) (canonical shell ownership lives in [panes-navigation](../../kb/specs/panes-navigation.md)), session data, status events, and global shortcuts. The normative product boundary is six destinations—Sessions, Projects, Tasks, Search, Files, and Git—plus worktree management inside session/Git flows, as enforced by [AGENTS.md](../../AGENTS.md) and detailed in [docs/product.md](../../docs/product.md).
+The [browser entry point](../../app/page.tsx) composes the shared pane provider, the persistent [AppShell](../../components/views/AppShell.tsx) (canonical shell ownership lives in [panes-navigation](../../kb/specs/panes-navigation.md)), session data, status events, and global shortcuts. The normative product boundary is a session list plus five destinations—Projects, Tasks, Search, Files, and Git—plus worktree management inside session/Git flows, as enforced by [AGENTS.md](../../AGENTS.md) and detailed in [docs/product.md](../../docs/product.md).
 
 ## Module map
 

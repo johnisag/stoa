@@ -78,7 +78,7 @@ export async function drawerTrigger(page: Page): Promise<Locator> {
  * Accessible names of primary nav controls inside `root`, mirroring the unit
  * acceptance helpers: scope to root's <nav> when present, remove svg/hidden
  * icons, and exclude sidebar toggle, settings trigger, New session and close
- * chrome. When no <nav> is present, falls back to controls matching the six
+ * chrome. When no <nav> is present, falls back to controls matching the five
  * destinations (or all non-chrome nav rows if a nav container is used).
  */
 export async function primaryNavLabels(root: Locator): Promise<string[]> {
@@ -99,14 +99,7 @@ export async function primaryNavLabels(root: Locator): Promise<string[]> {
       return (clone.textContent ?? "").replace(/\s+/g, " ").trim();
     };
 
-    const six = new Set([
-      "Sessions",
-      "Projects",
-      "Tasks",
-      "Search",
-      "Files",
-      "Git",
-    ]);
+    const primary = new Set(["Projects", "Tasks", "Search", "Files", "Git"]);
     const navExists = Boolean(el.querySelector("nav"));
 
     return Array.from(scope.querySelectorAll<HTMLElement>("button, a[href]"))
@@ -123,7 +116,7 @@ export async function primaryNavLabels(root: Locator): Promise<string[]> {
         if (/^settings & tools(\b|$)/i.test(name)) return false;
         // Without a dedicated <nav> container, count only destination-like rows
         // (session cards/groups are listed below in the session section).
-        if (!navExists && !six.has(name)) return false;
+        if (!navExists && !primary.has(name)) return false;
         return true;
       })
       .map(({ name }) => name);

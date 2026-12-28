@@ -1,5 +1,8 @@
 import { test, expect, assertIsolatedConfig } from "./fixtures/test";
-import { SIX_DESTINATIONS, EXCLUDED_DESTINATIONS } from "./support/constants";
+import {
+  PRIMARY_DESTINATIONS,
+  EXCLUDED_DESTINATIONS,
+} from "./support/constants";
 import {
   destinationControl,
   openApp,
@@ -8,13 +11,13 @@ import {
   primaryNavLabels,
 } from "./support/ui";
 
-test.describe("final six-nav primary navigation — desktop", () => {
+test.describe("final five-nav primary navigation — desktop", () => {
   test.skip(
     ({ isMobile }) => Boolean(isMobile),
     "Desktop sidebar sweep runs on desktop-chromium only"
   );
 
-  test("expanded sidebar and collapsed rail expose only the six destinations in order", async ({
+  test("expanded sidebar and collapsed rail expose only the five destinations in order", async ({
     page,
     baseURL,
   }) => {
@@ -26,9 +29,9 @@ test.describe("final six-nav primary navigation — desktop", () => {
     const collapseBtn = page.getByRole("button", { name: "Collapse sidebar" });
     await expect(collapseBtn).toBeVisible({ timeout: 30_000 });
 
-    // Expanded list: canonical six in order, no retired destinations.
-    expect(await primaryNavLabels(aside)).toEqual([...SIX_DESTINATIONS]);
-    for (const label of SIX_DESTINATIONS) {
+    // Expanded list: canonical five in order, no retired destinations or Sessions item.
+    expect(await primaryNavLabels(aside)).toEqual([...PRIMARY_DESTINATIONS]);
+    for (const label of PRIMARY_DESTINATIONS) {
       const control = destinationControl(aside, label).first();
       await expect(control).toBeVisible();
       const tabIndex = await control.evaluate(
@@ -65,8 +68,8 @@ test.describe("final six-nav primary navigation — desktop", () => {
     const expandBtn = page.getByRole("button", { name: "Expand sidebar" });
     await expect(expandBtn).toBeVisible();
 
-    expect(await primaryNavLabels(aside)).toEqual([...SIX_DESTINATIONS]);
-    for (const label of SIX_DESTINATIONS) {
+    expect(await primaryNavLabels(aside)).toEqual([...PRIMARY_DESTINATIONS]);
+    for (const label of PRIMARY_DESTINATIONS) {
       const iconBtn = aside.getByRole("button", {
         name: label,
         exact: true,
@@ -82,13 +85,13 @@ test.describe("final six-nav primary navigation — desktop", () => {
   });
 });
 
-test.describe("final six-nav primary navigation — mobile drawer", () => {
+test.describe("final five-nav primary navigation — mobile drawer", () => {
   test.skip(
     ({ isMobile }) => !isMobile,
     "Mobile drawer sweep runs on Android-sized Chromium project"
   );
 
-  test("open drawer exposes exactly the six destinations across close/reopen and omits excluded ones", async ({
+  test("open drawer exposes exactly the five destinations across close/reopen and omits excluded ones", async ({
     page,
     baseURL,
   }) => {
@@ -101,8 +104,10 @@ test.describe("final six-nav primary navigation — mobile drawer", () => {
       .toBe(0);
 
     const firstDrawer = await openMobileDrawer(page);
-    expect(await primaryNavLabels(firstDrawer)).toEqual([...SIX_DESTINATIONS]);
-    for (const label of SIX_DESTINATIONS) {
+    expect(await primaryNavLabels(firstDrawer)).toEqual([
+      ...PRIMARY_DESTINATIONS,
+    ]);
+    for (const label of PRIMARY_DESTINATIONS) {
       const controls = destinationControl(firstDrawer, label);
       await expect(controls.first()).toBeVisible();
       expect(await controls.count()).toBe(1);
@@ -127,9 +132,11 @@ test.describe("final six-nav primary navigation — mobile drawer", () => {
       .poll(() => openDrawerLocator(page).count(), { timeout: 10_000 })
       .toBe(0);
 
-    // Reopen: same six destinations, no newly surfaced fleet/workspace items.
+    // Reopen: same five destinations, no newly surfaced fleet/workspace items.
     const secondDrawer = await openMobileDrawer(page);
-    expect(await primaryNavLabels(secondDrawer)).toEqual([...SIX_DESTINATIONS]);
+    expect(await primaryNavLabels(secondDrawer)).toEqual([
+      ...PRIMARY_DESTINATIONS,
+    ]);
     await page.keyboard.press("Escape");
   });
 

@@ -7,7 +7,7 @@ import {
   SETTINGS_MENU_ITEMS,
 } from "@/components/nav/settings-menu";
 
-// The Settings & tools menu holds only retained app utilities; the six primary
+// The Settings & tools menu holds only retained app utilities; the five primary
 // destinations live in the shared primary nav registry instead.
 
 const EXPECTED_HANDLER_KEYS = [
