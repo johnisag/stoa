@@ -488,7 +488,10 @@ function SessionCardComponent({
         >
           {statusGlyph(status)}
           <span
-            className={cn("min-w-0 flex-1 truncate", isActive && "font-medium")}
+            className={cn(
+              "min-w-0 flex-1 truncate text-sm",
+              isActive && "font-medium"
+            )}
           >
             {session.name}
           </span>
