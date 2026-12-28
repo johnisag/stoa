@@ -3,7 +3,7 @@ title: "Panes, tabs, and accessible navigation"
 type: spec
 status: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-29
 id: SPEC-PANES-001
 covers:
   - lib/panes.ts
@@ -19,7 +19,7 @@ covers:
 
 # Workspace layout and navigation
 
-[Pane helpers](../../lib/panes.ts) and [PaneProvider](../../contexts/PaneContext.tsx) own a binary split tree capped at four leaves, independent per-pane tabs, active-tab/focus state, and localStorage restoration. Last-pane/last-tab closure is refused, and phone layouts disable split/close controls.
+[Pane helpers](../../lib/panes.ts) and [PaneProvider](../../contexts/PaneContext.tsx) own a binary split tree capped at four leaves, independent per-pane tabs, active-tab/focus state, and localStorage restoration. Last-pane closure is refused; closing a pane's last tab keeps one tab by replacing a dismissed view tab (or lone attached terminal tab) with a fresh blank command-line terminal tab, and a lone already-blank terminal tab stays unchanged (and shows no tab close button, whereas a last view tab keeps its X). Phone layouts disable split/close controls.
 
 ## Five-destination shell
 

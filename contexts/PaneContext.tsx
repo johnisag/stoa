@@ -233,12 +233,30 @@ export function PaneProvider({ children }: { children: ReactNode }) {
   const closeTab = useCallback((paneId: string, tabId: string) => {
     setState((prev) => {
       const pane = ownPane(prev.panes, paneId);
-      if (
-        !pane ||
-        pane.tabs.length <= 1 ||
-        !pane.tabs.some((tab) => tab.id === tabId)
-      ) {
-        return prev; // Keep at least one tab (and ignore unknown tabs)
+      if (!pane || !pane.tabs.some((tab) => tab.id === tabId)) {
+        return prev; // Ignore unknown tabs
+      }
+
+      // A pane keeps at least one tab, so closing its last tab swaps in a fresh
+      // command-line tab instead of silently doing nothing. A lone blank
+      // terminal tab already IS the command line, so it is left untouched.
+      if (pane.tabs.length === 1) {
+        const only = pane.tabs[0];
+        if (only.view === "terminal" && !only.sessionId && !only.attachedTmux) {
+          return prev;
+        }
+        const replacement = createTab();
+        return {
+          ...prev,
+          panes: {
+            ...prev.panes,
+            [paneId]: {
+              ...pane,
+              tabs: [replacement],
+              activeTabId: replacement.id,
+            },
+          },
+        };
       }
 
       const newTabs = pane.tabs.filter((tab) => tab.id !== tabId);

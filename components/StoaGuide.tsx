@@ -101,7 +101,7 @@ const PANES_AND_NAVIGATION: Item[] = [
     icon: LayoutGrid,
     title: "Persistent tabs",
     blurb:
-      "Every session and view lives in a tab inside a pane, and a pane always keeps at least one tab (the last tab has no close button). Open tabs, the active tab per pane and the pane layout are saved in this browser and restored on reload. Non-terminal view tabs stay mounted while hidden so they keep their state; inactive terminal tabs unmount their terminal view (the session process keeps running) and repaint from a coherent snapshot when you return. Opening a view that already has a tab in that pane focuses it instead of adding a duplicate.",
+      "Every session and view lives in a tab inside a pane, and a pane always keeps at least one tab. Closing the last view tab (or a lone attached terminal tab) replaces it with a fresh command-line tab, and a lone blank terminal tab stays as your command line. Open tabs, the active tab per pane and the pane layout are saved in this browser and restored on reload. Non-terminal view tabs stay mounted while hidden so they keep their state; inactive terminal tabs unmount their terminal view (the session process keeps running) and repaint from a coherent snapshot when you return. Opening a view that already has a tab in that pane focuses it instead of adding a duplicate.",
   },
   {
     icon: Split,
