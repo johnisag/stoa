@@ -3,7 +3,7 @@ title: "Projects, worktrees, and focused Git"
 type: spec
 status: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 id: SPEC-GIT-001
 covers:
   - lib/projects.ts
@@ -23,7 +23,7 @@ covers:
 
 ## Worktree lifecycle
 
-[Worktree operations](../../lib/worktrees.ts) and [session creation](../../lib/session-service.ts) validate repository identity, live Git registration, ownership, and session references. Creation or attachment fails closed rather than silently running in the source checkout. Explicit removal requires Stoa ownership, exact confirmation, no session reference, cleanliness, and merge proof; session/project deletion does not implicitly reclaim a worktree.
+[Worktree operations](../../lib/worktrees.ts) and [session creation](../../lib/session-service.ts) validate repository identity, live Git registration, ownership, and session references. Creation or attachment fails closed rather than silently running in the source checkout. Explicit removal requires Stoa ownership, exact confirmation, no session reference, cleanliness, and merge proof; session/project deletion does not implicitly reclaim a worktree. Independent read-only precheck queries (git-dir/common-dir resolution, status, link walk, HEAD/branch checks, and base-ref resolution) run concurrently, while refusals are still reported in the original validation order with unchanged status codes and messages, and mutating steps (`merge-base` proof, `worktree remove`) stay sequential after them.
 
 ## Focused Git
 
