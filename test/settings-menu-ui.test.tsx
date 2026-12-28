@@ -496,6 +496,9 @@ describe("SidebarRail", () => {
     }
     const newButton = screen.getByRole("button", { name: "New session" });
     expect(nav.contains(newButton)).toBe(false);
+    expect(
+      newButton.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     fireEvent.click(newButton);
     expect(onNewSession).toHaveBeenCalledTimes(1);
   });

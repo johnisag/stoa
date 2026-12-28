@@ -191,7 +191,7 @@ describe("SidebarTop", () => {
     expect(search.querySelector('[aria-hidden="true"]:not(svg)')).toBeNull();
   });
 
-  it("New session is separate chrome after the nav, not inside it, with the Sessions label", () => {
+  it("New session is the first action, before the nav and Sessions label", () => {
     renderTop();
     const nav = document.querySelector("nav")!;
     const label = screen
@@ -200,15 +200,13 @@ describe("SidebarTop", () => {
     const newSession = screen.getByRole("button", { name: "New session" });
     expect(nav.contains(newSession)).toBe(false);
     expect(
-      nav.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING
+      newSession.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
-      label.compareDocumentPosition(newSession) &
-        Node.DOCUMENT_POSITION_FOLLOWING
+      nav.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(classes(label)).toContain("text-xs");
     expect(classes(label)).toContain("uppercase");
-    fireEvent.click(newSession);
   });
 
   it("New session row calls onNewSession, and no row without onNewSession", () => {
