@@ -74,13 +74,33 @@ sessions.
 - Package manager: **`npm`**. `npm run dev` runs `tsx server.ts` in the foreground
   on port `3011` (`STOA_PORT` overrides). `npm run build` builds production
   assets; `npm start` runs the foreground production server.
-- **Before every commit, all three full gates must be green:**
-  `npm run typecheck` (`npx tsc --noEmit`), `npm test` (full unit and PTY projects),
-  and `npm run build`. Also keep `npm run lint` and `npx prettier --check .` clean.
-  During iteration `npm run test:changed` or `npm run test:unit -- <file>` are
-  shortcuts only and never replace the full gate.
-- The pre-commit hook runs the supply-chain surface guard and formats/typechecks
-  staged files; it is not a substitute for the full test suite or build.
+- **Local commits run ONLY tests related to the change — never unrelated suites.**
+  Use `npm run test:related` (runs Vitest `related` for changed source files and
+  `run` for changed unit test files, always pinned to `--project unit`, and exits
+  0 without invoking Vitest when no unit-testable files changed) or explicit
+  targeted runs such as `vitest run --project unit <test-file...>` from uppercase
+  `C:\my-projects\stoa`. **Never trigger unrelated unit, PTY, or Playwright tests
+  for a local commit** — do not run `npm test` (or `npm run test:unit`/`test:pty`)
+  unscoped, `vitest --changed`, or a bare unfiltered `vitest run`.
+- Full `npm test` (unit + PTY projects) and `npm run build` belong in GitHub CI or
+  when the user explicitly asks for full verification (for example before pushing
+  or at the end of a manual-testing session), never automatically per small
+  commit. Stop the local deployment before any explicitly requested Playwright or
+  production build because they contend on `.next`, and restart it afterward.
+- Keep formatting and lint clean on touched files:
+  `npx prettier --check <files>` and `npx eslint <files>`. The pre-commit hook
+  already runs the supply-chain surface guard, Prettier on staged files, and
+  `tsc --noEmit` on every commit — do not demand a duplicate standalone full
+  typecheck on top of pre-commit.
+- **Playwright runs only narrow, directly covering specs.** Run only specific
+  spec files (`npx playwright test <spec-file>`) that directly exercise the
+  changed behavior or when touching `e2e/**`; never run broad Playwright suites
+  as a local commit gate.
+- The pre-commit hook runs the supply-chain surface guard, formats staged files,
+  and runs `tsc --noEmit`. Re-pin pinned surfaces with
+  `node scripts/guard-surfaces.mjs --update` and commit
+  `security/surface-pins.json` in the same commit whenever a pinned surface
+  changes.
 - CI runs the unit and PTY suites on **ubuntu, macOS, and Windows**, typecheck and
   production build on Linux, plus `surface-guard`, `kb-gate`, `prettier-check`,
   and `secret-scan`. Documentation-only diffs (`docs/**`, `kb/**`, `README.md`,
@@ -89,21 +109,18 @@ sessions.
   native process crash signatures; deterministic failures fail immediately.
 - Never claim a check or test passed unless you ran it on the final diff and saw
   it pass. State plainly what you did and did not run.
-- **One independent read-only review per change.** Every change (any size,
-  including docs) gets reviewed by ONE independent agent that must not edit
-  files. Review the complete diff through four lenses:
-  1. **correctness/security**,
-  2. **conventions/cross-platform**,
-  3. **simplicity/UX**, and
-  4. **adversarial** — try to break it: edge cases, races, malformed or hostile
-     input, failure modes, unbounded growth, and paths tests do not exercise.
-
-  Fix blocker and major findings and repeat the review until a round is clean.
-  This gate carries the same weight as green CI.
+- **Independent read-only review is not required per small commit.** Run one
+  independent read-only review agent only for large or risky changes (touching
+  auth, server, PTY, schema, or supply-chain guard surfaces) or when the user
+  asks. When used, that reviewer must not edit files and reviews the complete
+  diff through four lenses: **correctness/security**,
+  **conventions/cross-platform**, **simplicity/UX**, and **adversarial** (edge
+  cases, races, hostile input, failure modes). Fix blocker and major findings.
 
 - Conventional commits; end commit messages with the project's `Co-Authored-By`
   trailer. Do not push, open PRs, or merge unless explicitly asked. Never use
-  `--no-verify` to bypass hooks.
+  `--no-verify` to bypass hooks. Never point tests at live or historical database
+  files (keep unisolated DB paths out of every test run).
 
 ## Cross-platform and structured-argv rules
 

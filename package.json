@@ -36,6 +36,7 @@
     "test:unit": "vitest run --project unit",
     "test:pty": "vitest run --project pty",
     "test:changed": "vitest run --project unit --changed",
+    "test:related": "node scripts/test-related.mjs",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "setup": "node scripts/setup.js",
