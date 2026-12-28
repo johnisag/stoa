@@ -29,4 +29,4 @@ Choose option 3. The primary navigation is defined by [PRIMARY_NAV_ITEMS](../../
 
 ## Consequences
 
-Features outside this boundary require an explicit product decision, not accidental resurrection of old files. Schema, routes, UI, tests, and living documentation change together. Detailed current behavior belongs in [docs/product.md](../../docs/product.md), [docs/architecture.md](../../docs/architecture.md), and [docs/api.md](../../docs/api.md); verification status belongs in [docs/acceptance.md](../../docs/acceptance.md).
+Features outside this boundary require an explicit product decision, not accidental resurrection of old files. Schema, routes, UI, tests, and living documentation change together, and local commits verify only related unit tests through [test-related](../../scripts/test-related.mjs) (`npm run test:related`). Detailed current behavior belongs in [docs/product.md](../../docs/product.md), [docs/architecture.md](../../docs/architecture.md), and [docs/api.md](../../docs/api.md); verification status belongs in [docs/acceptance.md](../../docs/acceptance.md).
