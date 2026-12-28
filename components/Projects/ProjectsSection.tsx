@@ -457,7 +457,7 @@ export function ProjectsSection({
               )}
             >
               <div className="overflow-hidden" inert={!expanded}>
-                <div className="min-h-0 space-y-px">
+                <div className="border-border/60 ml-3.5 min-h-0 space-y-px border-l pl-1.5">
                   {projectSessions.length === 0 ? (
                     onNewSession ? (
                       <button
@@ -481,12 +481,12 @@ export function ProjectsSection({
 
       {unfiledSessions.length > 0 && (
         <div className="mt-2">
-          <div className="flex h-11 items-center px-2 text-sm md:h-7">
+          <div className="flex h-11 items-center px-2 text-sm font-medium md:h-7">
             <span className="text-foreground min-w-0 flex-1 truncate">
               Unfiled sessions
             </span>
           </div>
-          <div className="min-h-0 space-y-px">
+          <div className="border-border/60 ml-3.5 min-h-0 space-y-px border-l pl-1.5">
             {renderSessionRows(unfiledSessions, UNFILED_CAP_KEY)}
           </div>
         </div>
