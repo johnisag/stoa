@@ -63,7 +63,8 @@ describe("ModelSelector for an agent that picks its model in-session", () => {
   it("shows FreeHand's Kimi/GLM/Alibaba prefixes and active-connection default", () => {
     render(<ModelSelector agentType="freehand" value="" onChange={() => {}} />);
     // Locked to the SHARED constant: every dialog must offer the same examples.
-    expect(screen.getByRole("textbox")).toHaveProperty(
+    // The datalist suggestions promote the input to role "combobox".
+    expect(screen.getByRole("combobox")).toHaveProperty(
       "placeholder",
       FREEHAND_MODEL_PLACEHOLDER
     );

@@ -10,7 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createElement, type ReactNode } from "react";
+import { createElement, useEffect, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -167,9 +167,13 @@ function mountWorkspace(options: { withLayout?: boolean } = {}) {
     return null;
   }
 
+  const mountCounts = new Map<string, number>();
   function ProbePane({ paneId }: { paneId: string }) {
     const { getActiveTab } = usePanes();
     const active = getActiveTab(paneId);
+    useEffect(() => {
+      mountCounts.set(paneId, (mountCounts.get(paneId) ?? 0) + 1);
+    }, [paneId]);
     return createElement("div", {
       "data-testid": "rendered-pane",
       "data-pane-id": paneId,
@@ -193,18 +197,24 @@ function mountWorkspace(options: { withLayout?: boolean } = {}) {
   return {
     api,
     view,
+    mountCounts,
     rerender: () => view.rerender(tree()),
   };
 }
 
-const renderProbePanes = (container: HTMLElement) =>
+const renderProbePanes = (container: HTMLElement, visibleOnly = false) =>
   Array.from(
     container.querySelectorAll<HTMLElement>('[data-testid="rendered-pane"]')
-  ).map((el) => ({
-    paneId: el.getAttribute("data-pane-id"),
-    tabId: el.getAttribute("data-tab-id"),
-    sessionId: el.getAttribute("data-session-id") || null,
-  }));
+  )
+    .filter(
+      (el) =>
+        !visibleOnly || !el.closest("[data-panel]")?.hasAttribute("hidden")
+    )
+    .map((el) => ({
+      paneId: el.getAttribute("data-pane-id"),
+      tabId: el.getAttribute("data-tab-id"),
+      sessionId: el.getAttribute("data-session-id") || null,
+    }));
 
 const readSaved = (): PaneState =>
   JSON.parse(window.localStorage.getItem(STORAGE_KEY)!) as PaneState;
@@ -1054,7 +1064,7 @@ describe("attach identity and responsive rendering", () => {
     }
   });
 
-  it("phone <-> desktop responsive PaneLayout never renders a pane twice, drops hidden panes, or changes logical session identity", () => {
+  it("phone <-> desktop responsive PaneLayout keeps every pane mounted once (hiding non-focused phone panes) and never changes logical session identity", () => {
     viewport.isMobile = false;
     const seeded: PaneState = {
       layout: {
@@ -1107,10 +1117,15 @@ describe("attach identity and responsive rendering", () => {
       ) as PaneState;
       const expectedSessions = activeSessionByPane(modelBefore);
 
-      // Desktop -> phone: only the focused pane mounts, state is untouched.
+      // Desktop -> phone: all four panes stay mounted exactly once; only the
+      // focused pane is visible (others hidden via their outer Panel's hidden
+      // attribute), and logical state is untouched.
       viewport.isMobile = true;
       act(() => h.rerender());
-      const phonePanes = renderProbePanes(h.view.container);
+      const mountedOnPhone = renderProbePanes(h.view.container);
+      expect(mountedOnPhone).toHaveLength(4);
+      expect(new Set(mountedOnPhone.map((p) => p.paneId)).size).toBe(4);
+      const phonePanes = renderProbePanes(h.view.container, true);
       expect(phonePanes).toHaveLength(1);
       expect(phonePanes[0].paneId).toBe(modelBefore.focusedPaneId);
       expect(phonePanes[0].sessionId).toBe(expectedSessions.p2);
@@ -1144,12 +1159,21 @@ describe("attach identity and responsive rendering", () => {
         expect(h.api().getPaneData("p2").tabs[1].sessionId).toBeNull();
       }
 
-      // Rapid phone <-> desktop flips never clone panes/tabs or lose hidden
-      // panes' tabs; state is mutated ONLY by the explicit attach above.
+      // Rapid phone <-> desktop flips never unmount/remount panes, clone
+      // panes/tabs, or lose hidden panes' tabs; state is mutated ONLY by the
+      // explicit attach above.
       for (const isMobile of [false, true, false, true, false]) {
         viewport.isMobile = isMobile;
         act(() => h.rerender());
-        const shown = renderProbePanes(h.view.container);
+        const mounted = renderProbePanes(h.view.container);
+        const mountedIds = mounted.map((p) => p.paneId);
+        expect(mountedIds).toHaveLength(4);
+        expect(new Set(mountedIds).size).toBe(4);
+        expect(new Set(mountedIds)).toEqual(
+          new Set(getAllPaneIds(h.api().state.layout))
+        );
+
+        const shown = renderProbePanes(h.view.container, true);
         const ids = shown.map((p) => p.paneId);
         expect(new Set(ids).size).toBe(ids.length);
         if (isMobile) {
@@ -1161,6 +1185,9 @@ describe("attach identity and responsive rendering", () => {
             new Set(getAllPaneIds(h.api().state.layout))
           );
         }
+      }
+      for (const paneId of ["p1", "p2", "p3", "p4"]) {
+        expect(h.mountCounts.get(paneId)).toBe(1);
       }
 
       expectConsistentLayout(h.api().state);
@@ -1190,17 +1217,17 @@ describe("attach identity and responsive rendering", () => {
     }
   });
 
-  it("app shell mounts MobileView XOR DesktopView so responsive rendering cannot attach two trees at once", () => {
+  it("app shell mounts ONE AppShell with ONE PaneLayout so responsive crossing cannot swap or duplicate pane trees", () => {
     const squash = (code: string) => code.replace(/\s+/g, "");
     const page = readFileSync(join(process.cwd(), "app", "page.tsx"), "utf8");
-    const compact = squash(page);
-    expect(compact).toContain(
-      squash(
-        "isMobile ? (<MobileView {...viewProps} />) : (<DesktopView {...viewProps} />)"
-      )
+    const shell = readFileSync(
+      join(process.cwd(), "components", "views", "AppShell.tsx"),
+      "utf8"
     );
-    // One JSX mount site per responsive view — never two side-by-side trees.
-    expect(page.split("<MobileView").length - 1).toBe(1);
-    expect(page.split("<DesktopView").length - 1).toBe(1);
+    expect(squash(page)).toContain(squash("<AppShell {...viewProps} />"));
+    expect(page).not.toContain("<MobileView");
+    expect(page).not.toContain("<DesktopView");
+    expect(page.split("<AppShell").length - 1).toBe(1);
+    expect(shell.split("<PaneLayout renderPane").length - 1).toBe(1);
   });
 });

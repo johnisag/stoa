@@ -1,0 +1,22 @@
+# KB gate — copy into .github/workflows/. Runs on every PR (~1s) so a doc whose
+# covered code or depends_on docs changed without it is flagged (--since), not only KB-path changes.
+name: kb-gate
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  kb-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: install kb-kit
+        run: |
+          echo "kb-kit is part of this repository: nothing to install"
+      - name: kb check (all KB gates, read-only)
+        run: node tools/kb/bin/kb.mjs check --since "${{ github.event.pull_request.base.sha || github.event.before }}"

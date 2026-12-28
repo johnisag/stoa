@@ -25,7 +25,7 @@ import type {
   TaskFailureCode,
   TaskOccurrenceStatus,
 } from "./schedule-contract";
-import { boundedSummary } from "./schedule-progression";
+import { executorErrorSummary } from "./schedule-progression";
 import { createTaskSession, SessionCreateError } from "./session-service";
 
 const q = createTaskQueries();
@@ -83,13 +83,14 @@ export function targetUnavailableSummary(action: TaskAction): string {
     : `target project ${action.projectId} missing`;
 }
 
-function ambiguousCreateBlocked(err?: unknown): TaskExecuteResult {
+const AMBIGUOUS_CREATE_SUMMARY =
+  "a session may have been created; no exact occurrence provenance — blocked for inspection";
+
+function ambiguousCreateBlocked(): TaskExecuteResult {
   return {
     status: "failed",
     failureCode: "RECOVERY_BLOCKED",
-    errorSummary: err
-      ? boundedSummary(err)
-      : "a session may have been created; no exact occurrence provenance — blocked for inspection",
+    errorSummary: executorErrorSummary(AMBIGUOUS_CREATE_SUMMARY),
     disableTask: true,
   };
 }
@@ -113,11 +114,11 @@ const queuePromptHandler: TaskTargetHandler = {
     }
     try {
       await ctx.deps.enqueuePrompt(action.sessionId, action.prompt);
-    } catch (err) {
+    } catch {
       return {
         status: "interrupted",
         failureCode: "EXECUTOR_FAILED",
-        errorSummary: boundedSummary(err) || "prompt enqueue failed",
+        errorSummary: executorErrorSummary("prompt enqueue failed"),
       };
     }
     return { status: "delivered", sessionId: action.sessionId };
@@ -161,11 +162,10 @@ const createSessionHandler: TaskTargetHandler = {
         return {
           status: "failed",
           failureCode: "EXECUTOR_FAILED",
-          errorSummary:
-            boundedSummary(err.message) || "session creation refused",
+          errorSummary: executorErrorSummary("session creation refused"),
         };
       }
-      return ambiguousCreateBlocked(err);
+      return ambiguousCreateBlocked();
     }
   },
 };

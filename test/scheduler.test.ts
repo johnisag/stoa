@@ -34,6 +34,7 @@ import {
   runSchedulerTick,
 } from "@/lib/schedule-tick";
 import { getTaskTargetHandler } from "@/lib/schedule-targets";
+import { TASK_MAX_PER_SESSION } from "@/lib/schedule-contract";
 import {
   ScheduleConflictError,
   ScheduleOverlapError,
@@ -46,6 +47,10 @@ import {
 } from "@/lib/schedule-definition";
 import { clearQueue, enqueuePrompt, listQueue } from "@/lib/prompt-queue";
 import { createTaskSession, SessionCreateError } from "@/lib/session-service";
+import {
+  boundedSummary,
+  executorErrorSummary,
+} from "@/lib/schedule-progression";
 import * as schedulerFacade from "@/lib/scheduler";
 
 const tempDirs: string[] = [];
@@ -325,6 +330,86 @@ describe("task service over clean schema", () => {
       later
     );
     expect(edited.version).toBe(t.version + 1);
+  });
+
+  it("resume enforces the enabled queue_prompt session cap with 422 and zero mutation at cap, allowing below cap", () => {
+    const sessionId = seedSession("s-resume-cap");
+    const now = Date.parse("2026-06-10T12:00:00.000Z");
+    const schedule = {
+      kind: "interval" as const,
+      everyMinutes: 15,
+      anchorAt: new Date(now).toISOString(),
+    };
+    const enabledCount = () =>
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM tasks
+             WHERE enabled = 1 AND target_kind = 'queue_prompt'
+               AND json_extract(target_json, '$.sessionId') = ?`
+          )
+          .get(sessionId) as { n: number }
+      ).n;
+    const rawRow = (id: string) =>
+      db.prepare(`SELECT * FROM tasks WHERE id = ?`).get(id);
+
+    for (let i = 0; i < TASK_MAX_PER_SESSION - 1; i++) {
+      createTask(
+        {
+          action: { kind: "queue_prompt", sessionId, prompt: `seed ${i}` },
+          schedule,
+          enabled: true,
+        },
+        now
+      );
+    }
+    expect(enabledCount()).toBe(TASK_MAX_PER_SESSION - 1);
+
+    const first = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "first disabled" },
+        schedule,
+        enabled: false,
+      },
+      now
+    );
+    const second = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "second disabled" },
+        schedule,
+        enabled: false,
+      },
+      now
+    );
+
+    // Below cap: resume reaches exactly 100 enabled prompts.
+    const resumedFirst = resumeTask(first.id, now + 1000);
+    expect(resumedFirst.enabled).toBe(true);
+    expect(enabledCount()).toBe(TASK_MAX_PER_SESSION);
+
+    // At cap: resuming the second disabled prompt fails 422 with zero mutation.
+    const beforeRaw = rawRow(second.id);
+    const beforeTask = getTask(second.id);
+    let thrown: unknown;
+    try {
+      resumeTask(second.id, now + 2000, second.version);
+    } catch (err) {
+      thrown = err;
+    }
+    expect(thrown).toBeInstanceOf(ScheduleValidationError);
+    expect((thrown as ScheduleValidationError).status).toBe(422);
+    const mapped = scheduleErrorResponse(thrown)!;
+    expect(mapped.status).toBe(422);
+    expect(rawRow(second.id)).toEqual(beforeRaw);
+    expect(getTask(second.id)).toEqual(beforeTask);
+    expect(enabledCount()).toBe(TASK_MAX_PER_SESSION);
+
+    // Direct create-disabled at cap then resume is refused too; an already-enabled
+    // task resuming at cap is not rejected by counting itself.
+    expect(() =>
+      resumeTask(first.id, now + 3000, resumedFirst.version)
+    ).not.toThrow();
+    expect(enabledCount()).toBe(TASK_MAX_PER_SESSION);
   });
 
   it("exposes deleteTasksForSession and NOT deleteSchedulesForSession, cascading occurrences only", async () => {
@@ -875,6 +960,716 @@ describe("dispatch engine: two actions, cursor advance, overlap, hash/action saf
     );
     expect(outcome.status).toBe("failed");
     expect(outcome.failureCode).toBe("INVALID_ACTION");
+    expect(listQueue(sessionId)).toEqual([]);
+  });
+});
+
+describe("timer hash validation before target preflight", () => {
+  it("missing-target tamper records one ACTION_HASH_MISMATCH occurrence with zero effects and keeps idempotency", async () => {
+    const sessionId = seedSession("s-timer-tamper-live");
+    const projectId = "p-timer-tamper-live";
+    seedProject(projectId);
+    const base = Date.parse("2026-06-10T12:00:00.000Z");
+    const schedule = {
+      kind: "interval" as const,
+      everyMinutes: 5,
+      anchorAt: new Date(base).toISOString(),
+    };
+
+    const tq = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "clean prompt" },
+        schedule,
+        enabled: true,
+      },
+      base
+    );
+    db.prepare(`UPDATE tasks SET target_json = ? WHERE id = ?`).run(
+      JSON.stringify({
+        kind: "queue_prompt",
+        sessionId: "s-timer-tamper-missing",
+        prompt: "clean prompt",
+      }),
+      tq.id
+    );
+
+    const tc = createTask(
+      {
+        action: {
+          kind: "create_session",
+          projectId,
+          agentType: "claude",
+          model: null,
+          prompt: "clean create",
+        },
+        schedule,
+        enabled: true,
+      },
+      base
+    );
+    db.prepare(`UPDATE tasks SET target_json = ? WHERE id = ?`).run(
+      JSON.stringify({
+        kind: "create_session",
+        projectId: "p-timer-tamper-missing",
+        agentType: "claude",
+        model: null,
+        prompt: "clean create",
+      }),
+      tc.id
+    );
+
+    const dueIso = getTask(tq.id)!.nextRunAt!;
+    const dueMs = Date.parse(dueIso);
+    expect(getTask(tc.id)!.nextRunAt).toBe(dueIso);
+
+    const sent: string[] = [];
+    let createCalls = 0;
+    const sessionTotal = () =>
+      (db.prepare(`SELECT COUNT(*) AS n FROM sessions`).get() as { n: number })
+        .n;
+    const sessionsBefore = sessionTotal();
+    const makeDeps = (nowMs: number) =>
+      deps(nowMs, {
+        enqueuePrompt: (sid: string, text: string) => {
+          sent.push(`${sid}:${text}`);
+        },
+        createTaskSession: async () => {
+          createCalls++;
+          throw new Error("must not create session");
+        },
+      });
+
+    const stats = await runSchedulerTick(makeDeps(dueMs + 10));
+    expect(stats).toMatchObject({
+      dueCount: 2,
+      dispatched: 0,
+      hashMismatches: 2,
+      targetGone: 0,
+      failures: 0,
+    });
+    expect(sent).toEqual([]);
+    expect(createCalls).toBe(0);
+    expect(sessionTotal()).toBe(sessionsBefore);
+
+    for (const id of [tq.id, tc.id]) {
+      const occs = listTaskOccurrences(id).occurrences;
+      expect(occs).toHaveLength(1);
+      expect(occs[0].status).toBe("failed");
+      expect(occs[0].failureCode).toBe("ACTION_HASH_MISMATCH");
+      expect(occs[0].errorSummary).toBe(
+        "stored action hash does not match the definition"
+      );
+      expect(occs[0].errorSummary!.length).toBeLessThanOrEqual(200);
+      const after = getTask(id)!;
+      expect(after.enabled).toBe(true);
+      expect(after.lastError).toBe("action hash mismatch — dispatch blocked");
+      expect(Date.parse(after.nextRunAt!)).toBeGreaterThan(dueMs);
+    }
+
+    // Replay of the already-recorded instant (cursor forced back to dueIso) must
+    // neither duplicate rows nor disable the task for its missing tampered target.
+    db.prepare(`UPDATE tasks SET next_run_at = ? WHERE id IN (?, ?)`).run(
+      dueIso,
+      tq.id,
+      tc.id
+    );
+    const replayStats = await runSchedulerTick(makeDeps(dueMs + 20));
+    expect(replayStats).toMatchObject({
+      dueCount: 2,
+      duplicates: 2,
+      hashMismatches: 0,
+      targetGone: 0,
+      failures: 0,
+    });
+    expect(occCount(tq.id)).toBe(1);
+    expect(occCount(tc.id)).toBe(1);
+    expect(getTask(tq.id)!.enabled).toBe(true);
+    expect(getTask(tc.id)!.enabled).toBe(true);
+    expect(sent).toEqual([]);
+    expect(createCalls).toBe(0);
+  });
+
+  it("control: unchanged-action missing timer target still disables without occurrence rows or side effects", async () => {
+    const sessionId = seedSession("s-timer-target-gone");
+    const base = Date.parse("2026-06-10T12:00:00.000Z");
+    const t = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt: "never delivered" },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 5,
+          anchorAt: new Date(base).toISOString(),
+        },
+        enabled: true,
+      },
+      base
+    );
+    const dueMs = Date.parse(t.nextRunAt!);
+    db.prepare(`DELETE FROM sessions WHERE id = ?`).run(sessionId);
+
+    const sent: string[] = [];
+    const stats = await runSchedulerTick(
+      deps(dueMs + 10, {
+        enqueuePrompt: (sid: string, text: string) => {
+          sent.push(`${sid}:${text}`);
+        },
+      })
+    );
+    expect(stats).toMatchObject({
+      dueCount: 1,
+      dispatched: 0,
+      hashMismatches: 0,
+      targetGone: 1,
+      failures: 0,
+    });
+    expect(sent).toEqual([]);
+    expect(occCount(t.id)).toBe(0);
+    const after = getTask(t.id)!;
+    expect(after.enabled).toBe(false);
+    expect(after.nextRunAt).toBeNull();
+    expect(after.lastError).toBe(
+      `target session ${sessionId} missing`.slice(0, 200)
+    );
+    expect(after.lastError!.length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe("manual run-now hash integrity and executor error-summary redaction", () => {
+  function rawTaskRow(taskId: string) {
+    return db
+      .prepare(
+        `SELECT enabled, next_run_at AS nextRunAt, last_error AS lastError
+         FROM tasks WHERE id = ?`
+      )
+      .get(taskId) as {
+      enabled: number;
+      nextRunAt: string | null;
+      lastError: string | null;
+    };
+  }
+
+  function rawOccSummaries(taskId: string) {
+    return db
+      .prepare(
+        `SELECT error_summary AS errorSummary, failure_code AS failureCode
+         FROM task_occurrences WHERE task_id = ?`
+      )
+      .all(taskId) as Array<{
+      errorSummary: string | null;
+      failureCode: string | null;
+    }>;
+  }
+
+  it("manual run-now hash mismatch fails closed for both action kinds, keeping idempotent replay and overlap", async () => {
+    const sessionId = seedSession("s-manual-hash");
+    const projectId = "p-manual-hash";
+    seedProject(projectId);
+    const base = Date.parse("2026-06-10T12:00:00.000Z");
+
+    const t1 = createTask(
+      {
+        action: {
+          kind: "queue_prompt",
+          sessionId,
+          prompt: "original queue prompt",
+        },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 10,
+          anchorAt: new Date(base).toISOString(),
+        },
+      },
+      base
+    );
+    db.prepare(`UPDATE tasks SET target_json = ? WHERE id = ?`).run(
+      JSON.stringify({
+        kind: "queue_prompt",
+        sessionId,
+        prompt: "tampered prompt SECRET_PROMPT_CANARY",
+      }),
+      t1.id
+    );
+    const cursorBefore = rawTaskRow(t1.id).nextRunAt;
+    const enqueueSpy = vi.fn();
+
+    const r1 = await runTaskNow(t1.id, {
+      idempotencyKey: "hm-key-qp",
+      nowMs: base,
+      deps: { enqueuePrompt: enqueueSpy },
+    });
+    expect(r1.created).toBe(true);
+    expect(r1.occurrence.status).toBe("failed");
+    expect(r1.occurrence.failureCode).toBe("ACTION_HASH_MISMATCH");
+    expect(enqueueSpy).not.toHaveBeenCalled();
+    expect(listQueue(sessionId)).toEqual([]);
+    expect(rawTaskRow(t1.id).nextRunAt).toBe(cursorBefore);
+    expect(rawTaskRow(t1.id).enabled).toBe(1);
+    expect(occCount(t1.id)).toBe(1);
+
+    // Same idempotencyKey replay returns the stored row without adding one or firing.
+    const replay = await runTaskNow(t1.id, {
+      idempotencyKey: "hm-key-qp",
+      nowMs: base + 50,
+      deps: { enqueuePrompt: enqueueSpy },
+    });
+    expect(replay.created).toBe(false);
+    expect(replay.occurrence.id).toBe(r1.occurrence.id);
+    expect(occCount(t1.id)).toBe(1);
+    expect(enqueueSpy).not.toHaveBeenCalled();
+
+    // An already-active dispatching row still wins overlap (409, zero new rows).
+    const tAt = new Date(base).toISOString();
+    db.prepare(
+      `INSERT INTO task_occurrences (id, task_id, version, scheduled_for, idempotency_key, status, created_at, started_at)
+       VALUES ('hm-active-qp', ?, 1, ?, 'hm-active-qp', 'dispatching', ?, ?)`
+    ).run(t1.id, tAt, tAt, tAt);
+    const beforeOverlap = occCount(t1.id);
+    let overlapErr: unknown;
+    try {
+      await runTaskNow(t1.id, {
+        idempotencyKey: "hm-other-key",
+        nowMs: base + 100,
+      });
+    } catch (err) {
+      overlapErr = err;
+    }
+    expect(overlapErr).toBeInstanceOf(ScheduleOverlapError);
+    expect(occCount(t1.id)).toBe(beforeOverlap);
+
+    // create_session manual run never creates a session or enqueues a prompt.
+    const t2 = createTask(
+      {
+        action: {
+          kind: "create_session",
+          projectId,
+          agentType: "claude",
+          model: null,
+          name: "",
+          prompt: "original create prompt",
+        },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 15,
+          anchorAt: new Date(base).toISOString(),
+        },
+      },
+      base
+    );
+    db.prepare(`UPDATE tasks SET target_json = ? WHERE id = ?`).run(
+      JSON.stringify({
+        kind: "create_session",
+        projectId,
+        agentType: "claude",
+        model: null,
+        name: "",
+        prompt: "tampered create prompt",
+      }),
+      t2.id
+    );
+    const sessionCountBefore = (
+      db.prepare(`SELECT COUNT(*) AS n FROM sessions`).get() as { n: number }
+    ).n;
+    const createSpy = vi.fn(() => {
+      throw new Error("createTaskSession must not be called");
+    });
+    const r2 = await runTaskNow(t2.id, {
+      idempotencyKey: "hm-key-cs",
+      nowMs: base,
+      deps: { createTaskSession: createSpy, enqueuePrompt: enqueueSpy },
+    });
+    expect(r2.created).toBe(true);
+    expect(r2.occurrence.status).toBe("failed");
+    expect(r2.occurrence.failureCode).toBe("ACTION_HASH_MISMATCH");
+    expect(r2.occurrence.sessionId).toBeNull();
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(enqueueSpy).not.toHaveBeenCalled();
+    expect(
+      (db.prepare(`SELECT COUNT(*) AS n FROM sessions`).get() as { n: number })
+        .n
+    ).toBe(sessionCountBefore);
+
+    const replay2 = await runTaskNow(t2.id, {
+      idempotencyKey: "hm-key-cs",
+      nowMs: base + 20,
+    });
+    expect(replay2.created).toBe(false);
+    expect(replay2.occurrence.id).toBe(r2.occurrence.id);
+    expect(occCount(t2.id)).toBe(1);
+  });
+
+  it("SECRET_PROMPT_CANARY never leaks into errorSummary, failure_code, or tasks.last_error when executor errors echo prompt", async () => {
+    const sessionId = seedSession("s-canary");
+    const projectId = "p-canary";
+    seedProject(projectId);
+    const base = Date.parse("2026-06-10T12:00:00.000Z");
+    const canary = "SECRET_PROMPT_CANARY";
+    const prompt = `deploy using ${canary} with secret args`;
+
+    // (1) queue_prompt manual: enqueue throws error containing full prompt + padding.
+    const t1 = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 10,
+          anchorAt: new Date(base).toISOString(),
+        },
+      },
+      base
+    );
+    const r1 = await runTaskNow(t1.id, {
+      idempotencyKey: "canary-manual-qp",
+      nowMs: base,
+      deps: {
+        enqueuePrompt: () => {
+          throw new Error(
+            `enqueue failed for prompt "${prompt}" ${"z".repeat(400)}`
+          );
+        },
+      },
+    });
+    expect(r1.occurrence.status).toBe("interrupted");
+    expect(r1.occurrence.failureCode).toBe("EXECUTOR_FAILED");
+    expect(r1.occurrence.errorSummary).toBe("prompt enqueue failed");
+    expect(r1.occurrence.errorSummary!.length).toBeLessThanOrEqual(200);
+    expect(r1.occurrence.errorSummary).not.toContain(canary);
+    expect(rawTaskRow(t1.id).lastError).toBe("prompt enqueue failed");
+    expect(rawTaskRow(t1.id).lastError!.length).toBeLessThanOrEqual(200);
+    for (const row of rawOccSummaries(t1.id)) {
+      expect(row.failureCode).not.toContain(canary);
+      expect((row.errorSummary ?? "").length).toBeLessThanOrEqual(200);
+      expect(row.errorSummary).not.toContain(canary);
+    }
+
+    // (2) queue_prompt timer tick: error message IS the entire prompt.
+    const t2 = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 5,
+          anchorAt: new Date(base).toISOString(),
+        },
+      },
+      base
+    );
+    const due2 = Date.parse(getTask(t2.id)!.nextRunAt!);
+    await runSchedulerTick(
+      deps(due2 + 1, {
+        enqueuePrompt: () => {
+          throw new Error(prompt);
+        },
+      })
+    );
+    const occ2 = listTaskOccurrences(t2.id).occurrences[0];
+    expect(occ2.status).toBe("interrupted");
+    expect(occ2.errorSummary).toBe("prompt enqueue failed");
+    expect(occ2.errorSummary!.length).toBeLessThanOrEqual(200);
+    expect(occ2.errorSummary).not.toContain(canary);
+    expect(occ2.errorSummary).not.toContain(prompt);
+    expect(rawTaskRow(t2.id).lastError).toBe("prompt enqueue failed");
+
+    // (3) create_session manual ambiguous error echoing prompt -> RECOVERY_BLOCKED.
+    const t3 = createTask(
+      {
+        action: {
+          kind: "create_session",
+          projectId,
+          agentType: "claude",
+          model: null,
+          name: "",
+          prompt,
+        },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 15,
+          anchorAt: new Date(base).toISOString(),
+        },
+      },
+      base
+    );
+    const r3 = await runTaskNow(t3.id, {
+      idempotencyKey: "canary-manual-cs-ambig",
+      nowMs: base,
+      deps: {
+        createTaskSession: () => {
+          throw new Error(`connection dropped while creating ${prompt}`);
+        },
+      },
+    });
+    const ambigStatic =
+      "a session may have been created; no exact occurrence provenance — blocked for inspection";
+    expect(r3.occurrence.status).toBe("failed");
+    expect(r3.occurrence.failureCode).toBe("RECOVERY_BLOCKED");
+    expect(r3.occurrence.errorSummary).toBe(ambigStatic);
+    expect(r3.occurrence.errorSummary!.length).toBeLessThanOrEqual(200);
+    expect(r3.occurrence.errorSummary).not.toContain(canary);
+    expect(rawTaskRow(t3.id).lastError).toBe(ambigStatic);
+    expect(rawTaskRow(t3.id).lastError!.length).toBeLessThanOrEqual(200);
+    expect(rawTaskRow(t3.id).enabled).toBe(0);
+
+    // (4) create_session SessionCreateError message echoing prompt -> EXECUTOR_FAILED.
+    const t4 = createTask(
+      {
+        action: {
+          kind: "create_session",
+          projectId,
+          agentType: "claude",
+          model: null,
+          name: "",
+          prompt,
+        },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 15,
+          anchorAt: new Date(base).toISOString(),
+        },
+      },
+      base
+    );
+    const r4 = await runTaskNow(t4.id, {
+      idempotencyKey: "canary-manual-cs-val",
+      nowMs: base,
+      deps: {
+        createTaskSession: () => {
+          throw new SessionCreateError(`invalid task input ${prompt}`, 400);
+        },
+      },
+    });
+    expect(r4.occurrence.status).toBe("failed");
+    expect(r4.occurrence.failureCode).toBe("EXECUTOR_FAILED");
+    expect(r4.occurrence.errorSummary).toBe("session creation refused");
+    expect(r4.occurrence.errorSummary!.length).toBeLessThanOrEqual(200);
+    expect(r4.occurrence.errorSummary).not.toContain(canary);
+    expect(rawTaskRow(t4.id).lastError).toBe("session creation refused");
+    for (const row of rawOccSummaries(t4.id)) {
+      expect(row.errorSummary).not.toContain(canary);
+    }
+    // Real zero-side-effect checks (never a vacuous sessionId ?? "" membership test).
+    expect(r3.occurrence.sessionId).toBeNull();
+    expect(r4.occurrence.sessionId).toBeNull();
+    for (const occId of [r3.occurrence.id, r4.occurrence.id]) {
+      expect(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM sessions WHERE task_occurrence_id = ?`
+          )
+          .get(occId)
+      ).toEqual({ n: 0 });
+      expect(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM task_occurrences WHERE id = ? AND session_id IS NOT NULL`
+          )
+          .get(occId)
+      ).toEqual({ n: 0 });
+    }
+  });
+
+  it("executorErrorSummary returns bounded static fallback text and boundedSummary stays unchanged", () => {
+    expect(executorErrorSummary("prompt enqueue failed")).toBe(
+      "prompt enqueue failed"
+    );
+    expect(executorErrorSummary("session creation failed")).toBe(
+      "session creation failed"
+    );
+    expect(executorErrorSummary("x".repeat(300))).toBe("x".repeat(200));
+    expect(executorErrorSummary("  spaced\n\nout\tlabel  ")).toBe(
+      "spaced out label"
+    );
+    expect(executorErrorSummary("x".repeat(300)).length).toBeLessThanOrEqual(
+      200
+    );
+    // boundedSummary keeps its prior normalization/truncation for other callers.
+    expect(boundedSummary(new Error("  a\n\nb\tc  "))).toBe("a b c");
+    expect(boundedSummary("y".repeat(250))).toHaveLength(200);
+    expect(boundedSummary(null)).toBe("");
+  });
+
+  it("executor failures persist identical static errorSummary and last_error for raw, multiline, JSON-escaped, partial, and long-prompt errors", async () => {
+    const sessionId = seedSession("s-static-summary");
+    const projectId = "p-static-summary";
+    seedProject(projectId);
+    const base = Date.parse("2026-06-10T12:00:00.000Z");
+    const canary = "SECRET_PROMPT_CANARY";
+    const prompt = `first line\n\tindented ${canary}\r\nthird line end`;
+    const canaryIdx = prompt.indexOf(canary);
+
+    const errorCases: Array<{
+      label: string;
+      queueError: () => unknown;
+      sessionError: () => unknown;
+      isValidationError?: boolean;
+    }> = [
+      {
+        label: "raw prompt",
+        queueError: () => {
+          throw new Error(prompt);
+        },
+        sessionError: () => {
+          throw new Error(prompt);
+        },
+      },
+      {
+        label: "multiline normalized echo",
+        queueError: () => {
+          throw new Error(`boom ${prompt.replace(/\s+/g, " ")} tail`);
+        },
+        sessionError: () => {
+          throw new Error(`boom ${prompt.replace(/\s+/g, " ")} tail`);
+        },
+      },
+      {
+        label: "JSON-escaped prompt",
+        queueError: () => {
+          throw new Error(`json=${JSON.stringify(prompt)}`);
+        },
+        sessionError: () => {
+          throw new Error(`json=${JSON.stringify(prompt)}`);
+        },
+      },
+      {
+        label: "partial prompt slice with canary",
+        queueError: () => {
+          throw new Error(`slice=${prompt.slice(canaryIdx, canaryIdx + 25)}`);
+        },
+        sessionError: () => {
+          throw new Error(`slice=${prompt.slice(canaryIdx, canaryIdx + 25)}`);
+        },
+      },
+      {
+        label: "long prompt >20k echoed",
+        queueError: () => {
+          throw new Error(prompt.repeat(1_500));
+        },
+        sessionError: () => {
+          throw new Error(prompt.repeat(1_500));
+        },
+      },
+      {
+        label: "non-Error object thrown",
+        queueError: () => {
+          throw { detail: prompt, json: JSON.stringify(prompt) };
+        },
+        sessionError: () => {
+          throw { detail: prompt, json: JSON.stringify(prompt) };
+        },
+      },
+      {
+        label: "SessionCreateError with full prompt",
+        queueError: () => {
+          throw new Error(prompt);
+        },
+        sessionError: () => {
+          throw new SessionCreateError(`bad input ${prompt}`, 400);
+        },
+        isValidationError: true,
+      },
+    ];
+
+    const ambigStatic =
+      "a session may have been created; no exact occurrence provenance — blocked for inspection";
+
+    for (let i = 0; i < errorCases.length; i++) {
+      const c = errorCases[i];
+      const tq = createTask(
+        {
+          action: { kind: "queue_prompt", sessionId, prompt },
+          schedule: {
+            kind: "interval",
+            everyMinutes: 10,
+            anchorAt: new Date(base + i * 10_000).toISOString(),
+          },
+        },
+        base
+      );
+      const rq = await runTaskNow(tq.id, {
+        idempotencyKey: `static-qp-${i}`,
+        nowMs: base,
+        deps: {
+          enqueuePrompt: () => {
+            c.queueError();
+          },
+        },
+      });
+      expect(rq.occurrence.status, c.label).toBe("interrupted");
+      expect(rq.occurrence.failureCode, c.label).toBe("EXECUTOR_FAILED");
+      expect(rq.occurrence.errorSummary, c.label).toBe("prompt enqueue failed");
+      expect(rawTaskRow(tq.id).lastError, c.label).toBe(
+        "prompt enqueue failed"
+      );
+      expect(rq.occurrence.errorSummary!.length).toBeLessThanOrEqual(200);
+      expect(rawTaskRow(tq.id).lastError!.length).toBeLessThanOrEqual(200);
+      for (const row of rawOccSummaries(tq.id)) {
+        expect(row.errorSummary, c.label).toBe("prompt enqueue failed");
+        expect(row.failureCode).toBe("EXECUTOR_FAILED");
+      }
+
+      const tc = createTask(
+        {
+          action: {
+            kind: "create_session",
+            projectId,
+            agentType: "claude",
+            model: null,
+            name: "",
+            prompt,
+          },
+          schedule: {
+            kind: "interval",
+            everyMinutes: 15,
+            anchorAt: new Date(base + i * 10_000).toISOString(),
+          },
+        },
+        base
+      );
+      const expectedCs = c.isValidationError
+        ? "session creation refused"
+        : ambigStatic;
+      const rc = await runTaskNow(tc.id, {
+        idempotencyKey: `static-cs-${i}`,
+        nowMs: base,
+        deps: {
+          createTaskSession: (input) => {
+            c.sessionError();
+            return createTaskSession(input); // unreachable after throw
+          },
+        },
+      });
+      expect(rc.occurrence.status, c.label).toBe("failed");
+      expect(rc.occurrence.errorSummary, c.label).toBe(expectedCs);
+      expect(rawTaskRow(tc.id).lastError, c.label).toBe(expectedCs);
+      expect(rc.occurrence.errorSummary!.length).toBeLessThanOrEqual(200);
+      expect(rc.occurrence.sessionId).toBeNull();
+      for (const row of rawOccSummaries(tc.id)) {
+        expect(row.errorSummary, c.label).toBe(expectedCs);
+        expect(row.failureCode).not.toContain(canary);
+      }
+    }
+
+    // Timer tick path uses the same static summary boundary.
+    const tTimer = createTask(
+      {
+        action: { kind: "queue_prompt", sessionId, prompt },
+        schedule: {
+          kind: "interval",
+          everyMinutes: 5,
+          anchorAt: new Date(base).toISOString(),
+        },
+      },
+      base
+    );
+    const dueTimer = Date.parse(rawTaskRow(tTimer.id).nextRunAt!);
+    await runSchedulerTick(
+      deps(dueTimer + 1, {
+        enqueuePrompt: () => {
+          throw new Error(JSON.stringify({ prompt }));
+        },
+      })
+    );
+    const timerOcc = listTaskOccurrences(tTimer.id).occurrences[0];
+    expect(timerOcc.errorSummary).toBe("prompt enqueue failed");
+    expect(rawTaskRow(tTimer.id).lastError).toBe("prompt enqueue failed");
     expect(listQueue(sessionId)).toEqual([]);
   });
 });

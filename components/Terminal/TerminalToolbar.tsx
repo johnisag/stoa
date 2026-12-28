@@ -3,8 +3,6 @@
 import { useCallback, useState } from "react";
 import {
   Clipboard,
-  X,
-  Send,
   Mic,
   MicOff,
   Paperclip,
@@ -15,11 +13,13 @@ import {
   MessageSquarePlus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 import { toMarkdownBlock } from "@/lib/markdown-block";
 import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 import { triggerHaptic } from "@/hooks/useHaptics";
 import { SnippetsModal } from "./SnippetsModal";
 import { SnippetChipBar } from "./SnippetChipBar";
+import { copyTextWithFallback } from "./copy-selection";
 
 // ANSI escape sequences
 const SPECIAL_KEYS = {
@@ -47,76 +47,15 @@ interface TerminalToolbarProps {
    * when absent. */
   onPaste?: (text: string) => void;
   onFilePicker?: () => void;
-  onCopy?: () => boolean; // Returns true if selection was copied
+  /** Copies the selection; resolves/returns true ONLY when the copy landed. */
+  onCopy?: () => boolean | Promise<boolean>;
   onAttachSelection?: () => boolean; // Inject the selection into the agent's prompt
   selectMode?: boolean;
   onSelectModeChange?: (enabled: boolean) => void;
   visible?: boolean;
   onPasteFromClipboard?: () => Promise<void>;
-}
-
-// Paste modal for when clipboard API isn't available
-function PasteModal({
-  open,
-  onClose,
-  onPaste,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onPaste: (text: string) => void;
-}) {
-  const [text, setText] = useState("");
-
-  const handleSend = () => {
-    if (text) {
-      onPaste(text);
-      setText("");
-      onClose();
-    }
-  };
-
-  if (!open) return null;
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
-      onClick={onClose}
-    >
-      <div
-        className="bg-background w-[90%] max-w-md rounded-xl p-4"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-3 flex items-center justify-between">
-          <span className="text-sm font-medium">Paste text</span>
-          <button onClick={onClose} className="hover:bg-muted rounded-md p-1">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={(e) => {
-            const pasted = e.clipboardData?.getData("text");
-            if (pasted) {
-              e.preventDefault();
-              setText((prev) => prev + pasted);
-            }
-          }}
-          placeholder="Tap here, then long-press to paste..."
-          autoFocus
-          className="bg-muted focus:ring-primary h-24 w-full resize-none rounded-lg px-3 py-2 text-sm focus:ring-2 focus:outline-none"
-        />
-        <button
-          onClick={handleSend}
-          disabled={!text}
-          className="bg-primary text-primary-foreground mt-3 flex w-full items-center justify-center gap-2 rounded-lg py-2.5 font-medium disabled:opacity-50"
-        >
-          <Send className="h-4 w-4" />
-          Send to Terminal
-        </button>
-      </div>
-    </div>
-  );
+  /** Opens the manual paste modal when `onPasteFromClipboard` is not wired. */
+  onOpenManualPaste?: () => void;
 }
 
 export function TerminalToolbar({
@@ -129,8 +68,8 @@ export function TerminalToolbar({
   onSelectModeChange,
   visible = true,
   onPasteFromClipboard,
+  onOpenManualPaste,
 }: TerminalToolbarProps) {
-  const [showPasteModal, setShowPasteModal] = useState(false);
   const [showSnippetsModal, setShowSnippetsModal] = useState(false);
   const [shiftActive, setShiftActive] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState(false);
@@ -152,50 +91,38 @@ export function TerminalToolbar({
     toggle: toggleMic,
   } = useSpeechRecognition(sendText);
 
-  // Handle paste - try clipboard API first, fall back to modal
-  const handlePaste = useCallback(async () => {
-    try {
-      const text = await navigator.clipboard?.readText?.();
-      if (text) {
-        sendText(text);
-        return;
-      }
-    } catch {
-      // Clipboard API failed or unavailable
-    }
-    setShowPasteModal(true);
-  }, [sendText]);
-
-  // Handle copy with visual feedback
+  // Handle copy with visual feedback — flash success only after onCopy confirms
+  // the clipboard write actually landed (never on a rejected/failed copy).
   const handleCopy = useCallback(() => {
-    if (onCopy?.()) {
-      triggerHaptic("copy"); // #41: light tick on a landed copy (mobile toolbar)
-      setCopyFeedback(true);
-      setTimeout(() => setCopyFeedback(false), 1000);
-    }
+    if (!onCopy) return;
+    void Promise.resolve(onCopy()).then(
+      (ok) => {
+        if (!ok) return;
+        triggerHaptic("copy"); // #41: light tick on a landed copy (mobile toolbar)
+        setCopyFeedback(true);
+        setTimeout(() => setCopyFeedback(false), 1000);
+      },
+      () => {}
+    );
   }, [onCopy]);
 
   // Copy the selection as a fenced Markdown code block (ANSI/control bytes
   // stripped), ready to paste into an issue / notes / channel. Reads the DOM
-  // selection directly — DELIBERATELY a different source than the sibling
-  // Copy (which delegates to xterm's selection via onCopy): this action only
-  // renders in select mode, where the selectable text is the overlay <pre>,
-  // a real DOM selection and the same source the parent's select-mode
-  // Copy/Attach actions read. An empty selection is a silent no-op (matches
-  // handleCopy's no-feedback behavior).
+  // selection directly: this action only renders in select mode, where the
+  // selectable text is the overlay <pre>. An empty selection is a silent no-op;
+  // a failed write shows an honest error and never flashes green.
   const handleCopyMarkdown = useCallback(() => {
     const markdown = toMarkdownBlock(window.getSelection()?.toString() ?? "");
-    if (!markdown || !navigator.clipboard?.writeText) return;
-    // Flash success only when the write actually LANDED — a rejected write
-    // (permissions policy, focus loss) must not lie with a green check.
-    navigator.clipboard
-      .writeText(markdown)
-      .then(() => {
+    if (!markdown) return;
+    void copyTextWithFallback(markdown).then((ok) => {
+      if (ok) {
         triggerHaptic("copy"); // #41: light tick only once the write LANDED
         setMarkdownFeedback(true);
         setTimeout(() => setMarkdownFeedback(false), 1000);
-      })
-      .catch(() => {});
+      } else {
+        toast.error("Could not copy to clipboard");
+      }
+    });
   }, []);
 
   if (!visible) return null;
@@ -213,11 +140,6 @@ export function TerminalToolbar({
 
   return (
     <>
-      <PasteModal
-        open={showPasteModal}
-        onClose={() => setShowPasteModal(false)}
-        onPaste={sendText}
-      />
       <SnippetsModal
         open={showSnippetsModal}
         onClose={() => setShowSnippetsModal(false)}
@@ -270,7 +192,7 @@ export function TerminalToolbar({
             if (onPasteFromClipboard) {
               void onPasteFromClipboard();
             } else {
-              void handlePaste();
+              onOpenManualPaste?.();
             }
           }}
           className="bg-secondary text-secondary-foreground active:bg-primary active:text-primary-foreground inline-flex min-h-11 min-w-11 flex-shrink-0 items-center justify-center rounded-md px-2.5 py-1.5 text-xs font-medium"

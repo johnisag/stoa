@@ -270,6 +270,7 @@ describe("AttachSession — sizing during in-flight attach", () => {
     // Invalid resize is ignored — never forwarded and never poisons lastSize.
     s.resize(0, -1);
     s.resize(Number.NaN, 20);
+    s.resize("80" as unknown as number, 30);
     expect(t.recs[0].resizes).toEqual([]);
 
     // A subsequent real resize still reaches the handle with exact dimensions.
@@ -280,6 +281,48 @@ describe("AttachSession — sizing during in-flight attach", () => {
     const p2 = s.attach("k");
     expect(t.recs[1].req.cols).toBe(60);
     expect(t.recs[1].req.rows).toBe(40);
+    t.recs[1].release();
+    await p2;
+  });
+
+  it("rejects >1000, Infinity, float, string, 0 initial attach and resize sizes without poisoning lastSize", async () => {
+    // Invalid initial attach dimensions never replace default 80x24 lastSize.
+    for (const bad of [
+      0,
+      -5,
+      1001,
+      50000,
+      Number.POSITIVE_INFINITY,
+      80.5,
+      "80",
+    ]) {
+      const t = new GatedTransport();
+      const { sink } = makeSink();
+      const s = new AttachSession(t, sink);
+      const p = s.attach("k", undefined, false, bad as number, bad as number);
+      expect(t.recs[0].req.cols).toBe(80);
+      expect(t.recs[0].req.rows).toBe(24);
+      t.recs[0].release();
+      await p;
+    }
+
+    // Invalid resizes after a valid resize never overwrite lastSize or reach handle.resize.
+    const t = new GatedTransport();
+    const { sink } = makeSink();
+    const s = new AttachSession(t, sink);
+    const p = s.attach("k", undefined, false, 50, 28);
+    t.recs[0].release();
+    await p;
+
+    for (const bad of [0, 1001, Number.POSITIVE_INFINITY, 20.5, "20"]) {
+      s.resize(bad as number, 40);
+      s.resize(50, bad as number);
+    }
+    expect(t.recs[0].resizes).toEqual([]);
+
+    const p2 = s.attach("k");
+    expect(t.recs[1].req.cols).toBe(50);
+    expect(t.recs[1].req.rows).toBe(28);
     t.recs[1].release();
     await p2;
   });

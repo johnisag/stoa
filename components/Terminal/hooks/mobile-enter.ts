@@ -141,6 +141,9 @@ function isNewlineOnlyData(value: string | null): boolean {
  */
 export interface MobileCompositionSharedState {
   isComposing: boolean;
+  /** Deferred Enter state to restore if the normalizer is rebuilt mid-composition. */
+  pendingComposingEnter?: boolean;
+  compositionCommitNewline?: boolean;
   /** Flush any pending post-composition actions (e.g. deferred Enter CR) now. */
   flushPendingCommit?: () => void;
 }
@@ -154,9 +157,13 @@ export function setupMobileEnterKey(
   let disposed = false;
   let isComposing = sharedComposition?.isComposing ?? false;
 
-  // Per-composition-commit tracking.
-  let compositionCommitNewline = false;
-  let pendingComposingEnter = false;
+  // Per-composition-commit tracking. A responsive-mode change can rebuild this
+  // normalizer while xterm's composition remains open; restore only flags that
+  // belong to that still-open composition.
+  let compositionCommitNewline =
+    isComposing && (sharedComposition?.compositionCommitNewline ?? false);
+  let pendingComposingEnter =
+    isComposing && (sharedComposition?.pendingComposingEnter ?? false);
   let compositionEnterHandled = false;
 
   // Set at compositionend until after xterm's deferred composition timer runs.
@@ -651,6 +658,15 @@ export function setupMobileEnterKey(
     if (postFlushTimer !== null) {
       clearTimeout(postFlushTimer);
       postFlushTimer = null;
+    }
+    if (sharedComposition) {
+      // A soft Enter already observed for an open composition must survive a
+      // detach/reattach cycle. Once composition is closed, stale deferred flags
+      // must never leak into the next composition.
+      sharedComposition.pendingComposingEnter =
+        isComposing && pendingComposingEnter;
+      sharedComposition.compositionCommitNewline =
+        isComposing && compositionCommitNewline;
     }
     if (
       sharedComposition &&

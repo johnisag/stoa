@@ -37,6 +37,17 @@ describe("eventToChord", () => {
     expect(eventToChord({ key: "Control", ctrlKey: true }, false)).toBe("mod");
     expect(eventToChord({ key: "Meta", metaKey: true }, true)).toBe("mod");
   });
+
+  // Regression: IME composition, WebView key bridges, and synthetic dispatches
+  // can deliver keydown events whose `key` is undefined. The chord builder must
+  // fail closed ("") instead of crashing — a throw here kills every keydown.
+  it("returns no chord when the event has no key", () => {
+    expect(eventToChord({ key: undefined }, false)).toBe("");
+    expect(eventToChord({ key: undefined, ctrlKey: true }, false)).toBe("");
+    expect(
+      eventToChord({ key: undefined, metaKey: true, altKey: true }, true)
+    ).toBe("");
+  });
 });
 
 describe("isEditableTarget", () => {
@@ -77,6 +88,13 @@ describe("resolveShortcut", () => {
   it("matches a binding by chord", () => {
     const hit = resolveShortcut({ key: "k", metaKey: true }, bindings, true);
     expect(hit?.action).toBe("open-switcher");
+  });
+
+  it("never matches — and never throws — when the event has no key", () => {
+    expect(resolveShortcut({ key: undefined }, bindings, false)).toBeNull();
+    expect(
+      resolveShortcut({ key: undefined, ctrlKey: true }, bindings, false)
+    ).toBeNull();
   });
 
   it("returns null when no binding matches", () => {

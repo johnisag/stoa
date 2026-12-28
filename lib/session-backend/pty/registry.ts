@@ -22,6 +22,7 @@ import {
   defaultInteractiveShell,
 } from "../../platform";
 import { PtySession } from "./pty-session";
+import { isValidTerminalDimension } from "../../terminal-dimensions";
 
 /**
  * The process-wide registry. Survives WebSocket lifecycles, dies with the Node process.
@@ -38,8 +39,16 @@ import { PtySession } from "./pty-session";
  */
 const shared = globalThis as typeof globalThis & {
   __stoaPtySessions?: Map<string, PtySession>;
+  __stoaPtyExitedSessions?: Map<string, PtySession>;
 };
 const sessions = (shared.__stoaPtySessions ??= new Map<string, PtySession>());
+// Natural exits retain a bounded, in-memory repaint source for no-spawn viewer
+// reconnects. This is NEVER a liveness registry and is cleared on explicit kill.
+const exitedSessions = (shared.__stoaPtyExitedSessions ??= new Map<
+  string,
+  PtySession
+>());
+const MAX_EXITED_SNAPSHOT_SESSIONS = 32;
 
 export interface SpawnSpec {
   /** Executable to run (e.g. "claude"); resolved on PATH and .cmd-wrapped on Windows. */
@@ -202,6 +211,41 @@ export function listSessions(): PtySession[] {
   return [...sessions.values()];
 }
 
+function retainExitedSession(session: PtySession): void {
+  if (session.dying) return;
+  const key = session.key;
+  exitedSessions.delete(key);
+  exitedSessions.set(key, session);
+  while (exitedSessions.size > MAX_EXITED_SNAPSHOT_SESSIONS) {
+    const oldest = exitedSessions.keys().next().value;
+    if (oldest === undefined) break;
+    exitedSessions.delete(oldest);
+  }
+}
+
+function forgetExitedSession(key: string, session?: PtySession): void {
+  exitedSessions.delete(key);
+  if (!session) return;
+  for (const [candidateKey, candidate] of exitedSessions) {
+    if (candidate === session) exitedSessions.delete(candidateKey);
+  }
+}
+
+/**
+ * Serialize a naturally exited session for a no-spawn repaint. A fresh spawn,
+ * explicit kill, or cache replacement during the async flush invalidates the
+ * attempt so an old snapshot can never overtake the new live session.
+ */
+export async function captureExitedSnapshot(
+  key: string
+): Promise<string | null> {
+  const exited = exitedSessions.get(key);
+  if (!exited) return null;
+  const snapshot = await exited.serializeFlushed();
+  if (sessions.has(key) || exitedSessions.get(key) !== exited) return null;
+  return snapshot;
+}
+
 /**
  * Spawn a new session under `key`. If one already exists it is returned as-is
  * (idempotent attach-or-create, mirroring `tmux attach || tmux new`).
@@ -211,24 +255,42 @@ export function spawnSession(key: string, spec: SpawnSpec): PtySession {
   if (existing && existing.alive) return existing;
   if (existing) sessions.delete(key); // dead remnant; replace
 
-  const cols = spec.cols ?? DEFAULT_COLS;
-  const rows = spec.rows ?? DEFAULT_ROWS;
+  const cols = isValidTerminalDimension(spec.cols) ? spec.cols : DEFAULT_COLS;
+  const rows = isValidTerminalDimension(spec.rows) ? spec.rows : DEFAULT_ROWS;
   const cwd = resolveSpawnCwd(spec.cwd);
   const { file, args } = resolveSpawnCommand(spec.binary, spec.args);
 
-  const proc = pty.spawn(file, args, {
-    name: "xterm-256color",
-    cols,
-    rows,
-    cwd,
-    env: buildEnv(spec.env),
-    ...windowsConptyOptions(),
-  });
+  let proc: pty.IPty;
+  try {
+    proc = pty.spawn(file, args, {
+      name: "xterm-256color",
+      cols,
+      rows,
+      cwd,
+      env: buildEnv(spec.env),
+      ...windowsConptyOptions(),
+    });
+  } catch (error) {
+    // node-pty reports a missing executable as the nameless "File not found: ".
+    // Re-raise with the binary and the remediation so the error that reaches the
+    // user is actionable instead of a generic "Failed to attach session".
+    const raw = error instanceof Error ? error.message : String(error);
+    if (/file not found|enoent/i.test(raw)) {
+      throw new Error(
+        `Agent CLI "${spec.binary}" was not found — install it or add it to PATH`
+      );
+    }
+    throw error;
+  }
 
   const session = new PtySession({ key, pty: proc, cwd, cols, rows });
-  // Reap from the registry when the process exits. Delete by identity (not by
-  // the original key) so a renamed session is still removed from its new key.
-  session.onExit(() => deleteByIdentity(session));
+  // The new process replaces any exited repaint source for this key. Reap only
+  // the live registry on exit; natural-exit snapshots remain attachable.
+  exitedSessions.delete(key);
+  session.onExit(() => {
+    retainExitedSession(session);
+    deleteByIdentity(session);
+  });
   sessions.set(key, session);
   return session;
 }
@@ -272,6 +334,7 @@ export function killSession(key: string): void {
     session.kill();
     deleteByIdentity(session);
   }
+  forgetExitedSession(key, session);
 }
 
 export async function killSessionAndWait(
@@ -290,6 +353,7 @@ export async function killSessionAndWait(
     // reused the key).
     deleteByIdentity(session);
   }
+  forgetExitedSession(key, session);
 }
 
 /** Returns true if the rename happened, false on a no-op (missing/collision). */
@@ -302,6 +366,7 @@ export function renameSession(oldKey: string, newKey: string): boolean {
   sessions.delete(oldKey);
   session.key = newKey; // keep the label in sync (list/listWithActivity report it)
   sessions.set(newKey, session);
+  exitedSessions.delete(newKey);
   return true;
 }
 
@@ -320,4 +385,5 @@ export async function _resetRegistryForTests(): Promise<void> {
     })
   );
   sessions.clear();
+  exitedSessions.clear();
 }

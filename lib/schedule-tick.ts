@@ -32,6 +32,7 @@ import {
 import {
   applyOccurrenceOutcome,
   boundedSummary,
+  executorErrorSummary,
   type OccurrenceOutcome,
 } from "./schedule-progression";
 import { validateTaskAction } from "./schedule-validation";
@@ -106,7 +107,7 @@ function advanceCadence(
 
 type PlanResult =
   | { kind: "planned"; outcome: PlannedExecution }
-  | { kind: "duplicate" | "blocked" }
+  | { kind: "duplicate" | "blocked" | "target-gone" }
   | {
       kind: "overlap" | "hash-mismatch" | "invalid-action";
       occurrenceId: string;
@@ -192,6 +193,20 @@ function planBody(
     return { kind: "hash-mismatch", occurrenceId };
   }
 
+  // Target preflight runs only AFTER the hash-mismatch guard (and inside the
+  // planning transaction on fresh state) so a tampered target_json pointing at
+  // a missing target fails closed with ACTION_HASH_MISMATCH and zero effects
+  // rather than silently disabling as target-gone. A genuine unchanged-action
+  // missing target still disables with no occurrence row and no cadence write.
+  if (!isTargetAvailable(action)) {
+    q.disableTaskWithError(db).run(
+      boundedSummary(targetUnavailableSummary(action)),
+      iso(nowMs),
+      fresh.id
+    );
+    return { kind: "target-gone" };
+  }
+
   const active = q.getActiveOccurrenceForTask(db).get(fresh.id) as
     { id: string } | undefined;
   if (active) {
@@ -268,19 +283,19 @@ export async function executePlanned(
         occurrenceId: plan.occurrenceId,
         deps,
       });
-    } catch (err) {
+    } catch {
       outcome =
         plan.action.kind === "create_session"
           ? {
               status: "failed",
               failureCode: "RECOVERY_BLOCKED",
-              errorSummary: boundedSummary(err) || "session creation failed",
+              errorSummary: executorErrorSummary("session creation failed"),
               disableTask: true,
             }
           : {
               status: "interrupted",
               failureCode: "EXECUTOR_FAILED",
-              errorSummary: boundedSummary(err) || "executor failed",
+              errorSummary: executorErrorSummary("executor failed"),
             };
     }
   }
@@ -312,17 +327,6 @@ export async function dispatchInstant(
   deps: ScheduleDispatchDeps,
   nowMs: number
 ): Promise<DispatchOutcome> {
-  const probeAction = actionFromTaskRecord(row);
-  if (probeAction && !isTargetAvailable(probeAction)) {
-    q.disableTaskWithError(db).run(
-      boundedSummary(targetUnavailableSummary(probeAction)),
-      iso(nowMs),
-      row.id
-    );
-    broadcastServerEvent({ type: "task_changed", taskId: row.id });
-    return "target-gone";
-  }
-
   const result = planOccurrence(row, dueMs, actor, nowMs);
   if (result.kind !== "planned") {
     if (result.kind !== "duplicate" && result.kind !== "blocked") {

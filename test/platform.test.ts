@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   claudeProjectDirName,
   expandHome,
@@ -142,5 +142,157 @@ describe("resolveBinary / defaultInteractiveShell", () => {
   });
   it("picks a non-empty interactive shell for the platform", () => {
     expect(defaultInteractiveShell().length).toBeGreaterThan(0);
+  });
+});
+
+// Simulate Windows (or POSIX) at module load so the module-level `isWindows`
+// constant and `execFileSync` seam are both exercised deterministically on every
+// host OS (CI runs on Windows, macOS, and Linux).
+async function withPlatformResolveBinary<T>(
+  platform: NodeJS.Platform,
+  opts: { whereOutput?: string; error?: unknown; pathext?: string },
+  run: (
+    resolve: (name: string) => string | null,
+    execFileSyncMock: ReturnType<typeof vi.fn>
+  ) => T
+): Promise<T> {
+  const originalPlatform = Object.getOwnPropertyDescriptor(
+    process,
+    "platform"
+  )!;
+  const savedPathExt = process.env.PATHEXT;
+  const execFileSyncMock = vi.fn(() => {
+    if (opts.error !== undefined) throw opts.error;
+    return opts.whereOutput ?? "";
+  });
+  Object.defineProperty(process, "platform", {
+    ...originalPlatform,
+    value: platform,
+  });
+  if (opts.pathext === undefined) {
+    delete process.env.PATHEXT;
+  } else {
+    process.env.PATHEXT = opts.pathext;
+  }
+  vi.resetModules();
+  vi.doMock("child_process", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("child_process")>()),
+    execFileSync: execFileSyncMock,
+  }));
+  try {
+    const mod = await import("@/lib/platform");
+    expect(mod.isWindows).toBe(platform === "win32");
+    return run(mod.resolveBinary, execFileSyncMock);
+  } finally {
+    vi.doUnmock("child_process");
+    vi.resetModules();
+    vi.restoreAllMocks();
+    Object.defineProperty(process, "platform", originalPlatform);
+    if (savedPathExt === undefined) delete process.env.PATHEXT;
+    else process.env.PATHEXT = savedPathExt;
+  }
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("resolveBinary on simulated Windows (.cmd shims)", () => {
+  it("prefers the .cmd shim over an npm extensionless script or .ps1 listed first by `where`", async () => {
+    const dir = "C:\\Users\\Dev\\AppData\\Roaming\\npm";
+    await withPlatformResolveBinary(
+      "win32",
+      {
+        whereOutput: [
+          `${dir}\\claude`,
+          `${dir}\\claude.cmd`,
+          `${dir}\\claude.ps1`,
+          "",
+        ].join("\r\n"),
+      },
+      (resolve, execMock) => {
+        expect(resolve("claude")).toBe(`${dir}\\claude.cmd`);
+        expect(execMock).toHaveBeenCalledTimes(1);
+        expect(execMock.mock.calls[0][0]).toBe("where");
+        expect(execMock.mock.calls[0][1]).toEqual(["claude"]);
+        expect(execMock.mock.calls[0][2]).toMatchObject({
+          encoding: "utf8",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+      }
+    );
+  });
+
+  it("matches PATHEXT executables case-insensitively and honors a custom PATHEXT", async () => {
+    await withPlatformResolveBinary(
+      "win32",
+      {
+        pathext: ".EXE;.CMD",
+        whereOutput:
+          "C:\\tools\\agent.ps1\r\nC:\\tools\\agent.CMD\r\nC:\\tools\\agent.EXE\r\n",
+      },
+      (resolve, execMock) => {
+        expect(resolve("agent")).toBe("C:\\tools\\agent.CMD");
+        expect(execMock.mock.calls[0][1]).toEqual(["agent"]);
+      }
+    );
+  });
+
+  it("passes a space/metacharacter name as ONE argv element (no shell) and falls back / nulls cleanly", async () => {
+    const hostileName = "my tool;$(id)";
+    await withPlatformResolveBinary(
+      "win32",
+      { whereOutput: `C:\\npm\\${hostileName}.cmd\n` },
+      (resolve, execMock) => {
+        expect(resolve(hostileName)).toBe(`C:\\npm\\${hostileName}.cmd`);
+        expect(execMock.mock.calls[0][0]).toBe("where");
+        expect(execMock.mock.calls[0][1]).toEqual([hostileName]);
+        expect(execMock.mock.calls[0][2]).toMatchObject({
+          windowsHide: true,
+        });
+      }
+    );
+
+    // Only non-PATHEXT extensions present → documented fallback to first line.
+    await withPlatformResolveBinary(
+      "win32",
+      { whereOutput: "C:\\npm\\thing\r\nC:\\npm\\thing.ps1\r\n" },
+      (resolve) => {
+        expect(resolve("thing")).toBe("C:\\npm\\thing");
+      }
+    );
+
+    // `where` non-zero exit (throws) or empty output → null, never a shell string.
+    await withPlatformResolveBinary(
+      "win32",
+      { error: new Error("INFO: Could not find files") },
+      (resolve, execMock) => {
+        expect(resolve("missing-cli")).toBeNull();
+        expect(execMock.mock.calls[0][0]).toBe("where");
+      }
+    );
+    await withPlatformResolveBinary(
+      "win32",
+      { whereOutput: "\r\n   \r\n" },
+      (resolve) => {
+        expect(resolve("missing-cli")).toBeNull();
+      }
+    );
+  });
+
+  it("contrast: simulated POSIX uses `which` (not `where`) and returns the first line", async () => {
+    await withPlatformResolveBinary(
+      "linux",
+      { whereOutput: "/usr/local/bin/claude\n/opt/claude/claude\n" },
+      (resolve, execMock) => {
+        expect(resolve("claude")).toBe("/usr/local/bin/claude");
+        expect(execMock.mock.calls[0][0]).toBe("which");
+        expect(execMock.mock.calls[0][1]).toEqual(["claude"]);
+        expect(execMock.mock.calls[0][2]).toMatchObject({
+          windowsHide: false,
+        });
+      }
+    );
   });
 });

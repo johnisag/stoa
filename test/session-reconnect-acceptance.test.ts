@@ -922,6 +922,91 @@ describe("exit handling", () => {
     newFake.emitExit(0);
     expect(rec.exits).toEqual([1, 0]); // fresh exit on new process still delivered
   });
+
+  it("never respawns on post-exit attach WITHOUT spawn (socket reconnect), and spawns ONCE on explicit relaunch WITH spawn", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = new GatedLocalTransport();
+    const key = "relaunch-no-auto-spawn";
+    const initialSpawn = {
+      binary: "fake-agent",
+      args: ["--model", "opus"],
+      cwd: process.cwd(),
+    };
+    const rec1 = makeRecorder();
+    const s1 = makeClient(t, rec1);
+
+    // 1) Initial launch via attach-with-spawn creates one process.
+    await s1.attach(key, initialSpawn, false, 80, 24);
+    expect(reg.fakeBySession.size).toBe(1);
+    expect(reg.spawnedSpecs).toHaveLength(1);
+    const oldSession = reg.sessions.get(key)!;
+    const oldFake = fakeOf(oldSession);
+
+    // 2) Process exits; durable registry entry is reaped.
+    oldFake.emitExit(1);
+    expect(rec1.exits).toEqual([1]);
+    expect(oldSession.alive).toBe(false);
+    await waitFor(() => !reg.sessions.has(key));
+
+    // 3) Reconnect on the SAME AttachSession WITHOUT spawn: no new PTY, no spawn
+    //    request on the transport, clean error instead of a silent fresh agent.
+    await s1.attach(key, undefined, false, 80, 24);
+    expect(reg.fakeBySession.size).toBe(1);
+    expect(reg.spawnedSpecs).toHaveLength(1);
+    expect(reg.sessions.get(key)?.alive ?? false).toBe(false);
+    expect(rec1.errors).toHaveLength(1);
+
+    // 4) Fresh socket / fresh AttachSession reconnect after disconnect: attach
+    //    without `spawn` likewise never respawns.
+    s1.detach();
+    const rec2 = makeRecorder();
+    const s2 = makeClient(t, rec2);
+    await s2.attach(key, undefined, false, 80, 24);
+    expect(reg.fakeBySession.size).toBe(1);
+    expect(reg.sessions.get(key)?.alive ?? false).toBe(false);
+    expect(rec2.errors).toHaveLength(1);
+    // Only the very first attach ever carried a `spawn` payload to the transport.
+    expect(
+      t.attachRequests.filter((r) => r.key === key && r.spawn)
+    ).toHaveLength(1);
+
+    // 5) Explicit relaunch `attach` WITH `spawn` (launch options preserved in
+    //    args/cwd) spawns a fresh process exactly once.
+    const relaunchSpawn = {
+      binary: "fake-agent",
+      args: ["--dangerously-skip-permissions", "--model", "sonnet"],
+      cwd: process.cwd(),
+    };
+    await s2.attach(key, relaunchSpawn, false, 100, 35);
+    expect(reg.fakeBySession.size).toBe(2); // exactly ONE new PTY process
+    expect(reg.spawnedSpecs).toHaveLength(2);
+    expect(reg.spawnedSpecs[1]).toMatchObject({
+      binary: "fake-agent",
+      args: relaunchSpawn.args,
+      cwd: process.cwd(),
+      cols: 100,
+      rows: 35,
+    });
+    expect(
+      t.attachRequests.filter((r) => r.key === key && r.spawn)
+    ).toHaveLength(2);
+    const newSession = reg.sessions.get(key)!;
+    expect(newSession).not.toBe(oldSession);
+    expect(newSession.alive).toBe(true);
+    expect(s2.key).toBe(key);
+
+    // 6) Even a duplicate attach-with-spawn while the relaunched process is
+    //    alive does NOT spawn a second process (LocalTransport spawn gate).
+    await s2.attach(key, relaunchSpawn, false, 100, 35);
+    expect(reg.fakeBySession.size).toBe(2);
+    expect(reg.sessions.get(key)).toBe(newSession);
+
+    // Input goes only to the new live process.
+    s2.write("after-relaunch");
+    expect(fakeOf(newSession).writes).toEqual(["after-relaunch"]);
+    expect(oldFake.writes).toEqual([]);
+    errSpy.mockRestore();
+  });
 });
 
 describe("bounded backpressure and overflow recovery", () => {

@@ -20,6 +20,7 @@ import {
   killSessionAndWait,
   renameSession,
   listSessions,
+  captureExitedSnapshot,
 } from "./registry";
 import {
   hostAddress,
@@ -29,17 +30,33 @@ import {
   type ClientMessage,
   type HostMessage,
 } from "./protocol";
+import {
+  isValidTerminalDimension,
+  isValidTerminalSize,
+} from "../../terminal-dimensions";
 
 type GateEvent = { t: "output"; data: string } | { t: "exit"; code: number };
 
 interface AttachGate {
   events: GateEvent[];
   bytes: number;
-  /** Resize received WHILE THIS attach gate is armed — the only resizes allowed
-   * to supersede the fresh attach's explicit msg.cols/msg.rows on post-flush
-   * sizing. Pre-attach resizes are applied immediately to an existing clientId
-   * and never carried over to override a newer attach's requested size. */
+  /** Latest resize belonging to THIS attach's gate window: either received on
+   * the wire AFTER this attach frame but BEFORE its sub/gate registered on
+   * messageChain (queued behind earlier work), or received WHILE this gate is
+   * armed — the only resizes allowed to supersede a fresh attach's explicit
+   * msg.cols/msg.rows on post-flush sizing. Pre-attach resizes (decoded before
+   * the attach frame) are applied immediately to an existing clientId and
+   * never carried over to override a newer attach's requested size. */
   lastResize?: { cols: number; rows: number };
+}
+
+interface PendingAttach {
+  /** Latest validated resize decoded AFTER this attach frame but BEFORE this
+   * attach's handleMessage registered its sub/gate in conn.attached. Seeded
+   * into the attach gate's lastResize so wire order survives a blocked
+   * messageChain; discarded with this record if the attach never registers or
+   * fails. */
+  resize?: { cols: number; rows: number };
 }
 
 interface AttachedSub {
@@ -73,6 +90,13 @@ interface Conn {
    * is still pending, so it never overtakes them while still bypassing
    * unrelated slow attach flushes when it has no such blockers. */
   pendingLifecycle: Set<PendingLifecycle>;
+  /** Attaches decoded on this socket that have not yet started running on
+   * messageChain, per key in wire (decode) FIFO order. Resize decoded while an
+   * attach is still queued behind earlier work records onto the newest pending
+   * attach instead of being dropped for lack of a conn.attached entry. Each
+   * handleMessage attach shifts its own record synchronously on entry and
+   * socket cleanup clears the map, so no stale pending state outlives it. */
+  pendingAttaches: Map<string, PendingAttach[]>;
 }
 
 /** Drop streamed output if a client is this far behind, to bound daemon memory. */
@@ -120,7 +144,11 @@ function send(conn: Conn, msg: HostMessage) {
  * multiple deferred inputs stay in exact wire order via the chain itself).
  * Other stateless ops (resize/ping/read-only queries) also bypass `messageChain`,
  * while stateful subscription/lifecycle ops (attach/detach/spawn/kill/rename)
- * run inside `handleMessage` on `messageChain`. Returns true when handled.
+ * run inside `handleMessage` on `messageChain`. Resize stays immediate (never
+ * waits behind a slow flush or an armed gate): if an earlier-decoded attach for
+ * its key is still queued on `messageChain` without a registered sub, the
+ * validated resize is recorded on that pending attach for its gate to apply in
+ * wire order. Returns true when handled.
  */
 function handleImmediate(conn: Conn, msg: ClientMessage): boolean {
   switch (msg.t) {
@@ -166,20 +194,28 @@ function handleImmediate(conn: Conn, msg: ClientMessage): boolean {
     }
 
     case "resize": {
+      if (!isValidTerminalSize(msg.cols, msg.rows)) return true;
+      // Preserve wire order against attaches still queued on messageChain:
+      // an attach decoded before this resize already pushed a pendingAttaches
+      // entry, so this resize arrived after it on the wire and belongs to that
+      // attach's gate (applied after snapshot flush). Resizes before the first
+      // unregistered attach find no pending entry here and are NOT cached for
+      // a future attach — fresh attach cols/rows still win over them.
+      const pending = conn.pendingAttaches.get(msg.key);
+      const lastPending = pending?.[pending.length - 1];
+      if (lastPending) {
+        lastPending.resize = { cols: msg.cols, rows: msg.rows };
+      }
+
       const sub = conn.attached.get(msg.key);
       const session = getSession(msg.key);
       if (!sub || !session) return true;
-      if (
-        sub.gate &&
-        Number.isInteger(msg.cols) &&
-        msg.cols > 0 &&
-        Number.isInteger(msg.rows) &&
-        msg.rows > 0
-      ) {
+      if (sub.gate) {
         sub.gate.lastResize = { cols: msg.cols, rows: msg.rows };
       }
-      if (sub.clientId !== null)
+      if (sub.clientId !== null) {
         session.resizeClient(sub.clientId, msg.cols, msg.rows);
+      }
       return true;
     }
 
@@ -283,8 +319,48 @@ async function handleMessage(conn: Conn, msg: ClientMessage) {
       break;
 
     case "attach": {
+      // Consume this attach's decode-time pending record synchronously BEFORE
+      // any early return or await. Attaches for a key run on messageChain in the
+      // exact FIFO order their records were pushed, so shift() is THIS attach's
+      // record. The handoff has no gap: before this line a decoded resize found
+      // the pending record; after conn.attached.set below (same synchronous
+      // turn, no await in between) it finds sub.gate directly.
+      const pendingQueue = conn.pendingAttaches.get(msg.key);
+      const pendingResize = pendingQueue?.shift()?.resize;
+      if (pendingQueue && pendingQueue.length === 0) {
+        conn.pendingAttaches.delete(msg.key);
+      }
+
       const session = getSession(msg.key);
-      if (!session || session.dying) {
+      if (!session) {
+        try {
+          const snapshot = await captureExitedSnapshot(msg.key);
+          if (snapshot === null) {
+            send(conn, {
+              t: "res",
+              id: msg.id,
+              ok: false,
+              error: "no such session",
+            });
+          } else {
+            send(conn, {
+              t: "res",
+              id: msg.id,
+              ok: true,
+              value: { snapshot },
+            });
+          }
+        } catch (err) {
+          send(conn, {
+            t: "res",
+            id: msg.id,
+            ok: false,
+            error: String(err),
+          });
+        }
+        break;
+      }
+      if (session.dying) {
         send(conn, {
           t: "res",
           id: msg.id,
@@ -299,12 +375,19 @@ async function handleMessage(conn: Conn, msg: ClientMessage) {
       // output never fans out twice; while `sub.gate` is armed, BOTH output and
       // exit go into its FIFO event list (exit never overtakes final output).
       const existing = conn.attached.get(msg.key);
-      const initialCols = msg.cols ?? session.cols;
-      const initialRows = msg.rows ?? session.rows;
+      // Invalid/missing initial dims fall back to the session's current size so
+      // addClient/resizeClient below never receive oversized/zero/NaN values.
+      const initialCols = isValidTerminalDimension(msg.cols)
+        ? msg.cols
+        : session.cols;
+      const initialRows = isValidTerminalDimension(msg.rows)
+        ? msg.rows
+        : session.rows;
       const gate: AttachGate = {
         events: [],
         bytes: 0,
       };
+      if (pendingResize) gate.lastResize = pendingResize;
       const sub: AttachedSub = existing ?? {
         offOutput: () => {},
         offExit: () => {},
@@ -375,8 +458,9 @@ async function handleMessage(conn: Conn, msg: ClientMessage) {
         }
 
         // Sizing (pty -> smallest viewer): observers never own a sizing slot.
-        // Fresh attach cols/rows win over pre-attach resizes; only a resize
-        // received DURING this attach's gate (gate.lastResize) supersedes them.
+        // Fresh attach cols/rows win over pre-attach resizes; only a resize in
+        // THIS attach's gate window (gate.lastResize: decoded after this attach
+        // before registration, or during its flush) supersedes them.
         if (!msg.observer) {
           const size = gate.lastResize ?? {
             cols: initialCols,
@@ -406,20 +490,32 @@ async function handleMessage(conn: Conn, msg: ClientMessage) {
         gate.events.length = 0;
         gate.bytes = 0;
       } catch (err) {
-        // Release the gate and deliver any held events (send() no-ops on a
-        // destroyed socket) so existing viewers don't lose output, then rethrow.
         sub.gate = null;
-        for (const ev of gate.events) {
-          if (ev.t === "output") {
-            send(conn, { t: "output", key: msg.key, data: ev.data });
-          } else {
-            send(conn, { t: "exit", key: msg.key, code: ev.code });
+        if (!existing) {
+          // Fresh sub whose attach failed (e.g. serializeFlushed rejected):
+          // drop held events and detachKey regardless of socket state. Leaving
+          // it on an open socket keeps conn.attached + output/exit listeners and
+          // streams output/exit after ok:false (and leaks sizing on late flush).
+          gate.events.length = 0;
+          gate.bytes = 0;
+          if (conn.attached.get(msg.key) === sub) detachKey(conn, msg.key);
+        } else {
+          // Existing shared sub: keep it attached for other viewers and deliver
+          // held events (send() no-ops on a destroyed socket) so they don't lose
+          // output, then rethrow. Gate released + events cleared above so later
+          // live output is never duplicated. Also detach if socket is gone.
+          for (const ev of gate.events) {
+            if (ev.t === "output") {
+              send(conn, { t: "output", key: msg.key, data: ev.data });
+            } else {
+              send(conn, { t: "exit", key: msg.key, code: ev.code });
+            }
           }
-        }
-        gate.events.length = 0;
-        gate.bytes = 0;
-        if (conn.socket.destroyed && conn.attached.get(msg.key) === sub) {
-          detachKey(conn, msg.key);
+          gate.events.length = 0;
+          gate.bytes = 0;
+          if (conn.socket.destroyed && conn.attached.get(msg.key) === sub) {
+            detachKey(conn, msg.key);
+          }
         }
         throw err;
       }
@@ -527,6 +623,7 @@ export function startHost(): Promise<boolean> {
         attached: new Map(),
         messageChain: Promise.resolve(),
         pendingLifecycle: new Set(),
+        pendingAttaches: new Map(),
       };
       connections.add(socket);
       lastBusyAt = Date.now();
@@ -542,6 +639,14 @@ export function startHost(): Promise<boolean> {
           if ("id" in msg)
             send(conn, { t: "res", id: msg.id, ok: false, error: String(err) });
           return;
+        }
+        // Record queued attach BEFORE scheduling on messageChain so a resize
+        // frame decoded right after it — even in the SAME socket chunk while an
+        // earlier flush blocks the chain — is routed to this attach's gate.
+        if (msg.t === "attach") {
+          const queue = conn.pendingAttaches.get(msg.key);
+          if (queue) queue.push({});
+          else conn.pendingAttaches.set(msg.key, [{}]);
         }
         // Register lifecycle ordering BEFORE scheduling on messageChain so a
         // subsequent input frame in the SAME socket data chunk already sees it.
@@ -575,6 +680,7 @@ export function startHost(): Promise<boolean> {
       // Disconnect detaches this client's subscriptions but does NOT kill the
       // sessions — that's the whole point of the daemon.
       const cleanup = () => {
+        conn.pendingAttaches.clear();
         for (const key of [...conn.attached.keys()]) detachKey(conn, key);
         connections.delete(socket);
         lastBusyAt = Date.now();

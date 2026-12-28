@@ -31,7 +31,27 @@ import { isMacPlatform } from "@/lib/keybindings";
 // stub only network/data hooks and modal/pane bodies so jsdom never opens sockets
 // or runs agent backends.
 vi.mock("@/components/Pane", () => ({ Pane: () => null }));
-vi.mock("@/components/PaneLayout", () => ({ PaneLayout: () => null }));
+// Render the real SearchView surface when PaneProvider's focused pane has an
+// active "search" view tab, so primary-nav tests can assert the Search scope
+// surface rather than only internal callback names. No xterm/PTY mounts.
+vi.mock("@/components/PaneLayout", async () => {
+  const React = await import("react");
+  const { usePanes } = await import("@/contexts/PaneContext");
+  const { SearchView } =
+    await import("@/components/views/SearchView/SearchView");
+  function ProbePaneLayout() {
+    const { getActiveTab, focusedPaneId } = usePanes();
+    const active = getActiveTab(focusedPaneId);
+    if (active?.view !== "search") return null;
+    return React.createElement(SearchView, {
+      sessions: [],
+      projects: [],
+      tasks: [],
+      initialRootPath: "/repo",
+    });
+  }
+  return { PaneLayout: ProbePaneLayout };
+});
 vi.mock("@/components/NewSessionDialog", () => ({
   NewSessionDialog: () => null,
 }));
@@ -198,9 +218,13 @@ async function collapseViaButton() {
 }
 
 function pressModB(target: Element) {
+  return pressMod(target, "b");
+}
+
+function pressMod(target: Element, key: string) {
   const isMac = isMacPlatform();
   const event = new KeyboardEvent("keydown", {
-    key: "b",
+    key,
     ctrlKey: !isMac,
     metaKey: isMac,
     bubbles: true,
@@ -353,20 +377,153 @@ describe("desktop sidebar expanded and collapsed icon rail", () => {
     const aside = getSidebar();
 
     // Existing primary destinations open their action from expanded rows.
-    fireEvent.click(within(aside).getByRole("button", { name: "Search" }));
-    expect(screen.getByRole("dialog", { name: "Quick switcher" })).toBeTruthy();
     fireEvent.click(within(aside).getByRole("button", { name: "Tasks" }));
     fireEvent.click(within(aside).getByRole("button", { name: "Projects" }));
 
+    // Search in expanded rows opens the Search view tab surface, never QuickSwitcher.
+    const expandedSearch = within(aside).getByRole("button", {
+      name: "Search",
+    });
+    expect(expandedSearch.textContent).toBe("Search");
+    fireEvent.click(expandedSearch);
+    expect(
+      await screen.findByRole("tablist", { name: "Search scope" })
+    ).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Quick switcher" })).toBeNull();
+
     await collapseViaButton();
     const collapsedAside = getSidebar();
-    // Rail icon buttons keep their handlers (Search opens the switcher, rail stays open).
+    // Rail icon Search opens the Search view too and keeps the rail collapsed.
     fireEvent.click(
       within(collapsedAside).getByRole("button", { name: "Search" })
     );
-    expect(screen.getByRole("dialog", { name: "Quick switcher" })).toBeTruthy();
+    expect(screen.getByRole("tablist", { name: "Search scope" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Quick switcher" })).toBeNull();
     expect(sidebarWidth(collapsedAside)).toBe(SIDEBAR_COLLAPSED_WIDTH);
     expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy();
+  });
+
+  it("opens Search scope via primary Search (and saves view='search'), while Mod+K alone opens QuickSwitcher", async () => {
+    await renderExpandedHome();
+    const aside = getSidebar();
+
+    fireEvent.click(within(aside).getByRole("button", { name: "Search" }));
+    expect(
+      await screen.findByRole("tablist", { name: "Search scope" })
+    ).toBeTruthy();
+    for (const tab of [
+      "Content",
+      "File names",
+      "Sessions",
+      "Projects",
+      "Tasks",
+    ]) {
+      expect(
+        within(screen.getByRole("tablist", { name: "Search scope" })).getByRole(
+          "tab",
+          { name: tab }
+        )
+      ).toBeTruthy();
+    }
+    expect(screen.queryByRole("dialog", { name: "Quick switcher" })).toBeNull();
+
+    const saved = JSON.parse(
+      window.localStorage.getItem("stoa-pane-state") ?? "{}"
+    ) as {
+      focusedPaneId?: string;
+      panes?: Record<
+        string,
+        { activeTabId: string; tabs: Array<{ id: string; view?: string }> }
+      >;
+    };
+    const focused = saved.panes?.[saved.focusedPaneId ?? ""];
+    expect(focused?.tabs.find((t) => t.id === focused.activeTabId)?.view).toBe(
+      "search"
+    );
+
+    // Mod+K on app chrome opens QuickSwitcher and is independent of Search view.
+    const event = pressMod(document.body, "k");
+    expect(event.defaultPrevented).toBe(true);
+    expect(
+      await screen.findByRole("dialog", { name: "Quick switcher" })
+    ).toBeTruthy();
+  });
+
+  it("opens QuickSwitcher via Mod+K without opening the Search view", async () => {
+    await renderExpandedHome();
+    const event = pressMod(document.body, "k");
+    expect(event.defaultPrevented).toBe(true);
+    expect(
+      await screen.findByRole("dialog", { name: "Quick switcher" })
+    ).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "Search scope" })).toBeNull();
+  });
+});
+
+describe("desktop sidebar disclosure aria and focus", () => {
+  it("exposes aria-expanded and aria-controls pointing at the stable labelled sidebar aside on Collapse and Expand", async () => {
+    await renderExpandedHome();
+    const collapse = screen.getByRole("button", { name: "Collapse sidebar" });
+    const aside = getSidebar();
+    expect(aside.id).toBeTruthy();
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+    expect(collapse.getAttribute("aria-controls")).toBe(aside.id);
+
+    fireEvent.click(collapse);
+    const expand = await screen.findByRole("button", {
+      name: "Expand sidebar",
+    });
+    const collapsedAside = getSidebar();
+    expect(collapsedAside.id).toBe(aside.id);
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
+    expect(expand.getAttribute("aria-controls")).toBe(aside.id);
+    expect(document.getElementById(expand.getAttribute("aria-controls")!)).toBe(
+      collapsedAside
+    );
+  });
+
+  it("moves focus to the surviving toggle on mouse click (not :focus-visible) and keyboard activation, never body", async () => {
+    // Mouse-like focus: jsdom matches :focus-visible on programmatic focus, so
+    // force matches(":focus-visible") to false to emulate a pointer click.
+    stubFocusVisible(false);
+    await renderExpandedHome();
+    const collapse = screen.getByRole("button", { name: "Collapse sidebar" });
+    collapse.focus();
+    fireEvent.click(collapse);
+    const expand = await screen.findByRole("button", {
+      name: "Expand sidebar",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(expand));
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Keyboard activation on Expand (Enter -> click with detail 0).
+    expand.focus();
+    fireEvent.keyDown(expand, { key: "Enter", keyCode: 13, charCode: 13 });
+    fireEvent.click(expand, { detail: 0 });
+    const collapseAgain = await screen.findByRole("button", {
+      name: "Collapse sidebar",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(collapseAgain));
+    expect(document.activeElement).not.toBe(document.body);
+
+    // Keyboard activation on Collapse (Space -> keyup click with detail 0).
+    collapseAgain.focus();
+    fireEvent.keyDown(collapseAgain, {
+      key: " ",
+      keyCode: 32,
+      charCode: 32,
+    });
+    fireEvent.keyUp(collapseAgain, {
+      key: " ",
+      keyCode: 32,
+      charCode: 32,
+    });
+    fireEvent.click(collapseAgain, { detail: 0 });
+    const expandAgain = await screen.findByRole("button", {
+      name: "Expand sidebar",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(expandAgain));
+    expect(document.activeElement).not.toBe(document.body);
   });
 });
 

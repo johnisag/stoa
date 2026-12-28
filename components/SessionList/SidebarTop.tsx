@@ -22,6 +22,9 @@ import { formatChord, isMacPlatform } from "@/lib/keybindings";
 export interface SidebarTopProps {
   onCollapse?: () => void;
   collapseLabel?: string;
+  /** Disclosure semantics for the desktop Collapse sidebar toggle. */
+  collapseAriaExpanded?: boolean;
+  collapseAriaControls?: string;
   onQuickSwitch?: () => void;
   onOpenTasks?: () => void;
   onOpenProjects?: () => void;
@@ -70,6 +73,8 @@ function ActionRow({
 export function SidebarTop({
   onCollapse,
   collapseLabel = "Collapse sidebar",
+  collapseAriaExpanded,
+  collapseAriaControls,
   onQuickSwitch,
   onOpenTasks,
   onOpenProjects,
@@ -111,6 +116,8 @@ export function SidebarTop({
               <button
                 type="button"
                 aria-label={collapseLabel}
+                aria-expanded={collapseAriaExpanded}
+                aria-controls={collapseAriaControls}
                 onClick={onCollapse}
                 data-sidebar-toggle=""
                 className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50 md:h-7 md:w-7"

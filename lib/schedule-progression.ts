@@ -25,6 +25,15 @@ export function boundedSummary(raw: unknown, max = 200): string {
   return out.replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+/**
+ * Static-only executor failure summary: bounded (<=200 chars) static fallback
+ * text and NEVER executor-thrown error text or prompt text. Arbitrary partial,
+ * escaped, or normalized error echoes cannot cross this boundary.
+ */
+export function executorErrorSummary(fallback: string): string {
+  return boundedSummary(fallback);
+}
+
 export interface OccurrenceOutcome {
   status: TaskOccurrenceStatus;
   sessionId?: string | null;

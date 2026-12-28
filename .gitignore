@@ -101,3 +101,4 @@ new-bugs-kimi.md
 # Local agent/plugin scratch surfaces.
 .agents/
 .hermes/
+kb/_gen/

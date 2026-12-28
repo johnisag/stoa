@@ -49,11 +49,13 @@ vi.mock("@/lib/git-status", () => ({
   expandPath: (value: string) => value,
   getGitStatus: mocks.getGitStatus,
   isGitRepo: () => true,
+  resolveGitCommit: () => "a".repeat(40),
   getFileDiff: mocks.getFileDiff,
   getWorktreeBaseChanges: mocks.getWorktreeBaseChanges,
 }));
 
-vi.mock("@/lib/git-history", () => ({
+vi.mock("@/lib/git-history", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/git-history")>()),
   getCommitFileDiff: mocks.getCommitFileDiff,
   getCommitDetail: mocks.getCommitDetail,
 }));

@@ -468,7 +468,8 @@ function SessionCardComponent({
           onBlur={handleRename}
           onKeyDown={(e) => {
             if (e.key === "Enter") handleRename();
-            if (e.key === "Escape") {
+            if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
               setEditName(session.name);
               endEditing();
             }

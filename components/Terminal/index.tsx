@@ -26,6 +26,8 @@ import { cn } from "@/lib/utils";
 import { SearchBar } from "./SearchBar";
 import { ScrollToBottomButton } from "./ScrollToBottomButton";
 import { TerminalToolbar } from "./TerminalToolbar";
+import { PasteModal } from "./PasteModal";
+import { copyTextWithFallback } from "./copy-selection";
 import {
   CommandBlockHeader,
   type CommandBlockHeaderState,
@@ -118,6 +120,7 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
     const { isMobile } = useViewport();
     const { theme: currentTheme, resolvedTheme } = useTheme();
     const [showFilePicker, setShowFilePicker] = useState(false);
+    const [showManualPaste, setShowManualPaste] = useState(false);
     const [selectMode, setSelectMode] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
 
@@ -161,7 +164,6 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
       xtermRef,
       searchAddonRef,
       scrollToBottom,
-      copySelection,
       hasSelection,
       sendInput,
       sendCommand,
@@ -318,11 +320,14 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
     // Paste the clipboard into the terminal through xterm so bracketed-paste
     // mode is honored (multi-line text goes in as one paste, not executed line
     // by line). Handles images by uploading them to a temp path and injecting
-    // the path string, then falls back to plain text. Used by both the desktop
-    // floating Paste button and the mobile TerminalToolbar paste button.
+    // the path string, then falls back to plain text. When no text can be read
+    // from the clipboard (API absent, read() rejected, or no usable text items),
+    // falls back to readText() and finally opens the manual paste modal. Used by
+    // the desktop floating Paste button, the mobile TerminalToolbar, and the
+    // imperative handle.pasteFromClipboard (pane tab-bar Paste menu item).
     const handlePasteFromClipboard = useCallback(async () => {
-      try {
-        if (navigator.clipboard?.read) {
+      if (navigator.clipboard?.read) {
+        try {
           const items = await navigator.clipboard.read();
           // Collect image blobs from all clipboard items
           const imageFiles: File[] = [];
@@ -362,22 +367,63 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
               if (text) {
                 paste(text);
                 focus();
+                return;
               }
-              return;
             }
           }
-          return;
+        } catch {
+          // read() rejected or failed — fall through to readText / manual modal.
         }
-        // Fallback: clipboard.read() unavailable, try readText()
+      }
+      // Fallback: clipboard.read unavailable, failed, or yielded no text.
+      try {
         const text = await navigator.clipboard?.readText?.();
         if (text) {
           paste(text);
           focus();
+          return;
         }
       } catch {
-        // Clipboard read blocked/unavailable — no-op (user can still ⌘V).
+        // readText() blocked/unavailable — fall through to manual paste modal.
       }
+      setShowManualPaste(true);
     }, [paste, focus, uploadAndInsert]);
+
+    const handleCloseManualPaste = useCallback(() => {
+      setShowManualPaste(false);
+      focus();
+    }, [focus]);
+
+    // Copy the EXACT selection once (overlay DOM selection in select mode, xterm
+    // selection otherwise) via writeText with a guarded execCommand fallback.
+    // Never sends PTY input. In select mode, Copy exits the overlay and returns
+    // focus to the terminal; a total failure (writeText AND fallback both fail)
+    // reports an honest error and resolves false (no success feedback/haptic).
+    const handleCopySelection = useCallback((): Promise<boolean> => {
+      const text = selectMode
+        ? (window.getSelection()?.toString() ?? "")
+        : (xtermRef.current?.getSelection() ?? "");
+      if (!text) {
+        if (selectMode) toast.error("Select some terminal text first");
+        return Promise.resolve(false);
+      }
+      // Kick off the write BEFORE closing the overlay so writeText and the
+      // clipboard-unavailable execCommand path run synchronously on the tap.
+      const attempt = copyTextWithFallback(text);
+      if (selectMode) {
+        try {
+          window.getSelection()?.removeAllRanges();
+        } catch {
+          // Selection cleanup is best-effort.
+        }
+        setSelectMode(false);
+        focus();
+      }
+      return attempt.then((ok) => {
+        if (!ok) toast.error("Could not copy to clipboard");
+        return ok;
+      });
+    }, [selectMode, xtermRef, focus]);
 
     // Grab the current selection and inject it into the agent's prompt as
     // context — kills the copy-the-stack-trace-then-paste dance. In select mode
@@ -601,14 +647,11 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
                   Add to agent
                 </button>
                 <button
-                  onClick={() => {
-                    const sel = window.getSelection()?.toString();
-                    const text = sel && sel.length > 0 ? sel : terminalText;
-                    if (text && navigator.clipboard?.writeText) {
-                      navigator.clipboard.writeText(text).catch(() => {});
-                    }
-                    setSelectMode(false);
-                  }}
+                  type="button"
+                  // preventDefault on mousedown keeps the <pre> DOM selection
+                  // from collapsing when the Copy button receives focus.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void handleCopySelection()}
                   className="bg-primary-foreground/20 rounded px-2 py-0.5 text-xs"
                 >
                   Copy
@@ -708,6 +751,17 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
           />
         )}
 
+        {/* Manual paste fallback modal — shared across desktop floating Paste,
+            mobile toolbar Paste, and imperative pasteFromClipboard. onPaste is
+            xterm's bracketed paste; onClose returns focus to the terminal. */}
+        {showManualPaste && (
+          <PasteModal
+            open={showManualPaste}
+            onClose={handleCloseManualPaste}
+            onPaste={paste}
+          />
+        )}
+
         {/* Scroll to bottom button */}
         <ScrollToBottomButton visible={!isAtBottom} onClick={scrollToBottom} />
 
@@ -717,12 +771,13 @@ export const Terminal = forwardRef<TerminalHandle, TerminalProps>(
             onKeyPress={sendInput}
             onPaste={paste}
             onFilePicker={() => setShowFilePicker(true)}
-            onCopy={copySelection}
+            onCopy={handleCopySelection}
             onAttachSelection={attachSelectionToAgent}
             selectMode={selectMode}
             onSelectModeChange={setSelectMode}
             visible={true}
             onPasteFromClipboard={handlePasteFromClipboard}
+            onOpenManualPaste={() => setShowManualPaste(true)}
           />
         )}
 

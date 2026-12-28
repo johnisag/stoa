@@ -3,3 +3,5 @@ out/
 dist/
 coverage/
 next-env.d.ts
+# Vendored kb-kit runtime: refresh from upstream, do not reformat locally.
+tools/kb/

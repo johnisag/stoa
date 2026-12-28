@@ -77,6 +77,18 @@ const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
 export const FREEHAND_MODEL_PLACEHOLDER =
   "kimi:k3.1-pro[1m], glm:glm-5.4[1m] or ali:auto — blank for active connection";
 
+/**
+ * FreeHand's static autocomplete tokens: the routing prefixes from
+ * FREEHAND_PREFIX_ARGS applied to the gateway models the placeholder names.
+ * Free-text stays free — any other safe value can still be typed; these only
+ * feed the input's datalist suggestions.
+ */
+export const FREEHAND_MODEL_SUGGESTIONS: ModelOption[] = [
+  { value: "kimi:k3.1-pro[1m]", label: "Kimi K3.1 Pro (1M context)" },
+  { value: "glm:glm-5.4[1m]", label: "GLM 5.4 (1M context)" },
+  { value: "ali:auto", label: "Ali gateway — auto model" },
+];
+
 // Agents whose models are dynamic/provider-specific (no fixed catalog). For
 // these the UI offers a FREE-TEXT model field instead of a dropdown, and any
 // non-empty safe value is accepted verbatim. Empty selects the Stoa default

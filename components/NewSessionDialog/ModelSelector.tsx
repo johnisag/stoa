@@ -7,9 +7,9 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { CodexModelInput } from "@/components/CodexModelInput";
+import { FreehandModelInput } from "@/components/FreehandModelInput";
 import type { AgentType } from "@/lib/providers";
 import {
-  FREEHAND_MODEL_PLACEHOLDER,
   getModelOptions,
   IN_SESSION_MODEL_NOTE,
   isFreeTextModelAgent,
@@ -62,15 +62,13 @@ export function ModelSelector({
               onChange={onChange}
               placeholder="Model ID or custom provider/model — blank for Codex's configured default"
             />
+          ) : agentType === "freehand" ? (
+            <FreehandModelInput value={value} onChange={onChange} />
           ) : (
             <Input
               value={value}
               onChange={(e) => onChange(e.target.value)}
-              placeholder={
-                agentType === "freehand"
-                  ? FREEHAND_MODEL_PLACEHOLDER
-                  : "e.g. kimi-k3 or provider/model — blank for the trusted default"
-              }
+              placeholder="e.g. kimi-k3 or provider/model — blank for the trusted default"
             />
           )}
           {agentType === "freehand" && (

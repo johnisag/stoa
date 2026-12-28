@@ -26,6 +26,8 @@ interface SidebarRailProps extends NavHandlerProps {
   onSelect: (id: string) => void;
   onExpand: () => void;
   onNewSession?: () => void;
+  /** id of the collapsible sidebar region controlled by Expand sidebar. */
+  expandAriaControls?: string;
 }
 
 /** One rail icon button with its name (and chord, when it has one) in a tooltip. */
@@ -34,6 +36,7 @@ function RailButton({
   chord,
   onClick,
   sidebarToggle,
+  ariaControls,
   children,
 }: {
   label: string;
@@ -41,6 +44,7 @@ function RailButton({
   onClick?: () => void;
   /** Expand only: DesktopView moves focus between this and the sidebar's collapse button. */
   sidebarToggle?: boolean;
+  ariaControls?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -49,6 +53,8 @@ function RailButton({
         <button
           type="button"
           aria-label={label}
+          aria-expanded={sidebarToggle ? false : undefined}
+          aria-controls={sidebarToggle ? ariaControls : undefined}
           onClick={onClick}
           data-sidebar-toggle={sidebarToggle ? "" : undefined}
           className="text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:ring-ring/60 data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
@@ -82,6 +88,7 @@ export function SidebarRail({
   onSelect,
   onExpand,
   onNewSession,
+  expandAriaControls,
   ...nav
 }: SidebarRailProps) {
   const { handlers: primaryHandlers } = usePrimaryNav();
@@ -96,6 +103,7 @@ export function SidebarRail({
           chord="mod+b"
           onClick={onExpand}
           sidebarToggle
+          ariaControls={expandAriaControls}
         >
           <PanelLeft className="h-4 w-4" />
         </RailButton>
@@ -109,7 +117,6 @@ export function SidebarRail({
           <RailButton
             key={item.id}
             label={item.label}
-            chord={item.id === "search" ? "mod+k" : undefined}
             onClick={primaryHandlers[item.handlerKey]}
           >
             <item.Icon className="h-4 w-4" />

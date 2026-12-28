@@ -7,6 +7,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { formatChord, isMacPlatform, type Keybinding } from "@/lib/keybindings";
+import { useDialogOpenerFocus } from "@/hooks/useDialogOpenerFocus";
 
 interface ShortcutsHelpProps {
   bindings: Keybinding[];
@@ -26,10 +27,15 @@ export function ShortcutsHelp({
 }: ShortcutsHelpProps) {
   const isMac = isMacPlatform();
   const rows = bindings.filter((b) => b.description);
+  const onCloseAutoFocus = useDialogOpenerFocus(open);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        onCloseAutoFocus={onCloseAutoFocus}
+        aria-describedby={undefined}
+      >
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
         </DialogHeader>

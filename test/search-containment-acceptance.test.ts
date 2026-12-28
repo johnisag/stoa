@@ -40,6 +40,7 @@ import { searchTranscript } from "@/lib/output-search";
 import { GET as filesGet } from "@/app/api/files/route";
 import { GET as fileContentGet } from "@/app/api/files/content/route";
 import { GET as codeSearchGet } from "@/app/api/code-search/route";
+import { GET as codeSearchAvailableGet } from "@/app/api/code-search/available/route";
 import { GET as outputSearchGet } from "@/app/api/output-search/route";
 
 const securityState = vi.hoisted(() => ({ roots: [] as string[] }));
@@ -325,10 +326,20 @@ describe("content search within approved roots", () => {
   });
 });
 
+describe("/api/code-search/available", () => {
+  it("returns boolean availability matching bundled binary presence", async () => {
+    const res = await codeSearchAvailableGet();
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(typeof body.available).toBe("boolean");
+    expect(body).toEqual({ available: isRipgrepAvailable() });
+  });
+});
+
 describe("bounded content search results", () => {
-  // 15 files x 20 matching lines = 300 match candidates. Ripgrep's --max-count is
-  // per-file (buildSearchArgs derives ceil(maxResults / 10)), so 15 files ensure
-  // per-file caps never starve the overall maxResults cap for tested bounds.
+  // 15 files x 20 matching lines = 300 match candidates. Ripgrep's --max-count
+  // per-file bound equals the caller's maxResults budget (buildSearchArgs uses
+  // --max-count=<maxResults>), so 15 files comfortably exceed the tested caps.
   function seedManyMatches(root: string, query: string): void {
     for (let f = 0; f < 15; f++) {
       const lines = Array.from(
@@ -399,7 +410,7 @@ describe("bounded content search results", () => {
     }
 
     // Non-numeric falls back to default 100, and a huge value is capped at 1000
-    // (the corpus here has at most 150 matches per file cap under default argv).
+    // (the corpus has 300 matches total: 15 files x 20 matching lines).
     const nanRes = await codeSearchGet(
       adminRequest(
         codeSearchUrl(root, {
@@ -435,6 +446,8 @@ describe("structured argv query safety", () => {
       "-l",
       "--files",
       "-e",
+      "-C",
+      "--pre=/bin/echo",
       "--glob=../outside/*",
       "$(touch PWNED_MARKER)",
       "`touch PWNED_MARKER`",
@@ -530,6 +543,100 @@ describe("structured argv query safety", () => {
     expect(existsSync(join(root, "PWNED_MARKER"))).toBe(false);
     expect(existsSync(join(process.cwd(), "PWNED_MARKER"))).toBe(false);
   });
+
+  it("treats fixedStrings=true and --pre/-C flag queries literally through the route", async () => {
+    const root = makeTempDir("stoa-search-fixed-");
+    securityState.roots = [root];
+    writeFileSync(
+      join(root, "fixed.txt"),
+      [
+        "a.c literal dot",
+        "abc wildcard line",
+        "A.C upper literal",
+        "--pre=/bin/echo literal flag",
+        "-C literal context flag",
+      ].join("\n") + "\n"
+    );
+
+    const fixed = await codeSearchGet(
+      adminRequest(
+        codeSearchUrl(root, {
+          query: "a.c",
+          fixedStrings: "true",
+          contextLines: "0",
+        })
+      )
+    );
+    expect(fixed.status).toBe(200);
+    let body = await fixed.json();
+    expect(body.count).toBe(2);
+    expect(
+      body.results.every(
+        (r: { matchText: string }) => r.matchText.toLowerCase() === "a.c"
+      )
+    ).toBe(true);
+    expect(
+      body.results.some((r: { matchText: string }) => r.matchText === "a.c")
+    ).toBe(true);
+
+    // Omitting fixedStrings treats "a.c" as a regex matching "abc" too.
+    const regexDefault = await codeSearchGet(
+      adminRequest(codeSearchUrl(root, { query: "a.c", contextLines: "0" }))
+    );
+    expect(regexDefault.status).toBe(200);
+    body = await regexDefault.json();
+    expect(body.count).toBe(3);
+
+    // fixedStrings + caseSensitive together narrow to the lowercase literal only.
+    const fixedCase = await codeSearchGet(
+      adminRequest(
+        codeSearchUrl(root, {
+          query: "a.c",
+          fixedStrings: "true",
+          caseSensitive: "true",
+          contextLines: "0",
+        })
+      )
+    );
+    expect(fixedCase.status).toBe(200);
+    body = await fixedCase.json();
+    expect(body.count).toBe(1);
+    expect(body.results[0].lineText).toContain("a.c literal dot");
+
+    // Flag-shaped queries through the real route are literal patterns after `--`.
+    for (const q of ["--pre=/bin/echo", "-C"]) {
+      const res = await codeSearchGet(
+        adminRequest(
+          codeSearchUrl(root, {
+            query: q,
+            fixedStrings: "true",
+            contextLines: "0",
+          })
+        )
+      );
+      expect(res.status, q).toBe(200);
+      const flagBody = await res.json();
+      expect(flagBody.count, q).toBe(1);
+      expect(flagBody.results[0].matchText, q).toBe(q);
+    }
+
+    // Default-regex mode flag-shaped queries are also passed after `--`, never
+    // parsed as ripgrep flags (`-C` would otherwise be --context's short alias).
+    const dashCDefault = await codeSearchGet(
+      adminRequest(codeSearchUrl(root, { query: "-C", contextLines: "0" }))
+    );
+    expect(dashCDefault.status).toBe(200);
+    await expect(dashCDefault.json()).resolves.toMatchObject({ count: 1 });
+
+    const pwnQuery = await codeSearchGet(
+      adminRequest(
+        codeSearchUrl(root, { query: "$(touch PWN)", fixedStrings: "true" })
+      )
+    );
+    expect(pwnQuery.status).toBe(200);
+    expect(existsSync(join(root, "PWN"))).toBe(false);
+    expect(existsSync(join(process.cwd(), "PWN"))).toBe(false);
+  });
 });
 
 describe("filename listing and filename search containment", () => {
@@ -569,6 +676,38 @@ describe("filename listing and filename search containment", () => {
     for (const hit of hits) {
       expect(isPathInside(join(root, hit.rel), root)).toBe(true);
       expect(relativeDisplayPath(root, join(root, hit.rel))).toBe(hit.rel);
+    }
+  });
+
+  it("never includes sibling-outside-root canaries in filtered filename results", async () => {
+    const root = makeTempDir("stoa-search-fn-root-");
+    const sibling = `${root}-sibling`;
+    mkdirSync(sibling, { recursive: true });
+    tempDirs.push(sibling);
+    securityState.roots = [root];
+
+    writeFileSync(
+      join(sibling, "sibling-only-canary-xyz.txt"),
+      "outside needle-token\n"
+    );
+    mkdirSync(join(root, "sub"));
+    writeFileSync(
+      join(root, "sub", "sibling-only-canary-inside.txt"),
+      "inside needle-token\n"
+    );
+
+    const res = await filesGet(
+      adminRequest(filesUrl(root, { recursive: "true", depth: "4" }))
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(JSON.stringify(body.files)).not.toContain("sibling-only-canary-xyz");
+
+    const candidates = mentionCandidatesFromTree(body.files, body.path);
+    const hits = filterMentionFiles(candidates, "sibling-only-canary", 10);
+    expect(hits.map((h) => h.name)).toEqual(["sibling-only-canary-inside.txt"]);
+    for (const hit of hits) {
+      expect(isPathInside(join(root, hit.rel), root)).toBe(true);
     }
   });
 
@@ -755,6 +894,25 @@ describe("refusal of lexical and realpath escapes", () => {
       expect(res.status).toBe(403);
       const body = await res.json();
       expect(body).toEqual({ error: "Path is outside the allowed workspace" });
+    }
+  });
+
+  it("does not let browse=true bypass code-search root containment", async () => {
+    const lexicalDotDot = `${root}/../${basename(siblingPrefix)}`;
+    for (const p of [outside, siblingPrefix, lexicalDotDot]) {
+      const res = await codeSearchGet(
+        adminRequest(
+          codeSearchUrl(p, {
+            query: "escapeNeedle",
+            browse: "true",
+          })
+        )
+      );
+      expect(res.status, p).toBe(403);
+      const body = await res.json();
+      expect(body).toEqual({
+        error: "Path is outside the allowed workspace",
+      });
     }
   });
 

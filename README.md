@@ -216,10 +216,11 @@ npx prettier --check .                     # CI format check
 
 Before every commit, **`npm run typecheck` (`npx tsc --noEmit`), `npm test`, and `npm run build` must all be green**. Targeted test runs never replace the full gate. Changes to `package.json` scripts, `scripts/`, `.github/`, `.husky/`, agent configuration directories, or other pinned surfaces must also re-pin `security/surface-pins.json` with `node scripts/guard-surfaces.mjs --update` in the same commit and pass CODEOWNERS review.
 
-CI runs unit and PTY tests on Windows, macOS, and Linux, runs typecheck and the production build on Linux, and runs `surface-guard`, `prettier-check`, and `secret-scan`. Locally the `npm test` script retries the whole `pty` Vitest project up to three times unconditionally (whereas `npm run test:pty` runs it once); in CI `unit` runs once and `pty` retries (up to three attempts total) only on native crash signatures such as `worker exited unexpectedly` or `ERR_IPC_CHANNEL_CLOSED`, not deterministic assertion failures. Tests never require real `tmux` or installed agent binaries.
+CI runs unit and PTY tests on Windows, macOS, and Linux, runs typecheck and the production build on Linux, and runs `surface-guard`, `prettier-check`, and `secret-scan`. Locally `npm test` (`vitest run --project unit && vitest run --project pty`) and `npm run test:pty` run the `pty` Vitest project exactly once with no retry; in CI `unit` runs once and `pty` retries (up to three attempts total) only on native crash signatures such as `worker exited unexpectedly` or `ERR_IPC_CHANNEL_CLOSED`, not deterministic assertion failures. Tests never require real `tmux` or installed agent binaries.
 
 ## Documentation
 
+- [kb/README.md](kb/README.md) — KB-V5 front door: typed source documents, concept registry, generated indexes, and `node tools/kb/bin/kb.mjs check` gates
 - [docs/product.md](docs/product.md) — current product behavior, screens, and user flows
 - [docs/architecture.md](docs/architecture.md) — server/backend/PTY seams, storage, tasks, Git/search/files, and security architecture
 - [docs/api.md](docs/api.md) — HTTP and WebSocket route contracts, fields, and error codes

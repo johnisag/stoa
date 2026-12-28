@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { FolderOpen, Loader2 } from "lucide-react";
 import { FolderPicker } from "@/components/FolderPicker";
 import { useUpdateProject } from "@/data/projects";
+import { useDialogOpenerFocus } from "@/hooks/useDialogOpenerFocus";
 import { baseName } from "@/lib/path-display";
 import type { Project } from "@/lib/projects";
 
@@ -35,6 +36,7 @@ export function ProjectSettingsDialog({
   const [error, setError] = useState<string | null>(null);
 
   const updateProject = useUpdateProject();
+  const onCloseAutoFocus = useDialogOpenerFocus(open);
 
   // Initialize form when project changes
   useEffect(() => {
@@ -93,7 +95,10 @@ export function ProjectSettingsDialog({
         open={open && !showFolderPicker}
         onOpenChange={(o) => !o && handleClose()}
       >
-        <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+        <DialogContent
+          className="max-h-[90vh] max-w-lg overflow-y-auto"
+          onCloseAutoFocus={onCloseAutoFocus}
+        >
           <DialogHeader>
             <DialogTitle>Project Settings</DialogTitle>
           </DialogHeader>

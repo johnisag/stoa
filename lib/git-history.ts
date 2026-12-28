@@ -195,7 +195,7 @@ export function parseCommitHistory(output: string): CommitSummary[] {
  * Refs are always placed as a single argv token (and before any `--` pathspec
  * separator), so a leading `-` must never reach git as a flag like `--output=`.
  */
-function isSafeRevision(ref: unknown): ref is string {
+export function isSafeRevision(ref: unknown): ref is string {
   return (
     typeof ref === "string" &&
     ref.length > 0 &&
@@ -221,7 +221,8 @@ function gitExec(
 }
 
 /**
- * Get commit history for this checkout's HEAD
+ * Get commit history for this checkout's HEAD.
+ * Throws on a failing git command rather than fabricating an empty history.
  */
 export function getCommitHistory(
   workingDir: string,
@@ -233,26 +234,23 @@ export function getCommitHistory(
       ? Math.min(Math.floor(limit), 500)
       : 30;
 
-  try {
-    const output = gitExec(cwd, [
-      "log",
-      `--format=${HISTORY_FORMAT}`,
-      "-n",
-      String(safeLimit),
-      "--shortstat",
-      "--no-color",
-      "--",
-    ]);
+  const output = gitExec(cwd, [
+    "log",
+    `--format=${HISTORY_FORMAT}`,
+    "-n",
+    String(safeLimit),
+    "--shortstat",
+    "--no-color",
+    "--",
+  ]);
 
-    return parseCommitHistory(output);
-  } catch (error) {
-    console.error("Failed to get commit history:", error);
-    return [];
-  }
+  return parseCommitHistory(output);
 }
 
 /**
- * Get detailed commit info including files changed
+ * Get detailed commit info including files changed.
+ * Returns null for an unsafe revision or unparseable commit metadata; throws on
+ * a failing git command so callers never confuse a git error with "not found".
  */
 export function getCommitDetail(
   workingDir: string,
@@ -261,149 +259,146 @@ export function getCommitDetail(
   if (!isSafeRevision(commitHash)) return null;
   const cwd = expandPath(workingDir);
 
-  try {
-    // Get commit info
-    const format = "%H%x00%h%x00%s%x00%b%x00%an%x00%ae%x00%at";
-    const infoOutput = gitExec(cwd, [
-      "show",
-      `--format=${format}`,
-      "-s",
-      "--no-color",
-      commitHash,
-    ]).trim();
+  // Get commit info
+  const format = "%H%x00%h%x00%s%x00%b%x00%an%x00%ae%x00%at";
+  const infoOutput = gitExec(cwd, [
+    "show",
+    `--format=${format}`,
+    "-s",
+    "--no-color",
+    commitHash,
+  ]).trim();
 
-    const parts = infoOutput.split("\x00");
-    if (parts.length < 7) return null;
+  const parts = infoOutput.split("\x00");
+  if (parts.length < 7) return null;
 
-    const [hash, shortHash, subject, body, author, authorEmail, timestampStr] =
-      parts;
-    const timestamp = parseInt(timestampStr, 10);
-    if (!hash || Number.isNaN(timestamp)) return null;
+  const [hash, shortHash, subject, body, author, authorEmail, timestampStr] =
+    parts;
+  const timestamp = parseInt(timestampStr, 10);
+  if (!hash || Number.isNaN(timestamp)) return null;
 
-    // -z disables C-style path quoting so non-ASCII / special filenames match
-    // across numstat and name-status verbatim.
-    const statOutput = gitExec(cwd, [
-      "show",
-      "--numstat",
-      "-z",
-      "-M",
-      "--format=",
-      commitHash,
-    ]);
+  // -z disables C-style path quoting so non-ASCII / special filenames match
+  // across numstat and name-status verbatim.
+  const statOutput = gitExec(cwd, [
+    "show",
+    "--numstat",
+    "-z",
+    "-M",
+    "--format=",
+    commitHash,
+  ]);
 
-    const nameStatusOutput = gitExec(cwd, [
-      "show",
-      "--name-status",
-      "-z",
-      "-M",
-      "--format=",
-      commitHash,
-    ]);
+  const nameStatusOutput = gitExec(cwd, [
+    "show",
+    "--name-status",
+    "-z",
+    "-M",
+    "--format=",
+    commitHash,
+  ]);
 
-    // Build a map of path -> status from name-status.
-    // -z tokens: `R100\0old\0new\0` for renames/copies, `M\0path\0` otherwise.
-    const statusMap = new Map<string, { status: string; oldPath?: string }>();
-    const nsTokens = nameStatusOutput.split("\0");
-    for (let i = 0; i < nsTokens.length;) {
-      const code = nsTokens[i++];
-      if (!code) continue;
-      const kind = code[0];
-      if (kind === "R" || kind === "C") {
-        const oldP = nsTokens[i++];
-        const newP = nsTokens[i++];
-        if (oldP === undefined || newP === undefined) break;
-        statusMap.set(newP, {
-          status: kind,
-          oldPath: kind === "R" ? oldP : undefined,
-        });
-      } else {
-        const path = nsTokens[i++];
-        if (path === undefined) break;
-        statusMap.set(path, { status: kind });
-      }
-    }
-
-    // numstat -z records: `<add>\t<del>\t<path>\0` for normal files, and
-    // `<add>\t<del>\t\0<old>\0<new>\0` for renames (empty path before NUL).
-    const files: CommitFile[] = [];
-    const stTokens = statOutput.split("\0");
-    for (let i = 0; i < stTokens.length; i++) {
-      const entry = stTokens[i];
-      if (!entry) continue;
-      const match = entry.match(/^(\d+|-)\t(\d+|-)\t([\s\S]*)$/);
-      if (!match) continue;
-
-      const additions = match[1] === "-" ? 0 : parseInt(match[1], 10);
-      const deletions = match[2] === "-" ? 0 : parseInt(match[2], 10);
-      let filePath = match[3];
-      let renameOldPath: string | undefined;
-      if (filePath === "") {
-        renameOldPath = stTokens[++i];
-        filePath = stTokens[++i] ?? "";
-        if (!filePath) continue;
-      }
-
-      const statusInfo = statusMap.get(filePath);
-      let status: CommitFile["status"] = "modified";
-      if (statusInfo) {
-        switch (statusInfo.status) {
-          case "A":
-            status = "added";
-            break;
-          case "D":
-            status = "deleted";
-            break;
-          case "R":
-            status = "renamed";
-            break;
-          default:
-            status = "modified";
-        }
-      } else if (renameOldPath) {
-        status = "renamed";
-      }
-
-      files.push({
-        path: filePath,
-        oldPath:
-          status === "renamed"
-            ? (statusInfo?.oldPath ?? renameOldPath)
-            : undefined,
-        status,
-        additions,
-        deletions,
+  // Build a map of path -> status from name-status.
+  // -z tokens: `R100\0old\0new\0` for renames/copies, `M\0path\0` otherwise.
+  const statusMap = new Map<string, { status: string; oldPath?: string }>();
+  const nsTokens = nameStatusOutput.split("\0");
+  for (let i = 0; i < nsTokens.length;) {
+    const code = nsTokens[i++];
+    if (!code) continue;
+    const kind = code[0];
+    if (kind === "R" || kind === "C") {
+      const oldP = nsTokens[i++];
+      const newP = nsTokens[i++];
+      if (oldP === undefined || newP === undefined) break;
+      statusMap.set(newP, {
+        status: kind,
+        oldPath: kind === "R" ? oldP : undefined,
       });
+    } else {
+      const path = nsTokens[i++];
+      if (path === undefined) break;
+      statusMap.set(path, { status: kind });
     }
-
-    let totalAdditions = 0;
-    let totalDeletions = 0;
-    for (const file of files) {
-      totalAdditions += file.additions;
-      totalDeletions += file.deletions;
-    }
-
-    return {
-      hash,
-      shortHash,
-      subject,
-      body: body.trim(),
-      author,
-      authorEmail,
-      timestamp,
-      relativeTime: getRelativeTime(timestamp),
-      filesChanged: files.length,
-      additions: totalAdditions,
-      deletions: totalDeletions,
-      files,
-    };
-  } catch (error) {
-    console.error("Failed to get commit detail:", error);
-    return null;
   }
+
+  // numstat -z records: `<add>\t<del>\t<path>\0` for normal files, and
+  // `<add>\t<del>\t\0<old>\0<new>\0` for renames (empty path before NUL).
+  const files: CommitFile[] = [];
+  const stTokens = statOutput.split("\0");
+  for (let i = 0; i < stTokens.length; i++) {
+    const entry = stTokens[i];
+    if (!entry) continue;
+    const match = entry.match(/^(\d+|-)\t(\d+|-)\t([\s\S]*)$/);
+    if (!match) continue;
+
+    const additions = match[1] === "-" ? 0 : parseInt(match[1], 10);
+    const deletions = match[2] === "-" ? 0 : parseInt(match[2], 10);
+    let filePath = match[3];
+    let renameOldPath: string | undefined;
+    if (filePath === "") {
+      renameOldPath = stTokens[++i];
+      filePath = stTokens[++i] ?? "";
+      if (!filePath) continue;
+    }
+
+    const statusInfo = statusMap.get(filePath);
+    let status: CommitFile["status"] = "modified";
+    if (statusInfo) {
+      switch (statusInfo.status) {
+        case "A":
+          status = "added";
+          break;
+        case "D":
+          status = "deleted";
+          break;
+        case "R":
+          status = "renamed";
+          break;
+        default:
+          status = "modified";
+      }
+    } else if (renameOldPath) {
+      status = "renamed";
+    }
+
+    files.push({
+      path: filePath,
+      oldPath:
+        status === "renamed"
+          ? (statusInfo?.oldPath ?? renameOldPath)
+          : undefined,
+      status,
+      additions,
+      deletions,
+    });
+  }
+
+  let totalAdditions = 0;
+  let totalDeletions = 0;
+  for (const file of files) {
+    totalAdditions += file.additions;
+    totalDeletions += file.deletions;
+  }
+
+  return {
+    hash,
+    shortHash,
+    subject,
+    body: body.trim(),
+    author,
+    authorEmail,
+    timestamp,
+    relativeTime: getRelativeTime(timestamp),
+    filesChanged: files.length,
+    additions: totalAdditions,
+    deletions: totalDeletions,
+    files,
+  };
 }
 
 /**
- * Get diff for a specific file in a commit
+ * Get diff for a specific file in a commit.
+ * Throws on invalid arguments or a failing git command — a non-zero `git show`
+ * exit must never surface as a 200 empty diff.
  */
 export function getCommitFileDiff(
   workingDir: string,
@@ -416,20 +411,14 @@ export function getCommitFileDiff(
     !filePath ||
     filePath.includes("\0")
   ) {
-    return "";
+    throw new Error("Invalid commit hash or file path");
   }
   const cwd = expandPath(workingDir);
 
-  try {
-    // Use -m --first-parent to handle merge commits (diff against first parent).
-    const diff = execFileSync(
-      "git",
-      ["show", "-m", "--first-parent", commitHash, "--", filePath],
-      { cwd, encoding: "utf-8", maxBuffer: 5 * 1024 * 1024, windowsHide: true }
-    );
-    return diff;
-  } catch (error) {
-    console.error("Failed to get commit file diff:", error);
-    return "";
-  }
+  // Use -m --first-parent to handle merge commits (diff against first parent).
+  return execFileSync(
+    "git",
+    ["show", "-m", "--first-parent", commitHash, "--", filePath],
+    { cwd, encoding: "utf-8", maxBuffer: 5 * 1024 * 1024, windowsHide: true }
+  );
 }

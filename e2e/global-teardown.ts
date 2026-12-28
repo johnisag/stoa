@@ -17,6 +17,29 @@ import { drainPendingSandboxRoots } from "./support/pending-roots";
  * temp dir (config.outputDir) and are intentionally preserved.
  */
 export default async function globalTeardown(): Promise<void> {
+  const distDir = process.env.STOA_E2E_DIST_DIR;
+  if (distDir) {
+    const target = path.resolve(distDir);
+    const nextRoot = path.resolve(__dirname, ".next");
+    if (
+      path.dirname(target) === nextRoot &&
+      path.basename(target).startsWith("e2e-")
+    ) {
+      process.once("exit", () => {
+        try {
+          fs.rmSync(target, {
+            recursive: true,
+            force: true,
+            maxRetries: 10,
+            retryDelay: 200,
+          });
+        } catch {
+          // Best-effort exact-run Next output cleanup.
+        }
+      });
+    }
+  }
+
   const runtimeRoot = process.env.STOA_E2E_RUNTIME_DIR;
   const expectedToken = process.env.STOA_E2E_OWNER_TOKEN;
   if (!runtimeRoot || !expectedToken) return;

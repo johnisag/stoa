@@ -1,27 +1,24 @@
 /**
  * Regression: on Windows, PtySession.killAndWait must reap the WHOLE process tree
- * (`taskkill /T /F`), not just the conpty wrapper. Agent CLIs are `.cmd` shims, so
- * node-pty's kill (and the old `process.kill(pid)` follow-up) stops only cmd.exe and
- * orphans the shim → node → agent descendants. This mirrors the process-tree
- * cleanup used by lib/ask; the pty path had been missed.
+ * via `taskkill /PID <pid> /T /F` BEFORE terminating root via pty.kill() — and must
+ * NEVER skip taskkill merely because root already exited (skipping taskkill or
+ * running it after root death orphans detached `.cmd` shim / node descendants).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const execFileMock = vi.fn(
-  (
-    _bin: string,
-    _args: string[],
-    _opts: unknown,
-    cb?: (e: Error | null) => void
-  ) => cb?.(null)
-);
+const harness = vi.hoisted(() => ({
+  events: [] as string[],
+  execFileMock: vi.fn(),
+  processKillMock: vi.fn(),
+}));
+
 vi.mock("child_process", () => ({
   execFile: (
     bin: string,
     args: string[],
     opts: unknown,
     cb?: (e: Error | null) => void
-  ) => execFileMock(bin, args, opts, cb),
+  ) => harness.execFileMock(bin, args, opts, cb),
 }));
 
 // Force the Windows branch while keeping killTreeArgs real.
@@ -33,7 +30,7 @@ vi.mock("@/lib/platform", async (importOriginal) => {
 import { PtySession } from "@/lib/session-backend/pty/pty-session";
 
 type ExitCb = (e: { exitCode: number }) => void;
-function fakePty(pid: number) {
+function fakePty(pid: number, autoExitOnKill = true) {
   const exits: ExitCb[] = [];
   return {
     pid,
@@ -42,50 +39,144 @@ function fakePty(pid: number) {
       exits.push(cb);
       return { dispose() {} };
     },
-    kill: vi.fn(),
+    kill: vi.fn(() => {
+      harness.events.push("pty.kill");
+      if (autoExitOnKill) exits.forEach((cb) => cb({ exitCode: 1 }));
+    }),
     write: vi.fn(),
     resize: vi.fn(),
     fireExit: (code = 0) => exits.forEach((cb) => cb({ exitCode: code })),
   };
 }
 
-function makeSession(pid: number) {
-  const pty = fakePty(pid);
-
+function makeSession(pid: number, autoExitOnKill = true) {
+  const pty = fakePty(pid, autoExitOnKill);
   const session = new PtySession({
     key: "codex-1",
     cwd: ".",
-    pty: pty as any,
+    pty: pty as never,
     cols: 80,
     rows: 24,
   });
   return { session, pty };
 }
 
-beforeEach(() => execFileMock.mockClear());
+beforeEach(() => {
+  harness.events.length = 0;
+  harness.execFileMock.mockReset();
+  harness.execFileMock.mockImplementation(
+    (
+      _bin: string,
+      _args: string[],
+      _opts: unknown,
+      cb?: (e: Error | null) => void
+    ) => {
+      harness.events.push("taskkill");
+      cb?.(null);
+      return undefined;
+    }
+  );
+  harness.processKillMock.mockReset();
+  vi.spyOn(process, "kill").mockImplementation(((pid: number) => {
+    harness.events.push(`process.kill:${pid}`);
+    return harness.processKillMock(pid);
+  }) as typeof process.kill);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("PtySession.killAndWait — Windows tree teardown", () => {
-  it("force-kills the tree via `taskkill /PID <pid> /T /F` when the wrapper survives", async () => {
-    // Use the test runner's own pid so the private processExists() check
-    // (process.kill(pid, 0)) reports it as alive and the tree-kill branch runs.
-    const { session, pty } = makeSession(process.pid);
-    const p = session.killAndWait(50);
-    pty.fireExit(0); // resolve the wait so we don't sit on the timeout
-    await p;
+  it("runs taskkill /PID <pid> /T /F BEFORE pty.kill() with bounded options", async () => {
+    const { session, pty } = makeSession(424242);
+    const exited = await session.killAndWait(500);
 
-    expect(execFileMock).toHaveBeenCalledTimes(1);
-    const [bin, args, opts] = execFileMock.mock.calls[0];
+    expect(exited).toBe(true);
+    expect(harness.execFileMock).toHaveBeenCalledTimes(1);
+    const [bin, args, opts] = harness.execFileMock.mock.calls[0];
     expect(bin).toBe("taskkill");
-    expect(args).toEqual(["/PID", String(process.pid), "/T", "/F"]);
-    expect(opts).toEqual({ windowsHide: true });
+    expect(args).toEqual(["/PID", "424242", "/T", "/F"]);
+    expect(opts).toMatchObject({ windowsHide: true });
+    expect(opts.timeout).toBeGreaterThan(0);
+    expect(opts.maxBuffer).toBeGreaterThan(0);
+
+    expect(pty.kill).toHaveBeenCalledTimes(1);
+    const taskkillIdx = harness.events.indexOf("taskkill");
+    const ptyKillIdx = harness.events.indexOf("pty.kill");
+    expect(taskkillIdx).toBeGreaterThanOrEqual(0);
+    expect(ptyKillIdx).toBeGreaterThan(taskkillIdx);
   });
 
-  it("does NOT shell out when the process is already gone after a graceful kill", async () => {
-    // A pid that doesn't exist → processExists() is false → no taskkill.
-    const { session, pty } = makeSession(2_000_000_000);
-    const p = session.killAndWait(50);
+  it("still runs taskkill /T /F when the root already exited (never skips on root death)", async () => {
+    const { session, pty } = makeSession(424243, false);
+    // Root already exited before killAndWait begins.
     pty.fireExit(0);
-    await p;
-    expect(execFileMock).not.toHaveBeenCalled();
+
+    const exited = await session.killAndWait(50);
+
+    expect(exited).toBe(true);
+    expect(harness.execFileMock).toHaveBeenCalledTimes(1);
+    expect(harness.execFileMock.mock.calls[0][0]).toBe("taskkill");
+    expect(harness.execFileMock.mock.calls[0][1]).toEqual([
+      "/PID",
+      "424243",
+      "/T",
+      "/F",
+    ]);
+  });
+
+  it("still runs taskkill when root survives taskkill without exiting (timeout bounded)", async () => {
+    const { session, pty } = makeSession(424244, false);
+    // pty.kill fires exit on a later turn (simulating slow teardown after taskkill).
+    pty.kill.mockImplementation(() => {
+      harness.events.push("pty.kill");
+      setTimeout(() => pty.fireExit(0), 10);
+    });
+
+    const exited = await session.killAndWait(1000);
+
+    expect(exited).toBe(true);
+    expect(harness.execFileMock).toHaveBeenCalledTimes(1);
+    expect(pty.kill).toHaveBeenCalledTimes(1);
+    expect(harness.events.indexOf("pty.kill")).toBeGreaterThan(
+      harness.events.indexOf("taskkill")
+    );
+  });
+
+  it("degrades to root kill when taskkill fails, and never throws", async () => {
+    harness.execFileMock.mockImplementation(
+      (
+        _bin: string,
+        _args: string[],
+        _opts: unknown,
+        cb?: (e: Error | null) => void
+      ) => {
+        harness.events.push("taskkill");
+        cb?.(new Error("taskkill failed"));
+        return undefined;
+      }
+    );
+    const { session, pty } = makeSession(424245);
+
+    const exited = await session.killAndWait(500);
+
+    expect(exited).toBe(true);
+    expect(harness.processKillMock).toHaveBeenCalledWith(424245);
+    expect(pty.kill).toHaveBeenCalledTimes(1);
+  });
+
+  it("never taskkills or signals an unsafe PID (self, 0, 1, negative)", async () => {
+    for (const unsafePid of [process.pid, process.ppid, 0, 1, -5]) {
+      harness.execFileMock.mockClear();
+      harness.events.length = 0;
+      const { session, pty } = makeSession(unsafePid);
+
+      await session.killAndWait(50);
+
+      expect(harness.execFileMock).not.toHaveBeenCalled();
+      expect(pty.kill).toHaveBeenCalledTimes(1); // fake pty.kill only, no OS signal
+      expect(harness.processKillMock).not.toHaveBeenCalled();
+    }
   });
 });

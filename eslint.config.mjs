@@ -53,5 +53,7 @@ export default defineConfig([
     "playwright-report/**",
     "test-results/**",
     "next-env.d.ts",
+    // Vendored kb-kit runtime is refreshed from upstream, not edited locally.
+    "tools/kb/**",
   ]),
 ]);

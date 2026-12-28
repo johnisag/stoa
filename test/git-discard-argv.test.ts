@@ -54,7 +54,12 @@ describe("discardChanges builds the git restore argv (no shell)", () => {
     // 1) tracked-ness probe — a binary "git" + argv, never "/bin/sh"
     const [probeBin, probeArgs, probeOpts] = cp.execFileSync.mock.calls[0];
     expect(probeBin).toBe("git");
-    expect(probeArgs).toEqual(["ls-files", "--error-unmatch", "src/app.ts"]);
+    expect(probeArgs).toEqual([
+      "ls-files",
+      "--error-unmatch",
+      "--",
+      "src/app.ts",
+    ]);
     expect(probeOpts.cwd).toBe("/repo");
 
     // 2) the destructive restore — file is a single argv token after `--`
@@ -88,7 +93,7 @@ describe("discardChanges builds the git restore argv (no shell)", () => {
     expect(cp.execFileSync).toHaveBeenCalledTimes(1);
     const [bin, args] = cp.execFileSync.mock.calls[0];
     expect(bin).toBe("git");
-    expect(args).toEqual(["ls-files", "--error-unmatch", "new.txt"]);
+    expect(args).toEqual(["ls-files", "--error-unmatch", "--", "new.txt"]);
     expect(fsMock.unlinkSync).toHaveBeenCalledTimes(1);
   });
 

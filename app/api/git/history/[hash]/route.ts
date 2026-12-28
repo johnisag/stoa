@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCommitDetail } from "@/lib/git-history";
+import { getCommitDetail, isSafeRevision } from "@/lib/git-history";
+import { expandPath, isGitRepo, resolveGitCommit } from "@/lib/git-status";
 import {
   getAllowedPathRoots,
   requireAdmin,
@@ -18,6 +19,14 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
     const searchParams = request.nextUrl.searchParams;
     const rawPath = searchParams.get("path");
 
+    // Reject option-shaped or control-character revisions before any git call.
+    if (!isSafeRevision(hash)) {
+      return NextResponse.json(
+        { error: "Invalid commit hash" },
+        { status: 400 }
+      );
+    }
+
     if (!rawPath) {
       return NextResponse.json(
         { error: "Missing path parameter" },
@@ -27,7 +36,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
     const roots = getAllowedPathRoots();
     const { allowed, resolved } = await resolveRealSandboxedPath(
-      rawPath,
+      expandPath(rawPath),
       roots
     );
     if (!allowed) {
@@ -37,16 +46,36 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    const commit = getCommitDetail(resolved, hash);
-    if (!commit) {
+    if (!isGitRepo(resolved)) {
+      return NextResponse.json(
+        { error: "Not a git repository" },
+        { status: 400 }
+      );
+    }
+
+    const sha = resolveGitCommit(resolved, hash);
+    if (!sha) {
       return NextResponse.json({ error: "Commit not found" }, { status: 404 });
+    }
+
+    const commit = getCommitDetail(resolved, sha);
+    if (!commit) {
+      return NextResponse.json(
+        { error: "Failed to read commit detail" },
+        { status: 500 }
+      );
     }
 
     return NextResponse.json({ commit });
   } catch (error) {
     console.error("Error getting commit detail:", error);
     return NextResponse.json(
-      { error: "Failed to get commit detail" },
+      {
+        error:
+          error instanceof Error
+            ? error.message
+            : "Failed to get commit detail",
+      },
       { status: 500 }
     );
   }

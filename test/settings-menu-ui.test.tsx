@@ -500,17 +500,16 @@ describe("SidebarRail", () => {
     expect(onNewSession).toHaveBeenCalledTimes(1);
   });
 
-  it("tooltips show each chord in this platform's notation", () => {
+  it("tooltips show Expand chord and give Search no switcher chord", () => {
     renderRail();
-    for (const [name, chord] of [
-      ["Expand sidebar", "Ctrl+B"],
-      ["Search", "Ctrl+K"],
-    ]) {
-      const button = screen.getByRole("button", { name });
-      fireEvent.focus(button);
-      expect(screen.getByRole("tooltip").textContent, name).toContain(chord);
-      fireEvent.blur(button);
-    }
+    const expand = screen.getByRole("button", { name: "Expand sidebar" });
+    fireEvent.focus(expand);
+    expect(screen.getByRole("tooltip").textContent).toContain("Ctrl+B");
+    fireEvent.blur(expand);
+    const search = screen.getByRole("button", { name: "Search" });
+    fireEvent.focus(search);
+    expect(screen.getByRole("tooltip").textContent).toBe("Search");
+    fireEvent.blur(search);
   });
 
   it("a dot's name carries its state, and the dot selects its session", () => {

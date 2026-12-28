@@ -230,6 +230,82 @@ describe("provider registry integrity", () => {
     }
   });
 
+  it("contains EXACTLY the nine harness ids plus shell in registry and New Session picker", () => {
+    const expected = [
+      "claude",
+      "codex",
+      "hermes",
+      "kilo",
+      "kimi",
+      "prime",
+      "opencode",
+      "freehand",
+      "qwen",
+      "shell",
+    ];
+    expect(PROVIDER_IDS).toHaveLength(10);
+    expect(new Set(PROVIDER_IDS).size).toBe(10);
+    expect([...PROVIDER_IDS].sort()).toEqual([...expected].sort());
+
+    const pickerIds = AGENT_OPTIONS.map((o) => o.value);
+    expect(pickerIds).toHaveLength(10);
+    expect(new Set(pickerIds).size).toBe(10);
+    expect([...pickerIds].sort()).toEqual([...expected].sort());
+
+    expect(
+      getAllProviderDefinitions()
+        .map((d) => d.id)
+        .sort()
+    ).toEqual([...expected].sort());
+    for (const id of expected) {
+      expect(isValidAgentType(id)).toBe(true);
+      expect(AGENT_OPTIONS.find((o) => o.value === id)?.label).toBeTruthy();
+    }
+  });
+
+  it("locks resume/fork/restoresModelOnResume capabilities and sessionId argv gating", () => {
+    const byCap = (
+      pred: (def: ReturnType<typeof getProviderDefinition>) => boolean
+    ) => PROVIDER_IDS.filter((id) => pred(getProviderDefinition(id)));
+    expect(byCap((d) => d.supportsResume).sort()).toEqual(
+      ["claude", "hermes", "kimi"].sort()
+    );
+    expect(byCap((d) => d.supportsFork)).toEqual(["claude"]);
+    expect(byCap((d) => Boolean(d.restoresModelOnResume))).toEqual(["claude"]);
+
+    for (const id of PROVIDER_IDS) {
+      const def = getProviderDefinition(id);
+      const { args } = buildAgentArgs(id, { sessionId: "conv-123" });
+      if (id === "shell") {
+        expect(
+          buildAgentArgs("shell", {
+            sessionId: "conv-123",
+            model: "opus",
+            autoApprove: true,
+            initialPrompt: "x",
+          })
+        ).toEqual({
+          binary: "",
+          args: [],
+        });
+        continue;
+      }
+      if (def.supportsResume && def.resumeFlag) {
+        expect(args).toContain("conv-123");
+        const i = args.indexOf("conv-123");
+        expect(i).toBeGreaterThan(0);
+        expect(args[i - 1]).toBe(def.resumeFlag);
+      } else {
+        expect(args).not.toContain("conv-123");
+        if (def.resumeFlag) expect(args).not.toContain(def.resumeFlag);
+      }
+    }
+    // Kimi re-asserts its free-text model alongside --session (unlike Claude).
+    expect(
+      buildAgentArgs("kimi", { model: "k2", sessionId: "s-1" }).args
+    ).toEqual(["-m", "k2", "--session", "s-1"]);
+  });
+
   it("buildAgentArgs uses each provider's cli as the spawn binary", () => {
     for (const id of PROVIDER_IDS) {
       expect(buildAgentArgs(id, {}).binary).toBe(getProviderDefinition(id).cli);

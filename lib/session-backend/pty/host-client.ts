@@ -27,6 +27,7 @@ import {
   type HostMessage,
   type SpawnSpecMsg,
 } from "./protocol";
+import { isValidTerminalSize } from "../../terminal-dimensions";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
@@ -77,10 +78,16 @@ export class HostClient {
   // re-send the right observer flag after a reconnect (else an observer-only
   // key would silently re-register as a sizing client on the daemon).
   private sizingCounts = new Map<string, number>();
-  // Last viewport size sent per key, so a daemon-socket reconnect can re-attach
-  // at the browser's real dimensions instead of registering the client at the
-  // pty's current size (which can wrongly shrink the pty via applyMinSize).
+  // Last committed valid NON-observer viewport size per key, so a daemon-socket
+  // reconnect can re-attach at the browser's real dimensions instead of
+  // registering at the pty's current size (which can wrongly shrink the pty via
+  // applyMinSize). Written only on attach success (when no newer resize won) or
+  // on valid resize — never by observers, invalid sizes, or failed attaches.
   private lastSize = new Map<string, { cols: number; rows: number }>();
+  // Per-key sequence number of valid non-observer resizes. In-flight attaches
+  // capture it at start and skip committing their own size on success if a
+  // resize happened in the meantime (the newer resize already set lastSize).
+  private resizeSeq = new Map<string, number>();
   // Per-key count of attaches whose request is IN FLIGHT. Maintained under the
   // CURRENT key (moved by rename()) and cleaned up in attach's finally using
   // keyRef.key so a rename mid-attach can never leak a stale count.
@@ -493,10 +500,18 @@ export class HostClient {
     // the try so the catch can drop it on a failed attach.
     const keyRef = { key };
     this.attachKeyRefs.add(keyRef);
-    // Remember the size so a daemon reconnect can replay it (see resubscribeAll).
-    if (typeof cols === "number" && typeof rows === "number") {
-      this.lastSize.set(key, { cols, rows });
-    }
+    // Only valid non-observer attach dims may be cached (and only AFTER the
+    // attach succeeds). Observers and invalid/partial pairs never touch the
+    // sizing replay cache or send sizing dims to the daemon. Capture the resize
+    // sequence now so a newer valid resize during the attach always wins.
+    const validAttachSize = !observer && isValidTerminalSize(cols, rows);
+    const attachCols = validAttachSize ? cols : undefined;
+    const attachRows = validAttachSize ? rows : undefined;
+    const attemptedSize =
+      attachCols !== undefined && attachRows !== undefined
+        ? { cols: attachCols, rows: attachRows }
+        : undefined;
+    const startResizeSeq = this.resizeSeq.get(key) ?? 0;
 
     // Mark this attach in flight so a (re)connect DURING the request below doesn't
     // resubscribe the same key (the request itself re-establishes it). Cleared in
@@ -509,11 +524,23 @@ export class HostClient {
           t: "attach",
           key,
           observer,
-          cols,
-          rows,
+          cols: attachCols,
+          rows: attachRows,
         },
         () => {
           resReceived = true;
+          // Commit on success in completion order, unless a valid resize arrived
+          // after this attach started (that resize already set lastSize and wins
+          // on the daemon too). Runs synchronously in route() on `res`, before
+          // rename's continuation microtask could move maps — keyRef.key matches
+          // the map location for both lastSize and resizeSeq here.
+          const commitKey = keyRef.key;
+          if (
+            attemptedSize &&
+            (this.resizeSeq.get(commitKey) ?? 0) === startResizeSeq
+          ) {
+            this.lastSize.set(commitKey, attemptedSize);
+          }
         }
       );
       const detach = () => {
@@ -530,7 +557,10 @@ export class HostClient {
           this.outputListeners.delete(k);
         if (lastExit && this.exitListeners.get(k) === exitSet)
           this.exitListeners.delete(k);
-        if (lastOutput) this.lastSize.delete(k);
+        if (lastOutput) {
+          this.lastSize.delete(k);
+          this.resizeSeq.delete(k);
+        }
         // Only tell the daemon to detach when the LAST local listener for this
         // key is gone. All browser sockets share one daemon connection with a
         // single slot per key, so an unconditional detach here would tear down
@@ -555,8 +585,14 @@ export class HostClient {
         this.outputListeners.delete(k);
       if (lastExit && this.exitListeners.get(k) === exitSet)
         this.exitListeners.delete(k);
-      // Drop the size we recorded above — there's no detach for a failed attach.
-      if (lastOutput) this.lastSize.delete(k);
+      // Failed attach NEVER alters the committed sizing cache — a surviving
+      // viewer's committed size (and any newer resize, which the daemon may
+      // already have applied to the shared slot) stays intact. Clean sizing
+      // bookkeeping only when no local listeners remain.
+      if (lastOutput) {
+        this.lastSize.delete(k);
+        this.resizeSeq.delete(k);
+      }
       // If this attach was the last local listener for the key, detach the
       // daemon subscription too: on a timeout the daemon's serializeFlushed()
       // may still finish later and register a sizing client + output sub for a
@@ -589,7 +625,11 @@ export class HostClient {
   }
 
   resize(key: string, cols: number, rows: number): void {
-    this.lastSize.set(key, { cols, rows });
+    if (!isValidTerminalSize(cols, rows)) return;
+    if (!this.observerForKey(key)) {
+      this.resizeSeq.set(key, (this.resizeSeq.get(key) ?? 0) + 1);
+      this.lastSize.set(key, { cols, rows });
+    }
     void this.fireAndForget({ t: "resize", key, cols, rows });
   }
 
@@ -612,6 +652,7 @@ export class HostClient {
     move(this.exitListeners);
     move(this.sizingCounts);
     move(this.lastSize);
+    move(this.resizeSeq);
     move(this.attachingKeys); // keep the in-flight-attach mark under the new key
     // Update the detach closures of any in-flight attaches so they use the new
     // key for sizing and daemon detach.

@@ -477,18 +477,67 @@ test.describe("Android IME EMULATION (not physical Gboard): composition, paste, 
     });
 
     await page.locator(".xterm-helper-textarea:visible").first().focus();
+    // Tag the actual DOM node via an expando property (survives only if the
+    // exact same JS node survives; a recreated xterm gets a fresh node).
+    const taToken = `ta-${sandbox.tag}`;
+    await page.evaluate((token) => {
+      const ta = document.querySelector(".xterm-helper-textarea") as
+        (HTMLTextAreaElement & { __stoaImeToken?: string }) | null;
+      if (!ta) throw new Error("helper textarea missing");
+      ta.__stoaImeToken = token;
+    }, taToken);
+    const wsId = await wsCapture.waitForSingleStableSocket(tmuxName);
+    // TerminalProbe.launch types its helper command over this same socket.
+    // Compare scenario bytes against that immutable pre-scenario baseline.
+    const socketInputBaseline = await wsCapture.inputTextOnSocket(wsId);
+    const expectOriginalSocketInput = async (expected: string) => {
+      expect(await wsCapture.inputTextOnSocket(wsId)).toBe(
+        `${socketInputBaseline}${expected}`
+      );
+    };
+
+    const assertSameTextareaAndSocket = async (label: string) => {
+      expect(
+        await wsCapture.waitForSingleStableSocket(tmuxName),
+        `${label}: stable socket wsId must never change`
+      ).toBe(wsId);
+      const tokens = await page.evaluate(() =>
+        Array.from(
+          document.querySelectorAll<
+            HTMLTextAreaElement & { __stoaImeToken?: string }
+          >(".xterm-helper-textarea")
+        ).map((el) => el.__stoaImeToken ?? null)
+      );
+      expect(
+        tokens,
+        `${label}: exactly one helper textarea and the SAME DOM node`
+      ).toEqual([taToken]);
+      expect(
+        await wsCapture.isSocketClosed(wsId),
+        `${label}: original WebSocket must stay open`
+      ).toBe(false);
+      expect(
+        (await wsCapture.openSocketsForKey(tmuxName)).map((s) => s.wsId),
+        `${label}: only the original socket is open`
+      ).toEqual([wsId]);
+      expect(
+        (await wsCapture.socketsForKey(tmuxName)).length,
+        `${label}: zero replacement sockets ever created for the session`
+      ).toBe(1);
+    };
+
     await fireNativeTextPaste(page, "before-rotate");
     await probe.expectExactBytes("before-rotate");
 
-    // Cross to desktop width (1024 > 768): must leave exactly ONE xterm
-    // mounted and one open terminal socket for this session (never two stacked
-    // subscriptions).
+    // Cross to desktop width (1024 > 768): same textarea node and same wsId.
     await page.setViewportSize({ width: 1024, height: 900 });
-    await wsCapture.waitForSingleStableSocket(tmuxName);
-    await expect(page.locator(".xterm-helper-textarea")).toHaveCount(1);
-    await expect
-      .poll(async () => (await wsCapture.openSocketsForKey(tmuxName)).length)
-      .toBe(1);
+    await assertSameTextareaAndSocket("cross to 1024");
+    expect(
+      await page
+        .locator(".xterm-helper-textarea")
+        .first()
+        .getAttribute("enterkeyhint")
+    ).toBeNull();
 
     // Composition on the desktop-width side commits cleanly (mobile IME
     // normalizer is intentionally detached on the >=768px side of a rotation).
@@ -511,23 +560,60 @@ test.describe("Android IME EMULATION (not physical Gboard): composition, paste, 
       { width: 412, height: 915 },
     ]) {
       await page.setViewportSize(vp);
-      await wsCapture.waitForSingleStableSocket(tmuxName);
-      await expect(page.locator(".xterm-helper-textarea")).toHaveCount(1);
-      await expect
-        .poll(async () => (await wsCapture.openSocketsForKey(tmuxName)).length)
-        .toBe(1);
+      await assertSameTextareaAndSocket(`cross to ${vp.width}`);
     }
+    await expect(
+      page.locator(".xterm-helper-textarea").first()
+    ).toHaveAttribute("enterkeyhint", "send");
 
+    // Open IME composition HELD ACROSS the breakpoint crossing (412 -> 1440 -> 412):
+    // preedit must not commit early, must survive on the SAME textarea node,
+    // and soft Enter during composition commits text + exactly one CR on close.
     await page.locator(".xterm-helper-textarea:visible").first().focus();
-    expect(await fireSoftEnter(page, false)).toBe(true);
-    await probe.expectExactBytes("before-rotatemidrot\r\r", {
+    await startComposition(page, "konnichiwa");
+    expect(await fireSoftEnter(page, true)).toBe(true);
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 412, height: 915 },
+    ]) {
+      await page.setViewportSize(vp);
+      await assertSameTextareaAndSocket(
+        `open composition cross to ${vp.width}`
+      );
+    }
+    const preeditAfterCrossing = await page
+      .locator(".xterm-helper-textarea")
+      .first()
+      .inputValue();
+    expect(preeditAfterCrossing).toContain("konnichiwa");
+    // Nothing committed yet while composition is still open.
+    await expectOriginalSocketInput("before-rotatemidrot\r");
+
+    await endComposition(page, "konnichiwa");
+    await probe.expectExactBytes("before-rotatemidrot\rkonnichiwa\r", {
       timeoutMs: 15_000,
     });
 
+    // One genuine soft Enter after composition -> one more CR, no stacked listeners.
+    expect(await fireSoftEnter(page, false)).toBe(true);
+    await probe.expectExactBytes("before-rotatemidrot\rkonnichiwa\r\r", {
+      timeoutMs: 15_000,
+    });
+    // Every byte above arrived over the ORIGINAL wsId and no other socket.
+    await expectOriginalSocketInput("before-rotatemidrot\rkonnichiwa\r\r");
+
     // Paste after returning to phone -> once, and Enter after paste -> one CR.
     await fireNativeTextPaste(page, "\nfinal-paste");
-    await probe.expectExactBytes("before-rotatemidrot\r\r\rfinal-paste");
+    await probe.expectExactBytes(
+      "before-rotatemidrot\rkonnichiwa\r\r\rfinal-paste"
+    );
     expect(await fireSoftEnter(page, false)).toBe(true);
-    await probe.expectExactBytes("before-rotatemidrot\r\r\rfinal-paste\r");
+    await probe.expectExactBytes(
+      "before-rotatemidrot\rkonnichiwa\r\r\rfinal-paste\r"
+    );
+    await assertSameTextareaAndSocket("after final paste and Enter");
+    await expectOriginalSocketInput(
+      "before-rotatemidrot\rkonnichiwa\r\r\rfinal-paste\r"
+    );
   });
 });

@@ -23,6 +23,8 @@ import { POST as pausePost } from "@/app/api/tasks/[id]/pause/route";
 import { POST as resumePost } from "@/app/api/tasks/[id]/resume/route";
 import { POST as runPost } from "@/app/api/tasks/[id]/run/route";
 import { GET as occurrencesGet } from "@/app/api/tasks/[id]/occurrences/route";
+import { createTask } from "@/lib/schedule-service";
+import { TASK_MAX_PER_SESSION } from "@/lib/schedule-contract";
 
 const tempDirs: string[] = [];
 const sessionIds = new Set<string>();
@@ -409,5 +411,172 @@ describe("/api/tasks and /api/schedules retirement", () => {
     );
     expect(delAgain.status).toBe(404);
     expect(listQueue(sessionId)).toEqual(["queued!", "queued!"]);
+  });
+
+  it("manual /run on a hash-tampered task returns one failed ACTION_HASH_MISMATCH occurrence without side effects", async () => {
+    const sessionId = seedSession("s-route-hash");
+    const created = await (
+      await createTaskPost(
+        req("/api/tasks", {
+          method: "POST",
+          body: {
+            action: { kind: "queue_prompt", sessionId, prompt: "clean prompt" },
+            schedule: {
+              kind: "interval",
+              everyMinutes: 10,
+              anchorAt: new Date(Date.now() + 60_000).toISOString(),
+            },
+          },
+        })
+      )
+    ).json();
+    const id = created.task.id as string;
+    db.prepare(`UPDATE tasks SET target_json = ? WHERE id = ?`).run(
+      JSON.stringify({
+        kind: "queue_prompt",
+        sessionId,
+        prompt: "tampered route prompt",
+      }),
+      id
+    );
+
+    const run1 = await runPost(
+      req(`/api/tasks/${id}/run`, {
+        method: "POST",
+        body: { idempotencyKey: "route-hm-1" },
+      }),
+      paramsOf(id)
+    );
+    expect(run1.status).toBe(201);
+    const body1 = await run1.json();
+    expect(body1.created).toBe(true);
+    expect(body1.occurrence.status).toBe("failed");
+    expect(body1.occurrence.failureCode).toBe("ACTION_HASH_MISMATCH");
+    expect(listQueue(sessionId)).toEqual([]);
+
+    const runReplay = await runPost(
+      req(`/api/tasks/${id}/run`, {
+        method: "POST",
+        body: { idempotencyKey: "route-hm-1" },
+      }),
+      paramsOf(id)
+    );
+    expect(runReplay.status).toBe(200);
+    const replayBody = await runReplay.json();
+    expect(replayBody.created).toBe(false);
+    expect(replayBody.occurrence.id).toBe(body1.occurrence.id);
+    expect(
+      db
+        .prepare(`SELECT COUNT(*) AS n FROM task_occurrences WHERE task_id = ?`)
+        .get(id)
+    ).toEqual({ n: 1 });
+  });
+
+  it("POST /resume enforces 100-enabled queue_prompt cap with 422 and zero mutation, allowing below cap", async () => {
+    const atCapSession = seedSession("s-route-resume-at-cap");
+    const belowCapSession = seedSession("s-route-resume-below-cap");
+    const anchorAt = new Date(Date.now() + 3_600_000).toISOString();
+    const schedule = { kind: "interval", everyMinutes: 15, anchorAt };
+
+    const seedEnabled = (sessionId: string, count: number) => {
+      for (let i = 0; i < count; i++) {
+        createTask({
+          action: { kind: "queue_prompt", sessionId, prompt: `seed ${i}` },
+          schedule,
+          enabled: true,
+        });
+      }
+    };
+    seedEnabled(atCapSession, TASK_MAX_PER_SESSION);
+    seedEnabled(belowCapSession, TASK_MAX_PER_SESSION - 1);
+
+    // Create disabled while at cap bypasses create's enabled-only cap...
+    const cappedCreate = await createTaskPost(
+      req("/api/tasks", {
+        method: "POST",
+        body: {
+          action: {
+            kind: "queue_prompt",
+            sessionId: atCapSession,
+            prompt: "sneak via resume",
+          },
+          schedule,
+          enabled: false,
+        },
+      })
+    );
+    expect(cappedCreate.status).toBe(201);
+    const cappedId = ((await cappedCreate.json()).task as { id: string }).id;
+    const rawBefore = db
+      .prepare(`SELECT * FROM tasks WHERE id = ?`)
+      .get(cappedId);
+
+    // ...but resume must refuse with 422 and leave every column untouched.
+    const refused = await resumePost(
+      req(`/api/tasks/${cappedId}/resume`, { method: "POST", body: {} }),
+      paramsOf(cappedId)
+    );
+    expect(refused.status).toBe(422);
+    const refusedBody = (await refused.json()) as {
+      code?: string;
+      error?: string;
+    };
+    expect(refusedBody.code).toBe("INVALID_SCHEDULE");
+    expect(refusedBody.error?.length ?? 0).toBeLessThanOrEqual(200);
+    expect(
+      db.prepare(`SELECT * FROM tasks WHERE id = ?`).get(cappedId)
+    ).toEqual(rawBefore);
+    expect(
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM tasks
+             WHERE enabled = 1 AND target_kind = 'queue_prompt'
+               AND json_extract(target_json, '$.sessionId') = ?`
+          )
+          .get(atCapSession) as { n: number }
+      ).n
+    ).toBe(TASK_MAX_PER_SESSION);
+
+    // Below cap resumes cleanly to exactly 100 enabled prompts.
+    const okCreate = await createTaskPost(
+      req("/api/tasks", {
+        method: "POST",
+        body: {
+          action: {
+            kind: "queue_prompt",
+            sessionId: belowCapSession,
+            prompt: "fits via resume",
+          },
+          schedule,
+          enabled: false,
+        },
+      })
+    );
+    expect(okCreate.status).toBe(201);
+    const okId = ((await okCreate.json()).task as { id: string }).id;
+    const okResume = await resumePost(
+      req(`/api/tasks/${okId}/resume`, { method: "POST", body: {} }),
+      paramsOf(okId)
+    );
+    expect(okResume.status).toBe(200);
+    expect(
+      (
+        (await okResume.json()) as {
+          task: { enabled: boolean; nextRunAt: string | null };
+        }
+      ).task.enabled
+    ).toBe(true);
+    expect(
+      (
+        db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM tasks
+             WHERE enabled = 1 AND target_kind = 'queue_prompt'
+               AND json_extract(target_json, '$.sessionId') = ?`
+          )
+          .get(belowCapSession) as { n: number }
+      ).n
+    ).toBe(TASK_MAX_PER_SESSION);
   });
 });

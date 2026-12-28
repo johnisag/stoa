@@ -27,7 +27,15 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next/e2e-f01NYf/types/**/*.ts",
+    ".next/e2e-f01NYf/dev/types/**/*.ts",
+    ".next/e2e-kf6PDI/types/**/*.ts",
+    ".next/e2e-kf6PDI/dev/types/**/*.ts",
+    ".next/e2e-qRTIG1/types/**/*.ts",
+    ".next/e2e-qRTIG1/dev/types/**/*.ts",
+    ".next/e2e-0BzqaE/types/**/*.ts",
+    ".next/e2e-0BzqaE/dev/types/**/*.ts"
   ],
   "exclude": ["node_modules", "public/sw.js", "app/sw.ts"]
 }

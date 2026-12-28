@@ -8,6 +8,41 @@ shell terminals. It runs **natively on Windows, macOS, and Linux** and its produ
 surface is deliberately small: **Sessions, Projects, Tasks, Search, Files, Git**,
 a split-pane/tab terminal workspace, and worktree-backed sessions.
 
+## Knowledge base (KB-V5)
+
+- Start at `kb/README.md`. Typed sources live under `kb/`; generated indexes are
+  built into ignored `kb/_gen/` and must never be edited or committed.
+- Before adding knowledge, run `node tools/kb/bin/kb.mjs find <words>` and update
+  the existing canonical home where possible. Keep `covers:` relations accurate,
+  register concept homes, and record status with
+  `node tools/kb/bin/kb.mjs status add "<headline>"`.
+- Keep `covers:` values as YAML block sequences (`  - path` lines): the bounded
+  parser rejects the next-line or multiline flow lists Prettier creates when a
+  flow list exceeds 80 columns. After editing sources run
+  `node tools/kb/bin/kb.mjs gen` and `node tools/kb/bin/kb.mjs check` (plus
+  `npx prettier --check` on touched files). The versioned Husky pre-push hook
+  (`.husky/pre-push`, sourced from `templates/hooks/pre-push`) and CI `kb-gate`
+  run `check --strict`, adding `--since <base>` when a push/PR base commit is
+  known. Use the `kb-authoring`, `kb-consolidate`, and `kb-status` skills under
+  `.claude/skills/` for their respective workflows.
+- Claude SessionStart/Stop hook registration is intentionally disabled under
+  the repository's agent-hook guard. Do not add hook entries or local hook
+  configuration to work around it. `kb doctor` is informational, not a green
+  gate, and is expected to exit 1 here — not only for the 2 missing hook
+  registrations, but also for 12 `OUTDATED` byte-owned scaffolding files
+  (Prettier-formatted CI/skill files, plus customized
+  `kb/runbooks/consolidation.md` and `templates/hooks/pre-push`) and the live
+  pre-push check (Git resolves `core.hooksPath` to Husky's generated
+  `.husky/_/pre-push` shim, which does not literally contain the `kb.mjs` gate
+  command). Until the kit-owned files are committed, doctor also warns that
+  they are untracked. Exact list: `kb/runbooks/verification.md`.
+- **DO NOT run `node tools/kb/bin/kb.mjs init` or `init --force` in this
+  adoption:** they write Claude hook entries into `.claude/settings.json` that
+  the agent-hook guard forbids, and `--force` overwrites local sources and hook
+  templates with kit defaults (losing `--strict` and Prettier formatting).
+  Never disable Prettier or edit `scripts/guard-surfaces.mjs` or
+  `security/guard.config.json` to try to make doctor green.
+
 ## Product scope and clean-slate rules
 
 - Primary navigation is **Sessions**, **Projects**, **Tasks**, **Search**,
@@ -46,11 +81,11 @@ a split-pane/tab terminal workspace, and worktree-backed sessions.
 - The pre-commit hook runs the supply-chain surface guard and formats/typechecks
   staged files; it is not a substitute for the full test suite or build.
 - CI runs the unit and PTY suites on **ubuntu, macOS, and Windows**, typecheck and
-  production build on Linux, plus `surface-guard`, `prettier-check`, and
-  `secret-scan`. Documentation-only diffs (`docs/**`, `README.md`, `AGENTS.md`,
-  `CLAUDE.md`) keep required OS check names without running install, typecheck,
-  tests, or build. PTY retries in CI happen only on native process crash
-  signatures; deterministic failures fail immediately.
+  production build on Linux, plus `surface-guard`, `kb-gate`, `prettier-check`,
+  and `secret-scan`. Documentation-only diffs (`docs/**`, `kb/**`, `README.md`,
+  `AGENTS.md`, `CLAUDE.md`, `kb.config.json`) keep required OS check names without
+  running install, typecheck, tests, or build. PTY retries in CI happen only on
+  native process crash signatures; deterministic failures fail immediately.
 - Never claim a check or test passed unless you ran it on the final diff and saw
   it pass. State plainly what you did and did not run.
 - **One independent read-only review per change.** Every change (any size,

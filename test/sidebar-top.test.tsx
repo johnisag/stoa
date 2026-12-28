@@ -12,7 +12,6 @@ import {
   SidebarTop,
   type SidebarTopProps,
 } from "@/components/SessionList/SidebarTop";
-import { formatChord, isMacPlatform } from "@/lib/keybindings";
 
 beforeAll(() => {
   // Radix Popper measures its anchor; jsdom has no ResizeObserver.
@@ -185,14 +184,11 @@ describe("SidebarTop", () => {
     }
   });
 
-  it("Search shows the shortcut hint outside its accessible name", () => {
+  it("Search has no mod+k shortcut hint and keeps Search as its accessible name", () => {
     renderTop();
     const search = screen.getByRole("button", { name: "Search" });
-    const hint = search.querySelector('[aria-hidden="true"]:not(svg)');
-    expect(hint).not.toBeNull();
-    expect(hint!.textContent).toBe(formatChord("mod+k", isMacPlatform()));
-    expect(classes(hint!)).toContain("hidden");
-    expect(classes(hint!)).toContain("md:inline");
+    expect(search.textContent).toBe("Search");
+    expect(search.querySelector('[aria-hidden="true"]:not(svg)')).toBeNull();
   });
 
   it("New session is separate chrome after the nav, not inside it, with the Sessions label", () => {

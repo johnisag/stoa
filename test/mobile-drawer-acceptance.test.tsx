@@ -44,6 +44,7 @@ import type { ReactNode } from "react";
 import Home from "@/app/page";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ConfirmProvider } from "@/components/ConfirmProvider";
+import { isMacPlatform } from "@/lib/keybindings";
 import type { Session } from "@/lib/db";
 
 // ── Subscription / connection recorder shared with mocked modules ────────────
@@ -321,6 +322,15 @@ vi.mock("@/hooks/useSessionStatuses", () => ({
 vi.mock("@/components/nav/local-dialogs", () => ({
   LocalDialogHost: () => null,
 }));
+// Real SearchView renders when Search opens its view tab; keep tasks query
+// hermetic (no /api/tasks fetch or refetch timer) by supplying empty task data.
+vi.mock("@/data/tasks/queries", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/tasks/queries")>();
+  return {
+    ...actual,
+    useTasksQuery: () => ({ data: undefined }),
+  };
+});
 vi.mock("@/lib/client/backend", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getActiveBackend: vi.fn(async () => "pty"),
@@ -977,17 +987,52 @@ describe("mobile responsive drawer: six primary destinations, no excluded ones",
     await screen.findByTestId("projects-view");
   });
 
-  it("opens Search from the drawer and closes the drawer", async () => {
+  it("opens the Search view scope surface from the drawer, never QuickSwitcher, closes and restores trigger focus", async () => {
     renderShell(MOBILE_WIDTH);
-    const { drawer } = await openDrawerViaTrigger();
+    const { trigger, drawer } = await openDrawerViaTrigger();
     const search = findDestination(drawer, "Search");
     expect(search).toBeDefined();
+    expect(search!.textContent).toBe("Search");
     await act(async () => {
       fireEvent.click(search!);
       await Promise.resolve();
     });
     await waitFor(() => expect(isDrawerClosed()).toBe(true));
-    await screen.findByTestId("quick-switcher-surface");
+    const tablist = await screen.findByRole("tablist", {
+      name: "Search scope",
+    });
+    for (const tab of [
+      "Content",
+      "File names",
+      "Sessions",
+      "Projects",
+      "Tasks",
+    ]) {
+      expect(within(tablist).getByRole("tab", { name: tab })).toBeTruthy();
+    }
+    expect(screen.queryByTestId("quick-switcher-surface")).toBeNull();
+    expect(document.body.style.overflow).not.toBe("hidden");
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(document.activeElement?.closest("[inert]")).toBeNull();
+  });
+
+  it("keeps Mod+K as the separate QuickSwitcher entry without opening the Search view", async () => {
+    renderShell(MOBILE_WIDTH);
+    const isMac = isMacPlatform();
+    const event = new KeyboardEvent("keydown", {
+      key: "k",
+      ctrlKey: !isMac,
+      metaKey: isMac,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document.body.dispatchEvent(event);
+      await Promise.resolve();
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(await screen.findByTestId("quick-switcher-surface")).toBeTruthy();
+    expect(screen.queryByRole("tablist", { name: "Search scope" })).toBeNull();
   });
 });
 
@@ -1047,23 +1092,41 @@ describe("mobile layouts: no duplicate terminal/session subscriptions", () => {
     ).toBe(0);
   });
 
-  it("never holds duplicate concurrent session subscriptions when crossing mobile/desktop layouts, and leaves no orphans", async () => {
+  it("keeps the SAME terminal subscription and socket across mobile/desktop crossings with no re-attach churn or orphans", async () => {
     const view = renderShell(MOBILE_WIDTH);
+    await waitFor(() =>
+      expect(
+        mocks.attachSession.mock.calls.some(
+          ([payload]) =>
+            (payload as { key?: string } | undefined)?.key === SESSION_SUB_KEY
+        )
+      ).toBe(true)
+    );
     await waitFor(() => expect(mocks.liveRecords.size).toBe(1));
     await waitFor(() =>
       expect(Array.from(mocks.liveRecords)[0]?.keys.has(SESSION_SUB_KEY)).toBe(
         true
       )
     );
+    const baselineSubscriptions = mocks.allRecords.length;
+    const baselineAttaches = mocks.attachSession.mock.calls.length;
 
     for (const width of [1024, 390, 768, 390, 1280, 375, 390]) {
       await resizeTo(width);
-      // Never two concurrent Terminal instances for the same session, and on a
-      // phone never more than one mounted pane's terminal subscription.
+      // Never two concurrent Terminal instances for the same session, and never
+      // a replacement Terminal/WebSocket subscription when crossing 768px.
       expect(
         mocks.liveRecords.size,
         `live terminal subscriptions at width ${width}`
       ).toBe(1);
+      expect(
+        mocks.allRecords.length,
+        `total subscriptions created after crossing to ${width} must equal baseline`
+      ).toBe(baselineSubscriptions);
+      expect(
+        mocks.attachSession.mock.calls.length,
+        `attachSession calls after crossing to ${width} must equal baseline`
+      ).toBe(baselineAttaches);
 
       await waitFor(() => {
         const forSession = Array.from(mocks.liveRecords).filter((rec) =>

@@ -57,11 +57,14 @@ import { buildSpawnForSession } from "@/lib/client/backend";
 import {
   buildForkSeed,
   forkModeForProvider,
+  FORK_SCROLLBACK_LINES,
   resolveNativeForkParentId,
   sanitizeForkScrollback,
 } from "@/lib/fork";
-import { resolveModelForAgent } from "@/lib/model-catalog";
-import { tmpDir } from "@/lib/platform";
+import { isSafeModel, resolveModelForAgent } from "@/lib/model-catalog";
+import { homeDir, tmpDir } from "@/lib/platform";
+import { AGENT_OPTIONS } from "@/components/NewSessionDialog/NewSessionDialog.types";
+import { backendKeyForSession } from "@/lib/providers/registry";
 import { PtyBackend } from "@/lib/session-backend/pty-backend";
 import {
   resolveSpawnCommand,
@@ -124,8 +127,10 @@ vi.mock("@/lib/banner", async (importOriginal) => {
 });
 
 import { queries } from "@/lib/db";
+import { createSession, SessionCreateError } from "@/lib/session-service";
 import { POST as launchSession } from "@/app/api/sessions/[id]/launch/route";
 import { POST as forkSession } from "@/app/api/sessions/[id]/fork/route";
+import { POST as createSessionHttp } from "@/app/api/sessions/route";
 
 // ── Cross-platform fixtures & helpers ────────────────────────────────────────
 
@@ -340,6 +345,9 @@ function expectLaunchArgv(
   if (def.modelFlag && model) {
     expectContiguousSlice(args, [def.modelFlag, model]);
     expectRawTokens(args, [model]);
+  } else if (!def.modelFlag) {
+    // Providers with no launch model flag (OpenCode) never emit --model.
+    expect(args).not.toContain("--model");
   }
   if (sessionId && def.resumeFlag && def.supportsResume) {
     expectContiguousSlice(args, [def.resumeFlag, sessionId]);
@@ -459,6 +467,34 @@ describe("registry-driven provider universe", () => {
       expect(getProviderDefinition(id).id).toBe(id);
     }
   });
+
+  it("locks the EXACT nine-harness + shell set in registry, definitions, and New Session picker", () => {
+    const expected = [
+      "claude",
+      "codex",
+      "hermes",
+      "kilo",
+      "kimi",
+      "prime",
+      "opencode",
+      "freehand",
+      "qwen",
+      "shell",
+    ];
+    expect(new Set(PROVIDER_IDS)).toEqual(new Set(expected));
+    expect(PROVIDER_IDS).toHaveLength(expected.length);
+    expect(nonShellProviders().sort()).toEqual(
+      expected.filter((id) => id !== "shell").sort()
+    );
+    const pickerIds = AGENT_OPTIONS.map((o) => o.value);
+    expect(pickerIds).toHaveLength(expected.length);
+    expect(new Set(pickerIds).size).toBe(expected.length);
+    expect([...pickerIds].sort()).toEqual([...expected].sort());
+    // Picker labels map 1:1 to the provider's canonical display name.
+    for (const opt of AGENT_OPTIONS) {
+      expect(opt.label).toBe(getProviderDefinition(opt.value).name);
+    }
+  });
 });
 
 describe("clean structured argv (no shell quoting)", () => {
@@ -563,6 +599,29 @@ describe("clean structured argv (no shell quoting)", () => {
     });
     expect(forkModeForProvider("shell")).toBeNull();
     expect(dialogAutoApprove("shell", true)).toBe(false);
+  });
+
+  it("OpenCode session launch builders never emit --model (no modelFlag, picks in-session)", () => {
+    expect(getProviderDefinition("opencode").modelFlag).toBeUndefined();
+    const row = seedSession({
+      agent_type: "opencode",
+      model: "anthropic/claude-opus-4.8",
+      auto_approve: true,
+      settings_file: settingsPath,
+    });
+    expect(row.model).toBeNull();
+    const launch = buildAgentArgsForSession(row, { initialPrompt: PROMPT });
+    expect(launch).toEqual({
+      binary: "opencode",
+      args: ["--auto", "--prompt", TRIMMED_PROMPT],
+    });
+    expect(launch.args).not.toContain("--model");
+    const spawn = buildSpawnForSession(row, { allSessions: [row] });
+    expect(spawn).toEqual({
+      binary: "opencode",
+      args: ["--auto"],
+      cwd: row.working_directory,
+    });
   });
 
   it.each(nonShellProviders())(
@@ -851,6 +910,7 @@ describe("launch options survive resume and relaunch as supported", () => {
       });
       expect(mocks.create).toHaveBeenCalledTimes(2);
       const create3 = mocks.create.mock.calls[1][0];
+      expect(create3.cwd).toBe(row.working_directory);
       if (id === "shell") {
         expect(create3.args).toBeUndefined();
         expect(create3.binary).toBeUndefined();
@@ -874,7 +934,124 @@ describe("launch options survive resume and relaunch as supported", () => {
   );
 });
 
-// ── 3. Fork behavior stays supported ─────────────────────────────────────────
+// ── 3. Model write boundary: isSafeModel allowlist vs leading-dash refusal ────
+
+describe("model write boundary: isSafeModel vs createSession / POST /api/sessions", () => {
+  function sessionCount(): number {
+    return (
+      db().prepare("SELECT COUNT(*) AS c FROM sessions").get() as { c: number }
+    ).c;
+  }
+
+  it("leading-dash models PASS isSafeModel but are refused by trimmed.startsWith('-') at createSession and POST /api/sessions", async () => {
+    const leadingDash = ["-opus", "--model", "-k3.1", "  -opus  "];
+    for (const raw of leadingDash) {
+      const trimmed = raw.trim();
+      expect(isSafeModel(trimmed)).toBe(true); // allowlist alone accepts it
+      for (const agentType of ["claude", "codex", "hermes"]) {
+        await expect(
+          createSession({
+            agentType,
+            model: raw,
+            workingDirectory: homeDir(),
+          })
+        ).rejects.toMatchObject({
+          name: "SessionCreateError",
+          status: 400,
+        });
+        // Also proves the exact Invalid model message and HTTP 400 mapping.
+        const res = await createSessionHttp(
+          request(
+            { agentType, model: raw, workingDirectory: homeDir() },
+            "http://localhost/api/sessions"
+          )
+        );
+        expect(res.status).toBe(400);
+        const body = (await res.json()) as { error?: string };
+        expect(body.error).toBe(`Invalid model: ${raw}`);
+      }
+    }
+    expect(sessionCount()).toBe(0);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("createSession rejects NUL/control/metachar/trailing-colon models with 400 before any row insert or spawn", async () => {
+    const unsafe = [
+      "opus\0",
+      "\0",
+      "a\0b",
+      "a\nb",
+      "a\rb",
+      "a\tb",
+      "a\x1bb",
+      "model with spaces",
+      "m;$(id)",
+      "kimi:",
+    ];
+    for (const model of unsafe) {
+      expect(isSafeModel(model)).toBe(false);
+      for (const agentType of ["claude", "codex", "hermes"] as const) {
+        let caught: unknown;
+        try {
+          await createSession({
+            agentType,
+            model,
+            workingDirectory: homeDir(),
+          });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(SessionCreateError);
+        expect((caught as SessionCreateError).status).toBe(400);
+      }
+    }
+    expect(sessionCount()).toBe(0);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("OpenCode rejects a non-blank model at write time and stores null for a blank model", async () => {
+    await expect(
+      createSession({
+        agentType: "opencode",
+        model: "sonnet",
+        workingDirectory: homeDir(),
+      })
+    ).rejects.toMatchObject({ status: 400 });
+    const res = await createSessionHttp(
+      request(
+        { agentType: "opencode", model: "sonnet", workingDirectory: homeDir() },
+        "http://localhost/api/sessions"
+      )
+    );
+    expect(res.status).toBe(400);
+    expect(sessionCount()).toBe(0);
+
+    const { session } = await createSession({
+      agentType: "opencode",
+      model: "   ",
+      workingDirectory: homeDir(),
+    });
+    expect(session.agent_type).toBe("opencode");
+    expect(session.model).toBeNull();
+  });
+
+  it("positive control: a safe model is stored trimmed and reaches argv as one token (never option-shaped)", async () => {
+    const { session } = await createSession({
+      agentType: "codex",
+      model: "  openrouter/custom-v1  ",
+      workingDirectory: homeDir(),
+    });
+    expect(session.model).toBe("openrouter/custom-v1");
+    expect(session.model!.startsWith("-")).toBe(false);
+    const launch = buildAgentArgsForSession(session);
+    expect(launch).toEqual({
+      binary: "codex",
+      args: ["--model", "openrouter/custom-v1"],
+    });
+  });
+});
+
+// ── 4. Fork behavior stays supported ─────────────────────────────────────────
 
 describe("fork behavior per provider capability", () => {
   it("forkModeForProvider matches registry supportsFork and is null for shell", () => {
@@ -886,7 +1063,229 @@ describe("fork behavior per provider capability", () => {
       else expect(mode).toBe("scrollback");
     }
     expect(forkModeForProvider("not-a-provider")).toBeNull();
+    // Exact contract lock: native ONLY for claude; scrollback for the other eight.
+    const scrollbackEight = [
+      "codex",
+      "hermes",
+      "kilo",
+      "kimi",
+      "prime",
+      "opencode",
+      "freehand",
+      "qwen",
+    ] as const;
+    expect(forkModeForProvider("claude")).toBe("native");
+    for (const id of scrollbackEight) {
+      expect(forkModeForProvider(id)).toBe("scrollback");
+    }
+    expect(forkModeForProvider("shell")).toBeNull();
   });
+
+  it("native fork first attach emits --resume <parentId> --fork-session with NO --model override", () => {
+    const parentCid = "parent-native-cid";
+    const parent = seedSession({
+      agent_type: "claude",
+      model: "opus",
+      claude_session_id: parentCid,
+      settings_file: null,
+    });
+    const child = seedSession({
+      agent_type: "claude",
+      model: "opus",
+      auto_approve: true,
+      parent_session_id: parent.id,
+      settings_file: null,
+    });
+    const allSessions = [parent, child];
+
+    // Positive control: the model IS resolved as a launch option candidate —
+    // its omission from argv comes specifically from restoresModelOnResume,
+    // not from an empty model or a settings file.
+    const resolved = resolveSessionLaunchOptions(child, { allSessions });
+    expect(resolved).not.toBeNull();
+    expect(resolved!.options.model).toBe("opus");
+    expect(resolved!.options.parentSessionId).toBe(parentCid);
+
+    const spawn = buildSpawnForSession(child, { allSessions });
+    expect(spawn).toEqual({
+      binary: "claude",
+      args: [
+        "--dangerously-skip-permissions",
+        "--resume",
+        parentCid,
+        "--fork-session",
+      ],
+      cwd: child.working_directory,
+    });
+    expect(spawn.args).not.toContain("--model");
+    expect(spawn.args).not.toContain("opus");
+
+    // --settings and autoApprove still ride along on native fork when set,
+    // while --model stays omitted.
+    expect(
+      buildAgentArgs("claude", {
+        model: "opus",
+        parentSessionId: parentCid,
+        autoApprove: true,
+        settingsFile: "/tmp/claude cfg.json",
+      }).args
+    ).toEqual([
+      "--dangerously-skip-permissions",
+      "--settings",
+      "/tmp/claude cfg.json",
+      "--resume",
+      parentCid,
+      "--fork-session",
+    ]);
+  });
+
+  it.each(
+    nonShellProviders().filter((id) => !getProviderDefinition(id).supportsFork)
+  )(
+    "scrollback fork %s captures 200 lines once and enqueues ONE seed (seeded:true) on non-empty capture",
+    async (id) => {
+      const def = getProviderDefinition(id);
+      const parentCid = `parent-scrollback-cid-${id}`;
+      const parent = seedSession({
+        agent_type: id,
+        name: `Scrollback Parent ${id}`,
+        model: modelCandidateFor(id),
+        claude_session_id: parentCid,
+        settings_file: null,
+      });
+      expect(FORK_SCROLLBACK_LINES).toBe(200);
+      const captured = Array.from(
+        { length: 240 },
+        (_, i) => `capture-line-${i + 1} body`
+      ).join("\n");
+      mocks.capture.mockResolvedValueOnce(captured);
+
+      const res = await forkSession(
+        request({ name: `SB fork of ${id}` }, "http://localhost/fork"),
+        { params: Promise.resolve({ id: parent.id }) }
+      );
+      expect(res.status).toBe(201);
+      const body = (await res.json()) as {
+        session: Session;
+        forkMode: string | null;
+        seeded: boolean;
+      };
+      expect(body.forkMode).toBe("scrollback");
+      expect(body.seeded).toBe(true);
+
+      expect(mocks.capture).toHaveBeenCalledTimes(1);
+      expect(mocks.capture).toHaveBeenCalledWith(backendKeyForSession(parent), {
+        lines: 200,
+      });
+
+      // Exactly ONE seed prompt in the fork's idle queue (not duplicated into argv).
+      const queued = listQueue(body.session.id);
+      expect(queued).toHaveLength(1);
+      expect(queued[0]).toContain("capture-line-1 body");
+      expect(queued[0]).toContain("capture-line-240 body");
+      expect(queued[0]).toContain("----- transcript -----");
+
+      // Fresh launch argv: no --fork-session, no parent resume/parent id, no seed text.
+      const child = getRow(body.session.id);
+      const spawn = buildSpawnForSession(child, {
+        allSessions: [parent, child],
+      });
+      expect(spawn.binary).toBe(def.cli);
+      expect(spawn.args).not.toContain("--fork-session");
+      expect(spawn.args).not.toContain(parentCid);
+      if (def.resumeFlag) {
+        expect(spawn.args).not.toContain(def.resumeFlag);
+      }
+      expect(spawn.args.some((a) => a.includes("capture-line-1 body"))).toBe(
+        false
+      );
+      expect(mocks.create).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(
+    nonShellProviders().filter((id) => !getProviderDefinition(id).supportsFork)
+  )(
+    "scrollback fork %s degrades to seeded:false + empty queue when capture is blank or throws",
+    async (id) => {
+      const def = getProviderDefinition(id);
+      const parent = seedSession({
+        agent_type: id,
+        name: `Blank Parent ${id}`,
+        claude_session_id: `blank-parent-cid-${id}`,
+      });
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        // (a) Blank after sanitize (whitespace + ANSI/control bytes only).
+        mocks.capture.mockResolvedValueOnce("  \n\x1b[0m\x07\t \n  ");
+        const blankRes = await forkSession(
+          request({}, "http://localhost/fork"),
+          { params: Promise.resolve({ id: parent.id }) }
+        );
+        expect(blankRes.status).toBe(201);
+        const blankBody = (await blankRes.json()) as {
+          session: Session;
+          forkMode: string | null;
+          seeded: boolean;
+        };
+        expect(blankBody.forkMode).toBe("scrollback");
+        expect(blankBody.seeded).toBe(false);
+        expect(listQueue(blankBody.session.id)).toEqual([]);
+        expect(mocks.capture).toHaveBeenLastCalledWith(
+          backendKeyForSession(parent),
+          { lines: 200 }
+        );
+
+        // (b) Empty string capture.
+        mocks.capture.mockResolvedValueOnce("");
+        const emptyRes = await forkSession(
+          request({}, "http://localhost/fork"),
+          { params: Promise.resolve({ id: parent.id }) }
+        );
+        expect(emptyRes.status).toBe(201);
+        const emptyBody = (await emptyRes.json()) as {
+          session: Session;
+          seeded: boolean;
+        };
+        expect(emptyBody.seeded).toBe(false);
+        expect(listQueue(emptyBody.session.id)).toEqual([]);
+
+        // (c) Capture rejects → fresh fork, still seeded:false and zero queued prompts.
+        mocks.capture.mockRejectedValueOnce(
+          new Error("simulated capture failure")
+        );
+        const failRes = await forkSession(
+          request({}, "http://localhost/fork"),
+          { params: Promise.resolve({ id: parent.id }) }
+        );
+        expect(failRes.status).toBe(201);
+        const failBody = (await failRes.json()) as {
+          session: Session;
+          forkMode: string | null;
+          seeded: boolean;
+        };
+        expect(failBody.forkMode).toBe("scrollback");
+        expect(failBody.seeded).toBe(false);
+        expect(listQueue(failBody.session.id)).toEqual([]);
+        expect(mocks.capture).toHaveBeenLastCalledWith(
+          backendKeyForSession(parent),
+          { lines: 200 }
+        );
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+
+        // Fresh launch argv for the capture-failure child is clean too.
+        const child = getRow(failBody.session.id);
+        const spawn = buildSpawnForSession(child, {
+          allSessions: [parent, child],
+        });
+        expect(spawn.binary).toBe(def.cli);
+        expect(spawn.args).not.toContain("--fork-session");
+        expect(spawn.args).not.toContain(parent.claude_session_id!);
+      } finally {
+        warnSpy.mockRestore();
+      }
+    }
+  );
 
   it("no non-fork provider (full registry sweep) resumes a parent or emits --fork-session", () => {
     for (const id of PROVIDER_IDS) {

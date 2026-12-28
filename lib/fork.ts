@@ -87,23 +87,33 @@ export function sanitizeForkScrollback(text: string): string {
 /**
  * Build the "continue from here" seed prompt for a scrollback fork. Returns "" when
  * there's nothing usable to seed (the caller then forks without a seed), so an
- * empty/dead parent degrades to a plain fresh session. Keeps only the most-recent
- * FORK_SEED_MAX_LENGTH characters. Pure → unit-tested.
+ * empty/dead parent degrades to a plain fresh session. The COMPLETE prompt,
+ * wrapper included, never exceeds FORK_SEED_MAX_LENGTH UTF-16 code units (the
+ * prompt-queue length budget), keeping the most-recent transcript tail. Pure →
+ * unit-tested.
  */
 export function buildForkSeed(scrollback: string, parentName: string): string {
   const clean = sanitizeForkScrollback(scrollback);
   if (!clean) return "";
-  // Keep the most-recent tail. Slice by CODE POINT ([...clean]) not code unit so
-  // the cut can't split a surrogate pair into a lone half (corrupting the start).
-  const tail =
-    clean.length > FORK_SEED_MAX_LENGTH
-      ? [...clean].slice(-FORK_SEED_MAX_LENGTH).join("")
-      : clean;
-  return [
-    `This session was forked from "${parentName}" (a provider without a native fork, so the prior conversation can't be resumed directly). Below is the recent terminal transcript — read it for context and continue from where it left off.`,
-    ``,
-    "----- transcript -----",
-    tail,
-    "----- end transcript -----",
-  ].join("\n");
+  const prefix =
+    `This session was forked from "${parentName}" (a provider without a native fork, so the prior conversation can't be resumed directly). Below is the recent terminal transcript — read it for context and continue from where it left off.` +
+    "\n\n----- transcript -----\n";
+  const suffix = "\n----- end transcript -----";
+  const budget = Math.max(
+    0,
+    FORK_SEED_MAX_LENGTH - prefix.length - suffix.length
+  );
+
+  // Keep the most-recent tail measured in UTF-16 code units (String.length, the
+  // queue's budget unit), never code points — otherwise 16,000 emoji become
+  // 32,000 units. If the cut lands between a high and low surrogate (on a low
+  // surrogate), advance one unit so no lone low surrogate starts the tail.
+  const cutStart = Math.max(0, clean.length - budget);
+  let tail = clean.slice(cutStart);
+  if (cutStart > 0) {
+    const first = tail.charCodeAt(0);
+    if (first >= 0xdc00 && first <= 0xdfff) tail = tail.slice(1);
+  }
+
+  return `${prefix}${tail}${suffix}`;
 }

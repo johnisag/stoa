@@ -45,6 +45,7 @@ import {
   type PaletteStorage,
 } from "@/lib/palette-recents";
 import { useViewport } from "@/hooks/useViewport";
+import { useDialogOpenerFocus } from "@/hooks/useDialogOpenerFocus";
 
 // Load result panels lazily so the palette's eager bundle stays small.
 const CodeSearchResults = dynamic(
@@ -227,6 +228,7 @@ export function QuickSwitcher({
   const [pins, setPins] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const onCloseAutoFocus = useDialogOpenerFocus(open);
 
   const { data: ripgrepAvailable } = useRipgrepAvailable();
 
@@ -294,7 +296,8 @@ export function QuickSwitcher({
         setRecents(getRecents(storage));
         setPins(getPins(storage));
       }
-      setTimeout(() => inputRef.current?.focus(), 50);
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 50);
+      return () => window.clearTimeout(timer);
     }
   }, [open]);
 
@@ -442,6 +445,7 @@ export function QuickSwitcher({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
         sheet={isMobile}
         className="gap-0 overflow-hidden p-0 sm:max-w-md"
       >

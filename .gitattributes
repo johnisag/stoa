@@ -25,3 +25,5 @@
 *.otf binary
 *.db binary
 *.wasm binary
+*.sh text eol=lf
+templates/hooks/pre-push text eol=lf

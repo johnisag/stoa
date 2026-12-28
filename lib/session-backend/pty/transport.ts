@@ -18,9 +18,11 @@ import {
   killSessionAndWait,
   renameSession,
   listSessions,
+  captureExitedSnapshot,
   type SpawnSpec,
 } from "./registry";
 import { getHostClient } from "./host-client";
+import { isValidTerminalSize } from "../../terminal-dimensions";
 
 /** How to spawn a session that doesn't exist yet on attach. */
 export interface AttachSpawn {
@@ -130,7 +132,16 @@ export class LocalTransport implements PtyTransport {
             })
           : spawnShellSession(req.key, cwd, req.cols, req.rows);
     }
-    if (!session) throw new Error(`session not found: ${req.key}`);
+    if (session?.dying) throw new Error(`session not found: ${req.key}`);
+    if (!session) {
+      const snapshot = await captureExitedSnapshot(req.key);
+      if (snapshot !== null) {
+        // Exited repaint handles are read-only snapshots: no process listeners,
+        // sizing slot, input path, or duplicate exit event is retained.
+        return { snapshot, resize: () => {}, detach: () => {} };
+      }
+      throw new Error(`session not found: ${req.key}`);
+    }
 
     // Subscribe + flush atomically at the raw fanOut boundary: snapshot contains
     // everything fanned out before subscription, and early live chunks (which are
@@ -228,7 +239,10 @@ export class HostTransport implements PtyTransport {
       snapshot,
       resize: req.observer
         ? () => {}
-        : (cols, rows) => this.client.resize(req.key, cols, rows),
+        : (cols, rows) => {
+            if (!isValidTerminalSize(cols, rows)) return;
+            this.client.resize(req.key, cols, rows);
+          },
       detach,
     };
   }

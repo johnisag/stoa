@@ -1,0 +1,44 @@
+{
+  "_comment": "Single source of truth for the KB frontmatter vocabulary. Add a value HERE before using it in a doc.",
+  "types": [
+    "spec",
+    "adr",
+    "decision",
+    "analysis",
+    "guide",
+    "runbook",
+    "reference",
+    "session",
+    "retro",
+    "plan",
+    "status-update"
+  ],
+  "status_lifecycle": [
+    "draft",
+    "proposed",
+    "accepted",
+    "current",
+    "in-progress",
+    "complete",
+    "superseded"
+  ],
+  "visibility": ["internal", "public"],
+  "type_schemas": {
+    "_comment": "Per-type REQUIRED fields beyond the universal {title, type}. visibility is optional.",
+    "spec": ["status", "created", "updated"],
+    "adr": ["status", "decision"],
+    "decision": ["status"],
+    "plan": ["status", "created"],
+    "session": ["created", "source"],
+    "analysis": ["created"],
+    "runbook": ["status"],
+    "status-update": ["date"]
+  },
+  "relations": {
+    "_comment": "Typed links — the KB's enforced ontology. doc = repo-relative path of a KB doc; glob = repo-relative path/glob that must match a tracked file. Add a relation ONLY with a consumer (gate, projection, agent query) and a validator.",
+    "supersedes": "doc",
+    "superseded_by": "doc",
+    "covers": "glob",
+    "depends_on": "doc"
+  }
+}

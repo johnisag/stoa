@@ -32,7 +32,12 @@ export interface Keybinding {
 
 /** The slice of a KeyboardEvent we read (kept minimal for testability). */
 export interface KeyEventLike {
-  key: string;
+  /**
+   * The produced key. Typed `string | undefined` because some environments —
+   * IME composition, WebView key bridges, synthetic dispatches — deliver keydown
+   * events with no `key` at all; every reader must fail closed on that.
+   */
+  key: string | undefined;
   metaKey?: boolean;
   ctrlKey?: boolean;
   shiftKey?: boolean;
@@ -70,13 +75,18 @@ function normalizeKey(key: string): string {
  * `mod` collapses ⌘ (mac) / Ctrl (others) into one platform-agnostic token.
  */
 export function eventToChord(e: KeyEventLike, isMac: boolean): string {
+  // A keydown with no key (see KeyEventLike.key) carries no chord — return ""
+  // so resolveShortcut no-ops. Crashing here would take down EVERY keydown on
+  // the page, not just the odd event.
+  const raw = typeof e.key === "string" ? e.key : "";
+  if (!raw) return "";
   const parts: string[] = [];
   if (isMac ? e.metaKey : e.ctrlKey) parts.push("mod");
   if (e.altKey) parts.push("alt");
   if (e.shiftKey) parts.push("shift");
   // A bare modifier press (key === "Shift" etc.) must not double the token
   // ("shift+shift"); only append a real, non-modifier key.
-  const key = normalizeKey(e.key);
+  const key = normalizeKey(raw);
   if (!MODIFIER_KEYS.has(key)) parts.push(key);
   return parts.join("+");
 }
@@ -112,6 +122,8 @@ export function resolveShortcut(
   // a second, and navigation/attach actions are not idempotent.
   if (e.repeat) return null;
   const chord = eventToChord(e, isMac);
+  // No key, no chord — leave the event for whoever else wants it.
+  if (!chord) return null;
   // eventToChord lowercases the key, so a chord written like a key name
   // ("Delete", "Escape") must compare case-insensitively or it never matches.
   const hit = bindings.find((b) => b.chord.toLowerCase() === chord);

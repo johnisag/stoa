@@ -187,10 +187,11 @@ describe("MobileView wiring", () => {
       expect(props.setSidebarOpen, prop).toHaveBeenCalledWith(false);
     }
 
-    // The drawer's Search row opens the QuickSwitcher palette.
+    // The drawer's Search row opens the Search view tab, never QuickSwitcher.
     vi.clearAllMocks();
     call("onOpenSearch");
-    expect(props.setShowQuickSwitcher).toHaveBeenCalledWith(true);
+    expect(props.onOpenSearch).toHaveBeenCalledTimes(1);
+    expect(props.setShowQuickSwitcher).not.toHaveBeenCalled();
     expect(props.setSidebarOpen).toHaveBeenCalledWith(false);
   });
 });
