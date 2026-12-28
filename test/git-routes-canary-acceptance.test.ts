@@ -1,17 +1,28 @@
-import { execFileSync } from "child_process";
+import { execFile } from "child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "fs";
 import { rm } from "fs/promises";
 import { basename, dirname, join } from "path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { NextRequest } from "next/server";
 import { isWindows, tmpDir } from "@/lib/platform";
 
@@ -109,25 +120,6 @@ const GIT_ENV_KEYS = [
   "GIT_TERMINAL_PROMPT",
 ] as const;
 
-function gitRaw(cwd: string, args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf-8",
-    windowsHide: isWindows,
-    stdio: ["ignore", "pipe", "pipe"],
-    maxBuffer: 20 * 1024 * 1024,
-  });
-}
-
-function gitBuf(cwd: string, args: string[]): Buffer {
-  return execFileSync("git", args, {
-    cwd,
-    windowsHide: isWindows,
-    stdio: ["ignore", "pipe", "pipe"],
-    maxBuffer: 20 * 1024 * 1024,
-  });
-}
-
 function writeAt(
   root: string,
   relPath: string,
@@ -142,16 +134,230 @@ function readBuf(root: string, relPath: string): Buffer {
   return readFileSync(join(root, relPath));
 }
 
-function configureRepoIdentity(cwd: string, hooksDir: string): void {
-  gitRaw(cwd, ["config", "user.name", "Stoa Git Route Canary"]);
-  gitRaw(cwd, ["config", "user.email", "git-routes-canary@example.invalid"]);
-  gitRaw(cwd, ["config", "commit.gpgsign", "false"]);
-  gitRaw(cwd, ["config", "core.autocrlf", "false"]);
-  gitRaw(cwd, ["config", "core.hooksPath", hooksDir.replace(/\\/g, "/")]);
+function gitRawAsync(cwd: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      args,
+      {
+        cwd,
+        encoding: "utf-8",
+        windowsHide: isWindows,
+        maxBuffer: 20 * 1024 * 1024,
+      },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      }
+    );
+  });
 }
 
-beforeEach(async () => {
+function gitBufAsync(cwd: string, args: string[]): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      args,
+      {
+        cwd,
+        encoding: "buffer",
+        windowsHide: isWindows,
+        maxBuffer: 20 * 1024 * 1024,
+      },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(stdout);
+      }
+    );
+  });
+}
+
+function toPosixPath(p: string): string {
+  return p.replace(/\\/g, "/");
+}
+
+// Write identity/config directly to .git/config (0 git spawns, same INI values).
+function configureRepoIdentity(cwd: string, hooksDir: string): void {
+  const configPath = join(cwd, ".git", "config");
+  const prev = readFileSync(configPath, "utf8");
+  writeFileSync(
+    configPath,
+    `${prev}\n[user]\n\tname = Stoa Git Route Canary\n\temail = git-routes-canary@example.invalid\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n\thooksPath = ${toPosixPath(hooksDir)}\n`,
+    "utf8"
+  );
+}
+
+let templateRoot: string;
+let templateRepo: string;
+let templateWorktree: string;
+let templateHooksDir: string;
+let templateBaseHead: string;
+let templateAdminDirName: string;
+let divTemplateRoot: string;
+let divTemplateRepo: string;
+let divTemplateWorktree: string;
+let divTemplateOrigin: string;
+let outsideTemplateRepo: string;
+const pendingCleanups: Array<Promise<unknown>> = [];
+
+function rewriteWorktreePointers(repo: string, worktree: string): void {
+  const adminDir = join(repo, ".git", "worktrees", templateAdminDirName);
+  const wtGitFile = join(worktree, ".git");
+  // Git marks worktree `.git` hidden on Windows; recreate rather than overwrite.
+  rmSync(wtGitFile, { force: true });
+  writeFileSync(wtGitFile, `gitdir: ${toPosixPath(adminDir)}\n`, "utf8");
+  writeFileSync(
+    join(adminDir, "gitdir"),
+    `${toPosixPath(worktree)}/.git\n`,
+    "utf8"
+  );
+}
+
+beforeAll(async () => {
   for (const key of GIT_ENV_KEYS) savedGitEnv[key] = process.env[key];
+  templateRoot = realpathSync(
+    mkdtempSync(join(tmpDir(), "stoa-git-routes-canary-tpl-"))
+  );
+  const emptyConfig = join(templateRoot, "empty-gitconfig");
+  writeFileSync(emptyConfig, "", "utf8");
+  process.env.GIT_CONFIG_GLOBAL = emptyConfig;
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
+  process.env.GIT_TERMINAL_PROMPT = "0";
+
+  templateHooksDir = join(templateRoot, "empty-hooks");
+  mkdirSync(templateHooksDir, { recursive: true });
+  templateRepo = join(templateRoot, "repo");
+  mkdirSync(templateRepo, { recursive: true });
+  await gitRawAsync(templateRepo, ["init", "-q", "-b", "main"]);
+  configureRepoIdentity(templateRepo, templateHooksDir);
+
+  writeAt(templateRepo, "shared.txt", "shared base line1\nshared base line2\n");
+  writeAt(templateRepo, LAMBDA_FILE, "lambda base v1\n");
+  writeAt(templateRepo, "rename-src.txt", "rename base\n");
+  writeAt(templateRepo, "staged-index.txt", "HEAD original bytes\n");
+  await gitRawAsync(templateRepo, ["add", "-A"]);
+  await gitRawAsync(templateRepo, ["commit", "-q", "-m", BASE_SUBJECT]);
+
+  templateWorktree = join(templateRoot, "wt");
+  const [, headRaw, treeRaw] = await Promise.all([
+    gitRawAsync(templateRepo, [
+      "worktree",
+      "add",
+      "-q",
+      "-b",
+      WT_BRANCH,
+      templateWorktree,
+      "HEAD",
+    ]),
+    gitRawAsync(templateRepo, ["rev-parse", "HEAD"]),
+    gitRawAsync(templateRepo, ["rev-parse", "HEAD^{tree}"]),
+  ]);
+  templateBaseHead = headRaw.trim();
+  const baseTree = treeRaw.trim();
+  const dotGit = readFileSync(join(templateWorktree, ".git"), "utf8");
+  const adminPath = dotGit
+    .split(/\r?\n/)[0]
+    .replace(/^gitdir:\s*/, "")
+    .trim();
+  templateAdminDirName = basename(adminPath);
+
+  // Prebuild diverged ahead-2/behind-1 linked worktree + upstream tracking ref and
+  // the outside junction repo concurrently, once for the whole file.
+  divTemplateRoot = join(templateRoot, "div-template");
+  mkdirSync(divTemplateRoot, { recursive: true });
+  divTemplateRepo = join(divTemplateRoot, "repo");
+  divTemplateWorktree = join(divTemplateRoot, "wt");
+  cpSync(templateRepo, divTemplateRepo, { recursive: true });
+  cpSync(templateWorktree, divTemplateWorktree, { recursive: true });
+  rewriteWorktreePointers(divTemplateRepo, divTemplateWorktree);
+  divTemplateOrigin = join(divTemplateRoot, "origin.git");
+
+  const buildDivTemplate = async () => {
+    const localCommits = (async () => {
+      writeAt(divTemplateWorktree, "local-ahead-1.txt", "local commit 1\n");
+      await gitRawAsync(divTemplateWorktree, [
+        "add",
+        "--",
+        "local-ahead-1.txt",
+      ]);
+      await gitRawAsync(divTemplateWorktree, [
+        "commit",
+        "-q",
+        "-m",
+        "local ahead 1",
+      ]);
+      writeAt(
+        divTemplateWorktree,
+        "shared.txt",
+        "shared base line1\nshared base line2\nlocal commit 2\n"
+      );
+      await gitRawAsync(divTemplateWorktree, [
+        "commit",
+        "-qam",
+        "local ahead 2",
+      ]);
+    })();
+    const bareInit = gitRawAsync(divTemplateRoot, [
+      "init",
+      "--bare",
+      "-q",
+      "-b",
+      "main",
+      divTemplateOrigin,
+    ]);
+    const upstreamShaPromise = gitRawAsync(divTemplateRepo, [
+      "commit-tree",
+      baseTree,
+      "-p",
+      templateBaseHead,
+      "-m",
+      "upstream peer advance",
+    ]).then((s) => s.trim());
+
+    const [, , upstreamSha] = await Promise.all([
+      localCommits,
+      bareInit,
+      upstreamShaPromise,
+    ]);
+    const upstreamRefPath = join(
+      divTemplateRepo,
+      ".git",
+      "refs",
+      "remotes",
+      "origin",
+      ...WT_BRANCH.split("/")
+    );
+    mkdirSync(dirname(upstreamRefPath), { recursive: true });
+    writeFileSync(upstreamRefPath, `${upstreamSha}\n`, "utf8");
+
+    const divConfig = join(divTemplateRepo, ".git", "config");
+    writeFileSync(
+      divConfig,
+      `${readFileSync(divConfig, "utf8")}\n[remote "origin"]\n\turl = __ORIGIN_URL__\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch "${WT_BRANCH}"]\n\tremote = origin\n\tmerge = refs/heads/${WT_BRANCH}\n`,
+      "utf8"
+    );
+  };
+
+  const buildOutsideTemplate = async () => {
+    outsideTemplateRepo = join(templateRoot, "outside-template");
+    mkdirSync(outsideTemplateRepo, { recursive: true });
+    await gitRawAsync(outsideTemplateRepo, ["init", "-q", "-b", "main"]);
+    configureRepoIdentity(outsideTemplateRepo, templateHooksDir);
+    writeAt(outsideTemplateRepo, "tracked.txt", "outside tracked original\n");
+    await gitRawAsync(outsideTemplateRepo, ["add", "-A"]);
+    await gitRawAsync(outsideTemplateRepo, [
+      "commit",
+      "-q",
+      "-m",
+      "outside init",
+    ]);
+  };
+
+  await Promise.all([buildDivTemplate(), buildOutsideTemplate()]);
+  gitState.calls = [];
+}, 60_000);
+
+beforeEach(() => {
   gitState.failSubcommands = new Set();
   gitState.calls = [];
   createdLinks = [];
@@ -159,28 +365,13 @@ beforeEach(async () => {
   const base = realpathSync(
     mkdtempSync(join(tmpDir(), "stoa-git-routes-canary-"))
   );
-  const emptyConfig = join(base, "empty-gitconfig");
-  writeFileSync(emptyConfig, "", "utf8");
-  process.env.GIT_CONFIG_GLOBAL = emptyConfig;
-  process.env.GIT_CONFIG_NOSYSTEM = "1";
-  process.env.GIT_TERMINAL_PROMPT = "0";
-
-  const hooksDir = join(base, "empty-hooks");
-  mkdirSync(hooksDir, { recursive: true });
   const repo = join(base, "repo");
-  mkdirSync(repo, { recursive: true });
-  gitRaw(repo, ["init", "-b", "main"]);
-  configureRepoIdentity(repo, hooksDir);
-
-  writeAt(repo, "shared.txt", "shared base line1\nshared base line2\n");
-  writeAt(repo, LAMBDA_FILE, "lambda base v1\n");
-  writeAt(repo, "rename-src.txt", "rename base\n");
-  writeAt(repo, "staged-index.txt", "HEAD original bytes\n");
-  gitRaw(repo, ["add", "-A"]);
-  gitRaw(repo, ["commit", "-q", "-m", BASE_SUBJECT]);
-
   const worktree = join(base, "wt");
-  gitRaw(repo, ["worktree", "add", "-q", "-b", WT_BRANCH, worktree, "HEAD"]);
+  // Plain non-worktree repo + linked worktree copied from the beforeAll template;
+  // only the two gitdir pointer files carry absolute paths and are rewritten.
+  cpSync(templateRepo, repo, { recursive: true });
+  cpSync(templateWorktree, worktree, { recursive: true });
+  rewriteWorktreePointers(repo, worktree);
 
   const nonRepo = join(base, "plain-folder");
   mkdirSync(nonRepo, { recursive: true });
@@ -191,22 +382,17 @@ beforeEach(async () => {
     repo,
     worktree,
     nonRepo,
-    hooksDir,
-    baseHead: gitRaw(repo, ["rev-parse", "HEAD"]).trim(),
+    hooksDir: templateHooksDir,
+    baseHead: templateBaseHead,
   };
   securityState.roots = [repo, worktree, nonRepo];
-}, 60_000);
+});
 
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks();
   gitState.failSubcommands = new Set();
   gitState.calls = [];
   securityState.roots = [];
-  for (const key of GIT_ENV_KEYS) {
-    const prev = savedGitEnv[key];
-    if (prev === undefined) delete process.env[key];
-    else process.env[key] = prev;
-  }
   // Remove links/junctions before deleting targets (Windows junction safety).
   for (const link of createdLinks) {
     try {
@@ -217,12 +403,31 @@ afterEach(async () => {
   }
   createdLinks = [];
   if (fx?.base) {
-    await rm(fx.base, {
+    pendingCleanups.push(
+      rm(fx.base, {
+        recursive: true,
+        force: true,
+        maxRetries: 10,
+        retryDelay: 100,
+      }).catch(() => {})
+    );
+  }
+});
+
+afterAll(async () => {
+  await Promise.allSettled(pendingCleanups);
+  if (templateRoot) {
+    await rm(templateRoot, {
       recursive: true,
       force: true,
       maxRetries: 10,
       retryDelay: 100,
-    });
+    }).catch(() => {});
+  }
+  for (const key of GIT_ENV_KEYS) {
+    const prev = savedGitEnv[key];
+    if (prev === undefined) delete process.env[key];
+    else process.env[key] = prev;
   }
 }, 60_000);
 
@@ -287,16 +492,16 @@ describe("GET /api/git/status -z odd filenames and ground-truth ahead/behind", (
 
     // Worktree odd staged+unstaged path, staged odd added path, staged rename
     // (two NUL tokens in -z porcelain), untracked odd paths.
-    writeAt(fx.worktree, LAMBDA_FILE, "lambda staged v2\n");
-    gitRaw(fx.worktree, ["add", "--", LAMBDA_FILE]);
-    writeAt(fx.worktree, LAMBDA_FILE, "lambda unstaged v3\n");
-
     const stagedOddAdded = "staged λ file.txt";
-    writeAt(fx.worktree, stagedOddAdded, "staged odd content\n");
-    gitRaw(fx.worktree, ["add", "--", stagedOddAdded]);
-
     const renameDst = "renamed λ dst.txt";
-    gitRaw(fx.worktree, ["mv", "rename-src.txt", renameDst]);
+    writeAt(fx.worktree, LAMBDA_FILE, "lambda staged v2\n");
+    writeAt(fx.worktree, stagedOddAdded, "staged odd content\n");
+    renameSync(
+      join(fx.worktree, "rename-src.txt"),
+      join(fx.worktree, renameDst)
+    );
+    await gitRawAsync(fx.worktree, ["add", "-A"]);
+    writeAt(fx.worktree, LAMBDA_FILE, "lambda unstaged v3\n");
 
     const untrackedOdd = "untracked space λ.txt";
     writeAt(fx.worktree, untrackedOdd, "untracked odd content\n");
@@ -368,39 +573,34 @@ describe("GET /api/git/status -z odd filenames and ground-truth ahead/behind", (
   }, 30_000);
 
   it("matches diverged ahead/behind/branch against git subprocess ground truth", async () => {
+    rmSync(fx.repo, { recursive: true, force: true });
+    rmSync(fx.worktree, { recursive: true, force: true });
     const originBare = join(fx.base, "origin.git");
-    gitRaw(fx.base, ["init", "--bare", "-b", "main", originBare]);
-    gitRaw(fx.worktree, ["remote", "add", "origin", originBare]);
-    gitRaw(fx.worktree, ["push", "-q", "-u", "origin", WT_BRANCH]);
+    cpSync(divTemplateOrigin, originBare, { recursive: true });
+    cpSync(divTemplateRepo, fx.repo, { recursive: true });
+    cpSync(divTemplateWorktree, fx.worktree, { recursive: true });
+    rewriteWorktreePointers(fx.repo, fx.worktree);
+    const repoConfig = join(fx.repo, ".git", "config");
+    writeFileSync(
+      repoConfig,
+      readFileSync(repoConfig, "utf8").replace(
+        "url = __ORIGIN_URL__",
+        `url = ${toPosixPath(originBare)}`
+      ),
+      "utf8"
+    );
 
-    // Two local commits on the worktree branch → ahead by 2.
-    for (let i = 1; i <= 2; i++) {
-      writeAt(fx.worktree, `local-ahead-${i}.txt`, `local commit ${i}\n`);
-      gitRaw(fx.worktree, ["add", "--", `local-ahead-${i}.txt`]);
-      gitRaw(fx.worktree, ["commit", "-q", "-m", `local ahead ${i}`]);
-    }
-
-    // One independent commit pushed to the upstream branch from a peer clone →
-    // worktree branch is behind by 1 as well (diverged, not merely ahead).
-    const peer = join(fx.base, "peer-clone");
-    gitRaw(fx.base, ["clone", "-q", "-b", WT_BRANCH, originBare, peer]);
-    configureRepoIdentity(peer, fx.hooksDir);
-    writeAt(peer, "upstream-peer.txt", "upstream peer commit\n");
-    gitRaw(peer, ["add", "--", "upstream-peer.txt"]);
-    gitRaw(peer, ["commit", "-q", "-m", "upstream peer advance"]);
-    gitRaw(peer, ["push", "-q", "origin", WT_BRANCH]);
-    gitRaw(fx.worktree, ["fetch", "-q", "origin"]);
-
-    const [behindGt, aheadGt] = gitRaw(fx.worktree, [
-      "rev-list",
-      "--left-right",
-      "--count",
-      "@{upstream}...HEAD",
-    ])
-      .trim()
-      .split(/\s+/)
-      .map(Number);
-    const branchGt = gitRaw(fx.worktree, ["branch", "--show-current"]).trim();
+    const [revListGt, branchGtRaw] = await Promise.all([
+      gitRawAsync(fx.worktree, [
+        "rev-list",
+        "--left-right",
+        "--count",
+        "@{upstream}...HEAD",
+      ]),
+      gitRawAsync(fx.worktree, ["branch", "--show-current"]),
+    ]);
+    const [behindGt, aheadGt] = revListGt.trim().split(/\s+/).map(Number);
+    const branchGt = branchGtRaw.trim();
     // Sanity-check ground truth itself is genuinely diverged (both non-zero).
     expect({ aheadGt, behindGt }).toEqual({ aheadGt: 2, behindGt: 1 });
     expect(branchGt).toBe(WT_BRANCH);
@@ -432,12 +632,16 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
     });
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ success: true, branch: created });
-    expect(gitRaw(fx.worktree, ["branch", "--show-current"]).trim()).toBe(
-      created
-    );
-    expect(gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim()).toBe(fx.baseHead);
-    expect(gitRaw(fx.repo, ["branch", "--show-current"]).trim()).toBe("main");
-    expect(gitRaw(fx.repo, ["rev-parse", "main"]).trim()).toBe(fx.baseHead);
+    const [wtBranch0, wtHead0, repoBranch0, mainSha0] = await Promise.all([
+      gitRawAsync(fx.worktree, ["branch", "--show-current"]),
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+      gitRawAsync(fx.repo, ["branch", "--show-current"]),
+      gitRawAsync(fx.repo, ["rev-parse", "main"]),
+    ]);
+    expect(wtBranch0.trim()).toBe(created);
+    expect(wtHead0.trim()).toBe(fx.baseHead);
+    expect(repoBranch0.trim()).toBe("main");
+    expect(mainSha0.trim()).toBe(fx.baseHead);
     expect(gitState.calls).toContainEqual(
       expect.objectContaining({ args: ["checkout", "-b", created] })
     );
@@ -453,13 +657,17 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
 
     // Existing branch with a distinct HEAD sha is never force-reset (`-B`).
     const existing = "feature/existing-untouched";
-    gitRaw(fx.worktree, ["branch", existing, fx.baseHead]);
     writeAt(fx.worktree, "advance-current.txt", "advance\n");
-    gitRaw(fx.worktree, ["add", "--", "advance-current.txt"]);
-    gitRaw(fx.worktree, ["commit", "-q", "-m", "advance current branch"]);
-    const currentHead = gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim();
-    expect(currentHead).not.toBe(fx.baseHead);
-
+    await Promise.all([
+      gitRawAsync(fx.worktree, ["branch", existing, fx.baseHead]),
+      gitRawAsync(fx.worktree, ["add", "--", "advance-current.txt"]),
+    ]);
+    await gitRawAsync(fx.worktree, [
+      "commit",
+      "-q",
+      "-m",
+      "advance current branch",
+    ]);
     const dup = await postRoute(branchRoutePOST, "/api/git/branch", {
       path: fx.worktree,
       branchName: existing,
@@ -467,12 +675,15 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
     expect(dup.status).toBeGreaterThanOrEqual(400);
     expect(dup.body.success).toBeUndefined();
     expect(typeof dup.body.error).toBe("string");
-    expect(gitRaw(fx.worktree, ["rev-parse", existing]).trim()).toBe(
-      fx.baseHead
-    );
-    expect(gitRaw(fx.worktree, ["branch", "--show-current"]).trim()).toBe(
-      created
-    );
+    const [currentHeadRaw, existingSha, wtBranch1] = await Promise.all([
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+      gitRawAsync(fx.worktree, ["rev-parse", existing]),
+      gitRawAsync(fx.worktree, ["branch", "--show-current"]),
+    ]);
+    const currentHead = currentHeadRaw.trim();
+    expect(currentHead).not.toBe(fx.baseHead);
+    expect(existingSha.trim()).toBe(fx.baseHead);
+    expect(wtBranch1.trim()).toBe(created);
 
     // Invalid and option-shaped branch names refuse 400 before any git spawn.
     gitState.calls = [];
@@ -494,29 +705,36 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
       expect(r.body).toEqual({ error: "Invalid branch name" });
     }
     expect(gitState.calls).toEqual([]);
-    expect(gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim()).toBe(currentHead);
-    expect(gitRaw(fx.worktree, ["branch", "--show-current"]).trim()).toBe(
-      created
-    );
+    const [wtHead2, wtBranch2] = await Promise.all([
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+      gitRawAsync(fx.worktree, ["branch", "--show-current"]),
+    ]);
+    expect(wtHead2.trim()).toBe(currentHead);
+    expect(wtBranch2.trim()).toBe(created);
   }, 30_000);
 
   it("commit route advances worktree HEAD by one commit, leaves main HEAD unchanged, and commits odd filenames", async () => {
+    const addPaths = ["shared.txt", LAMBDA_FILE];
     writeAt(fx.worktree, "shared.txt", "shared committed via route\n");
     writeAt(fx.worktree, LAMBDA_FILE, "lambda commit odd content\n");
-    gitRaw(fx.worktree, ["add", "--", "shared.txt", LAMBDA_FILE]);
     if (!isWindows) {
       writeAt(fx.worktree, NEWLINE_FILE, "committed newline path\n");
-      gitRaw(fx.worktree, ["add", "--", NEWLINE_FILE]);
+      addPaths.push(NEWLINE_FILE);
     }
     // Unstaged and untracked entries stay out of the commit.
     writeAt(fx.worktree, "staged-index.txt", "left unstaged in worktree\n");
     writeAt(fx.worktree, "untracked-keep.txt", "left untracked\n");
 
-    const wtHeadBefore = gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim();
-    const countBefore = Number(
-      gitRaw(fx.worktree, ["rev-list", "--count", "HEAD"]).trim()
-    );
-    const mainHeadBefore = gitRaw(fx.repo, ["rev-parse", "HEAD"]).trim();
+    const [, wtHeadBeforeRaw, countBeforeRaw, mainHeadBeforeRaw] =
+      await Promise.all([
+        gitRawAsync(fx.worktree, ["add", "--", ...addPaths]),
+        gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+        gitRawAsync(fx.worktree, ["rev-list", "--count", "HEAD"]),
+        gitRawAsync(fx.repo, ["rev-parse", "HEAD"]),
+      ]);
+    const wtHeadBefore = wtHeadBeforeRaw.trim();
+    const mainHeadBefore = mainHeadBeforeRaw.trim();
+    const countBefore = Number(countBeforeRaw.trim());
     const message = "route commit $(touch PWN)\n\nbody λ line";
 
     const res = await postRoute(commitRoutePOST, "/api/git/commit", {
@@ -528,19 +746,28 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
     expect(res.body.newBranch).toBe(false);
     expect(typeof res.body.output).toBe("string");
 
-    const wtHeadAfter = gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim();
+    const [
+      wtHeadAfterRaw,
+      parentAfterRaw,
+      countAfterRaw,
+      subjectBodyAfterRaw,
+      mainHeadAfterRaw,
+      mainBranchAfterRaw,
+    ] = await Promise.all([
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD^"]),
+      gitRawAsync(fx.worktree, ["rev-list", "--count", "HEAD"]),
+      gitRawAsync(fx.worktree, ["show", "-s", "--format=%B", "HEAD"]),
+      gitRawAsync(fx.repo, ["rev-parse", "HEAD"]),
+      gitRawAsync(fx.repo, ["branch", "--show-current"]),
+    ]);
+    const wtHeadAfter = wtHeadAfterRaw.trim();
     expect(wtHeadAfter).not.toBe(wtHeadBefore);
-    expect(gitRaw(fx.worktree, ["rev-parse", "HEAD^"]).trim()).toBe(
-      wtHeadBefore
-    );
-    expect(
-      Number(gitRaw(fx.worktree, ["rev-list", "--count", "HEAD"]).trim())
-    ).toBe(countBefore + 1);
-    expect(
-      gitRaw(fx.worktree, ["show", "-s", "--format=%B", "HEAD"]).trim()
-    ).toBe(message);
-    expect(gitRaw(fx.repo, ["rev-parse", "HEAD"]).trim()).toBe(mainHeadBefore);
-    expect(gitRaw(fx.repo, ["branch", "--show-current"]).trim()).toBe("main");
+    expect(parentAfterRaw.trim()).toBe(wtHeadBefore);
+    expect(Number(countAfterRaw.trim())).toBe(countBefore + 1);
+    expect(subjectBodyAfterRaw.trim()).toBe(message);
+    expect(mainHeadAfterRaw.trim()).toBe(mainHeadBefore);
+    expect(mainBranchAfterRaw.trim()).toBe("main");
     expectNoPwnFile();
 
     // Uncommitted worktree-only entries remain uncommitted in this checkout.
@@ -594,7 +821,6 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
   it("commit route returns 400 for nothing staged, blank/NUL/missing message and option-shaped branchName without running git", async () => {
     writeAt(fx.worktree, "shared.txt", "unstaged only dirty\n");
     writeAt(fx.worktree, "untracked-only.txt", "untracked only\n");
-    const headBefore = gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim();
 
     // Unstaged/untracked dirt is not staged work → 400, zero git commit spawn.
     gitState.calls = [];
@@ -607,7 +833,11 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
     expect(gitState.calls.filter((c) => c.args[0] === "commit")).toEqual([]);
 
     // Stage real work so only message/branchName validation can fail.
-    gitRaw(fx.worktree, ["add", "--", "shared.txt"]);
+    const [headBeforeRaw] = await Promise.all([
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+      gitRawAsync(fx.worktree, ["add", "--", "shared.txt"]),
+    ]);
+    const headBefore = headBeforeRaw.trim();
 
     gitState.calls = [];
     for (const badMessage of [
@@ -635,10 +865,12 @@ describe("POST /api/git/branch and /api/git/commit at route level", () => {
     }
     // Every message/branchName refusal happened before any git subprocess.
     expect(gitState.calls).toEqual([]);
-    expect(gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim()).toBe(headBefore);
-    expect(gitRaw(fx.worktree, ["branch", "--show-current"]).trim()).toBe(
-      WT_BRANCH
-    );
+    const [headAfterBadRaw, branchAfterBadRaw] = await Promise.all([
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+      gitRawAsync(fx.worktree, ["branch", "--show-current"]),
+    ]);
+    expect(headAfterBadRaw.trim()).toBe(headBefore);
+    expect(branchAfterBadRaw.trim()).toBe(WT_BRANCH);
 
     // Non-git directory paths return 400 on the git mutation routes too.
     for (const [handler, url, payload] of [
@@ -663,13 +895,16 @@ describe("POST /api/git/discard byte-level fail-closed and index restore", () =>
     // Staged change plus a further unstaged edit in worktree; dirty same-named
     // file in main; sibling file next to target in worktree.
     writeAt(fx.worktree, "staged-index.txt", "STAGED INDEX BYTES\n");
-    gitRaw(fx.worktree, ["add", "--", "staged-index.txt"]);
+    await gitRawAsync(fx.worktree, ["add", "--", "staged-index.txt"]);
     writeAt(fx.worktree, "staged-index.txt", "WORKTREE EDIT BYTES\n");
     writeAt(fx.worktree, "sibling-keep.txt", "sibling untouched\n");
     writeAt(fx.repo, "staged-index.txt", "MAIN DIRTY BYTES\n");
 
     const wtBytesBefore = readBuf(fx.worktree, "staged-index.txt");
-    const indexBlobBefore = gitBuf(fx.worktree, ["show", ":staged-index.txt"]);
+    const indexBlobBefore = await gitBufAsync(fx.worktree, [
+      "show",
+      ":staged-index.txt",
+    ]);
     const mainBytesBefore = readBuf(fx.repo, "staged-index.txt");
     const siblingBefore = readBuf(fx.worktree, "sibling-keep.txt");
 
@@ -692,9 +927,11 @@ describe("POST /api/git/discard byte-level fail-closed and index restore", () =>
     expect(gitState.calls).toEqual([]);
 
     expect(readBuf(fx.worktree, "staged-index.txt")).toEqual(wtBytesBefore);
-    expect(gitBuf(fx.worktree, ["show", ":staged-index.txt"])).toEqual(
-      indexBlobBefore
-    );
+    expect(
+      (await gitBufAsync(fx.worktree, ["show", ":staged-index.txt"])).equals(
+        indexBlobBefore
+      )
+    ).toBe(true);
     expect(readBuf(fx.repo, "staged-index.txt")).toEqual(mainBytesBefore);
     expect(readBuf(fx.worktree, "sibling-keep.txt")).toEqual(siblingBefore);
   }, 30_000);
@@ -702,15 +939,17 @@ describe("POST /api/git/discard byte-level fail-closed and index restore", () =>
   it("with confirm:true restores tracked bytes from the staged index, restores HEAD bytes when unstaged-only, and unlinks only the targeted untracked file", async () => {
     // staged-index.txt has distinct HEAD, index, and worktree byte sequences.
     writeAt(fx.worktree, "staged-index.txt", "STAGED INDEX BYTES\n");
-    gitRaw(fx.worktree, ["add", "--", "staged-index.txt"]);
+    await gitRawAsync(fx.worktree, ["add", "--", "staged-index.txt"]);
     writeAt(fx.worktree, "staged-index.txt", "WORKTREE EDIT BYTES\n");
-    const headBlob = gitBuf(fx.worktree, ["show", "HEAD:staged-index.txt"]);
-    const indexBlob = gitBuf(fx.worktree, ["show", ":staged-index.txt"]);
-    expect(indexBlob.equals(headBlob)).toBe(false);
 
     // shared.txt has only an unstaged edit → discard restores HEAD bytes.
     writeAt(fx.worktree, "shared.txt", "unstaged only edit\n");
-    const sharedHeadBlob = gitBuf(fx.worktree, ["show", "HEAD:shared.txt"]);
+    const [headBlob, indexBlob, sharedHeadBlob] = await Promise.all([
+      gitBufAsync(fx.worktree, ["show", "HEAD:staged-index.txt"]),
+      gitBufAsync(fx.worktree, ["show", ":staged-index.txt"]),
+      gitBufAsync(fx.worktree, ["show", "HEAD:shared.txt"]),
+    ]);
+    expect(indexBlob.equals(headBlob)).toBe(false);
 
     // Untracked target + sibling untracked in worktree + same-named untracked in main.
     writeAt(fx.worktree, "sub/u-target.txt", "worktree untracked target\n");
@@ -807,7 +1046,7 @@ describe("hostile literal pathspecs through routes", () => {
     expect(staged.status).toBe(200);
     expect(staged.body).toEqual({ success: true });
 
-    const indexEntries = gitRaw(fx.worktree, ["ls-files", "-z"])
+    const indexEntries = (await gitRawAsync(fx.worktree, ["ls-files", "-z"]))
       .split("\0")
       .filter(Boolean);
     for (const name of hostile) expect(indexEntries).toContain(name);
@@ -873,12 +1112,9 @@ describe("hostile literal pathspecs through routes", () => {
     expect(readFileSync(join(fx.worktree, dashName), "utf8")).toBe(
       "dash staged then unstaged\n"
     );
-    const cachedNames = gitRaw(fx.worktree, [
-      "diff",
-      "--cached",
-      "--name-only",
-      "-z",
-    ])
+    const cachedNames = (
+      await gitRawAsync(fx.worktree, ["diff", "--cached", "--name-only", "-z"])
+    )
       .split("\0")
       .filter(Boolean);
     expect(cachedNames).not.toContain(dashName);
@@ -907,9 +1143,12 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
   it("returns structured 500 { error } with success never true and no fake output for mocked stage/unstage/discard/commit failures", async () => {
     writeAt(fx.worktree, "stage-target.txt", "untracked stage target\n");
     writeAt(fx.worktree, "shared.txt", "staged shared edit\n");
-    gitRaw(fx.worktree, ["add", "--", "shared.txt"]);
     writeAt(fx.worktree, "staged-index.txt", "unstaged tracked edit\n");
-    const wtHeadBefore = gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim();
+    const [, wtHeadBeforeRaw] = await Promise.all([
+      gitRawAsync(fx.worktree, ["add", "--", "shared.txt"]),
+      gitRawAsync(fx.worktree, ["rev-parse", "HEAD"]),
+    ]);
+    const wtHeadBefore = wtHeadBeforeRaw.trim();
 
     const cases = [
       {
@@ -919,9 +1158,9 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
         url: "/api/git/stage",
         payload: { path: fx.worktree, files: ["stage-target.txt"] },
         expectedArgv: ["add", "--", "stage-target.txt"],
-        verifyUnchanged: () => {
+        verifyUnchanged: async () => {
           expect(
-            gitRaw(fx.worktree, [
+            await gitRawAsync(fx.worktree, [
               "status",
               "--porcelain=v1",
               "-z",
@@ -938,15 +1177,17 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
         url: "/api/git/unstage",
         payload: { path: fx.worktree, files: ["shared.txt"] },
         expectedArgv: ["reset", "HEAD", "--", "shared.txt"],
-        verifyUnchanged: () => {
+        verifyUnchanged: async () => {
           expect(
-            gitRaw(fx.worktree, [
-              "diff",
-              "--cached",
-              "--name-only",
-              "--",
-              "shared.txt",
-            ]).trim()
+            (
+              await gitRawAsync(fx.worktree, [
+                "diff",
+                "--cached",
+                "--name-only",
+                "--",
+                "shared.txt",
+              ])
+            ).trim()
           ).toBe("shared.txt");
         },
       },
@@ -974,10 +1215,10 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
         url: "/api/git/commit",
         payload: { path: fx.worktree, message: "must not land" },
         expectedArgv: ["commit", "-m", "must not land"],
-        verifyUnchanged: () => {
-          expect(gitRaw(fx.worktree, ["rev-parse", "HEAD"]).trim()).toBe(
-            wtHeadBefore
-          );
+        verifyUnchanged: async () => {
+          expect(
+            (await gitRawAsync(fx.worktree, ["rev-parse", "HEAD"])).trim()
+          ).toBe(wtHeadBefore);
         },
       },
     ];
@@ -1000,7 +1241,7 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
       );
 
       // Real git state was not mutated behind a reported failure.
-      c.verifyUnchanged();
+      await c.verifyUnchanged();
     }
 
     // Unstage with omitted files (unstageAll) also surfaces mocked non-zero exit.
@@ -1017,13 +1258,15 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
       expect.objectContaining({ args: ["reset", "HEAD"] })
     );
     expect(
-      gitRaw(fx.worktree, [
-        "diff",
-        "--cached",
-        "--name-only",
-        "--",
-        "shared.txt",
-      ]).trim()
+      (
+        await gitRawAsync(fx.worktree, [
+          "diff",
+          "--cached",
+          "--name-only",
+          "--",
+          "shared.txt",
+        ])
+      ).trim()
     ).toBe("shared.txt");
   }, 30_000);
 
@@ -1031,12 +1274,7 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
     const allowedRoot = join(fx.base, "allowed-container");
     const outsideRepo = join(fx.base, "outside-repo");
     mkdirSync(allowedRoot, { recursive: true });
-    mkdirSync(outsideRepo, { recursive: true });
-    gitRaw(outsideRepo, ["init", "-b", "main"]);
-    configureRepoIdentity(outsideRepo, fx.hooksDir);
-    writeAt(outsideRepo, "tracked.txt", "outside tracked original\n");
-    gitRaw(outsideRepo, ["add", "-A"]);
-    gitRaw(outsideRepo, ["commit", "-q", "-m", "outside init"]);
+    cpSync(outsideTemplateRepo, outsideRepo, { recursive: true });
     writeAt(outsideRepo, "tracked.txt", "outside tracked dirty\n");
     writeAt(outsideRepo, "outside-untracked.txt", "outside untracked canary\n");
 
@@ -1120,14 +1358,17 @@ describe("mocked non-zero git exits and escaping junction containment", () => {
       "outside tracked dirty\n"
     );
     expect(existsSync(join(outsideRepo, "outside-untracked.txt"))).toBe(true);
-    expect(gitRaw(outsideRepo, ["branch", "--show-current"]).trim()).toBe(
-      "main"
+    const [outsideBranchRaw, outsideStatusRaw] = await Promise.all([
+      gitRawAsync(outsideRepo, ["branch", "--show-current"]),
+      gitRawAsync(outsideRepo, [
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+      ]),
+    ]);
+    expect(outsideBranchRaw.trim()).toBe("main");
+    expect(outsideStatusRaw.split("\n").filter(Boolean).sort()).toEqual(
+      [" M tracked.txt", "?? outside-untracked.txt"].sort()
     );
-    expect(
-      gitRaw(outsideRepo, ["status", "--porcelain=v1", "--untracked-files=all"])
-        .split("\n")
-        .filter(Boolean)
-        .sort()
-    ).toEqual([" M tracked.txt", "?? outside-untracked.txt"].sort());
   }, 30_000);
 });

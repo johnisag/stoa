@@ -679,29 +679,58 @@ async function assertRemovableWorktree(input: {
     refuse(400, "Worktree .git file is missing or not a gitfile");
   }
 
-  let realCommonDir: string | null;
-  try {
-    realCommonDir = await gitCommonDirReal(canonicalTarget);
-  } catch {
-    realCommonDir = null;
-  }
+  // Start independent read-only git identity checks together; results are still
+  // validated sequentially below in the exact original refusal order.
+  const targetDirsPromise = runGit(
+    canonicalTarget,
+    ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir"],
+    5000
+  )
+    .then(async ({ stdout }) => {
+      const [commonLine = "", gitDirLine = ""] = stdout.split(/\r?\n/);
+      const commonRaw = commonLine.trim();
+      const gitDirRaw = gitDirLine.trim();
+      const commonAbs =
+        commonRaw && !hasNul(commonRaw)
+          ? path.isAbsolute(commonRaw)
+            ? commonRaw
+            : path.resolve(canonicalTarget, commonRaw)
+          : null;
+      const gitDirAbs = gitDirRaw
+        ? path.isAbsolute(gitDirRaw)
+          ? gitDirRaw
+          : path.resolve(canonicalTarget, gitDirRaw)
+        : null;
+      const [commonReal, gitDirReal] = await Promise.all([
+        commonAbs
+          ? fs.promises.realpath(commonAbs).catch(() => null)
+          : Promise.resolve(null),
+        gitDirAbs
+          ? fs.promises.realpath(gitDirAbs).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      return { realCommonDir: commonReal, realGitDir: gitDirReal };
+    })
+    .catch(() => ({ realCommonDir: null, realGitDir: null }));
+  const recordCommonPromise = gitCommonDirReal(record.repository_path).catch(
+    () => null
+  );
+  const hasExpectedProject =
+    projectPath !== undefined &&
+    projectPath !== null &&
+    String(projectPath).trim() !== "";
+  const expectedCommonPromise: Promise<string | null> =
+    hasExpectedProject &&
+    typeof projectPath === "string" &&
+    !hasNul(projectPath)
+      ? gitCommonDirReal(path.resolve(expandHome(projectPath))).catch(
+          () => null
+        )
+      : Promise.resolve(null);
+
+  const { realCommonDir, realGitDir } = await targetDirsPromise;
   if (!realCommonDir) refuse(400, "Could not resolve owning git repository");
 
-  const { stdout: gitDirOut } = await runGit(
-    canonicalTarget,
-    ["rev-parse", "--path-format=absolute", "--git-dir"],
-    5000
-  ).catch(() => ({ stdout: "" }));
-  const gitDirRaw = gitDirOut.trim();
-  const realGitDir = gitDirRaw
-    ? await fs.promises
-        .realpath(
-          path.isAbsolute(gitDirRaw)
-            ? gitDirRaw
-            : path.resolve(canonicalTarget, gitDirRaw)
-        )
-        .catch(() => null)
-    : null;
   if (
     !realGitDir ||
     normalizeWorktreePath(realGitDir) ===
@@ -715,26 +744,15 @@ async function assertRemovableWorktree(input: {
   }
 
   // Record's repository_path and optional caller projectPath must match common dir.
-  const recordCommon = await gitCommonDirReal(record.repository_path).catch(
-    () => null
-  );
+  const recordCommon = await recordCommonPromise;
   if (
     !recordCommon ||
     normalizeWorktreePath(recordCommon) !== normalizeWorktreePath(realCommonDir)
   ) {
     refuse(409, "Worktree ownership record names a different repository");
   }
-  if (
-    projectPath !== undefined &&
-    projectPath !== null &&
-    String(projectPath).trim() !== ""
-  ) {
-    const expectedCommon =
-      typeof projectPath === "string" && !hasNul(projectPath)
-        ? await gitCommonDirReal(path.resolve(expandHome(projectPath))).catch(
-            () => null
-          )
-        : null;
+  if (hasExpectedProject) {
+    const expectedCommon = await expectedCommonPromise;
     if (
       !expectedCommon ||
       normalizeWorktreePath(expectedCommon) !==
@@ -790,24 +808,43 @@ async function assertRemovableWorktree(input: {
     refuse(409, "Server process working directory is inside this worktree");
   }
 
-  // Dirty, untracked, or ignored content -> refuse (never --force, never rm).
-  const statusOut = await runGit(
+  // Run independent read-only prechecks concurrently, then assert each outcome
+  // in the original order (TOCTOU guards and refusal precedence unchanged).
+  const statusPromise = runGit(
     canonicalTarget,
     ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored"],
     30000
-  ).catch(() => refuse(409, "Could not verify worktree cleanliness with git"));
+  ).catch(() => null);
+  const linksPromise = assertTreeHasNoNestedOrEscapingLinks(
+    canonicalTarget
+  ).then(
+    () => ({ ok: true as const }),
+    (error: unknown) => ({ ok: false as const, error })
+  );
+  const branchRefPromise = runGit(
+    canonicalTarget,
+    ["symbolic-ref", "-q", "HEAD"],
+    5000
+  ).catch(() => ({ stdout: "" }));
+  const headOutPromise = runGit(
+    canonicalTarget,
+    ["rev-parse", "--verify", "HEAD"],
+    5000
+  ).catch(() => ({ stdout: "" }));
+  const defaultBranchPromise = getDefaultBranch(mainPath).catch(() => "");
+
+  // Dirty, untracked, or ignored content -> refuse (never --force, never rm).
+  const statusOut = await statusPromise;
+  if (!statusOut) refuse(409, "Could not verify worktree cleanliness with git");
   if (statusOut.stdout.length > 0) {
     refuse(409, "Worktree has modified, untracked, or ignored files");
   }
 
-  await assertTreeHasNoNestedOrEscapingLinks(canonicalTarget);
+  const linksResult = await linksPromise;
+  if (!linksResult.ok) throw linksResult.error;
 
   // Must be on a branch whose HEAD is merged into a base branch (not ahead/unmerged).
-  const branchRef = (
-    await runGit(canonicalTarget, ["symbolic-ref", "-q", "HEAD"], 5000).catch(
-      () => ({ stdout: "" })
-    )
-  ).stdout.trim();
+  const branchRef = (await branchRefPromise).stdout.trim();
   if (
     !branchRef.startsWith("refs/heads/") ||
     branchRef.length <= 11 ||
@@ -823,17 +860,13 @@ async function assertRemovableWorktree(input: {
     refuse(409, "Worktree branch name is unsafe");
   }
 
-  const headOut = await runGit(
-    canonicalTarget,
-    ["rev-parse", "--verify", "HEAD"],
-    5000
-  ).catch(() => ({ stdout: "" }));
+  const headOut = await headOutPromise;
   const headSha = headOut.stdout.trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(headSha)) {
     refuse(409, "Could not resolve worktree HEAD commit");
   }
 
-  const defaultBranch = await getDefaultBranch(mainPath).catch(() => "");
+  const defaultBranch = await defaultBranchPromise;
   const baseNames = [defaultBranch, "main", "master"].filter(
     (b) => b && !b.startsWith("-") && b !== branchName && !hasNul(b)
   );
@@ -842,16 +875,19 @@ async function assertRemovableWorktree(input: {
     baseRefs.add(`refs/heads/${b}`);
     baseRefs.add(`refs/remotes/origin/${b}`);
   }
-  const baseShas: string[] = [];
-  for (const ref of baseRefs) {
-    const out = await runGit(
-      mainPath,
-      ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
-      5000
-    ).catch(() => ({ stdout: "" }));
-    const sha = out.stdout.trim().toLowerCase();
-    if (/^[0-9a-f]{40,64}$/.test(sha)) baseShas.push(sha);
-  }
+  const baseShas = (
+    await Promise.all(
+      [...baseRefs].map(async (ref) => {
+        const out = await runGit(
+          mainPath,
+          ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
+          5000
+        ).catch(() => ({ stdout: "" }));
+        const sha = out.stdout.trim().toLowerCase();
+        return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+      })
+    )
+  ).filter((sha): sha is string => sha !== null);
   if (baseShas.length === 0) {
     refuse(409, "Could not resolve a base branch to prove commits are merged");
   }
