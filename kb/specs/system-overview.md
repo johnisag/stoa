@@ -3,7 +3,7 @@ title: "Stoa system and technology overview"
 type: spec
 status: current
 created: 2026-12-27
-updated: 2026-12-28
+updated: 2026-12-29
 id: SPEC-SYSTEM-001
 covers:
   - server.ts
