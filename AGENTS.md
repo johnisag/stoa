@@ -75,11 +75,14 @@ sessions.
   on port `3011` (`STOA_PORT` overrides). `npm run build` builds production
   assets; `npm start` runs the foreground production server.
 - **Local commits run ONLY tests related to the change — never unrelated suites.**
-  Use `npm run test:related` (runs Vitest `related` for changed source files and
-  `run` for changed unit test files, always pinned to `--project unit`, and exits
-  0 without invoking Vitest when no unit-testable files changed) or explicit
-  targeted runs such as `vitest run --project unit <test-file...>` from uppercase
-  `C:\my-projects\stoa`. **Never trigger unrelated unit, PTY, or Playwright tests
+  Use `npm run test:related` (maps changed source/test files through a fast
+  static dependency + source-text graph to explicit unit test file paths for
+  `vitest run --project unit`, and exits 0 without invoking Vitest when no
+  unit-testable files or related tests exist) or explicit targeted runs such as
+  `vitest run --project unit <test-file...>` from uppercase
+  `C:\my-projects\stoa`. Never use `vitest related` (rebuilds the full SSR
+  module graph, misses `fs.readFileSync` source-text tests, and treats
+  `test/setup.ts`/`package.json` as forceRerunTriggers for the whole suite). **Never trigger unrelated unit, PTY, or Playwright tests
   for a local commit** — do not run `npm test` (or `npm run test:unit`/`test:pty`)
   unscoped, `vitest --changed`, or a bare unfiltered `vitest run`.
 - Full `npm test` (unit + PTY projects) and `npm run build` belong in GitHub CI or

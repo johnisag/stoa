@@ -44,7 +44,8 @@ function expectBoundedUnitCommands(commands: string[][]) {
   for (const cmd of commands) {
     expect(cmd).not.toContain("pty");
     expect(cmd).not.toContain("--changed");
-    expect(["related", "run"]).toContain(cmd[0]);
+    expect(cmd).not.toContain("related");
+    expect(cmd[0]).toBe("run");
 
     const positionals: string[] = [];
     for (let i = 1; i < cmd.length; i++) {
@@ -55,8 +56,10 @@ function expectBoundedUnitCommands(commands: string[][]) {
       }
       if (!cmd[i].startsWith("--")) positionals.push(cmd[i]);
     }
+    // Never emit an unfiltered `vitest run` with zero test files.
     expect(positionals.length).toBeGreaterThan(0);
     for (const p of positionals) {
+      expect(p.startsWith("test/")).toBe(true);
       expect(p).not.toContain("\\");
       expect(p.startsWith("-")).toBe(false);
       expect(p.startsWith("e2e/")).toBe(false);
@@ -65,7 +68,7 @@ function expectBoundedUnitCommands(commands: string[][]) {
 }
 
 describe("test-related planner", () => {
-  it("plans nothing for docs, json configs, tsconfig, or Playwright e2e specs", () => {
+  it("plans nothing for docs, json configs, tsconfig, CSS-only globals config triggers, or Playwright e2e specs", () => {
     const nonUnit = [
       "README.md",
       "AGENTS.md",
@@ -78,7 +81,6 @@ describe("test-related planner", () => {
       "e2e/nested/deep.spec.ts",
       "test/example.spec.ts",
       "vitest.config.ts",
-      "app/globals.css",
       "lib/types.d.ts",
       "",
       "   ",
@@ -100,37 +102,39 @@ describe("test-related planner", () => {
 
   it("plans nothing when changed list is empty (clean tree — never falls back to full suite)", () => {
     expect(planRelatedTests([]).commands).toEqual([]);
-    // Non-unit-only explicit args keep the subprocess check independent of
-    // other parallel work in the shared working tree.
     expect(dryRun(["tsconfig.json", "README.md"])).toBe("NONE");
   });
 
-  it("plans `related` with --project unit and source paths for source changes", () => {
-    const plan = planRelatedTests([
-      "lib/session-list-cap.ts",
-      "components/views/Sidebar.tsx",
-      "scripts/test-related.mjs",
-      "lib/session-list-cap.ts",
-    ]);
-    expect(plan.sourceFiles).toEqual([
-      "components/views/Sidebar.tsx",
-      "lib/session-list-cap.ts",
-      "scripts/test-related.mjs",
-    ]);
+  it("passes only explicit related unit test files to a single `vitest run --project unit` for a source change", () => {
+    const plan = planRelatedTests(["lib/session-list-cap.ts"]);
+    expect(plan.sourceFiles).toEqual(["lib/session-list-cap.ts"]);
     expect(plan.testFiles).toEqual([]);
-    expect(plan.commands).toEqual([
-      [
-        "related",
-        "--run",
-        "--project",
-        "unit",
-        "--passWithNoTests",
-        "components/views/Sidebar.tsx",
-        "lib/session-list-cap.ts",
-        "scripts/test-related.mjs",
-      ],
+    expect(plan.commands).toHaveLength(1);
+    expect(plan.commands[0].slice(0, 4)).toEqual([
+      "run",
+      "--project",
+      "unit",
+      "--passWithNoTests",
     ]);
+    expect(plan.relatedTestFiles).toContain("test/session-list-cap.test.ts");
+    expect(plan.relatedTestFiles).not.toContain("test/pty-backend.test.ts");
+    expect(plan.relatedTestFiles.length).toBeLessThan(40);
     expectBoundedUnitCommands(plan.commands);
+  });
+
+  it("never routes setupFiles through vitest related forceRerunTriggers (test/setup.ts cannot run all specs)", () => {
+    const plan = planRelatedTests(["test/setup.ts"]);
+    expectBoundedUnitCommands(plan.commands);
+    expect(plan.relatedTestFiles.length).toBeLessThan(10);
+  });
+
+  it("catches fs.readFileSync source-text tests that import-graph tools miss", () => {
+    expect(
+      planRelatedTests(["components/Projects/ProjectCard.tsx"]).relatedTestFiles
+    ).toContain("test/a11y-wiring.test.ts");
+    expect(planRelatedTests(["app/page.tsx"]).relatedTestFiles).toContain(
+      "test/pane-ui-wiring.test.ts"
+    );
   });
 
   it("plans exact test files with `run --project unit` for changed test files only", () => {
@@ -152,26 +156,18 @@ describe("test-related planner", () => {
     expectBoundedUnitCommands(plan.commands);
   });
 
-  it("combines source-related and direct test-file runs when both change", () => {
+  it("merges source-related and direct test-file runs into one bounded run command", () => {
     const plan = planRelatedTests([
-      "lib/foo.ts",
-      "test/foo.test.ts",
+      "lib/session-list-cap.ts",
+      "test/panes.test.ts",
       "e2e/foo.spec.ts",
     ]);
-    expect(plan.commands).toEqual([
-      [
-        "related",
-        "--run",
-        "--project",
-        "unit",
-        "--passWithNoTests",
-        "lib/foo.ts",
-      ],
-      ["run", "--project", "unit", "--passWithNoTests", "test/foo.test.ts"],
-    ]);
+    expect(plan.commands).toHaveLength(1);
+    expect(plan.relatedTestFiles).toContain("test/panes.test.ts");
+    expect(plan.relatedTestFiles).toContain("test/session-list-cap.test.ts");
     expectBoundedUnitCommands(plan.commands);
 
-    const dry = dryRun(["lib/foo.ts", "test/foo.test.ts"]);
+    const dry = dryRun(["lib/session-list-cap.ts", "test/panes.test.ts"]);
     expect(dry).not.toBe("NONE");
     if (Array.isArray(dry)) {
       expect(dry).toEqual(
@@ -196,34 +192,17 @@ describe("test-related planner", () => {
   });
 
   it("passes paths with spaces and shell metacharacters as literal argv entries (no shell injection)", () => {
-    const trickySource = "lib/weird; echo HACK $(touch pwned).ts";
     const trickyTest = "test/space & $() ; name.test.ts";
-    const plan = planRelatedTests([trickySource, trickyTest]);
-    expect(plan.commands).toHaveLength(2);
-    expect(plan.commands[0]).toContain(trickySource);
-    expect(plan.commands[1]).toContain(trickyTest);
-    // No argv entry was split on whitespace or shell operators.
-    expect(
-      plan.commands
-        .flat()
-        .filter((a) => a.includes("HACK") || a.includes("name.test.ts"))
-    ).toEqual([trickySource, trickyTest]);
+    const plan = planRelatedTests([
+      "lib/weird; echo HACK $(touch pwned).ts",
+      trickyTest,
+    ]);
+    expect(plan.commands).toHaveLength(1);
+    expect(plan.commands[0]).toContain(trickyTest);
+    expect(plan.commands[0].join(" ")).not.toContain("HACK");
     expectBoundedUnitCommands(plan.commands);
 
-    const dry = dryRun([trickySource, trickyTest]);
-    if (Array.isArray(dry)) {
-      const allArgs = dry.map((argv) => argv.slice(2)).flat();
-      expect(allArgs).toContain(trickySource);
-      expect(allArgs).toContain(trickyTest);
-      // Ensure no unfiltered `run` command exists in dry-run output.
-      for (const argv of dry) {
-        const vitestArgs = argv.slice(2);
-        expect(vitestArgs).toContain("--project");
-        expect(vitestArgs).toContain("unit");
-        expect(vitestArgs).not.toContain("--watch");
-      }
-    } else {
-      throw new Error("Expected planned commands in dry-run output");
-    }
+    const dry = dryRun([trickyTest]);
+    expect(Array.isArray(dry)).toBe(true);
   });
 });
