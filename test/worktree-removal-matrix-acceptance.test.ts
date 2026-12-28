@@ -27,11 +27,13 @@ import {
   type MockInstance,
 } from "vitest";
 import Database from "better-sqlite3";
-import { execFileSync } from "child_process";
+import { execFile, execFileSync } from "child_process";
 import * as crypto from "crypto";
 import fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import * as zlib from "zlib";
+import { promisify } from "util";
 import type { NextRequest } from "next/server";
 import type { Worktree } from "@/lib/db/types";
 import { createSchema } from "@/lib/db/schema";
@@ -76,7 +78,18 @@ vi.mock("@/lib/git", async (importOriginal) => {
         const custom = await gitSeam.interceptor(cwd, args);
         if (custom !== undefined) return custom;
       }
-      return actual.runGit(cwd, args, timeout);
+      // Real git execution with the same argv/cwd/timeout and structured
+      // stdout/stderr + numeric exit-code errors as lib/git.ts runGit, using
+      // execFile's default maxBuffer (outputs here are small git metadata) to
+      // avoid per-spawn large-buffer overhead on Windows.
+      const { stdout, stderr } = await execFileAsync("git", args, {
+        cwd,
+        timeout,
+        shell: false,
+        windowsHide: true,
+        encoding: "utf8",
+      });
+      return { stdout: String(stdout), stderr: String(stderr) };
     },
   };
 });
@@ -88,7 +101,16 @@ let rootBase = "";
 let fakeHome = "";
 let emptyHooksDir = "";
 let caseRoot = "";
+let trashDir = "";
+let trashSeq = 0;
 let worktreesDir = "";
+let templateDir = "";
+let dualBaseTemplateDir = "";
+let dualBaseMasterSha = "";
+let templateSubOuterDir = "";
+let subOriginRepoDir = "";
+let subOriginSha = "";
+let templateExtrasDir = "";
 
 let canLinkFile = false;
 let canLinkDir = false;
@@ -99,6 +121,7 @@ const originalEnv = {
   GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
   GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
   GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT,
+  PATH: process.env.PATH,
 };
 
 const savedRms = {
@@ -174,6 +197,54 @@ function git(cwd: string, args: string[]): string {
   return r.stdout.trim();
 }
 
+const execFileAsync = promisify(execFile);
+
+/** Async twin of gitResult so independent git checks can run concurrently. */
+async function gitResultAsync(
+  cwd: string,
+  args: string[]
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync("git", args, {
+      cwd,
+      encoding: "utf8",
+      shell: false,
+      windowsHide: true,
+      timeout: 30_000,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    });
+    return { code: 0, stdout: String(stdout), stderr: String(stderr) };
+  } catch (error) {
+    const e = error as {
+      code?: unknown;
+      stdout?: unknown;
+      stderr?: unknown;
+      message?: unknown;
+    };
+    return {
+      code: typeof e.code === "number" ? e.code : -1,
+      stdout: e.stdout != null ? String(e.stdout) : "",
+      stderr: e.stderr != null ? String(e.stderr) : String(e.message ?? ""),
+    };
+  }
+}
+
+async function gitAsync(cwd: string, args: string[]): Promise<string> {
+  const r = await gitResultAsync(cwd, args);
+  if (r.code !== 0) {
+    throw new Error(
+      `git ${args.join(" ")} failed (${r.code}) in ${cwd}: ${r.stderr}`
+    );
+  }
+  return r.stdout.trim();
+}
+
+function resolveCommonGitDir(cwd: string): string {
+  const dirs = resolveGitDirs(cwd);
+  if (!dirs) throw new Error(`No git dir found for ${cwd}`);
+  return dirs.gitDir;
+}
+
 function rewriteGitfile(filePath: string, content: string): void {
   try {
     fs.unlinkSync(filePath);
@@ -191,33 +262,243 @@ function isWindows(): boolean {
   return process.platform === "win32";
 }
 
-function configureRepo(repoPath: string): void {
-  git(repoPath, ["config", "user.name", "Stoa Matrix Acceptance"]);
-  git(repoPath, ["config", "user.email", "wt-matrix@example.invalid"]);
-  git(repoPath, ["config", "commit.gpgsign", "false"]);
-  git(repoPath, ["config", "tag.gpgsign", "false"]);
-  git(repoPath, ["config", "core.autocrlf", "false"]);
-  git(repoPath, ["config", "core.hooksPath", emptyHooksDir]);
+function fwd(p: string): string {
+  return p.replace(/\\/g, "/");
 }
 
-function makeRepo(name: string, parentDir: string = caseRoot): string {
+function readTextOrNull(p: string): string | null {
+  try {
+    return fs.readFileSync(p, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function resolveGitDirs(
+  cwd: string
+): { gitDir: string; commonDir: string } | null {
+  const dotGit = path.join(cwd, ".git");
+  const st = fs.lstatSync(dotGit, { throwIfNoEntry: false });
+  if (!st) return null;
+  let gitDir: string;
+  if (st.isDirectory()) {
+    gitDir = dotGit;
+  } else if (st.isFile()) {
+    const content = readTextOrNull(dotGit);
+    const m = content ? /^gitdir:\s*(.+)$/m.exec(content) : null;
+    if (!m) return null;
+    const raw = m[1].trim();
+    gitDir = path.isAbsolute(raw) ? raw : path.resolve(cwd, raw);
+  } else {
+    return null;
+  }
+  if (!fs.existsSync(gitDir)) return null;
+  const commondirRaw = readTextOrNull(path.join(gitDir, "commondir"));
+  const commonDir = commondirRaw
+    ? path.resolve(gitDir, commondirRaw.trim())
+    : gitDir;
+  if (!fs.existsSync(commonDir)) return null;
+  return { gitDir, commonDir };
+}
+
+function resolveRefSha(commonDir: string, gitDir: string, ref: string): string {
+  for (const base of [commonDir, gitDir]) {
+    const content = readTextOrNull(path.join(base, ref));
+    if (content !== null) {
+      const t = content.trim();
+      if (/^[0-9a-f]{40,64}$/i.test(t)) return t.toLowerCase();
+    }
+  }
+  const packed = readTextOrNull(path.join(commonDir, "packed-refs"));
+  if (packed) {
+    for (const line of packed.split(/\r?\n/)) {
+      if (!line || line.startsWith("#") || line.startsWith("^")) continue;
+      const idx = line.indexOf(" ");
+      if (idx > 0 && line.slice(idx + 1).trim() === ref) {
+        const sha = line.slice(0, idx).trim();
+        if (/^[0-9a-f]{40,64}$/i.test(sha)) return sha.toLowerCase();
+      }
+    }
+  }
+  return "";
+}
+
+function readLooseObject(
+  commonDir: string,
+  sha: string
+): { type: string; body: Buffer } | null {
+  const file = path.join(commonDir, "objects", sha.slice(0, 2), sha.slice(2));
+  if (!fs.existsSync(file)) return null;
+  const raw = zlib.inflateSync(fs.readFileSync(file));
+  const nul = raw.indexOf(0);
+  if (nul < 0) return null;
+  const header = raw.subarray(0, nul).toString("ascii");
+  const sp = header.indexOf(" ");
+  if (sp < 0) return null;
+  return { type: header.slice(0, sp), body: raw.subarray(nul + 1) };
+}
+
+/** Collect files/dirs for a commit's root tree from loose objects (null if packed). */
+function collectTreeEntries(
+  commonDir: string,
+  commitSha: string
+): Array<{ rel: string; mode: string; sha: string }> | null {
+  const commitObj = readLooseObject(commonDir, commitSha);
+  if (!commitObj || commitObj.type !== "commit") return null;
+  const headerLine = commitObj.body.toString("utf8").split("\n", 1)[0];
+  const m = /^tree ([0-9a-f]{40,64})$/.exec(headerLine.trim());
+  if (!m) return null;
+  const out: Array<{ rel: string; mode: string; sha: string }> = [];
+  const walk = (treeSha: string, relBase: string): boolean => {
+    const obj = readLooseObject(commonDir, treeSha);
+    if (!obj || obj.type !== "tree") return false;
+    let pos = 0;
+    while (pos < obj.body.length) {
+      const sp = obj.body.indexOf(0x20, pos);
+      const nul = obj.body.indexOf(0, sp + 1);
+      if (sp < 0 || nul < 0 || nul + 21 > obj.body.length) return false;
+      const mode = obj.body.subarray(pos, sp).toString("ascii");
+      const name = obj.body.subarray(sp + 1, nul).toString("utf8");
+      const sha = obj.body.subarray(nul + 1, nul + 21).toString("hex");
+      pos = nul + 21;
+      const rel = relBase ? `${relBase}/${name}` : name;
+      if (mode === "40000" || mode === "040000") {
+        if (!walk(sha, rel)) return false;
+      } else {
+        out.push({ rel, mode, sha });
+      }
+    }
+    return true;
+  };
+  return walk(m[1], "") ? out : null;
+}
+
+/** Write a real loose git commit object (one parent on `parentSha`) and return its SHA. */
+function writeLooseCommit(
+  repo: string,
+  parentSha: string,
+  message: string
+): string {
+  const commonDir = resolveGitDirs(repo)!.commonDir;
+  const parentObj = readLooseObject(commonDir, parentSha);
+  if (!parentObj || parentObj.type !== "commit") {
+    throw new Error("Expected loose parent commit object");
+  }
+  const firstLine = parentObj.body.toString("utf8").split("\n", 1)[0].trim();
+  const treeSha = firstLine.slice("tree ".length).trim();
+  const ts = Math.floor(Date.now() / 1000);
+  const body =
+    `tree ${treeSha}\nparent ${parentSha}\n` +
+    `author Stoa Matrix Acceptance <wt-matrix@example.invalid> ${ts} +0000\n` +
+    `committer Stoa Matrix Acceptance <wt-matrix@example.invalid> ${ts} +0000\n\n${message}\n`;
+  const bodyBuf = Buffer.from(body, "utf8");
+  const raw = Buffer.concat([
+    Buffer.from(`commit ${bodyBuf.length}\0`, "utf8"),
+    bodyBuf,
+  ]);
+  const sha = crypto.createHash("sha1").update(raw).digest("hex");
+  const objDir = path.join(commonDir, "objects", sha.slice(0, 2));
+  fs.mkdirSync(objDir, { recursive: true });
+  fs.writeFileSync(path.join(objDir, sha.slice(2)), zlib.deflateSync(raw));
+  return sha;
+}
+
+function makeRepo(
+  name: string,
+  parentDir: string = caseRoot,
+  srcTemplate: string = templateDir
+): string {
   const repoPath = path.join(parentDir, name);
   fs.mkdirSync(repoPath, { recursive: true });
-  git(repoPath, ["init", "-b", "main"]);
-  configureRepo(repoPath);
-  fs.writeFileSync(
-    path.join(repoPath, "canary-base.txt"),
-    "base canary bytes v1\n"
-  );
-  fs.writeFileSync(path.join(repoPath, ".gitignore"), "*.log\nnode_modules/\n");
-  fs.mkdirSync(path.join(repoPath, "src"), { recursive: true });
-  fs.writeFileSync(
-    path.join(repoPath, "src", "keep.ts"),
-    "export const keep = true;\n"
-  );
-  git(repoPath, ["add", "--", ".gitignore", "canary-base.txt", "src/keep.ts"]);
-  git(repoPath, ["commit", "-m", "base commit"]);
+  fs.cpSync(srcTemplate, repoPath, { recursive: true });
   return repoPath;
+}
+
+/**
+ * Create a real linked worktree on disk without spawning `git worktree add`.
+ * A linked worktree's on-disk layout is plain files: `.git/worktrees/<id>/{HEAD,
+ * commondir,gitdir,index}`, a loose branch ref in common `refs/heads`, and a
+ * `gitdir:` gitfile at `<worktree>/.git`. Materializes the exact commit tree from
+ * loose git objects and copies the matching index; falls back to real
+ * `git worktree add` whenever any precondition is not met.
+ */
+function createLinkedWorktree(
+  repo: string,
+  worktreePath: string,
+  branch: string,
+  opts?: { baseRef?: string; createBranch?: boolean }
+): void {
+  const createBranch = opts?.createBranch ?? true;
+  const baseRef = opts?.baseRef ?? "refs/heads/main";
+  const dirs = resolveGitDirs(repo);
+  if (dirs) {
+    const baseRefSha = resolveRefSha(dirs.commonDir, dirs.gitDir, baseRef);
+    const headRefName = branch.startsWith("refs/heads/")
+      ? branch
+      : `refs/heads/${branch}`;
+    const repoHead = headState(repo);
+    const refFile = path.join(dirs.commonDir, headRefName);
+    const indexFile = path.join(dirs.commonDir, "index");
+    const okPreconditions =
+      Boolean(baseRefSha) &&
+      (!createBranch || !fs.existsSync(refFile)) &&
+      repoHead.sha.toLowerCase() === baseRefSha &&
+      fs.existsSync(indexFile) &&
+      !fs.existsSync(worktreePath);
+    if (okPreconditions) {
+      const entries = collectTreeEntries(dirs.commonDir, baseRefSha);
+      if (entries) {
+        fs.mkdirSync(worktreePath, { recursive: true });
+        for (const e of entries) {
+          const dest = path.join(worktreePath, ...e.rel.split("/"));
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          if (e.mode === "160000") {
+            fs.mkdirSync(dest, { recursive: true });
+          } else if (e.mode === "120000") {
+            const obj = readLooseObject(dirs.commonDir, e.sha);
+            if (!obj) break;
+            fs.symlinkSync(obj.body.toString("utf8"), dest);
+          } else {
+            fs.writeFileSync(
+              dest,
+              readLooseObject(dirs.commonDir, e.sha)!.body
+            );
+          }
+        }
+        const metaBase = path.join(dirs.commonDir, "worktrees");
+        const baseId =
+          path.basename(worktreePath).replace(/[^A-Za-z0-9._-]/g, "-") || "wt";
+        let metaDir = path.join(metaBase, baseId);
+        let seq = 1;
+        while (fs.existsSync(metaDir)) {
+          metaDir = path.join(metaBase, `${baseId}-${seq++}`);
+        }
+        fs.mkdirSync(metaDir, { recursive: true });
+        fs.writeFileSync(path.join(metaDir, "HEAD"), `ref: ${headRefName}\n`);
+        fs.writeFileSync(path.join(metaDir, "commondir"), "../..\n");
+        fs.writeFileSync(
+          path.join(metaDir, "gitdir"),
+          `${fwd(path.join(worktreePath, ".git"))}\n`
+        );
+        fs.copyFileSync(indexFile, path.join(metaDir, "index"));
+        fs.writeFileSync(
+          path.join(worktreePath, ".git"),
+          `gitdir: ${fwd(metaDir)}\n`
+        );
+        if (createBranch) {
+          fs.mkdirSync(path.dirname(refFile), { recursive: true });
+          fs.writeFileSync(refFile, `${baseRefSha}\n`);
+        }
+        return;
+      }
+    }
+  }
+  git(
+    repo,
+    createBranch
+      ? ["worktree", "add", "-b", branch, "--", worktreePath, baseRef]
+      : ["worktree", "add", "--", worktreePath, branch]
+  );
 }
 
 interface OwnedWorktreeFixture {
@@ -235,7 +516,7 @@ function addOwnedWorktree(
 ): OwnedWorktreeFixture {
   const worktreePath = path.join(worktreesDir, dirName);
   const baseRef = opts?.baseRef ?? "refs/heads/main";
-  git(repo, ["worktree", "add", "-b", branch, "--", worktreePath, baseRef]);
+  createLinkedWorktree(repo, worktreePath, branch, { baseRef });
   const record = wtLib.upsertWorktreeRecord({
     path: worktreePath,
     repositoryPath: repo,
@@ -328,13 +609,75 @@ function snapshotWorktreeTree(root: string): Record<string, string> {
 
 function headState(cwd: string): { code: number; sha: string; symref: string } {
   if (!fs.existsSync(cwd)) return { code: -1, sha: "", symref: "" };
-  const rev = gitResult(cwd, ["rev-parse", "HEAD"]);
-  const sym = gitResult(cwd, ["symbolic-ref", "-q", "HEAD"]);
-  return {
-    code: rev.code,
-    sha: rev.code === 0 ? rev.stdout.trim() : "",
-    symref: sym.code === 0 ? sym.stdout.trim() : "",
-  };
+  const dirs = resolveGitDirs(cwd);
+  if (!dirs) return { code: 128, sha: "", symref: "" };
+  const raw = readTextOrNull(path.join(dirs.gitDir, "HEAD"));
+  if (raw === null) return { code: 128, sha: "", symref: "" };
+  const text = raw.trim();
+  if (text.startsWith("ref:")) {
+    const symref = text.slice("ref:".length).trim();
+    const sha = resolveRefSha(dirs.commonDir, dirs.gitDir, symref);
+    return { code: sha ? 0 : 128, sha, symref };
+  }
+  const sha = /^[0-9a-f]{40,64}$/i.test(text) ? text.toLowerCase() : "";
+  return { code: sha ? 0 : 128, sha, symref: "" };
+}
+
+/**
+ * Pure-fs equivalent of `git worktree list --porcelain` identity/HEAD/lock state
+ * for ground-truth before/after equality (zero git spawns).
+ */
+function worktreeRegistrationSnapshot(sourceRepo: string): Array<{
+  path: string;
+  head: string | null;
+  locked: string | null;
+  gitdir: string | null;
+}> {
+  const dirs = resolveGitDirs(sourceRepo);
+  if (!dirs) return [];
+  const mainPath =
+    path.basename(dirs.commonDir).toLowerCase() === ".git"
+      ? path.dirname(dirs.commonDir)
+      : sourceRepo;
+  const out: Array<{
+    path: string;
+    head: string | null;
+    locked: string | null;
+    gitdir: string | null;
+  }> = [
+    {
+      path: norm(mainPath),
+      head: readTextOrNull(path.join(dirs.gitDir, "HEAD"))?.trim() ?? null,
+      locked: null,
+      gitdir: null,
+    },
+  ];
+  const wtMetaRoot = path.join(dirs.commonDir, "worktrees");
+  if (fs.existsSync(wtMetaRoot)) {
+    const names = fs
+      .readdirSync(wtMetaRoot, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+    for (const name of names) {
+      const meta = path.join(wtMetaRoot, name);
+      const gitdirRaw = readTextOrNull(path.join(meta, "gitdir"));
+      const gitdir = gitdirRaw !== null ? gitdirRaw.trim() : null;
+      const absGitfile = gitdir
+        ? path.isAbsolute(gitdir)
+          ? gitdir
+          : path.resolve(meta, gitdir)
+        : "";
+      const wtPath = absGitfile.replace(/[\\/]\.git$/i, "");
+      out.push({
+        path: norm(wtPath || meta),
+        head: readTextOrNull(path.join(meta, "HEAD"))?.trim() ?? null,
+        locked: readTextOrNull(path.join(meta, "locked")),
+        gitdir,
+      });
+    }
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
 function porcelainWorktreePaths(stdout: string): string[] {
@@ -344,55 +687,42 @@ function porcelainWorktreePaths(stdout: string): string[] {
     .map((line) => norm(line.slice("worktree ".length)));
 }
 
-function statusSignature(cwd: string): { code: number; stdout: string } {
-  if (!fs.existsSync(cwd)) return { code: -1, stdout: "" };
-  const r = gitResult(cwd, [
-    "status",
-    "--porcelain=v1",
-    "--untracked-files=all",
-    "--ignored",
-  ]);
-  return { code: r.code, stdout: r.stdout };
-}
-
 function assertNoForbiddenGitOps(
   calls: ReadonlyArray<{ args: string[] }>,
   opts: { requireNoRemoval: boolean }
 ): void {
+  const violations: string[] = [];
   for (const c of calls) {
-    expect(
-      c.args,
-      `argv must never contain --force: ${c.args.join(" ")}`
-    ).not.toContain("--force");
-    expect(
-      c.args,
-      `argv must never contain -f: ${c.args.join(" ")}`
-    ).not.toContain("-f");
-    expect(
-      c.args[0] === "branch" && c.args.includes("-D"),
-      `never force-delete branches (-D): ${c.args.join(" ")}`
-    ).toBe(false);
+    if (c.args.includes("--force")) {
+      violations.push(`argv must never contain --force: ${c.args.join(" ")}`);
+    }
+    if (c.args.includes("-f")) {
+      violations.push(`argv must never contain -f: ${c.args.join(" ")}`);
+    }
+    if (c.args[0] === "branch" && c.args.includes("-D")) {
+      violations.push(`never force-delete branches (-D): ${c.args.join(" ")}`);
+    }
   }
   if (opts.requireNoRemoval) {
-    const worktreeRemoves = calls.filter(
-      (c) => c.args[0] === "worktree" && c.args[1] === "remove"
-    );
-    expect(
-      worktreeRemoves.map((c) => c.args),
-      "refusal must never call git worktree remove"
-    ).toEqual([]);
-    const branchDeletes = calls.filter(
-      (c) =>
+    for (const c of calls) {
+      if (c.args[0] === "worktree" && c.args[1] === "remove") {
+        violations.push(
+          `refusal must never call git worktree remove: ${c.args.join(" ")}`
+        );
+      }
+      if (
         c.args[0] === "branch" &&
         c.args.some(
           (a) => a === "-d" || a === "--delete" || a === "--delete-force"
         )
-    );
-    expect(
-      branchDeletes.map((c) => c.args),
-      "refusal must never delete branches"
-    ).toEqual([]);
+      ) {
+        violations.push(
+          `refusal must never delete branches: ${c.args.join(" ")}`
+        );
+      }
+    }
   }
+  expect(violations, violations.join("\n")).toEqual([]);
 }
 
 function expectFsRmSpiesUnused(): void {
@@ -415,16 +745,10 @@ async function expectRefused(exp: RefusalExpectation): Promise<unknown> {
   const dirExistsBefore = fs.existsSync(exp.worktreePath);
   const treeBefore = snapshotWorktreeTree(exp.worktreePath);
   const headBefore = headState(exp.worktreePath);
-  const statusBefore = statusSignature(exp.worktreePath);
-  const porcelainBefore = gitResult(exp.sourceRepo, [
-    "worktree",
-    "list",
-    "--porcelain",
-  ]);
-  expect(porcelainBefore.code).toBe(0);
-  const listedBefore = porcelainWorktreePaths(porcelainBefore.stdout);
+  const regBefore = worktreeRegistrationSnapshot(exp.sourceRepo);
+  const listedPathsBefore = regBefore.map((r) => r.path);
   if (exp.mustBeListed !== false) {
-    expect(listedBefore).toContain(norm(exp.worktreePath));
+    expect(listedPathsBefore).toContain(norm(exp.worktreePath));
   }
   const dbBefore = getWorktreeDbRows();
   const sessionsBefore = getSessionRefRows();
@@ -460,26 +784,31 @@ async function expectRefused(exp: RefusalExpectation): Promise<unknown> {
     expect(String(json.error ?? "")).toMatch(exp.expectedError);
   }
 
-  // Directory still present and every file byte/link target identical.
+  // Directory still present and every tracked/untracked/ignored file byte and
+  // symlink target identical, gitfile bytes identical, and HEAD/ref identical.
   expect(fs.existsSync(exp.worktreePath)).toBe(dirExistsBefore);
   expect(snapshotWorktreeTree(exp.worktreePath)).toEqual(treeBefore);
-  // Identical `git rev-parse HEAD` state (also identical unborn/failed state).
   expect(headState(exp.worktreePath)).toEqual(headBefore);
-  if (headBefore.code === 0) {
-    expect(git(exp.worktreePath, ["rev-parse", "HEAD"])).toBe(headBefore.sha);
-  }
-  // Staged/unstaged/untracked/ignored sets unchanged and still listed by git.
-  expect(statusSignature(exp.worktreePath)).toEqual(statusBefore);
-  const porcelainAfter = gitResult(exp.sourceRepo, [
-    "worktree",
-    "list",
-    "--porcelain",
+  // Refusal never mutates the index or working tree through git either.
+  const forbiddenMutatingGit = new Set([
+    "add",
+    "rm",
+    "reset",
+    "checkout",
+    "restore",
+    "switch",
+    "clean",
+    "stash",
+    "commit",
+    "update-index",
+    "read-tree",
   ]);
-  expect(porcelainAfter).toEqual(porcelainBefore);
+  expect(
+    windowCalls.filter((c) => forbiddenMutatingGit.has(c.args[0]))
+  ).toEqual([]);
+  expect(worktreeRegistrationSnapshot(exp.sourceRepo)).toEqual(regBefore);
   if (exp.mustBeListed !== false) {
-    expect(porcelainWorktreePaths(porcelainAfter.stdout)).toContain(
-      norm(exp.worktreePath)
-    );
+    expect(regBefore.map((r) => r.path)).toContain(norm(exp.worktreePath));
   }
   expect(getWorktreeDbRows()).toEqual(dbBefore);
   expect(getSessionRefRows()).toEqual(sessionsBefore);
@@ -512,6 +841,19 @@ beforeAll(async () => {
   process.env.GIT_CONFIG_GLOBAL = emptyGitConfig;
   process.env.GIT_CONFIG_NOSYSTEM = "1";
   process.env.GIT_TERMINAL_PROMPT = "0";
+  // Prefer mingw64/bin/git.exe directly over Git for Windows' cmd/git.exe wrapper
+  // (when cmd/ precedes it on PATH) to avoid double process creation per spawn.
+  if (isWindows()) {
+    const execPath = execFileSync("git", ["--exec-path"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+    const realGitBinDir = path.resolve(execPath, "..", "..", "bin");
+    if (fs.existsSync(path.join(realGitBinDir, "git.exe"))) {
+      process.env.PATH =
+        realGitBinDir + path.delimiter + (process.env.PATH ?? "");
+    }
+  }
 
   // Probe real filesystem link capabilities (Windows symlink privilege vs junction).
   const probeDir = path.join(rootBase, "link-probe");
@@ -536,12 +878,6 @@ beforeAll(async () => {
   } catch {
     canLinkDir = false;
   }
-  await fs.promises.rm(probeDir, {
-    recursive: true,
-    force: true,
-    maxRetries: 5,
-  });
-
   const database = new Database(":memory:");
   database.pragma("foreign_keys = ON");
   createSchema(database);
@@ -552,12 +888,233 @@ beforeAll(async () => {
   worktreesApi = await import("@/app/api/worktrees/route");
 
   worktreesDir = path.resolve(wtLib.getWorktreesDir());
+  trashDir = path.join(rootBase, "after-each-trash");
+  fs.mkdirSync(trashDir, { recursive: true });
   const expectedWorktreesDir = path.resolve(fakeHome, ".stoa", "worktrees");
   if (worktreesDir !== expectedWorktreesDir) {
     throw new Error(
       `Refusing to run worktree tests outside temp home: ${worktreesDir} !== ${expectedWorktreesDir}`
     );
   }
+
+  // Build one tiny template repository ONCE (~3 git spawns total) and clone it
+  // per test via fs.cpSync (zero git spawns per test). Plain `git init` repos have
+  // no absolute self-paths inside `.git`, so each copy is a fully independent repo.
+  templateDir = path.join(rootBase, "template-repo");
+  fs.mkdirSync(templateDir, { recursive: true });
+  git(templateDir, ["init", "-q", "-b", "main"]);
+  // Sample hooks are unused (core.hooksPath points at emptyHooksDir); dropping
+  // them from the template keeps per-test copies and cleanups tiny.
+  fs.rmSync(path.join(templateDir, ".git", "hooks"), {
+    recursive: true,
+    force: true,
+  });
+  fs.appendFileSync(
+    path.join(templateDir, ".git", "config"),
+    [
+      "",
+      "[user]",
+      "\tname = Stoa Matrix Acceptance",
+      "\temail = wt-matrix@example.invalid",
+      "[commit]",
+      "\tgpgsign = false",
+      "[tag]",
+      "\tgpgsign = false",
+      "[core]",
+      "\tautocrlf = false",
+      `\thooksPath = ${fwd(emptyHooksDir)}`,
+      "",
+    ].join("\n")
+  );
+  fs.writeFileSync(
+    path.join(templateDir, "canary-base.txt"),
+    "base canary bytes v1\n"
+  );
+  fs.writeFileSync(
+    path.join(templateDir, ".gitignore"),
+    "*.log\nnode_modules/\n"
+  );
+  fs.mkdirSync(path.join(templateDir, "src"), { recursive: true });
+  fs.writeFileSync(
+    path.join(templateDir, "src", "keep.ts"),
+    "export const keep = true;\n"
+  );
+  git(templateDir, [
+    "add",
+    "--",
+    ".gitignore",
+    "canary-base.txt",
+    "src/keep.ts",
+  ]);
+  git(templateDir, ["commit", "-q", "-m", "base commit"]);
+  // Lets `git symbolic-ref refs/remotes/origin/HEAD` resolve `origin/HEAD` to
+  // `main` in one git call instead of falling back to extra `rev-parse` probes.
+  fs.mkdirSync(path.join(templateDir, ".git", "refs", "remotes", "origin"), {
+    recursive: true,
+  });
+  fs.writeFileSync(
+    path.join(templateDir, ".git", "refs", "remotes", "origin", "HEAD"),
+    "ref: refs/remotes/origin/main\n"
+  );
+
+  // Dual-base template (main at C1, master at C0 != C1) and a pre-built
+  // outer-repo-with-submodule template built once, concurrently.
+  dualBaseTemplateDir = path.join(rootBase, "template-dual-base");
+  templateSubOuterDir = path.join(rootBase, "template-sub-outer");
+  const subOriginDir = path.join(rootBase, "submodule-origin-src");
+  fs.cpSync(templateDir, dualBaseTemplateDir, { recursive: true });
+  fs.cpSync(templateDir, templateSubOuterDir, { recursive: true });
+  fs.cpSync(templateDir, subOriginDir, { recursive: true });
+  const c0 = headState(dualBaseTemplateDir).sha;
+
+  fs.writeFileSync(path.join(dualBaseTemplateDir, "second-main.txt"), "c1\n");
+  fs.writeFileSync(
+    path.join(subOriginDir, "sub-marker.txt"),
+    "submodule data\n"
+  );
+
+  await Promise.all([
+    (async () => {
+      await gitAsync(dualBaseTemplateDir, ["add", "--", "second-main.txt"]);
+      await gitAsync(dualBaseTemplateDir, [
+        "commit",
+        "-q",
+        "-m",
+        "second main commit",
+      ]);
+      fs.writeFileSync(
+        path.join(dualBaseTemplateDir, ".git", "refs", "heads", "master"),
+        `${c0}\n`
+      );
+    })(),
+    (async () => {
+      await gitAsync(subOriginDir, ["add", "--", "sub-marker.txt"]);
+      await gitAsync(subOriginDir, ["commit", "-q", "-m", "submodule commit"]);
+      const subSha = headState(subOriginDir).sha;
+      subOriginRepoDir = subOriginDir;
+      subOriginSha = subSha;
+      // Commit .gitmodules + gitlink entry directly in index (no `submodule add`
+      // clone fan-out); submodule initialized once below in a template copy.
+      fs.writeFileSync(
+        path.join(templateSubOuterDir, ".gitmodules"),
+        `[submodule "vendor/sub"]\n\tpath = vendor/sub\n\turl = ${fwd(subOriginDir)}\n`
+      );
+      fs.appendFileSync(
+        path.join(templateSubOuterDir, ".git", "config"),
+        `\n[submodule "vendor/sub"]\n\turl = ${fwd(subOriginDir)}\n\tactive = true\n`
+      );
+      fs.mkdirSync(path.join(templateSubOuterDir, "vendor", "sub"), {
+        recursive: true,
+      });
+      await gitAsync(templateSubOuterDir, [
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${subSha},vendor/sub`,
+      ]);
+      await gitAsync(templateSubOuterDir, ["add", "--", ".gitmodules"]);
+      await gitAsync(templateSubOuterDir, [
+        "commit",
+        "-q",
+        "-m",
+        "add submodule to main",
+      ]);
+    })(),
+    (async () => {
+      // Pre-tracked seed files let tests commit modifications with a single
+      // `git commit -am` instead of separate `git add` + `git commit` spawns.
+      templateExtrasDir = path.join(rootBase, "template-extras");
+      fs.cpSync(templateDir, templateExtrasDir, { recursive: true });
+      for (const f of [
+        "ahead-one.txt",
+        "ahead-two.txt",
+        "behind-one.txt",
+        "unmerged.txt",
+        "feature-deliverable.txt",
+        "main-advance.txt",
+      ]) {
+        fs.writeFileSync(path.join(templateExtrasDir, f), "seed\n");
+      }
+      await gitAsync(templateExtrasDir, ["add", "--", "."]);
+      await gitAsync(templateExtrasDir, [
+        "commit",
+        "-q",
+        "-m",
+        "seed tracked extras",
+      ]);
+    })(),
+  ]);
+  dualBaseMasterSha = c0.toLowerCase();
+
+  // Verify pure-fs HEAD / registration snapshots and fast linked worktrees
+  // against real git output once before the suite relies on them.
+  const probeRepo = makeRepo("fs-helper-probe", rootBase);
+  const probeWtPath = path.join(rootBase, "fs-helper-probe-wt");
+  createLinkedWorktree(probeRepo, probeWtPath, "feature/fs-helper-probe");
+  try {
+    const [headSha, headSymref, cleanStatus, realPorcelain] = await Promise.all(
+      [
+        gitAsync(probeWtPath, ["rev-parse", "HEAD"]),
+        gitAsync(probeWtPath, ["symbolic-ref", "-q", "HEAD"]),
+        gitResultAsync(probeWtPath, [
+          "status",
+          "--porcelain=v1",
+          "--untracked-files=all",
+          "--ignored",
+        ]),
+        gitAsync(probeRepo, ["worktree", "list", "--porcelain"]),
+      ]
+    );
+    expect(headState(probeWtPath)).toEqual({
+      code: 0,
+      sha: headSha,
+      symref: headSymref,
+    });
+    expect(cleanStatus.stdout).toBe("");
+    expect(porcelainWorktreePaths(realPorcelain)).toEqual(
+      expect.arrayContaining([norm(probeRepo), norm(probeWtPath)])
+    );
+    expect(worktreeRegistrationSnapshot(probeRepo).map((r) => r.path)).toEqual(
+      expect.arrayContaining([norm(probeRepo), norm(probeWtPath)])
+    );
+    const probeGitDir = resolveCommonGitDir(probeWtPath);
+    fs.writeFileSync(path.join(probeGitDir, "HEAD"), `${headSha}\n`);
+    expect(headState(probeWtPath).symref).toBe("");
+    const detachedOut = await gitAsync(probeWtPath, ["rev-parse", "HEAD"]);
+    expect(headState(probeWtPath).sha).toBe(detachedOut);
+    fs.writeFileSync(
+      path.join(probeGitDir, "HEAD"),
+      "ref: refs/heads/unborn-probe\n"
+    );
+    expect(headState(probeWtPath).code).not.toBe(0);
+    const [unbornSym, unbornRev] = await Promise.all([
+      gitAsync(probeWtPath, ["symbolic-ref", "-q", "HEAD"]),
+      gitResultAsync(probeWtPath, ["rev-parse", "--verify", "HEAD"]),
+    ]);
+    expect(unbornSym).toBe("refs/heads/unborn-probe");
+    expect(unbornRev.code).not.toBe(0);
+    fs.writeFileSync(
+      path.join(probeGitDir, "HEAD"),
+      "ref: refs/heads/feature/fs-helper-probe\n"
+    );
+    await gitAsync(probeRepo, ["worktree", "remove", "--", probeWtPath]);
+  } finally {
+    if (fs.existsSync(probeWtPath)) {
+      git(probeWtPath, [
+        "symbolic-ref",
+        "HEAD",
+        "refs/heads/feature/fs-helper-probe",
+      ]);
+      git(probeRepo, ["worktree", "remove", "--", probeWtPath]);
+    }
+  }
+  fs.rmSync(probeRepo, { recursive: true, force: true });
+
+  await fs.promises.rm(probeDir, {
+    recursive: true,
+    force: true,
+    maxRetries: 5,
+  });
 }, TEST_TIMEOUT);
 
 afterAll(async () => {
@@ -576,6 +1133,7 @@ afterAll(async () => {
   restoreEnvVar("GIT_CONFIG_GLOBAL");
   restoreEnvVar("GIT_CONFIG_NOSYSTEM");
   restoreEnvVar("GIT_TERMINAL_PROMPT");
+  restoreEnvVar("PATH");
   if (rootBase) {
     await savedRms.promisesRm.call(fs.promises, rootBase, {
       recursive: true,
@@ -590,12 +1148,6 @@ beforeEach(async () => {
   vi.restoreAllMocks();
   gitSeam.interceptor = null;
   gitSeam.calls.length = 0;
-  await savedRms.promisesRm.call(fs.promises, worktreesDir, {
-    recursive: true,
-    force: true,
-    maxRetries: 10,
-    retryDelay: 100,
-  });
   fs.mkdirSync(worktreesDir, { recursive: true });
   caseRoot = fs.realpathSync(fs.mkdtempSync(path.join(rootBase, "case-")));
   holder.db.exec(
@@ -618,24 +1170,24 @@ afterEach(async () => {
   vi.restoreAllMocks();
   gitSeam.interceptor = null;
   gitSeam.calls.length = 0;
-  if (caseRoot) {
-    await savedRms.promisesRm
-      .call(fs.promises, caseRoot, {
-        recursive: true,
-        force: true,
-        maxRetries: 10,
-        retryDelay: 100,
-      })
-      .catch(() => undefined);
+  // O(1) directory renames out of the way per test instead of ~60 sequential
+  // recursive Windows rm walks; everything lands under rootBase and is removed
+  // in one pass by afterAll.
+  const moves: Array<[string, string]> = [];
+  if (caseRoot && fs.existsSync(caseRoot)) {
+    moves.push([caseRoot, path.join(trashDir, path.basename(caseRoot))]);
   }
-  await savedRms.promisesRm
-    .call(fs.promises, worktreesDir, {
-      recursive: true,
-      force: true,
-      maxRetries: 10,
-      retryDelay: 100,
-    })
-    .catch(() => undefined);
+  if (fs.existsSync(worktreesDir)) {
+    moves.push([worktreesDir, path.join(trashDir, `wt-trash-${trashSeq++}`)]);
+  }
+  for (const [src, dst] of moves) {
+    try {
+      fs.renameSync(src, dst);
+    } catch {
+      // Leave in place; afterAll recursive rm handles it.
+    }
+  }
+  fs.mkdirSync(worktreesDir, { recursive: true });
 }, TEST_TIMEOUT);
 
 interface WorktreeRow {
@@ -684,15 +1236,7 @@ describe("GET /api/worktrees display and live git ground truth", () => {
 
       // External worktree under the Stoa root with owned=0 DB row, unreferenced.
       const extPath = path.join(worktreesDir, "shape-external");
-      git(repo, [
-        "worktree",
-        "add",
-        "-b",
-        "feature/shape-external",
-        "--",
-        extPath,
-        "refs/heads/main",
-      ]);
+      createLinkedWorktree(repo, extPath, "feature/shape-external");
       wtLib.upsertWorktreeRecord({
         path: extPath,
         repositoryPath: repo,
@@ -767,42 +1311,77 @@ describe("GET /api/worktrees display and live git ground truth", () => {
       fs.mkdirSync(originBare, { recursive: true });
       git(originBare, ["init", "--bare", "-b", "main"]);
 
-      const repoAlpha = makeRepo("a-alpha-repo");
-      git(repoAlpha, ["remote", "add", "origin", originBare]);
-      git(repoAlpha, ["config", "core.hooksPath", emptyHooksDir]);
-      git(repoAlpha, ["push", "-u", "origin", "main"]);
-      git(repoAlpha, ["fetch", "origin", "main"]);
+      const repoAlpha = makeRepo("a-alpha-repo", caseRoot, templateExtrasDir);
+      await gitAsync(repoAlpha, ["remote", "add", "origin", originBare]);
+      // Seed refs/remotes/origin/main at base commit directly (exact loose ref
+      // git fetch/push writes) without spawning push/receive-pack helpers.
+      const originMainRefFile = path.join(
+        repoAlpha,
+        ".git",
+        "refs",
+        "remotes",
+        "origin",
+        "main"
+      );
+      fs.mkdirSync(path.dirname(originMainRefFile), { recursive: true });
+      fs.writeFileSync(originMainRefFile, `${headState(repoAlpha).sha}\n`);
 
       const attachedWt = addOwnedWorktree(
         repoAlpha,
         "alpha-attached-wt",
         "feature/alpha-attached"
       );
-      // Compare against origin/main so ahead/behind are non-zero on both sides.
-      git(attachedWt.worktreePath, [
-        "branch",
-        "--set-upstream-to=origin/main",
-        "feature/alpha-attached",
+      // Point feature/alpha-attached upstream at origin/main via direct config
+      // append (avoids rewriting .git/config while commits read it on Windows).
+      fs.appendFileSync(
+        path.join(repoAlpha, ".git", "config"),
+        [
+          "",
+          '[branch "feature/alpha-attached"]',
+          "\tremote = origin",
+          "\tmerge = refs/heads/main",
+          "",
+        ].join("\n")
+      );
+      // Branch-ahead commits and main-ahead commit touch separate indexes and
+      // separate branch refs -> run the two commit chains concurrently.
+      await Promise.all([
+        (async () => {
+          // Compare against origin/main so ahead/behind are non-zero on both sides.
+          fs.writeFileSync(
+            path.join(attachedWt.worktreePath, "ahead-one.txt"),
+            "one\n"
+          );
+          await gitAsync(attachedWt.worktreePath, [
+            "commit",
+            "-q",
+            "-am",
+            "ahead 1",
+          ]);
+          fs.writeFileSync(
+            path.join(attachedWt.worktreePath, "ahead-two.txt"),
+            "two\n"
+          );
+          await gitAsync(attachedWt.worktreePath, [
+            "commit",
+            "-q",
+            "-am",
+            "ahead 2",
+          ]);
+        })(),
+        (async () => {
+          // Advance origin/main by one commit not in the worktree -> behind = 1.
+          fs.writeFileSync(path.join(repoAlpha, "behind-one.txt"), "behind\n");
+          await gitAsync(repoAlpha, [
+            "commit",
+            "-q",
+            "-am",
+            "base moves ahead",
+          ]);
+          // Advance origin/main remote-tracking ref to new main tip (as fetch would).
+          fs.writeFileSync(originMainRefFile, `${headState(repoAlpha).sha}\n`);
+        })(),
       ]);
-      fs.writeFileSync(
-        path.join(attachedWt.worktreePath, "ahead-one.txt"),
-        "one\n"
-      );
-      git(attachedWt.worktreePath, ["add", "--", "ahead-one.txt"]);
-      git(attachedWt.worktreePath, ["commit", "-m", "ahead 1"]);
-      fs.writeFileSync(
-        path.join(attachedWt.worktreePath, "ahead-two.txt"),
-        "two\n"
-      );
-      git(attachedWt.worktreePath, ["add", "--", "ahead-two.txt"]);
-      git(attachedWt.worktreePath, ["commit", "-m", "ahead 2"]);
-
-      // Advance origin/main by one commit not in the worktree -> behind = 1.
-      fs.writeFileSync(path.join(repoAlpha, "behind-one.txt"), "behind\n");
-      git(repoAlpha, ["add", "--", "behind-one.txt"]);
-      git(repoAlpha, ["commit", "-m", "base moves ahead"]);
-      git(repoAlpha, ["push", "origin", "main"]);
-      git(repoAlpha, ["fetch", "origin", "main"]);
 
       // Dirty: unstaged tracked edit + staged new file + untracked file.
       fs.writeFileSync(
@@ -813,7 +1392,11 @@ describe("GET /api/worktrees display and live git ground truth", () => {
         path.join(attachedWt.worktreePath, "staged-canary.txt"),
         "staged\n"
       );
-      git(attachedWt.worktreePath, ["add", "--", "staged-canary.txt"]);
+      await gitAsync(attachedWt.worktreePath, [
+        "add",
+        "--",
+        "staged-canary.txt",
+      ]);
       fs.writeFileSync(
         path.join(attachedWt.worktreePath, "untracked-canary.txt"),
         "untracked\n"
@@ -841,29 +1424,30 @@ describe("GET /api/worktrees display and live git ground truth", () => {
         "feature/alpha-orphan"
       );
 
-      // Subprocess ground truth for ahead/behind/dirty.
-      const revCount = git(attachedWt.worktreePath, [
-        "rev-list",
-        "--left-right",
-        "--count",
-        "HEAD...@{upstream}",
-      ])
-        .split(/\s+/)
-        .map(Number);
+      // Subprocess ground truth for ahead/behind/dirty (run concurrently).
+      const [revCountOut, dirtyStatusOut, orphanCleanStatus] =
+        await Promise.all([
+          gitAsync(attachedWt.worktreePath, [
+            "rev-list",
+            "--left-right",
+            "--count",
+            "HEAD...@{upstream}",
+          ]),
+          gitAsync(attachedWt.worktreePath, ["status", "--porcelain=v1"]),
+          gitAsync(orphanZ.worktreePath, [
+            "status",
+            "--porcelain=v1",
+            "--ignored",
+            "--untracked-files=all",
+          ]),
+        ]);
+      const revCount = revCountOut.split(/\s+/).map(Number);
       const expectedAhead = revCount[0];
       const expectedBehind = revCount[1];
       expect(expectedAhead).toBe(2);
       expect(expectedBehind).toBe(1);
-      const groundTruthDirty =
-        git(attachedWt.worktreePath, ["status", "--porcelain=v1"]).trim()
-          .length > 0;
+      const groundTruthDirty = dirtyStatusOut.trim().length > 0;
       expect(groundTruthDirty).toBe(true);
-      const orphanCleanStatus = git(orphanZ.worktreePath, [
-        "status",
-        "--porcelain=v1",
-        "--ignored",
-        "--untracked-files=all",
-      ]);
       expect(orphanCleanStatus).toBe("");
 
       const rows = await getWorktreesHttp();
@@ -1011,15 +1595,7 @@ describe("DELETE confirmation envelope and ownership/session fences", () => {
     async () => {
       const repo = makeRepo("no-record-repo");
       const wtPath = path.join(worktreesDir, "unrecorded-wt");
-      git(repo, [
-        "worktree",
-        "add",
-        "-b",
-        "feature/unrecorded-wt",
-        "--",
-        wtPath,
-        "refs/heads/main",
-      ]);
+      createLinkedWorktree(repo, wtPath, "feature/unrecorded-wt");
       await expectRefused({
         body: { path: wtPath, confirm: true, confirmation: wtPath },
         worktreePath: wtPath,
@@ -1035,15 +1611,7 @@ describe("DELETE confirmation envelope and ownership/session fences", () => {
     async () => {
       const repo = makeRepo("outside-root-repo");
       const outsideWt = path.join(caseRoot, "outside-stoa-root-wt");
-      git(repo, [
-        "worktree",
-        "add",
-        "-b",
-        "feature/outside-root",
-        "--",
-        outsideWt,
-        "refs/heads/main",
-      ]);
+      createLinkedWorktree(repo, outsideWt, "feature/outside-root");
       holder.db
         .prepare(
           `INSERT INTO worktrees
@@ -1131,9 +1699,7 @@ describe("DELETE confirmation envelope and ownership/session fences", () => {
         expectedStatus: 400,
         expectedError: /gitfile|main repository checkout/i,
       });
-      expect(git(innerMain, ["branch", "--list", "main"]).trim()).toContain(
-        "main"
-      );
+      expect(headState(innerMain).symref).toBe("refs/heads/main");
     },
     TEST_TIMEOUT
   );
@@ -1272,7 +1838,7 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
         expectedStatus: 409,
         expectedError: /modified, untracked, or ignored files/i,
       });
-      expect(git(wt.worktreePath, ["diff", "--name-only"])).toBe(
+      expect(await gitAsync(wt.worktreePath, ["diff", "--name-only"])).toBe(
         "canary-base.txt"
       );
     },
@@ -1288,8 +1854,11 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
         path.join(wt.worktreePath, "canary-base.txt"),
         "STAGED CANARY BYTES\n"
       );
-      git(wt.worktreePath, ["add", "--", "canary-base.txt"]);
-      const stagedPatchBefore = git(wt.worktreePath, ["diff", "--cached"]);
+      await gitAsync(wt.worktreePath, ["add", "--", "canary-base.txt"]);
+      const stagedPatchBefore = await gitAsync(wt.worktreePath, [
+        "diff",
+        "--cached",
+      ]);
       await expectRefused({
         body: {
           path: wt.worktreePath,
@@ -1300,7 +1869,7 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
         sourceRepo: repo,
         expectedStatus: 409,
       });
-      expect(git(wt.worktreePath, ["diff", "--cached"])).toBe(
+      expect(await gitAsync(wt.worktreePath, ["diff", "--cached"])).toBe(
         stagedPatchBefore
       );
     },
@@ -1352,7 +1921,7 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
       fs.mkdirSync(nestedDir, { recursive: true });
       const nestedFile = path.join(nestedDir, "canary-untracked.txt");
       fs.writeFileSync(nestedFile, "deep untracked canary\n");
-      const allStatus = git(wt.worktreePath, [
+      const allStatus = await gitAsync(wt.worktreePath, [
         "status",
         "--porcelain=v1",
         "--untracked-files=all",
@@ -1386,7 +1955,9 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
         "IGNORED LOG SECRET CANARY\n"
       );
       // Sanity: without --ignored the worktree looks completely clean.
-      expect(git(wt.worktreePath, ["status", "--porcelain=v1"])).toBe("");
+      expect(
+        await gitAsync(wt.worktreePath, ["status", "--porcelain=v1"])
+      ).toBe("");
       await expectRefused({
         body: {
           path: wt.worktreePath,
@@ -1419,14 +1990,11 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
       );
       const inner = path.join(wt.worktreePath, "embedded-inner-repo");
       fs.mkdirSync(inner, { recursive: true });
-      git(inner, ["init", "-b", "main"]);
-      configureRepo(inner);
+      fs.cpSync(templateDir, inner, { recursive: true });
       fs.writeFileSync(
         path.join(inner, "inner-canary.txt"),
         "inner repo work\n"
       );
-      git(inner, ["add", "--", "inner-canary.txt"]);
-      git(inner, ["commit", "-m", "inner commit"]);
       fs.writeFileSync(
         path.join(inner, "inner-wip.txt"),
         "uncommitted inner\n"
@@ -1454,37 +2022,57 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
   it(
     "refuses a clean initialized submodule whose .git is a FILE (tree walker .git file check)",
     async () => {
-      const subSrc = makeRepo("submodule-source");
-      fs.writeFileSync(path.join(subSrc, "sub-marker.txt"), "submodule data\n");
-      git(subSrc, ["add", "--", "sub-marker.txt"]);
-      git(subSrc, ["commit", "-m", "submodule commit"]);
-
-      const repo = makeRepo("submodule-outer");
-      git(repo, [
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        subSrc,
-        "vendor/sub",
-      ]);
-      git(repo, ["commit", "-m", "add submodule to main"]);
-
+      const repo = makeRepo("submodule-outer", caseRoot, templateSubOuterDir);
       const wt = addOwnedWorktree(repo, "submodule-wt", "feature/submodule-wt");
-      git(wt.worktreePath, [
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "update",
-        "--init",
-      ]);
+      // Materialize the initialized submodule via pure fs (same on-disk layout
+      // `git submodule update --init` produces in a linked worktree): gitdir at
+      // worktrees/<id>/modules/vendor/sub (objects/refs/index from subOrigin),
+      // detached HEAD at subOriginSha, working tree files, and .git gitfile.
+      const wtDirs = resolveGitDirs(wt.worktreePath);
+      expect(wtDirs).not.toBeNull();
+      const subModuleDest = path.join(
+        wtDirs!.gitDir,
+        "modules",
+        "vendor",
+        "sub"
+      );
+      fs.cpSync(path.join(subOriginRepoDir, ".git"), subModuleDest, {
+        recursive: true,
+      });
+      const dstSubTree = path.join(wt.worktreePath, "vendor", "sub");
+      fs.writeFileSync(path.join(subModuleDest, "HEAD"), `${subOriginSha}\n`);
+      fs.appendFileSync(
+        path.join(subModuleDest, "config"),
+        `\n[core]\n\tworktree = ${fwd(dstSubTree)}\n\tbare = false\n`
+      );
+      for (const ent of fs.readdirSync(subOriginRepoDir)) {
+        if (ent === ".git") continue;
+        fs.cpSync(
+          path.join(subOriginRepoDir, ent),
+          path.join(dstSubTree, ent),
+          {
+            recursive: true,
+          }
+        );
+      }
+      fs.writeFileSync(
+        path.join(dstSubTree, ".git"),
+        `gitdir: ${fwd(subModuleDest)}\n`
+      );
 
       const subGitPath = path.join(wt.worktreePath, "vendor", "sub", ".git");
       expect(fs.lstatSync(subGitPath).isFile()).toBe(true);
       const subGitBytes = fs.readFileSync(subGitPath);
       // Worktree status (including ignored + untracked=all) is genuinely clean so
       // refusal must come from the nested .git file guard, not dirty status.
-      expect(statusSignature(wt.worktreePath).stdout).toBe("");
+      expect(
+        await gitAsync(wt.worktreePath, [
+          "status",
+          "--porcelain=v1",
+          "--untracked-files=all",
+          "--ignored",
+        ])
+      ).toBe("");
 
       await expectRefused({
         body: {
@@ -1559,7 +2147,8 @@ describe("refusal matrix: content, nested repos, submodule gitfile, and links", 
       expect(fs.lstatSync(linkPath).isSymbolicLink()).toBe(true);
       const linkTextBefore = fs.readlinkSync(linkPath);
       const plainStatusClean =
-        git(wt.worktreePath, ["status", "--porcelain=v1"]).length === 0;
+        (await gitAsync(wt.worktreePath, ["status", "--porcelain=v1"]))
+          .length === 0;
 
       await expectRefused({
         body: {
@@ -1677,17 +2266,28 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
   it(
     "refuses ahead/unmerged branch commits not reachable from base refs",
     async () => {
-      const repo = makeRepo("ahead-refuse-repo");
+      const repo = makeRepo("ahead-refuse-repo", caseRoot, templateExtrasDir);
       const wt = addOwnedWorktree(repo, "ahead-wt", "feature/ahead-wt");
       fs.writeFileSync(
         path.join(wt.worktreePath, "unmerged.txt"),
         "ahead work\n"
       );
-      git(wt.worktreePath, ["add", "--", "unmerged.txt"]);
-      git(wt.worktreePath, ["commit", "-m", "unmerged commit"]);
-      const aheadSha = git(wt.worktreePath, ["rev-parse", "HEAD"]);
+      await gitAsync(wt.worktreePath, [
+        "commit",
+        "-q",
+        "-am",
+        "unmerged commit",
+      ]);
+      const aheadSha = headState(wt.worktreePath).sha;
       expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", aheadSha, "main"]).code
+        (
+          await gitResultAsync(repo, [
+            "merge-base",
+            "--is-ancestor",
+            aheadSha,
+            "main",
+          ])
+        ).code
       ).not.toBe(0);
 
       await expectRefused({
@@ -1702,9 +2302,9 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
         expectedStatus: 409,
         expectedError: /ahead\/unmerged commits/i,
       });
-      expect(git(repo, ["rev-parse", "refs/heads/feature/ahead-wt"])).toBe(
-        aheadSha
-      );
+      expect(
+        await gitAsync(repo, ["rev-parse", "refs/heads/feature/ahead-wt"])
+      ).toBe(aheadSha);
     },
     TEST_TIMEOUT
   );
@@ -1714,8 +2314,15 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
     async () => {
       const repo = makeRepo("detached-repo");
       const wt = addOwnedWorktree(repo, "detached-wt", "feature/detached-wt");
-      git(wt.worktreePath, ["checkout", "--detach", "HEAD"]);
-      expect(git(wt.worktreePath, ["status", "--porcelain"])).toBe("");
+      const gitdir = resolveCommonGitDir(wt.worktreePath);
+      const sha = headState(wt.worktreePath).sha;
+      fs.writeFileSync(path.join(gitdir, "HEAD"), `${sha}\n`);
+      const [cleanOut, headAfter] = await Promise.all([
+        gitAsync(wt.worktreePath, ["status", "--porcelain"]),
+        gitAsync(wt.worktreePath, ["rev-parse", "HEAD"]),
+      ]);
+      expect(cleanOut).toBe("");
+      expect(headAfter).toBe(sha);
 
       await expectRefused({
         body: {
@@ -1737,23 +2344,17 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
     async () => {
       const repo = makeRepo("unborn-repo");
       const wt = addOwnedWorktree(repo, "unborn-wt", "feature/unborn-seed");
-      git(wt.worktreePath, [
-        "symbolic-ref",
-        "HEAD",
-        "refs/heads/unborn-canary-branch",
-      ]);
-      expect(git(wt.worktreePath, ["symbolic-ref", "HEAD"])).toBe(
-        "refs/heads/unborn-canary-branch"
+      const gitdir = resolveCommonGitDir(wt.worktreePath);
+      fs.writeFileSync(
+        path.join(gitdir, "HEAD"),
+        "ref: refs/heads/unborn-canary-branch\n"
       );
-      expect(
-        gitResult(wt.worktreePath, ["rev-parse", "--verify", "HEAD"]).code
-      ).not.toBe(0);
-      const headRefFile = gitResult(wt.worktreePath, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
+      const [symBefore, verifyBefore] = await Promise.all([
+        gitAsync(wt.worktreePath, ["symbolic-ref", "HEAD"]),
+        gitResultAsync(wt.worktreePath, ["rev-parse", "--verify", "HEAD"]),
       ]);
-      const gitdir = headRefFile.stdout.trim();
+      expect(symBefore).toBe("refs/heads/unborn-canary-branch");
+      expect(verifyBefore.code).not.toBe(0);
       const headFileBytes = fs.readFileSync(path.join(gitdir, "HEAD"));
 
       await expectRefused({
@@ -1768,12 +2369,12 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       });
 
       // Unborn HEAD ref pointer and gitdir HEAD file remain byte-identical.
-      expect(git(wt.worktreePath, ["symbolic-ref", "HEAD"])).toBe(
-        "refs/heads/unborn-canary-branch"
-      );
-      expect(
-        gitResult(wt.worktreePath, ["rev-parse", "--verify", "HEAD"]).code
-      ).not.toBe(0);
+      const [symAfter, verifyAfter] = await Promise.all([
+        gitAsync(wt.worktreePath, ["symbolic-ref", "HEAD"]),
+        gitResultAsync(wt.worktreePath, ["rev-parse", "--verify", "HEAD"]),
+      ]);
+      expect(symAfter).toBe("refs/heads/unborn-canary-branch");
+      expect(verifyAfter.code).not.toBe(0);
       expect(
         fs.readFileSync(path.join(gitdir, "HEAD")).equals(headFileBytes)
       ).toBe(true);
@@ -1786,8 +2387,12 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
     async () => {
       const repo = makeRepo("locked-wt-repo");
       const wt = addOwnedWorktree(repo, "locked-wt", "feature/locked-wt");
-      git(repo, ["worktree", "lock", wt.worktreePath]);
-      expect(git(repo, ["worktree", "list", "--porcelain"])).toMatch(/locked/);
+      const metaDir = resolveCommonGitDir(wt.worktreePath);
+      const lockFile = path.join(metaDir, "locked");
+      fs.writeFileSync(lockFile, "");
+      expect(await gitAsync(repo, ["worktree", "list", "--porcelain"])).toMatch(
+        /locked/
+      );
       try {
         await expectRefused({
           body: {
@@ -1802,7 +2407,7 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
           expectedError: /locked with git worktree lock/i,
         });
       } finally {
-        git(repo, ["worktree", "unlock", wt.worktreePath]);
+        fs.unlinkSync(lockFile);
       }
     },
     TEST_TIMEOUT
@@ -1863,7 +2468,7 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       );
       const gitfile = path.join(wt.worktreePath, ".git");
       const origContent = fs.readFileSync(gitfile, "utf8");
-      const origHeadSha = git(wt.worktreePath, ["rev-parse", "HEAD"]);
+      const origHeadSha = headState(wt.worktreePath).sha;
       try {
         rewriteGitfile(gitfile, `gitdir: ${path.join(repo, ".git")}\n`);
         await expectRefused({
@@ -1880,8 +2485,12 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       } finally {
         rewriteGitfile(gitfile, origContent);
       }
-      expect(git(wt.worktreePath, ["rev-parse", "HEAD"])).toBe(origHeadSha);
-      expect(git(wt.worktreePath, ["status", "--porcelain"])).toBe("");
+      const [headAfter, statusAfter] = await Promise.all([
+        gitAsync(wt.worktreePath, ["rev-parse", "HEAD"]),
+        gitAsync(wt.worktreePath, ["status", "--porcelain"]),
+      ]);
+      expect(headAfter).toBe(origHeadSha);
+      expect(statusAfter).toBe("");
     },
     TEST_TIMEOUT
   );
@@ -1897,7 +2506,7 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       );
       const gitfile = path.join(wt.worktreePath, ".git");
       const origContent = fs.readFileSync(gitfile, "utf8");
-      const origHeadSha = git(wt.worktreePath, ["rev-parse", "HEAD"]);
+      const origHeadSha = headState(wt.worktreePath).sha;
       try {
         rewriteGitfile(
           gitfile,
@@ -1917,8 +2526,12 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       } finally {
         rewriteGitfile(gitfile, origContent);
       }
-      expect(git(wt.worktreePath, ["rev-parse", "HEAD"])).toBe(origHeadSha);
-      expect(git(wt.worktreePath, ["status", "--porcelain"])).toBe("");
+      const [headAfter, statusAfter] = await Promise.all([
+        gitAsync(wt.worktreePath, ["rev-parse", "HEAD"]),
+        gitAsync(wt.worktreePath, ["status", "--porcelain"]),
+      ]);
+      expect(headAfter).toBe(origHeadSha);
+      expect(statusAfter).toBe("");
     },
     TEST_TIMEOUT
   );
@@ -1929,11 +2542,7 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       const repoA = makeRepo("repo-a-wrong-pair");
       const repoB = makeRepo("repo-b-wrong-pair");
       const wtB = addOwnedWorktree(repoB, "wt-b-for-pair", "feature/wt-b-pair");
-      const wtBGitDir = git(wtB.worktreePath, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-      ]);
+      const wtBGitDir = resolveCommonGitDir(wtB.worktreePath);
 
       const wtA = addOwnedWorktree(
         repoA,
@@ -1942,7 +2551,7 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       );
       const gitfileA = path.join(wtA.worktreePath, ".git");
       const origContentA = fs.readFileSync(gitfileA, "utf8");
-      const origHeadA = git(wtA.worktreePath, ["rev-parse", "HEAD"]);
+      const origHeadA = headState(wtA.worktreePath).sha;
       try {
         rewriteGitfile(gitfileA, `gitdir: ${wtBGitDir}\n`);
         await expectRefused({
@@ -1958,9 +2567,14 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       } finally {
         rewriteGitfile(gitfileA, origContentA);
       }
-      expect(git(wtA.worktreePath, ["rev-parse", "HEAD"])).toBe(origHeadA);
-      expect(git(wtA.worktreePath, ["status", "--porcelain"])).toBe("");
-      expect(git(wtB.worktreePath, ["rev-parse", "HEAD"])).toBeTruthy();
+      const [headAAfter, statusAAfter, headBAfter] = await Promise.all([
+        gitAsync(wtA.worktreePath, ["rev-parse", "HEAD"]),
+        gitAsync(wtA.worktreePath, ["status", "--porcelain"]),
+        gitAsync(wtB.worktreePath, ["rev-parse", "HEAD"]),
+      ]);
+      expect(headAAfter).toBe(origHeadA);
+      expect(statusAAfter).toBe("");
+      expect(headBAfter).toBeTruthy();
     },
     TEST_TIMEOUT
   );
@@ -1975,14 +2589,10 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
         "wt-wrong-common",
         "feature/wrong-common"
       );
-      const gitDir = git(wt.worktreePath, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-      ]);
+      const gitDir = resolveCommonGitDir(wt.worktreePath);
       const commondirFile = path.join(gitDir, "commondir");
       const origCommonBytes = fs.readFileSync(commondirFile);
-      const origHead = git(wt.worktreePath, ["rev-parse", "HEAD"]);
+      const origHead = headState(wt.worktreePath).sha;
       try {
         fs.writeFileSync(
           commondirFile,
@@ -2002,8 +2612,12 @@ describe("refusal matrix: branch state, lock, process cwd, and gitfile pointers"
       } finally {
         fs.writeFileSync(commondirFile, origCommonBytes);
       }
-      expect(git(wt.worktreePath, ["rev-parse", "HEAD"])).toBe(origHead);
-      expect(git(wt.worktreePath, ["status", "--porcelain"])).toBe("");
+      const [headWcAfter, statusWcAfter] = await Promise.all([
+        gitAsync(wt.worktreePath, ["rev-parse", "HEAD"]),
+        gitAsync(wt.worktreePath, ["status", "--porcelain"]),
+      ]);
+      expect(headWcAfter).toBe(origHead);
+      expect(statusWcAfter).toBe("");
     },
     TEST_TIMEOUT
   );
@@ -2023,11 +2637,7 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
         "corrupt-index-wt",
         "feature/corrupt-index"
       );
-      const gitDir = git(wt.worktreePath, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-      ]);
+      const gitDir = resolveCommonGitDir(wt.worktreePath);
       const indexFile = path.join(gitDir, "index");
       const origIndex = fs.readFileSync(indexFile);
       let sawStatusCall = false;
@@ -2035,9 +2645,10 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
         // Git status uses optional locks so a bare index.lock file is ignored by
         // git; corrupting index bytes makes git status itself exit 128 for real.
         fs.writeFileSync(indexFile, Buffer.from("CORRUPT INDEX NOT GIT\0\0\0"));
-        expect(gitResult(wt.worktreePath, ["status", "--porcelain"]).code).toBe(
-          128
-        );
+        expect(
+          (await gitResultAsync(wt.worktreePath, ["status", "--porcelain"]))
+            .code
+        ).toBe(128);
         gitSeam.interceptor = (_cwd, args) => {
           if (args[0] === "status") sawStatusCall = true;
           return undefined;
@@ -2058,7 +2669,9 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
         fs.writeFileSync(indexFile, origIndex);
       }
       expect(sawStatusCall).toBe(true);
-      expect(git(wt.worktreePath, ["status", "--porcelain"])).toBe("");
+      expect(await gitAsync(wt.worktreePath, ["status", "--porcelain"])).toBe(
+        ""
+      );
     },
     TEST_TIMEOUT
   );
@@ -2125,11 +2738,7 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
         "chmod-index-wt",
         "feature/chmod-index"
       );
-      const gitDir = git(wt.worktreePath, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-      ]);
+      const gitDir = resolveCommonGitDir(wt.worktreePath);
       const indexFile = path.join(gitDir, "index");
       try {
         fs.chmodSync(indexFile, 0o000);
@@ -2146,7 +2755,9 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
       } finally {
         fs.chmodSync(indexFile, 0o644);
       }
-      expect(git(wt.worktreePath, ["status", "--porcelain"])).toBe("");
+      expect(await gitAsync(wt.worktreePath, ["status", "--porcelain"])).toBe(
+        ""
+      );
     },
     TEST_TIMEOUT
   );
@@ -2162,27 +2773,25 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
     mainSha: string;
     masterSha: string;
   } {
-    const repo = makeRepo(`dual-base-${dirName}`);
-    const c0 = git(repo, ["rev-parse", "HEAD"]);
-    fs.writeFileSync(path.join(repo, "second-main.txt"), "c1\n");
-    git(repo, ["add", "--", "second-main.txt"]);
-    git(repo, ["commit", "-m", "second main commit"]);
-    const mainSha = git(repo, ["rev-parse", "HEAD"]);
+    const repo = makeRepo(
+      `dual-base-${dirName}`,
+      caseRoot,
+      dualBaseTemplateDir
+    );
+    const mainSha = headState(repo).sha.toLowerCase();
+    const c0 = dualBaseMasterSha;
     expect(mainSha).not.toBe(c0);
-    git(repo, ["branch", "master", c0]);
     const wt = addOwnedWorktree(
       repo,
       `dual-wt-${dirName}`,
       `feature/${dirName}`
     );
-    expect(git(wt.worktreePath, ["rev-parse", "HEAD"]).toLowerCase()).toBe(
-      mainSha.toLowerCase()
-    );
+    expect(headState(wt.worktreePath).sha).toBe(mainSha);
     return {
       repo,
       wt,
-      mainSha: mainSha.toLowerCase(),
-      masterSha: c0.toLowerCase(),
+      mainSha,
+      masterSha: c0,
     };
   }
 
@@ -2191,12 +2800,14 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
     async () => {
       const { repo, wt } = makeDualBaseFixture("mb-exit-2");
       expect(
-        gitResult(repo, [
-          "merge-base",
-          "--is-ancestor",
-          git(wt.worktreePath, ["rev-parse", "HEAD"]),
-          "main",
-        ]).code
+        (
+          await gitResultAsync(repo, [
+            "merge-base",
+            "--is-ancestor",
+            headState(wt.worktreePath).sha,
+            "main",
+          ])
+        ).code
       ).toBe(0); // genuinely merged without mock
 
       gitSeam.interceptor = (_cwd, args) => {
@@ -2291,12 +2902,14 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
       const { repo, wt } = makeDualBaseFixture("mb-all-one");
       // Unmocked, branch is merged into main (merge-base would exit 0).
       expect(
-        gitResult(repo, [
-          "merge-base",
-          "--is-ancestor",
-          git(wt.worktreePath, ["rev-parse", "HEAD"]),
-          "main",
-        ]).code
+        (
+          await gitResultAsync(repo, [
+            "merge-base",
+            "--is-ancestor",
+            headState(wt.worktreePath).sha,
+            "main",
+          ])
+        ).code
       ).toBe(0);
 
       gitSeam.interceptor = (_cwd, args) => {
@@ -2387,23 +3000,27 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
       );
       // Point master at a distinct descendant commit of worktree HEAD so HEAD IS
       // an ancestor of master (exit 0) while master ref SHA differs from main SHA.
-      const mainTree = git(repo, ["rev-parse", `${mainSha}^{tree}`]);
-      const masterDescSha = git(repo, [
-        "commit-tree",
-        mainTree,
-        "-p",
+      const masterDescSha = writeLooseCommit(
+        repo,
         mainSha,
-        "-m",
-        "master descendant of worktree HEAD",
+        "master descendant of worktree HEAD"
+      );
+      const commonDir = resolveGitDirs(repo)!.commonDir;
+      fs.writeFileSync(
+        path.join(commonDir, "refs", "heads", "master"),
+        `${masterDescSha}\n`
+      );
+      const [mbMaster, mbMain] = await Promise.all([
+        gitResultAsync(repo, [
+          "merge-base",
+          "--is-ancestor",
+          mainSha,
+          masterDescSha,
+        ]),
+        gitResultAsync(repo, ["merge-base", "--is-ancestor", mainSha, mainSha]),
       ]);
-      git(repo, ["update-ref", "refs/heads/master", masterDescSha]);
-      expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", mainSha, masterDescSha])
-          .code
-      ).toBe(0);
-      expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", mainSha, mainSha]).code
-      ).toBe(0);
+      expect(mbMaster.code).toBe(0);
+      expect(mbMain.code).toBe(0);
 
       let masterMergeBaseCalled = false;
       gitSeam.interceptor = async (_cwd, args) => {
@@ -2448,12 +3065,21 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
     "refuses with zero resolvable base branches on REAL git (worktree on main, no master/origin refs)",
     async () => {
       const repo = makeRepo("zero-base-real-repo");
-      // Move main checkout off main onto another branch so a linked worktree can
-      // hold branch main; then base candidates ["main","master"] minus branchName
-      // "main" leaves only master, which does not exist in this repo.
-      git(repo, ["checkout", "-b", "trunk-checkout"]);
+      // Move main checkout off main onto another branch (pure HEAD/ref fs update,
+      // same commit so index/tree unchanged) so a linked worktree can hold `main`.
+      fs.writeFileSync(
+        path.join(repo, ".git", "refs", "heads", "trunk-checkout"),
+        `${headState(repo).sha}\n`
+      );
+      fs.writeFileSync(
+        path.join(repo, ".git", "HEAD"),
+        "ref: refs/heads/trunk-checkout\n"
+      );
       const wtPath = path.join(worktreesDir, "wt-on-main-branch");
-      git(repo, ["worktree", "add", "--", wtPath, "main"]);
+      createLinkedWorktree(repo, wtPath, "main", {
+        baseRef: "refs/heads/main",
+        createBranch: false,
+      });
       wtLib.upsertWorktreeRecord({
         path: wtPath,
         repositoryPath: repo,
@@ -2461,7 +3087,7 @@ describe("refusal matrix: locked/unreadable status and uncertain merge-base", ()
         baseBranch: "main",
         owned: true,
       });
-      expect(git(wtPath, ["symbolic-ref", "HEAD"])).toBe("refs/heads/main");
+      expect(headState(wtPath).symref).toBe("refs/heads/main");
 
       gitSeam.calls.length = 0;
       await expectRefused({
@@ -2533,19 +3159,24 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
       const repo = makeRepo("happy-nonfeature-repo");
       const branch = "chore/non-feature-cleanup";
       const wt = addOwnedWorktree(repo, "happy-nonfeature", branch);
-      expect(
-        git(wt.worktreePath, [
+      const branchSha = headState(wt.worktreePath).sha;
+      const [cleanOut, mbPre] = await Promise.all([
+        gitAsync(wt.worktreePath, [
           "status",
           "--porcelain=v1",
           "--untracked-files=all",
           "--ignored",
-        ])
-      ).toBe("");
-      const branchSha = git(wt.worktreePath, ["rev-parse", "HEAD"]);
+        ]),
+        gitResultAsync(repo, [
+          "merge-base",
+          "--is-ancestor",
+          branchSha,
+          "main",
+        ]),
+      ]);
+      expect(cleanOut).toBe("");
       // Explicit merged-into-main precondition.
-      expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", branchSha, "main"]).code
-      ).toBe(0);
+      expect(mbPre.code).toBe(0);
 
       // An unrelated session in the main source checkout must not block removal.
       insertSessionRow({
@@ -2572,8 +3203,12 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
       expect(body.branchDeleted).toBe(false);
       expect(body.warning).toBeUndefined();
 
+      const [porcelain, branchShaAfter, branchList] = await Promise.all([
+        gitAsync(repo, ["worktree", "list", "--porcelain"]),
+        gitAsync(repo, ["rev-parse", `refs/heads/${branch}`]),
+        gitAsync(repo, ["branch", "--list", branch]),
+      ]);
       expect(fs.existsSync(wt.worktreePath)).toBe(false);
-      const porcelain = git(repo, ["worktree", "list", "--porcelain"]);
       expect(porcelainWorktreePaths(porcelain)).not.toContain(
         norm(wt.worktreePath)
       );
@@ -2585,8 +3220,8 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
       expect(wtLib.getWorktreeRecordByPath(wt.worktreePath)).toBeNull();
 
       // Non-feature branch survives untouched at same commit.
-      expect(git(repo, ["rev-parse", `refs/heads/${branch}`])).toBe(branchSha);
-      expect(git(repo, ["branch", "--list", branch])).toContain(branch);
+      expect(branchShaAfter).toBe(branchSha);
+      expect(branchList).toContain(branch);
 
       // Non-force git worktree remove ran, zero branch deletion commands ran.
       const removeCalls = gitSeam.calls.filter(
@@ -2609,9 +3244,16 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
       const repo = makeRepo("happy-default-nonfeat-repo");
       const branch = "plain-nonfeature-branch";
       const wt = addOwnedWorktree(repo, "happy-default-nonfeat", branch);
-      const branchSha = git(wt.worktreePath, ["rev-parse", "HEAD"]);
+      const branchSha = headState(wt.worktreePath).sha;
       expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", branchSha, "main"]).code
+        (
+          await gitResultAsync(repo, [
+            "merge-base",
+            "--is-ancestor",
+            branchSha,
+            "main",
+          ])
+        ).code
       ).toBe(0);
 
       const res = await deleteWorktreeHttp({
@@ -2625,7 +3267,9 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
         branchDeleted: false,
       });
       expect(fs.existsSync(wt.worktreePath)).toBe(false);
-      expect(git(repo, ["rev-parse", `refs/heads/${branch}`])).toBe(branchSha);
+      expect(await gitAsync(repo, ["rev-parse", `refs/heads/${branch}`])).toBe(
+        branchSha
+      );
       expect(
         holder.db
           .prepare("SELECT COUNT(*) AS n FROM worktrees WHERE path = ?")
@@ -2638,20 +3282,35 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
   it(
     "refuses unmerged feature branch, then with feature/... + deleteBranch: true deletes branch via `git branch -d` only after merge proof",
     async () => {
-      const repo = makeRepo("happy-feature-branch-repo");
+      const repo = makeRepo(
+        "happy-feature-branch-repo",
+        caseRoot,
+        templateExtrasDir
+      );
       const branch = "feature/merged-happy-proof";
       const wt = addOwnedWorktree(repo, "happy-feature-wt", branch);
       fs.writeFileSync(
         path.join(wt.worktreePath, "feature-deliverable.txt"),
         "feature deliverable v1\n"
       );
-      git(wt.worktreePath, ["add", "--", "feature-deliverable.txt"]);
-      git(wt.worktreePath, ["commit", "-m", "feature deliverable commit"]);
-      const branchSha = git(wt.worktreePath, ["rev-parse", "HEAD"]);
+      await gitAsync(wt.worktreePath, [
+        "commit",
+        "-q",
+        "-am",
+        "feature deliverable commit",
+      ]);
+      const branchSha = headState(wt.worktreePath).sha;
 
       // 1. Merged-into-main precondition: NOT merged into main yet -> refused.
       expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", branchSha, "main"]).code
+        (
+          await gitResultAsync(repo, [
+            "merge-base",
+            "--is-ancestor",
+            branchSha,
+            "main",
+          ])
+        ).code
       ).toBe(1);
       await expectRefused({
         body: {
@@ -2665,18 +3324,37 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
         expectedStatus: 409,
         expectedError: /ahead\/unmerged commits/i,
       });
-      expect(git(repo, ["rev-parse", `refs/heads/${branch}`])).toBe(branchSha);
+      expect(await gitAsync(repo, ["rev-parse", `refs/heads/${branch}`])).toBe(
+        branchSha
+      );
 
       // 2. Merge branch into main with --no-ff (plus main's own new commit) so
       // branch tip is an ANCESTOR of main but main tip != branch tip.
       fs.writeFileSync(path.join(repo, "main-advance.txt"), "main moved\n");
-      git(repo, ["add", "--", "main-advance.txt"]);
-      git(repo, ["commit", "-m", "main advances before merge"]);
-      git(repo, ["merge", "--no-ff", branch, "-m", "merge feature into main"]);
-      const mainTip = git(repo, ["rev-parse", "main"]);
+      await gitAsync(repo, [
+        "commit",
+        "-q",
+        "-am",
+        "main advances before merge",
+      ]);
+      await gitAsync(repo, [
+        "merge",
+        "--no-ff",
+        branch,
+        "-m",
+        "merge feature into main",
+      ]);
+      const mainTip = headState(repo).sha;
       expect(mainTip).not.toBe(branchSha);
       expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", branchSha, "main"]).code
+        (
+          await gitResultAsync(repo, [
+            "merge-base",
+            "--is-ancestor",
+            branchSha,
+            "main",
+          ])
+        ).code
       ).toBe(0);
 
       const expectedCanonical = fs.realpathSync(wt.worktreePath);
@@ -2693,7 +3371,11 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
       expect(body.warning).toBeUndefined();
 
       expect(fs.existsSync(wt.worktreePath)).toBe(false);
-      const porcelain = git(repo, ["worktree", "list", "--porcelain"]);
+      const [porcelain, revBranchAfter, branchListAfter] = await Promise.all([
+        gitAsync(repo, ["worktree", "list", "--porcelain"]),
+        gitResultAsync(repo, ["rev-parse", "--verify", `refs/heads/${branch}`]),
+        gitAsync(repo, ["branch", "--list", branch]),
+      ]);
       expect(porcelainWorktreePaths(porcelain)).not.toContain(
         norm(wt.worktreePath)
       );
@@ -2705,10 +3387,8 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
       expect(wtLib.getWorktreeRecordByPath(wt.worktreePath)).toBeNull();
 
       // Branch truly deleted from refs/heads.
-      expect(
-        gitResult(repo, ["rev-parse", "--verify", `refs/heads/${branch}`]).code
-      ).not.toBe(0);
-      expect(git(repo, ["branch", "--list", branch])).toBe("");
+      expect(revBranchAfter.code).not.toBe(0);
+      expect(branchListAfter).toBe("");
       expect(
         fs.readFileSync(path.join(repo, "feature-deliverable.txt"), "utf8")
       ).toBe("feature deliverable v1\n");
@@ -2759,18 +3439,23 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
       const repo = makeRepo("happy-keep-feature-repo");
       const branch = "feature/keep-after-remove";
       const wt = addOwnedWorktree(repo, "happy-keep-feature", branch);
-      expect(
-        git(wt.worktreePath, [
+      const branchSha = headState(wt.worktreePath).sha;
+      const [cleanOut, mbPre] = await Promise.all([
+        gitAsync(wt.worktreePath, [
           "status",
           "--porcelain=v1",
           "--untracked-files=all",
           "--ignored",
-        ])
-      ).toBe("");
-      const branchSha = git(wt.worktreePath, ["rev-parse", "HEAD"]);
-      expect(
-        gitResult(repo, ["merge-base", "--is-ancestor", branchSha, "main"]).code
-      ).toBe(0);
+        ]),
+        gitResultAsync(repo, [
+          "merge-base",
+          "--is-ancestor",
+          branchSha,
+          "main",
+        ]),
+      ]);
+      expect(cleanOut).toBe("");
+      expect(mbPre.code).toBe(0);
 
       gitSeam.calls.length = 0;
       const res = await deleteWorktreeHttp({
@@ -2784,16 +3469,20 @@ describe("DELETE /api/worktrees happy path and branch safety", () => {
         success: true,
         branchDeleted: false,
       });
+      const [porcelain, branchShaAfter] = await Promise.all([
+        gitAsync(repo, ["worktree", "list", "--porcelain"]),
+        gitAsync(repo, ["rev-parse", `refs/heads/${branch}`]),
+      ]);
       expect(fs.existsSync(wt.worktreePath)).toBe(false);
-      expect(
-        porcelainWorktreePaths(git(repo, ["worktree", "list", "--porcelain"]))
-      ).not.toContain(norm(wt.worktreePath));
+      expect(porcelainWorktreePaths(porcelain)).not.toContain(
+        norm(wt.worktreePath)
+      );
       expect(
         holder.db
           .prepare("SELECT COUNT(*) AS n FROM worktrees WHERE path = ?")
           .get(wt.worktreePath)
       ).toMatchObject({ n: 0 });
-      expect(git(repo, ["rev-parse", `refs/heads/${branch}`])).toBe(branchSha);
+      expect(branchShaAfter).toBe(branchSha);
       expect(gitSeam.calls.filter((c) => c.args[0] === "branch")).toEqual([]);
       assertNoForbiddenGitOps(gitSeam.calls, { requireNoRemoval: false });
       expectFsRmSpiesUnused();
