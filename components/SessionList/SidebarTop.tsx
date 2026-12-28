@@ -66,9 +66,9 @@ function ActionRow({
 }
 
 /**
- * Top of the session sidebar: wordmark + collapse/close button, the six primary
- * destinations (shared PrimaryNav component), then the Sessions section led by
- * the New session chrome action and its "Projects and sessions" menu.
+ * Top of the session sidebar: wordmark + collapse/close button, the New session
+ * primary action, then the six primary destinations (shared PrimaryNav
+ * component) and the Sessions section label.
  */
 export function SidebarTop({
   onCollapse,
@@ -135,58 +135,54 @@ export function SidebarTop({
         )}
       </div>
 
+      {/* Primary action first, like New chat in other agent cockpits. */}
+      {onNewSession && (
+        <div className="px-1.5 pt-1.5">
+          <div className="group relative">
+            <ActionRow icon={Plus} label="New session" onClick={onNewSession} />
+            <DropdownMenu
+              modal={false}
+              onOpenChange={(open) => {
+                if (open) pending.current = null;
+              }}
+            >
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Projects and sessions"
+                  title="Open project"
+                  className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 absolute top-1/2 right-1 inline-flex h-11 w-11 shrink-0 -translate-y-1/2 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
+                >
+                  <MoreHorizontal className="h-3.5 w-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-56 rounded-lg"
+                onCloseAutoFocus={() => {
+                  const fn = pending.current;
+                  pending.current = null;
+                  fn?.();
+                }}
+              >
+                <DropdownMenuItem
+                  className={MENU_ITEM}
+                  onSelect={defer(onOpenProject)}
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  Open project
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+      )}
+
       {/* Six primary destinations (Sessions, Projects, Tasks, Search, Files, Git). */}
       <PrimaryNav fallbackHandlers={fallbackHandlers} />
 
-      {/* Sessions section: grouped by project below, led by New session. */}
-      <div>
-        <div className={SECTION_LABEL}>Sessions</div>
-        <div className="flex flex-col gap-px px-1.5 pb-1.5">
-          {onNewSession && (
-            <div className="group relative">
-              <ActionRow
-                icon={Plus}
-                label="New session"
-                onClick={onNewSession}
-              />
-              <DropdownMenu
-                modal={false}
-                onOpenChange={(open) => {
-                  if (open) pending.current = null;
-                }}
-              >
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Projects and sessions"
-                    title="Open project"
-                    className="text-muted-foreground hover:bg-background hover:text-foreground focus-visible:ring-ring/60 absolute top-1/2 right-1 inline-flex h-11 w-11 shrink-0 -translate-y-1/2 items-center justify-center rounded-md transition-[color,background-color,opacity] outline-none focus-visible:ring-2 focus-visible:ring-inset md:h-6 md:w-6 md:opacity-0 md:group-hover:opacity-100 md:group-has-[:focus-visible]:opacity-100 md:focus-visible:opacity-100 md:data-[state=open]:opacity-100 md:pointer-coarse:opacity-100"
-                  >
-                    <MoreHorizontal className="h-3.5 w-3.5" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="w-56 rounded-lg"
-                  onCloseAutoFocus={() => {
-                    const fn = pending.current;
-                    pending.current = null;
-                    fn?.();
-                  }}
-                >
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={defer(onOpenProject)}
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    Open project
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          )}
-        </div>
-      </div>
+      {/* Session groups continue below in SessionList. */}
+      <div className={SECTION_LABEL}>Sessions</div>
     </div>
   );
 }

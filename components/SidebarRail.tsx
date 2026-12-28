@@ -75,9 +75,9 @@ function RailButton({
 }
 
 /**
- * Collapsed-sidebar rail (48 px): Expand toggle, the same six primary
- * destinations as the expanded sidebar and phone drawer in one <nav>, a New
- * session chrome action, per-session status dots, and Settings & tools at the
+ * Collapsed-sidebar rail (48 px): Expand toggle, the New session primary
+ * action, the same six primary destinations as the expanded sidebar and phone
+ * drawer in one <nav>, per-session status dots, and Settings & tools at the
  * bottom.
  */
 export function SidebarRail({
@@ -109,6 +109,12 @@ export function SidebarRail({
         </RailButton>
       </div>
 
+      {onNewSession && (
+        <RailButton label="New session" onClick={onNewSession}>
+          <Plus className="h-4 w-4" />
+        </RailButton>
+      )}
+
       <nav
         aria-label="Main navigation"
         className="flex flex-col items-center gap-0.5 py-1.5"
@@ -123,12 +129,6 @@ export function SidebarRail({
           </RailButton>
         ))}
       </nav>
-
-      {onNewSession && (
-        <RailButton label="New session" onClick={onNewSession}>
-          <Plus className="h-4 w-4" />
-        </RailButton>
-      )}
 
       <div className="bg-border my-1 h-px w-6 shrink-0" />
 
