@@ -5,8 +5,9 @@ editing code. Keep changes surgical, typed, and cross-platform.
 
 Stoa is a self-hosted, mobile-friendly cockpit for AI coding agents and plain
 shell terminals. It runs **natively on Windows, macOS, and Linux** and its product
-surface is deliberately small: **Sessions, Projects, Tasks, Search, Files, Git**,
-a split-pane/tab terminal workspace, and worktree-backed sessions.
+surface is deliberately small: **Projects, Tasks, Search, Files, Git**, the
+**session list**, a split-pane/tab terminal workspace, and worktree-backed
+sessions.
 
 ## Knowledge base (KB-V5)
 
@@ -45,8 +46,8 @@ a split-pane/tab terminal workspace, and worktree-backed sessions.
 
 ## Product scope and clean-slate rules
 
-- Primary navigation is **Sessions**, **Projects**, **Tasks**, **Search**,
-  **Files**, and **Git** (plus the session list and New session action). Keep the
+- Primary navigation is **Projects**, **Tasks**, **Search**, **Files**, and
+  **Git** (plus the session list and New session action). Keep the
   sidebar collapsible, resizable on desktop, usable as a phone drawer, and fully
   accessible: accessible names on icon controls, `aria-expanded`/`aria-controls`
   on disclosures, visible focus, logical tab order, and focus return after a

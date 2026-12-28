@@ -7,16 +7,16 @@ import {
   FolderOpen,
   GitBranch,
   Search,
-  Terminal,
   type LucideIcon,
 } from "lucide-react";
 import type { ViewKind } from "@/lib/panes";
 import { cn } from "@/lib/utils";
 
 /**
- * The six primary destinations, shared by the expanded sidebar (SidebarTop),
- * the collapsed icon rail (SidebarRail) and the phone drawer.
- * Sessions maps to the internal "terminal" view; the others use their own IDs.
+ * The five primary destinations, shared by the expanded sidebar (SidebarTop),
+ * the collapsed icon rail (SidebarRail) and the phone drawer. Sessions are
+ * opened from the session list (and New session) below, not a nav item; their
+ * tabs keep the internal "terminal" view kind.
  */
 export interface PrimaryNavHandlers {
   onOpenSessions?: () => void;
@@ -35,12 +35,6 @@ export interface PrimaryNavItem {
 }
 
 export const PRIMARY_NAV_ITEMS: readonly PrimaryNavItem[] = [
-  {
-    id: "terminal",
-    label: "Sessions",
-    Icon: Terminal,
-    handlerKey: "onOpenSessions",
-  },
   {
     id: "projects",
     label: "Projects",
@@ -120,11 +114,7 @@ export function PrimaryNav({
         const onClick =
           ctxHandlers[item.handlerKey] ?? fallbackHandlers?.[item.handlerKey];
         const Icon = item.Icon;
-        const isActive =
-          activeView !== undefined &&
-          (item.id === "terminal"
-            ? activeView === "terminal"
-            : item.id === activeView);
+        const isActive = activeView !== undefined && activeView === item.id;
         return (
           <button
             key={item.id}

@@ -33,8 +33,9 @@ import { useDialogOpenerFocus } from "@/hooks/useDialogOpenerFocus";
 
 type Item = { icon: LucideIcon; title: string; blurb: string };
 
-// Exactly the six navigation destinations. Worktrees are created/attached in
-// New session and inspected/removed from Settings & tools → Worktrees, not here.
+// The Sessions overview (session list + New session) followed by the five
+// primary navigation destinations. Worktrees are created/attached in New
+// session and inspected/removed from Settings & tools → Worktrees, not here.
 const DESTINATIONS: Item[] = [
   {
     icon: TerminalSquare,
@@ -79,7 +80,7 @@ const WORKTREES: Item[] = [
     icon: GitFork,
     title: "Create or attach a worktree",
     blurb:
-      "In Sessions → New session for a Git repository, turn on Use a git worktree: create a Stoa-owned feature/<slug> branch/worktree under ~/.stoa/worktrees or attach an existing registered linked worktree from the same repository (external checkouts anywhere on disk attach as unowned). Creating or attaching never starts the process until launch/attach, and never falls back to your source checkout. Attached external worktrees (owned = 0) remain unowned and cannot be removed by Stoa.",
+      "In New session for a Git repository, turn on Use a git worktree: create a Stoa-owned feature/<slug> branch/worktree under ~/.stoa/worktrees or attach an existing registered linked worktree from the same repository (external checkouts anywhere on disk attach as unowned). Creating or attaching never starts the process until launch/attach, and never falls back to your source checkout. Attached external worktrees (owned = 0) remain unowned and cannot be removed by Stoa.",
   },
   {
     icon: FolderGit2,
@@ -118,7 +119,7 @@ const PANES_AND_NAVIGATION: Item[] = [
     icon: PanelLeft,
     title: "Collapsible sidebar",
     blurb:
-      "The desktop sidebar holds the six destinations above the project-grouped session list. Its collapse button (or Cmd/Ctrl+B outside the terminal, where tmux's own prefix still works) folds it into a narrow icon rail with Expand, destination icons, per-session status dots (hover names the session and flags needs-you or failed) and settings at the bottom; keyboard focus moves between Collapse and Expand. Drag the sidebar's edge to resize it — the width is remembered on that device.",
+      "The desktop sidebar holds the five primary destinations above the project-grouped session list. Its collapse button (or Cmd/Ctrl+B outside the terminal, where tmux's own prefix still works) folds it into a narrow icon rail with Expand, destination icons, per-session status dots (hover names the session and flags needs-you or failed) and settings at the bottom; keyboard focus moves between Collapse and Expand. Drag the sidebar's edge to resize it — the width is remembered on that device.",
   },
   {
     icon: Menu,
@@ -178,11 +179,12 @@ function Group({ title, items }: { title: string; items: Item[] }) {
 }
 
 /**
- * Guide — a plain-English tour of Stoa's six navigation destinations (Sessions,
- * Projects, Tasks, Search, Files, Git) and the everyday controls around them:
+ * Guide — a plain-English tour of the session list and Stoa's five primary
+ * navigation destinations (Projects, Tasks, Search, Files, Git) and the
+ * everyday controls around them:
  * persistent tabs and pane splits, terminal copy/paste and mobile input, and the
  * sidebar/drawer. Worktrees are explained as worktree-backed Sessions plus the
- * Settings & tools → Worktrees dialog, not as a seventh navigation destination.
+ * Settings & tools → Worktrees dialog, not as a navigation destination.
  */
 export function StoaGuide({
   open,
@@ -203,15 +205,19 @@ export function StoaGuide({
             <Compass className="h-5 w-5" /> What Stoa can do
           </DialogTitle>
           <DialogDescription>
-            A tour of the six destinations and core controls. Panels such as
-            Tasks have their own <span className="font-medium">?</span> button
-            for details, and the keyboard shortcuts dialog lists every chord.
+            A tour of the session list, five destinations and core controls.
+            Panels such as Tasks have their own{" "}
+            <span className="font-medium">?</span> button for details, and the
+            keyboard shortcuts dialog lists every chord.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-5 overflow-y-auto py-3">
-          <Group title="The six destinations" items={DESTINATIONS} />
           <Group
-            title="Worktrees — created in Sessions, managed in Settings & tools (not a nav tab)"
+            title="Sessions and the five destinations"
+            items={DESTINATIONS}
+          />
+          <Group
+            title="Worktrees — created in New session, managed in Settings & tools (not a nav tab)"
             items={WORKTREES}
           />
           <Group

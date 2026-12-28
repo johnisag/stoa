@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
@@ -27,21 +28,13 @@ beforeAll(() => {
 
 afterEach(cleanup);
 
-const PRIMARY_LABELS = [
-  "Sessions",
-  "Projects",
-  "Tasks",
-  "Search",
-  "Files",
-  "Git",
-] as const;
+const PRIMARY_LABELS = ["Projects", "Tasks", "Search", "Files", "Git"] as const;
 
 type Handler = Exclude<keyof SidebarTopProps, "collapseLabel">;
 
 const PROJECT_ITEMS: [string, Handler][] = [["Open project", "onOpenProject"]];
 
 const PRIMARY_PROPS: Record<(typeof PRIMARY_LABELS)[number], Handler> = {
-  Sessions: "onOpenSessions",
   Projects: "onOpenProjects",
   Tasks: "onOpenTasks",
   Search: "onOpenSearch",
@@ -129,7 +122,7 @@ describe("SidebarTop", () => {
     ).toBeNull();
   });
 
-  it("exactly the six primary destinations in order inside one nav", () => {
+  it("exactly the five primary destinations in order inside one nav", () => {
     const { container } = renderTop();
     const navs = container.querySelectorAll("nav");
     expect(navs).toHaveLength(1);
@@ -145,6 +138,17 @@ describe("SidebarTop", () => {
       expect(classes(row).join(" ")).toContain("focus-visible:ring");
       expect(row.getAttribute("tabindex")).not.toBe("-1");
     }
+  });
+
+  it("has no Sessions nav button; Sessions remains only the section label and never fires onOpenSessions", () => {
+    const { props } = renderTop();
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(within(nav).queryByRole("button", { name: "Sessions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sessions" })).toBeNull();
+    const labels = screen.getAllByText("Sessions");
+    expect(labels).toHaveLength(1);
+    expect(labels[0].tagName).toBe("DIV");
+    expect(props.onOpenSessions).not.toHaveBeenCalled();
   });
 
   it("each destination row calls only its handler", () => {
@@ -194,9 +198,7 @@ describe("SidebarTop", () => {
   it("New session is the first action, before the nav and Sessions label", () => {
     renderTop();
     const nav = document.querySelector("nav")!;
-    const label = screen
-      .getAllByText("Sessions")
-      .find((el) => el.tagName === "DIV")!;
+    const label = screen.getByText("Sessions");
     const newSession = screen.getByRole("button", { name: "New session" });
     expect(nav.contains(newSession)).toBe(false);
     expect(
@@ -219,7 +221,7 @@ describe("SidebarTop", () => {
     expect(
       screen.queryByRole("button", { name: "Projects and sessions" })
     ).toBeNull();
-    // The six primary destinations remain present.
+    // The five primary destinations remain present.
     for (const label of PRIMARY_LABELS) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }

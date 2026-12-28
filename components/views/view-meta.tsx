@@ -10,8 +10,9 @@ import type { ComponentType } from "react";
 import type { ViewKind } from "@/lib/panes";
 
 /**
- * Display metadata (label + icon) for the six primary destinations, keyed by
- * their internal view ID in lib/panes.ts. The RENDER wiring lives in
+ * Display metadata (label + icon) for the six internal view kinds, keyed by
+ * their internal view ID in lib/panes.ts (terminal is session tabs; the other
+ * five are the primary nav destinations). The RENDER wiring lives in
  * components/Pane (which has the handler closures); this is the shared display
  * half, used by the tab bars so the label/icon for a view live in ONE place.
  */

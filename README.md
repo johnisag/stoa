@@ -4,11 +4,11 @@
 
 Point Stoa at a folder, pick one of nine supported agent CLIs or a plain **Terminal**, and Stoa launches a real terminal session you can watch, steer, split into panes and tabs, and reconnect to later. On Windows it uses native ConPTY with no WSL or tmux required; on macOS and Linux it uses tmux by default.
 
-Stoa is intentionally focused: the product is **Sessions, Projects, Tasks, Search, Files, Git**, split panes and persistent tabs, and worktree-backed sessions.
+Stoa is intentionally focused: the product is a project-grouped **session list** plus **Projects, Tasks, Search, Files, Git**, split panes and persistent tabs, and worktree-backed sessions.
 
 ## Navigation and workspace
 
-The primary navigation leads with **Sessions**, **Projects**, **Tasks**, **Search**, **Files**, and **Git**, together with the session list and **New session** action.
+The primary navigation is **Projects**, **Tasks**, **Search**, **Files**, and **Git**, paired with the **Sessions** session list and **New session** action.
 
 - **Collapsible, accessible navigation.** On desktop the sidebar is expanded by default, resizable, and collapses to a narrow labelled icon rail (`Ctrl/Cmd+B` outside terminals and text inputs, or the collapse/expand button); the collapsed state is remembered across reloads. On mobile it opens as a drawer. Every destination and icon control has an accessible label, focus rings are visible, keyboard activation and focus handoff between the collapse and expand toggles work, and disclosures expose `aria-expanded`.
 - **Split panes and tabs.** Split the desktop workspace horizontally or vertically (up to four panes; three-pane layouts also work) and keep multiple persistent tabs in each pane, each with its own active session or view. The last pane and a pane's last tab are never closed away to nothing; closing a tab or pane never wipes a neighboring pane's tabs. Non-terminal view tabs stay mounted while hidden; inactive terminal tabs detach their terminal view without killing the session and repaint from a fresh snapshot when reopened. Closing a browser tab or switching views does not kill the underlying session. Mobile uses a compact tab bar and session switcher.

@@ -67,7 +67,7 @@ function ActionRow({
 
 /**
  * Top of the session sidebar: wordmark + collapse/close button, the New session
- * primary action, then the six primary destinations (shared PrimaryNav
+ * primary action, then the five primary destinations (shared PrimaryNav
  * component) and the Sessions section label.
  */
 export function SidebarTop({
@@ -178,7 +178,7 @@ export function SidebarTop({
         </div>
       )}
 
-      {/* Six primary destinations (Sessions, Projects, Tasks, Search, Files, Git). */}
+      {/* Five primary destinations (Projects, Tasks, Search, Files, Git). */}
       <PrimaryNav fallbackHandlers={fallbackHandlers} />
 
       {/* Session groups continue below in SessionList. */}

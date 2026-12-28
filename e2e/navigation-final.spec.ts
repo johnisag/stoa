@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { type Locator, type Page } from "@playwright/test";
 import { test, expect, assertIsolatedConfig } from "./fixtures/test";
-import { SIX_DESTINATIONS } from "./support/constants";
+import { PRIMARY_DESTINATIONS } from "./support/constants";
 import { samePath } from "./support/git";
 import {
   ensureDesktopSidebarExpanded,
@@ -100,7 +100,7 @@ async function expectMainNavCount(page: Page): Promise<void> {
   );
   await expect(
     page.locator('nav[aria-label="Main navigation"]').locator("button, a")
-  ).toHaveCount(6);
+  ).toHaveCount(5);
 }
 
 function safeSamePath(a: string, b: string): boolean {
@@ -172,7 +172,7 @@ test.describe("final desktop nav, shortcuts, persistence, and focus restore (acc
     "Desktop final navigation acceptance runs on desktop-chromium only"
   );
 
-  test("initial load six labels/order, rail names/order, nav count 6, forbidden sweep, and Settings & tools chrome", async ({
+  test("initial load five labels/order, rail names/order, nav count 5, forbidden sweep, and Settings & tools chrome", async ({
     page,
     baseURL,
   }) => {
@@ -183,15 +183,18 @@ test.describe("final desktop nav, shortcuts, persistence, and focus restore (acc
     const aside = sidebarAside(page);
     const nav = mainNav(page);
 
-    // Initial expanded sidebar: canonical six labels in exact order.
+    // Initial expanded sidebar: canonical five labels in exact order.
     await expect(nav).toHaveCount(1);
     const navButtons = nav.getByRole("button");
-    await expect(navButtons).toHaveCount(6);
-    expect(await navButtons.allTextContents()).toEqual([...SIX_DESTINATIONS]);
-    await expect(navButtons).toHaveText([...SIX_DESTINATIONS]);
+    await expect(navButtons).toHaveCount(5);
+    expect(await navButtons.allTextContents()).toEqual([
+      ...PRIMARY_DESTINATIONS,
+    ]);
+    await expect(navButtons).toHaveText([...PRIMARY_DESTINATIONS]);
     await expectMainNavCount(page);
+    await expect(primaryNavButton(page, "Sessions")).toHaveCount(0);
 
-    for (const label of SIX_DESTINATIONS) {
+    for (const label of PRIMARY_DESTINATIONS) {
       await expect(
         nav.getByRole("button", { name: label, exact: true })
       ).toHaveCount(1);
@@ -233,15 +236,15 @@ test.describe("final desktop nav, shortcuts, persistence, and focus restore (acc
       .poll(() => sidebarBoxWidth(aside))
       .toBeLessThan(RAIL_MAX_WIDTH);
 
-    // Rail: exact accessible names in exact order on all six icon buttons.
+    // Rail: exact accessible names in exact order on all five icon buttons.
     await expect(nav).toHaveCount(1);
     const railButtons = nav.getByRole("button");
-    await expect(railButtons).toHaveCount(6);
+    await expect(railButtons).toHaveCount(5);
     const railAriaLabels = await railButtons.evaluateAll((els) =>
       els.map((el) => el.getAttribute("aria-label"))
     );
-    expect(railAriaLabels).toEqual([...SIX_DESTINATIONS]);
-    for (const label of SIX_DESTINATIONS) {
+    expect(railAriaLabels).toEqual([...PRIMARY_DESTINATIONS]);
+    for (const label of PRIMARY_DESTINATIONS) {
       const railBtn = nav.getByRole("button", {
         name: label,
         exact: true,
@@ -750,7 +753,7 @@ test.describe("final desktop nav, shortcuts, persistence, and focus restore (acc
     await expect(settingsTrigger).toBeFocused();
   });
 
-  test("six destination walk renders each view surface and clears Search result Files overlay across session-less tab switches", async ({
+  test("five destination walk renders each view surface and clears Search result Files overlay across session-less tab switches", async ({
     page,
     sandbox,
     baseURL,
@@ -813,18 +816,11 @@ test.describe("final desktop nav, shortcuts, persistence, and focus restore (acc
       await expect(page.getByRole("dialog")).toHaveCount(0);
     };
 
-    // Walk all six primary destinations in canonical order.
-    for (const label of SIX_DESTINATIONS) {
+    // Walk all five primary destinations in canonical order.
+    for (const label of PRIMARY_DESTINATIONS) {
       await primaryNavButton(page, label).click();
 
       switch (label) {
-        case "Sessions":
-          await expect(
-            main
-              .locator(".xterm:visible .xterm-helper-textarea:visible")
-              .first()
-          ).toBeAttached({ timeout: 30_000 });
-          break;
         case "Projects":
           await expect(projectsMarker).toBeVisible({ timeout: 30_000 });
           break;
@@ -872,13 +868,13 @@ test.describe("final desktop nav, shortcuts, persistence, and focus restore (acc
       await expect(nav).toHaveCount(1);
       await expectMainNavCount(page);
       expect(await nav.getByRole("button").allTextContents()).toEqual([
-        ...SIX_DESTINATIONS,
+        ...PRIMARY_DESTINATIONS,
       ]);
     }
 
     // Search result -> Files overlay -> Projects/Tasks/Search (session-less
-    // tabs) and Sessions (terminal tab) reveal each selected view, never the
-    // stale overlay. Reuses Search tab state (query retained while mounted).
+    // tabs) and the session row (terminal tab) reveal each selected view, never
+    // the stale overlay. Reuses Search tab state (query retained while mounted).
     await primaryNavButton(page, "Search").click();
     await expectSearchSurface();
 
@@ -942,7 +938,7 @@ test.describe("final desktop nav, shortcuts, persistence, and focus restore (acc
     await expectOverlayCleared();
 
     await openOverlayFromResult();
-    await primaryNavButton(page, "Sessions").click();
+    await openSessionInUi(page, session);
     await expect(
       main.locator(".xterm:visible .xterm-helper-textarea:visible").first()
     ).toBeAttached();

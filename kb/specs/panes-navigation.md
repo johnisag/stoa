@@ -21,9 +21,9 @@ covers:
 
 [Pane helpers](../../lib/panes.ts) and [PaneProvider](../../contexts/PaneContext.tsx) own a binary split tree capped at four leaves, independent per-pane tabs, active-tab/focus state, and localStorage restoration. Last-pane/last-tab closure is refused, and phone layouts disable split/close controls.
 
-## Six-destination shell
+## Five-destination shell
 
-The shared [primary navigation list](../../components/nav/primary-nav.tsx) is the source for Sessions, Projects, Tasks, Search, Files, and Git. [AppShell](../../components/views/AppShell.tsx) is the single persistent shell mounted by [app/page.tsx](../../app/page.tsx) once hydrated, providing `PrimaryNavProvider` and keeping `<main>` (FleetBar and [PaneLayout](../../components/PaneLayout.tsx)) at one stable React/DOM path across 768px while only the chrome changes (desktop expanded sidebar, icon rail, and resize handle vs the `SwipeSidebar` drawer). [DesktopView](../../components/views/DesktopView.tsx) and [MobileView](../../components/views/MobileView.tsx) are thin `modeOverride` wrappers around `AppShell` for standalone callers; Worktrees belongs to the Settings & tools dialog flow, not a seventh destination.
+The shared [primary navigation list](../../components/nav/primary-nav.tsx) is the source for Projects, Tasks, Search, Files, and Git. Sessions are opened from the session list (and New session) in the sidebar rather than a nav item. [AppShell](../../components/views/AppShell.tsx) is the single persistent shell mounted by [app/page.tsx](../../app/page.tsx) once hydrated, providing `PrimaryNavProvider` and keeping `<main>` (FleetBar and [PaneLayout](../../components/PaneLayout.tsx)) at one stable React/DOM path across 768px while only the chrome changes (desktop expanded sidebar, icon rail, and resize handle vs the `SwipeSidebar` drawer). [DesktopView](../../components/views/DesktopView.tsx) and [MobileView](../../components/views/MobileView.tsx) are thin `modeOverride` wrappers around `AppShell` for standalone callers; Worktrees belongs to the Settings & tools dialog flow, not an extra destination.
 
 ## Focus and attachment ownership
 

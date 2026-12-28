@@ -1,5 +1,4 @@
-export const SIX_DESTINATIONS = [
-  "Sessions",
+export const PRIMARY_DESTINATIONS = [
   "Projects",
   "Tasks",
   "Search",
