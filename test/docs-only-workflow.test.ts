@@ -161,15 +161,14 @@ describe("documentation-only CI", () => {
     }
   });
 
-  it("exposes split vitest scripts while keeping the full sequential npm test gate", () => {
+  it("exposes split vitest scripts while keeping the full sequential CI test script", () => {
     const pkg = JSON.parse(
       readFileSync(resolve(process.cwd(), "package.json"), "utf8")
     ) as { scripts: Record<string, string> };
     expect(pkg.scripts["test:unit"]).toBe("vitest run --project unit");
     expect(pkg.scripts["test:pty"]).toBe("vitest run --project pty");
-    expect(pkg.scripts["test:changed"]).toBe(
-      "vitest run --project unit --changed"
-    );
+    expect(pkg.scripts["test:related"]).toBe("node scripts/test-related.mjs");
+    expect(pkg.scripts["test:changed"]).toBe("node scripts/test-related.mjs");
     const [unitPart, ptyPart, ...rest] = pkg.scripts.test.split("&&");
     expect(unitPart.trim()).toBe("vitest run --project unit");
     expect(ptyPart.trim()).toBe("vitest run --project pty");

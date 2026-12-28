@@ -3,7 +3,7 @@ title: "Stoa system and technology overview"
 type: spec
 status: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-28
 id: SPEC-SYSTEM-001
 covers:
   - server.ts
@@ -17,7 +17,7 @@ covers:
 
 # System architecture
 
-Stoa is a self-hosted cockpit for agent CLIs and plain shells. The runtime is Node.js 24+, Next.js App Router, React, and two WebSocket endpoints, launched through the custom [server](../../server.ts) rather than a separate API process; dependencies and supported scripts are pinned in [package.json](../../package.json).
+Stoa is a self-hosted cockpit for agent CLIs and plain shells. The runtime is Node.js 24+, Next.js App Router, React, and two WebSocket endpoints, launched through the custom [server](../../server.ts) rather than a separate API process; dependencies and scripts (including `test:related` for related unit tests only) are pinned in [package.json](../../package.json).
 
 ## Process and product boundaries
 

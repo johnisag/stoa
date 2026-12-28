@@ -204,17 +204,17 @@ The first visit sets an `HttpOnly` cookie and redirects to the clean URL; later 
 
 ```bash
 npm run dev                                # tsx server.ts on port 3011
+npm run test:related                       # ONLY unit tests related to changed files (local commit gate)
+npm run test:unit -- test/providers.test.ts # explicit related unit test file(s)
+npm run test:pty                           # serialized real-PTY integration tests (CI / explicit request only)
+npm test                                   # FULL unit + PTY suites (CI / explicit request only)
+npm run typecheck                          # tsc --noEmit (also runs in pre-commit)
 npm run lint                               # eslint .
-npm run typecheck                          # tsc --noEmit
-npm run test:unit -- test/providers.test.ts # targeted unit test (iteration shortcut)
-npm run test:changed                       # changed unit tests (iteration shortcut)
-npm run test:pty                           # serialized real-PTY integration tests
-npm test                                   # FULL unit + PTY gate
-npm run build                              # production Next.js build
+npm run build                              # production Next.js build (CI / explicit request only)
 npx prettier --check .                     # CI format check
 ```
 
-Before every commit, **`npm run typecheck` (`npx tsc --noEmit`), `npm test`, and `npm run build` must all be green**. Targeted test runs never replace the full gate. Changes to `package.json` scripts, `scripts/`, `.github/`, `.husky/`, agent configuration directories, or other pinned surfaces must also re-pin `security/surface-pins.json` with `node scripts/guard-surfaces.mjs --update` in the same commit and pass CODEOWNERS review.
+**Local commits never run unrelated tests:** run `npm run test:related` (never `vitest --changed`, which runs the whole suite on an empty diff) plus ESLint and Prettier on touched files. The pre-commit hook runs the surface guard, Prettier on staged files, and `tsc --noEmit`. Full `npm test` and `npm run build` run in GitHub CI or when explicitly requested for full verification — and stop/restart any local deployment holding the `.next` dev lock before `next build` or Playwright. Never run Playwright suites for small local commits. Changes to `package.json` scripts, `scripts/`, `.github/`, `.husky/`, agent configuration directories, or other pinned surfaces must also re-pin `security/surface-pins.json` with `node scripts/guard-surfaces.mjs --update` in the same commit and pass CODEOWNERS review.
 
 CI runs unit and PTY tests on Windows, macOS, and Linux, runs typecheck and the production build on Linux, and runs `surface-guard`, `prettier-check`, and `secret-scan`. Locally `npm test` (`vitest run --project unit && vitest run --project pty`) and `npm run test:pty` run the `pty` Vitest project exactly once with no retry; in CI `unit` runs once and `pty` retries (up to three attempts total) only on native crash signatures such as `worker exited unexpectedly` or `ERR_IPC_CHANNEL_CLOSED`, not deterministic assertion failures. Tests never require real `tmux` or installed agent binaries.
 
