@@ -38,6 +38,7 @@
     ".github/workflows-disabled/claude.yml": "2d89f2c5d04afa2cb64888b1155f5e71a23122319e7d2c8fac4e10b8bf27acb0",
     ".github/workflows/test.yml": "8595ffca503f79da5de6d9661f063c8a6de7e83512eaa57e3c936add2c0962e1",
     ".husky/pre-commit": "042eaf5386ffbfccd14639db8112e12d297a7d4d2caf25c36a4b10edcb822fc2",
+    ".husky/pre-push": "b1348ebaba5fc9dd04869688d80117d26ad018e6cbd167d62751abff5ec2fd59",
     ".prettierignore": "8b51f7dd50c3a2ea9feed740c42c7c159d16253610fbdf1027752bef91552fce",
     ".prettierrc": "91a7d7e8c41f0fead73e66589dfc16d2b4a8784c4fd1ad134cf8a9510debe317",
     "scripts/guard-surfaces.mjs": "c79f25a7d783eb9df78e4c33732061d68397ec608adcb804344b4fbf4cad74f2",
