@@ -24,16 +24,42 @@ npm run dev
 
 On Windows, run Vitest from uppercase `C:\my-projects\stoa`; lowercase drive spelling can create duplicate module identities and zero-test suite failures.
 
-## Required commit gate
+## Local commit gate (related tests only)
 
-Run every gate on the final diff before committing:
+Never trigger unrelated tests on a local commit. Run only tests related to the
+changed files (`npm run test:related`, or explicit `vitest run --project unit
+<test file paths>`) plus Prettier and ESLint on touched files. The Husky
+pre-commit hook already runs the surface guard, Prettier on staged files, and
+`tsc --noEmit`, so a standalone typecheck is not repeated per commit:
 
 ```sh
-npm run typecheck
-npm test
-npm run build
-npm run lint
-npx prettier --check .
+npm run test:related
+npx eslint <touched ts/tsx files>
+npx prettier --check <touched files>
+```
+
+Rules for local verification:
+
+- `npm run test:related` never runs unfiltered Vitest: clean trees, docs-only
+  diffs, and `tsconfig.json`/`package.json` changes exit 0 without spawning
+  Vitest. Never use `vitest --changed` directly (an empty changed set runs all
+  tests).
+- Never run Playwright for a small local change unless it touches behavior a
+  specific spec directly covers; run only named spec files (`npx playwright
+test <spec file>`), never broad Playwright sweeps, and stop/restart the local
+  deployment around any run that needs `.next`.
+- Full `npm test` (unit + real PTY) and `npm run build` run in GitHub CI or when
+  the user explicitly asks for full verification — never automatically per
+  local commit. Independent review agents are not required per small commit
+  (only large/risky auth/server/PTY/schema/surface changes or explicit user
+  request).
+- Full `npm run typecheck` and `npm run lint` stay available for CI or explicit
+  full verification; for day-to-day commits rely on pre-commit `tsc --noEmit`
+  and touched-file ESLint.
+
+Also run KB checks when KB sources or covered code change:
+
+```sh
 node tools/kb/bin/kb.mjs gen
 node tools/kb/bin/kb.mjs check
 ```
@@ -128,7 +154,7 @@ doctor's Husky-shim line is still expected. The gates that must be green are
 --check .`, and `node scripts/guard-surfaces.mjs` (surface pins are re-pinned
 centrally whenever pinned surfaces change).
 
-`npm test` runs unit and real-PTY projects. [Vitest config](../../vitest.config.ts) serializes real PTY files; targeted unit/PTY filters are iteration shortcuts, not replacements for the full gate. Keep the acceptance-specific sweep `npm run test:unit -- acceptance` and real-browser `npm run test:e2e` green when closing acceptance boxes.
+`npm test` runs unit and real-PTY projects and is reserved for GitHub CI or explicit full verification requests. [Vitest config](../../vitest.config.ts) serializes real PTY files; local commits use `npm run test:related` or explicit unit test file paths only, never unrelated unit/PTY sweeps. Acceptance-specific sweeps (`npm run test:unit -- acceptance`) and real-browser runs (`npm run test:e2e` on specific spec files) are run only when explicitly requested.
 
 ## Isolation and evidence
 

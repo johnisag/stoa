@@ -10,7 +10,7 @@
     "test": "vitest run --project unit && vitest run --project pty",
     "test:unit": "vitest run --project unit",
     "test:pty": "vitest run --project pty",
-    "test:changed": "vitest run --project unit --changed",
+    "test:changed": "node scripts/test-related.mjs",
     "test:related": "node scripts/test-related.mjs",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

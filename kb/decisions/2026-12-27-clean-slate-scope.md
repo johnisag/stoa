@@ -3,7 +3,7 @@ title: "Keep the clean-slate rewrite small and explicit"
 type: decision
 status: accepted
 id: DEC-SCOPE-001
-decision: "Use one native Node runtime, six product destinations, a fresh seven-table database, and admin-only credentials; do not carry legacy compatibility forward."
+decision: "Use one native Node runtime, a session list plus five navigation destinations, a fresh seven-table database, and admin-only credentials; do not carry legacy compatibility forward."
 covers:
   - AGENTS.md
   - lib/db/schema.ts
@@ -25,7 +25,7 @@ The rewrite needs a maintainable cockpit rather than a collection of dormant orc
 
 ## Decision
 
-Choose option 3. The primary navigation is defined by [PRIMARY_NAV_ITEMS](../../components/nav/primary-nav.tsx); fresh persistence is defined by the seven-table [clean schema](../../lib/db/schema.ts); credentials resolve to the single admin scope in [auth.ts](../../lib/auth.ts). No historical `stoa.db` importer, schema migration chain, route/action aliases, or retired multi-agent supervision surfaces are part of the product.
+Choose option 3. The primary navigation is defined by [PRIMARY_NAV_ITEMS](../../components/nav/primary-nav.tsx) (Projects, Tasks, Search, Files, Git, with sessions opened from the sidebar session list); fresh persistence is defined by the seven-table [clean schema](../../lib/db/schema.ts); credentials resolve to the single admin scope in [auth.ts](../../lib/auth.ts). No historical `stoa.db` importer, schema migration chain, route/action aliases, or retired multi-agent supervision surfaces are part of the product.
 
 ## Consequences
 
