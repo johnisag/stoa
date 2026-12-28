@@ -250,7 +250,9 @@ export function DesktopTabBar({
                     {name}
                   </span>
                 </button>
-                {tabs.length > 1 && (
+                {/* Last view tab keeps its X so it can be dismissed back to a
+                    plain command line; a lone blank terminal tab has none. */}
+                {(tabs.length > 1 || isViewTab(tab.view)) && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();

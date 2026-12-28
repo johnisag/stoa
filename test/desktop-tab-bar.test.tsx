@@ -182,14 +182,38 @@ describe("DesktopTabBar", () => {
     expect(props.onTabClose).toHaveBeenCalledTimes(1);
     expect(props.onTabClose).toHaveBeenCalledWith("t2");
     expect(props.onTabSwitch).not.toHaveBeenCalled();
-    cleanup();
 
     const long = "x".repeat(60);
+    cleanup();
     renderBar({ session: session({ name: long }) });
     const label = screen
       .getByRole("button", { name: long })
       .querySelector("span");
     expect(label?.getAttribute("title")).toBe(long);
+  });
+
+  it("last view tab keeps a working Close tab button, lone blank terminal tab does not", () => {
+    const viewProps = renderBar({
+      tabs: [
+        { id: "v1", view: "projects", sessionId: null, attachedTmux: null },
+      ],
+      activeTabId: "v1",
+    });
+    const closeBtn = screen.getByRole("button", { name: "Close tab" });
+    fireEvent.click(closeBtn);
+    expect(viewProps.onTabClose).toHaveBeenCalledTimes(1);
+    expect(viewProps.onTabClose).toHaveBeenCalledWith("v1");
+    cleanup();
+
+    renderBar({
+      tabs: [
+        { id: "term1", view: "terminal", sessionId: null, attachedTmux: null },
+      ],
+      activeTabId: "term1",
+      session: null,
+      sessions: [],
+    });
+    expect(screen.queryByRole("button", { name: "Close tab" })).toBeNull();
   });
 
   it("the focused pane shows on its active tab", () => {

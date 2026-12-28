@@ -519,7 +519,7 @@ describe("close paths (panes and tabs)", () => {
     }
   });
 
-  it("context closeTab keeps one tab, preserves other tabs on inactive close, and recovers activeTabId on active close", () => {
+  it("context closeTab replaces the last view/attached tab with a command-line tab, keeps a lone blank terminal tab, preserves other tabs on inactive close, and recovers activeTabId on active close", () => {
     const seeded: PaneState = {
       layout: horizontalPair("p1", "p2"),
       focusedPaneId: "p1",
@@ -559,11 +559,59 @@ describe("close paths (panes and tabs)", () => {
       expect(p1After.activeTabId).toBe("c");
       expect(h.api().getPaneData("p2")).toEqual(seeded.panes.p2);
 
-      // The last remaining tab in a pane cannot be closed away to nothing.
+      // Closing the last view tab keeps ONE tab in p1 but replaces the view
+      // with a fresh blank command-line terminal tab; p2 is untouched.
       act(() => h.api().closeTab("p1", "c"));
-      expect(h.api().getPaneData("p1").tabs).toHaveLength(1);
-      expect(h.api().getPaneData("p1").activeTabId).toBe("c");
-      expect(h.api().getPaneData("p2").tabs).toHaveLength(1);
+      const p1SoleViewClosed = h.api().getPaneData("p1");
+      expect(p1SoleViewClosed.tabs).toHaveLength(1);
+      const commandLineTab = p1SoleViewClosed.tabs[0];
+      expect(commandLineTab.id).not.toBe("c");
+      expect(commandLineTab.view).toBe("terminal");
+      expect(commandLineTab.sessionId).toBeNull();
+      expect(commandLineTab.attachedTmux).toBeNull();
+      expect(p1SoleViewClosed.activeTabId).toBe(commandLineTab.id);
+      expect(h.api().getPaneData("p2")).toEqual(seeded.panes.p2);
+
+      // Closing an ALREADY blank lone command-line tab is a stable no-op.
+      act(() => h.api().closeTab("p1", commandLineTab.id));
+      expect(h.api().getPaneData("p1").tabs[0].id).toBe(commandLineTab.id);
+      expect(h.api().getPaneData("p1").activeTabId).toBe(commandLineTab.id);
+    } finally {
+      h.view.unmount();
+    }
+  });
+
+  it("context closeTab on a lone attached terminal tab lands on a fresh command-line tab", () => {
+    const seeded: PaneState = {
+      layout: horizontalPair("p1", "p2"),
+      focusedPaneId: "p1",
+      panes: {
+        p1: {
+          tabs: [
+            makeTab("solo-attached", { sessionId: "sa", attachedTmux: "t-a" }),
+          ],
+          activeTabId: "solo-attached",
+        },
+        p2: {
+          tabs: [makeTab("other-tab", { sessionId: "s-other" })],
+          activeTabId: "other-tab",
+        },
+      },
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+    const h = mountWorkspace({ withLayout: false });
+    try {
+      act(() => h.api().closeTab("p1", "solo-attached"));
+      const p1 = h.api().getPaneData("p1");
+      expect(p1.tabs).toHaveLength(1);
+      expect(p1.tabs[0].id).not.toBe("solo-attached");
+      expect(p1.tabs[0].view).toBe("terminal");
+      expect(p1.tabs[0].sessionId).toBeNull();
+      expect(p1.tabs[0].attachedTmux).toBeNull();
+      expect(p1.activeTabId).toBe(p1.tabs[0].id);
+      expect(h.api().getPaneData("p2")).toEqual(seeded.panes.p2);
+      // Still persists cleanly and reloads to the command-line tab.
+      expect(readSaved().panes.p1.tabs[0].id).toBe(p1.tabs[0].id);
     } finally {
       h.view.unmount();
     }
