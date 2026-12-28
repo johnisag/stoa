@@ -11,6 +11,7 @@
     "test:unit": "vitest run --project unit",
     "test:pty": "vitest run --project pty",
     "test:changed": "vitest run --project unit --changed",
+    "test:related": "node scripts/test-related.mjs",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "setup": "node scripts/setup.js",
@@ -53,6 +54,7 @@
     "scripts/pty-host.ts": "fbefb477e3cbc695116715d4d00959352476756736cd17851d6165d675f7e5df",
     "scripts/setup.js": "b4f20dcb36693a891f389bd2240b57b99eac4fdb229e984aabcd6dfd24beeefe",
     "scripts/stoa": "0e254dbbc7d9853f49afd7e53ee1698128752e6d621b8f96ee9fee8660868ec3",
-    "scripts/stoa.js": "8a05e07589af5294fafbd906654b0d363af028bf38f8ebf7776f41442b098881"
+    "scripts/stoa.js": "8a05e07589af5294fafbd906654b0d363af028bf38f8ebf7776f41442b098881",
+    "scripts/test-related.mjs": "32e0087afbcb8baf2ee63b1351460cf0f82c3601692799f7fd5990d9f34998a1"
   }
 }
