@@ -4,6 +4,8 @@ import { useState, useRef, useEffect } from "react";
 import { cn } from "@/lib/utils";
 import {
   ChevronRight,
+  Folder,
+  FolderOpen,
   MoreHorizontal,
   Settings,
   Plus,
@@ -148,8 +150,9 @@ export function ProjectCard({
     );
   };
 
-  // A quiet section label whose name is the collapse toggle. The click handler
-  // sits on the button only: on the row too, one click would toggle twice.
+  // A project group header: chevron + folder + name toggle the session group.
+  // The click handler sits on the button only: on the row too, one click would
+  // toggle twice.
   const cardContent = (
     <div className="group flex h-11 w-full items-center gap-1 rounded-md px-2 md:h-7">
       {isEditing ? (
@@ -178,23 +181,29 @@ export function ProjectCard({
           aria-expanded={expanded}
           aria-controls={contentId}
           title={summary}
-          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full min-w-0 flex-1 items-center gap-1 rounded-md text-left text-sm transition-colors outline-none focus-visible:ring-2"
+          className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md text-left text-sm font-medium transition-colors outline-none focus-visible:ring-2"
         >
           <ChevronRight
             className={cn(
-              "h-3 w-3 shrink-0 transition-[transform,opacity] duration-200",
-              expanded
-                ? "rotate-90 opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 pointer-coarse:opacity-100"
-                : "opacity-100"
+              "text-muted-foreground h-3.5 w-3.5 shrink-0 transition-transform duration-200",
+              expanded ? "rotate-90" : ""
             )}
           />
-          {/* Muted text is below 4.5:1 in some light themes; the name is not. */}
-          <span className="text-foreground min-w-0 flex-1 truncate">
+          {expanded ? (
+            <FolderOpen className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
+          ) : (
+            <Folder className="text-muted-foreground h-3.5 w-3.5 shrink-0" />
+          )}
+          {/* Project name at text-sm like other menu labels, medium weight + folder icon to read as a group. */}
+          <span className="text-foreground min-w-0 flex-1 truncate text-sm">
             {project.name}
           </span>
           {/* The count shows only while collapsed; the title reads it out. */}
           {!expanded && (
-            <span aria-hidden="true" className="shrink-0 tabular-nums">
+            <span
+              aria-hidden="true"
+              className="text-muted-foreground shrink-0 text-xs tabular-nums"
+            >
               {sessionCount}
             </span>
           )}

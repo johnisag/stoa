@@ -130,4 +130,32 @@ describe("left sidebar font sizes", () => {
       expectTextSm(btn, btn);
     }
   });
+
+  it("separates projects (chevron + folder icon, medium weight) from nested sessions (guide rail + status dot)", () => {
+    render(
+      <TooltipProvider>
+        <ProjectsSection
+          projects={[project("p1", "Alpha")]}
+          sessions={[session("s1", "p1"), session("u1", null)]}
+          onSelectSession={vi.fn()}
+        />
+      </TooltipProvider>
+    );
+
+    const projectBtn = screen.getByRole("button", { name: "Alpha" });
+    expect(projectBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(projectBtn.className.split(/\s+/)).toContain("font-medium");
+    // Chevron + folder icons; chevron rotated open and never hidden with opacity-0.
+    const icons = projectBtn.querySelectorAll("svg");
+    expect(icons.length).toBeGreaterThanOrEqual(2);
+    expect(icons[0].className.baseVal).toContain("rotate-90");
+    expect(icons[0].getAttribute("class")).not.toContain("opacity-0");
+
+    const sessionName = screen.getByText("Session s1");
+    const sessionRow = sessionName.closest("[data-session-row]")!;
+    expect(sessionRow).toBeTruthy();
+    const rail = sessionRow.parentElement?.parentElement as HTMLElement;
+    expect(rail.className.split(/\s+/)).toContain("border-l");
+    expect(rail.className).toContain("pl-1.5");
+  });
 });
