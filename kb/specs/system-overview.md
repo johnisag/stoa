@@ -32,7 +32,7 @@ The [browser entry point](../../app/page.tsx) composes the shared pane provider,
 
 ## Module map
 
-- HTTP route handlers live under [app/api](../../app/api); [server.ts](../../server.ts) is the composition root wiring HTTP header/token/bootstrap gates and WebSocket upgrade gates in [lib/server-http.ts](../../lib/server-http.ts) and the `/ws/events` client set, broadcast loop, and status/prompt-queue tick in [lib/server-events-loop.ts](../../lib/server-events-loop.ts) (bridged to API route callers via [lib/server-events.ts](../../lib/server-events.ts); terminal socket handlers and bounded senders are owned by [terminal streaming](../../kb/specs/terminal-sessions.md)).
+- HTTP route handlers live under [app/api](../../app/api); [server.ts](../../server.ts) is the composition root wiring HTTP header/token/bootstrap gates and WebSocket upgrade gates in [lib/server-http.ts](../../lib/server-http.ts) and the `/ws/events` client set, broadcast loop, and status/prompt-queue tick in [lib/server-events-loop.ts](../../lib/server-events-loop.ts) (bridged to API route callers via [lib/server-events.ts](../../lib/server-events.ts); terminal socket handlers, bounded senders, executable preflight, and actionable missing-CLI errors are owned by [terminal streaming](../../kb/specs/terminal-sessions.md)). The composition root never auto-installs a missing CLI.
 - Server-side session, scheduling, Git, filesystem, and persistence rules live under [lib](../../lib); browser components must not import Node-only runtime modules.
 - Workspace state and pane behavior live in [contexts](../../contexts) and [lib/panes.ts](../../lib/panes.ts); browser preferences remain in localStorage, not SQLite.
 
