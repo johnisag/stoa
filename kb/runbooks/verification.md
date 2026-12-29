@@ -47,18 +47,19 @@ Rules for local verification:
 - Never run Playwright for a small local change unless it touches behavior a
   specific spec directly covers; run only named spec files (`npx playwright
 test <spec file>`), never broad Playwright sweeps, and stop/restart the local
-  deployment around any run that needs `.next`. For Worktrees dialog removal
-  changes, the directly covering browser specs are
-  `e2e/worktree-removal-ui.spec.ts` and `e2e/git-worktrees.spec.ts`, including
-  the explicit attached-session removal flow.
+  deployment around any run that needs `.next`. For Worktrees removal changes
+  (Settings & tools → Worktrees dialog), the directly covering browser specs
+  are `e2e/worktree-removal-ui.spec.ts` and `e2e/git-worktrees.spec.ts`,
+  including the explicit attached-session removal flow.
 - Full `npm test` (unit + real PTY) and `npm run build` run in GitHub CI or when
   the user explicitly asks for full verification — never automatically per
   local commit. Independent review agents are not required per small commit
   (only large/risky auth/server/PTY/schema/surface changes or explicit user
   request).
-- Full `npm run typecheck` and `npm run lint` stay available for CI or explicit
-  full verification; for day-to-day commits rely on pre-commit `tsc --noEmit`
-  and touched-file ESLint.
+- Full `npm run typecheck` (run by CI on Linux) and `npm run lint` (not run by
+  `.github/workflows/test.yml`) stay available for explicit full verification;
+  for day-to-day commits rely on pre-commit `tsc --noEmit` and touched-file
+  ESLint.
 
 Also run KB checks when KB sources or covered code change:
 
@@ -131,7 +132,8 @@ tools/kb/bin/kb.mjs check' — it is not kb-kit's…`. Stoa uses Husky with
    versioned `.husky/pre-push`. When `CI=true`, doctor skips this check and
    prints an info line instead.
 
-Until the kit-owned files are tracked in git, doctor also prints one non-fatal
+All 15 kit-owned files are tracked in git at HEAD, so the untracked-kit warning
+does not print now. If they are ever untracked, doctor prints one non-fatal
 `⚠ N kit-owned file(s) not in git yet` warning (15 while all are untracked);
 that warning clears once they are staged or committed. The five generated-index
 invariant lines at the end still report `✓`.
@@ -150,12 +152,14 @@ doctor's `re-run … init` / `init --force` hints):**
   for doctor, or change `scripts/guard-surfaces.mjs` or
   `security/guard.config.json` to silence doctor.
 
-In a fresh clone, install or refresh the hook without `kb init` by copying
-`templates/hooks/pre-push` to `.husky/pre-push` (and `chmod +x` on macOS/Linux);
-doctor's Husky-shim line is still expected. The gates that must be green are
-`kb gen`, `kb check` (and `check --strict` / `--strict --since`), `npx prettier
---check .`, and `node scripts/guard-surfaces.mjs` (surface pins are re-pinned
-centrally whenever pinned surfaces change).
+`.husky/pre-push` is tracked in git (byte-identical to
+`templates/hooks/pre-push`), and Husky's `prepare` script wires `core.hooksPath`
+on `npm install`. To restore a locally modified hook without `kb init`, copy
+`templates/hooks/pre-push` over `.husky/pre-push` (and `chmod +x` on
+macOS/Linux); doctor's Husky-shim line is still expected. The gates that must
+be green are `kb gen`, `kb check` (and `check --strict` / `--strict --since`),
+`npx prettier --check .`, and `node scripts/guard-surfaces.mjs` (surface pins
+are re-pinned centrally whenever pinned surfaces change).
 
 `npm test` runs unit and real-PTY projects and is reserved for GitHub CI or explicit full verification requests. [Vitest config](../../vitest.config.ts) serializes real PTY files; local commits use `npm run test:related` or explicit unit test file paths only, never unrelated unit/PTY sweeps. Acceptance-specific sweeps (`npm run test:unit -- acceptance`) and real-browser runs (`npm run test:e2e` on specific spec files) are run only when explicitly requested.
 
