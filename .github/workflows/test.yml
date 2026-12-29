@@ -92,7 +92,7 @@ jobs:
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         id: setup-node
         with:
-          node-version: 24.18.0
+          node-version: 25.9.0
       - name: Cache node_modules
         id: node-modules-cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -114,7 +114,7 @@ jobs:
           fetch-depth: 0 # --since and drift relations need full history
       - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
-          node-version: 24.18.0
+          node-version: 25.9.0
       - name: KB source and relation gates
         shell: bash
         run: |
@@ -166,7 +166,7 @@ jobs:
         if: needs.guard.outputs.docs_only != 'true'
         id: setup-node
         with:
-          node-version: 24.18.0
+          node-version: 25.9.0
 
       # Cache the installed node_modules (including the built better-sqlite3 /
       # node-pty native binaries) keyed by the lockfile + resolved Node version, so

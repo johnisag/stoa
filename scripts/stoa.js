@@ -128,7 +128,7 @@ const LOG_FILE = STOA_PATHS.logFile;
 //      policies) makes npm SKIP the install/build scripts entirely, so the binary is
 //      never compiled or fetched — a fresh install has no `.node` at all.
 //   2. `npm install` is version-aware but NOT ABI-aware: an already-locked package
-//      isn't recompiled, so after a Node-version change (the >=24 baseline, fnm/nvm
+//      isn't recompiled, so after a Node-version change (the >=25 baseline, fnm/nvm
 //      moving Node) a stale binary lingers → NODE_MODULE_VERSION mismatch.
 // Both install and update force-rebuild this set. KEEP IN SYNC with the native deps in
 // package.json.
@@ -993,7 +993,7 @@ function cmdUpdate(argv = []) {
 // ---------------------------------------------------------------------------
 
 // Minimum Node the project supports (kept in sync with package.json "engines").
-const NODE_MIN_MAJOR = 24;
+const NODE_MIN_MAJOR = 25;
 const DOCTOR_ICON = { ok: "✓", warn: "!", fail: "✗" };
 
 /** Parse the major version from a Node version string ("v24.14.0" → 24). Pure. */

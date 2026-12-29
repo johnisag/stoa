@@ -15,7 +15,7 @@ covers:
 
 ## Setup and daily commands
 
-Install with npm and run the custom foreground server using the scripts in [package.json](../../package.json):
+On Node.js 25 or newer, install with npm and run the custom foreground server using the scripts in [package.json](../../package.json):
 
 ```sh
 npm install --include=dev --legacy-peer-deps

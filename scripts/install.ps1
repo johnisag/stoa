@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Mirrors scripts/install.sh for Windows / PowerShell. Checks prerequisites
-    (Node 24+, Git), clones or updates the repo into %USERPROFILE%\.stoa\repo,
+    (Node 25+, Git), clones or updates the repo into %USERPROFILE%\.stoa\repo,
     installs npm dependencies, builds for production, and prints how to start.
 
     Designed to be run via:
@@ -69,22 +69,22 @@ Write-Host "Stoa Installer" -ForegroundColor White
 Write-Host ""
 
 # ---------------------------------------------------------------------------
-# Prerequisite: Node.js 24+
+# Prerequisite: Node.js 25+
 # ---------------------------------------------------------------------------
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
     Write-Err "Node.js is required but was not found."
-    Write-Host "    Install it with:  winget install OpenJS.NodeJS.LTS"
+    Write-Host "    Install it with:  winget install OpenJS.NodeJS --version 25.9.0"
     Write-Host "    Then re-open your terminal and run this installer again."
     exit 1
 }
 
-# `node -v` prints e.g. "v24.0.0"; strip the leading "v" and take the major.
+# `node -v` prints e.g. "v25.9.0"; strip the leading "v" and take the major.
 $nodeVersionRaw = (& node -v).Trim()
 $nodeMajor = [int]($nodeVersionRaw.TrimStart("v").Split(".")[0])
-if ($nodeMajor -lt 24) {
-    Write-Err "Node.js 24+ is required (found $nodeVersionRaw)."
-    Write-Host "    Upgrade with:  winget install OpenJS.NodeJS.LTS"
+if ($nodeMajor -lt 25) {
+    Write-Err "Node.js 25+ is required (found $nodeVersionRaw)."
+    Write-Host "    Upgrade with:  winget install OpenJS.NodeJS --version 25.9.0"
     exit 1
 }
 Write-Info "Node.js: $nodeVersionRaw"

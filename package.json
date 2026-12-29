@@ -56,7 +56,7 @@
   ],
   "license": "MIT",
   "engines": {
-    "node": ">=24"
+    "node": ">=25"
   },
   "bugs": {
     "url": "https://github.com/johnisag/stoa/issues"
@@ -120,7 +120,7 @@
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.2",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^24.13.1",
+    "@types/node": "^25.9.13",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@types/ws": "^8.18.1",
