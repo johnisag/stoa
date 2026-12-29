@@ -22,7 +22,7 @@ npm install --include=dev --legacy-peer-deps
 npm run dev
 ```
 
-On Windows, run Vitest from uppercase `C:\my-projects\stoa`; lowercase drive spelling can create duplicate module identities and zero-test suite failures.
+On Windows, run Vitest from uppercase `C:\my-projects\stoa`; lowercase drive spelling can create duplicate module identities and zero-test suite failures. On Node 25, Vitest workers use `--no-experimental-webstorage` so Node's built-in empty storage globals cannot replace jsdom's browser `localStorage`/`sessionStorage` implementations.
 
 ## Local commit gate (related tests only)
 

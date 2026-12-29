@@ -29,6 +29,11 @@ export default defineConfig({
     // test (terminal-relaunch, terminal-connection-rebuild). CI doesn't set it, so
     // this just makes local match CI instead of going red on an env quirk.
     env: { NODE_ENV: "test" },
+    // Node 25 exposes its own (empty unless --localstorage-file is set)
+    // localStorage/sessionStorage globals. Vitest's jsdom environment must be
+    // allowed to install the browser Storage implementations instead, or every
+    // jsdom test sees localStorage.clear as undefined.
+    execArgv: ["--no-experimental-webstorage"],
     projects: [
       {
         extends: true,
