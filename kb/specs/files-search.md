@@ -3,16 +3,18 @@ title: "Contained Files and deterministic Search"
 type: spec
 status: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-29
 id: SPEC-FILES-001
 covers:
   - lib/files.ts
   - lib/code-search.ts
+  - lib/session-search.ts
   - lib/api-security.ts
   - app/api/files/
   - app/api/code-search/
   - components/FileExplorer/
   - components/views/SearchView/
+  - components/CodeSearch/path-containment.ts
 ---
 
 # Files and Search
@@ -25,6 +27,6 @@ covers:
 
 ## Deterministic search
 
-[Code search](../../lib/code-search.ts) invokes bundled ripgrep with structured argv, no shell, bounded results/context, and `--` before the query. It does not follow links, classifies rejected patterns instead of presenting them as empty results, and filters returned paths to the selected root. The [Search view](../../components/views/SearchView/SearchView.tsx) also provides filename and local entity scopes; it is not a model chat.
+[Code search](../../lib/code-search.ts) invokes bundled ripgrep with structured argv, no shell, bounded results/context, and `--` before the query. It does not follow links, classifies rejected patterns instead of presenting them as empty results, and filters returned paths to the selected root. The [Search view](../../components/views/SearchView/SearchView.tsx) also provides filename and local entity (`sessions`, `projects`, `tasks`) scopes via local string matching ([session, project, and task search](../../lib/session-search.ts)), keeps opened result paths contained to the selected root via [path containment](../../components/CodeSearch/path-containment.ts), and is not a model chat.
 
 Endpoint fields and error codes are canonical in [docs/api.md](../../docs/api.md), with containment canaries in [docs/acceptance.md](../../docs/acceptance.md).
