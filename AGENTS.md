@@ -41,13 +41,16 @@ sessions.
   adoption:** they write Claude hook entries into `.claude/settings.json` that
   the agent-hook guard forbids, and `--force` overwrites local sources and hook
   templates with kit defaults (losing `--strict` and Prettier formatting).
-  Never disable Prettier or edit `scripts/guard-surfaces.mjs` or
+  Never disable Prettier, weaken `scripts/guard-surfaces.mjs`, or create/edit
   `security/guard.config.json` to try to make doctor green.
 
 ## Product scope and clean-slate rules
 
-- Primary navigation is **Projects**, **Tasks**, **Search**, **Files**, and
-  **Git** (plus the session list and New session action). Keep the
+- Primary navigation is exactly the five destinations **Projects**, **Tasks**,
+  **Search**, **Files**, and **Git** (`PRIMARY_NAV_ITEMS` has no Sessions item);
+  New session and the session list live in the sidebar outside primary nav, and
+  Worktrees management is a **Settings & tools → Worktrees** dialog, never a
+  primary nav destination. Keep the
   sidebar collapsible, resizable on desktop, usable as a phone drawer, and fully
   accessible: accessible names on icon controls, `aria-expanded`/`aria-controls`
   on disclosures, visible focus, logical tab order, and focus return after a
@@ -71,14 +74,22 @@ sessions.
 
 ## Verification and review gate
 
+- Runtime baseline is **Node.js 25+** (`package.json` `engines.node` is `>=25`;
+  `scripts/setup.js` and `scripts/stoa.js` reject major `< 25`). CI `setup-node`
+  pins **25.9.0** for `test`, `prettier-check`, and `kb-gate` (`surface-guard`
+  uses the runner's Node for the zero-dependency guard; `secret-scan` runs
+  gitleaks).
 - Package manager: **`npm`**. `npm run dev` runs `tsx server.ts` in the foreground
   on port `3011` (`STOA_PORT` overrides). `npm run build` builds production
   assets; `npm start` runs the foreground production server.
 - **Local commits run ONLY tests related to the change — never unrelated suites.**
-  Use `npm run test:related` (maps changed source/test files through a fast
+  Use `npm run test:related` (by default plans for staged + unstaged + untracked
+  changes vs HEAD, or explicit paths via `npm run test:related -- <files...>`;
+  `scripts/test-related.mjs` maps unit-testable source/test files through a fast
   static dependency + source-text graph to explicit unit test file paths for
-  `vitest run --project unit`, and exits 0 without invoking Vitest when no
-  unit-testable files or related tests exist) or explicit targeted runs such as
+  `vitest run --project unit`, never plans PTY or Playwright specs, and exits 0
+  without invoking Vitest when no unit-testable files or related tests exist)
+  or explicit targeted runs such as
   `vitest run --project unit <test-file...>` from uppercase
   `C:\my-projects\stoa`. Never use `vitest related` (rebuilds the full SSR
   module graph, misses `fs.readFileSync` source-text tests, and treats
@@ -175,6 +186,16 @@ Cross-platform regressions are the #1 source of bugs.
   to Tier 1). `server.ts` probes the daemon once before listening and falls back
   for the whole process to Tier 1 if unreachable. Adding a new remote PTY means
   writing a `PtyTransport`, not a second backend or WebSocket protocol.
+- **PTY color environment:** `buildEnv(spec.env)` in
+  `lib/session-backend/pty/registry.ts` builds the child env for both Tier 1 and
+  Tier 2 PTYs (the host daemon calls the same `spawnSession`). It strips
+  inherited `NO_COLOR` (case-insensitive) — which a wrapper/CI/agent shell often
+  sets for the server's console and which otherwise makes Claude Code, Hermes,
+  and other TUIs emit monochrome output — replaces missing, empty, or `dumb`
+  `TERM` with `xterm-256color` (matching `pty.spawn`'s `name`), and defaults
+  unset/empty `COLORTERM` to `truecolor`. It never sets `FORCE_COLOR` or changes
+  terminal themes, and explicit per-spawn `spec.env` entries are overlaid last
+  so they still win.
 - **Status detection reads the RENDERED screen** (`capture()` from the headless
   VT emulator on the PTY path, or `tmux capture-pane` on tmux), never the raw
   output byte stream. Spinners and status lines overwrite cells in place.
@@ -202,11 +223,19 @@ Cross-platform regressions are the #1 source of bugs.
 - Layout is a binary split tree capped at `MAX_PANES` (4). Each leaf pane has its
   own `tabs`, `activeTabId`, and focused session — splitting, closing an inactive
   tab, or switching focus in one pane must never clobber another pane's tabs.
-- Never close the last pane or a pane's last tab: both `closePane` on the last
-  pane and `closeTab` on a pane's only tab are refused and leave state unchanged.
-  Closing a pane redistributes sizes and collapses nested one-child splits
-  deterministically. `canSplit`/`canClose` are false on phone viewports even
-  if a desktop multi-pane layout is persisted.
+- Never close the last pane: `closePane` on the last pane is refused and leaves
+  state unchanged, redistributing sizes and collapsing nested one-child splits
+  only when a non-last pane closes. `canSplit` is false on phone viewports or at
+  `MAX_PANES` (4) and `canClose` is false on phone viewports or with one pane,
+  even if a desktop multi-pane layout is persisted.
+- Every pane keeps at least one tab, but a pane's last tab is NOT refused when it
+  holds a view or session: `closeTab` on a lone view tab or attached session
+  terminal tab swaps in a fresh blank command-line terminal tab (dropping that
+  tab's `sessionId`/`attachedTmux` without killing the backend session), while
+  `closeTab` on a lone already-blank command-line tab leaves state unchanged.
+  The tab-bar Close tab `X` (`DesktopTabBar.tsx`) renders whenever `tabs.length >
+1` or the tab is a view tab or has `sessionId`/`attachedTmux` — hidden only on
+  a lone already-blank command-line tab.
 - Detaching a deleted session or reconciling dead session ids clears only the
   matching tab's `sessionId`/`attachedTmux` binding — it does not delete neighbor
   tabs. Keep persisted pane/tab parsing strict against malformed trees, duplicate
@@ -276,17 +305,33 @@ These are hard product requirements with regression and acceptance tests:
 - Worktree-backed sessions run on their own branch in their own Git worktree and
   the session spawns with that worktree as its cwd. Attach mode validates through
   Git that the path is a live registered worktree belonging to the expected
-  repository. Attached external worktrees are not Stoa-owned; removal is limited
-  to owned worktrees.
+  repository. External linked worktrees attached from outside Stoa record as
+  `owned = 0` and are never removed by worktree reclaim (`409`). Only Stoa-owned
+  records (`owned = 1` inside the server worktrees root `~/.stoa/worktrees`)
+  qualify for removal.
 - **Fail closed, never fall back.** If a worktree is requested or required and
   creation, branch/base resolution, ownership validation, or post-creation
   binding fails, session creation fails with a clear error and cleans up partial
   owned state where safe. **Never fall back to running in the source checkout or
   an unverified directory.** Do not persist a runnable session row pointing at a
   different directory than the worktree it claims.
-- Reclaim worktrees only when Stoa owns them and no remaining session references
-  them. Never delete a source checkout, arbitrary external worktree, or another
-  session's worktree.
+- Reclaim worktrees only when Stoa owns them (`owned = 1`), with all removal
+  prechecks passing (dirty/untracked/ignored, links, nested repos, unmerged HEAD,
+  lock/main checks, non-force `git worktree remove`) and explicit confirmation.
+  By default removal refuses (`409`) while any session references the worktree
+  (via `worktree_id` or `worktree_path`/`working_directory`/`current_directory`
+  equal to or inside it). An attached Stoa-owned worktree CAN be removed only
+  with explicit `deleteSessions: true` (the confirmed Worktrees dialog lists
+  every referencing session): run read-only `precheckWorktreeRemoval` BEFORE
+  touching any session so unsafe worktrees refuse with sessions intact, then
+  stop and permanently delete each referencing session via the shared
+  session-deletion claim → backend kill → tombstone commit flow (clearing its
+  prompt queue), then `deleteWorktree` revalidates safety and a final
+  zero-session occupancy fence right before non-force `git worktree remove`.
+  Partial failures report honestly what was already deleted and never remove the
+  worktree after an incomplete session cleanup. Plain session deletion and
+  project deletion never delete worktrees. Never delete a source checkout, an
+  external `owned = 0` worktree, the main checkout, or the worktrees root.
 
 ### Focused Git, Search, and lazy Files
 
@@ -394,17 +439,26 @@ occurrenceId)` into the idle prompt queue — **never via a launch prompt
 - `scripts/guard-surfaces.mjs` pins EOL-normalized SHA-256 hashes in
   `security/surface-pins.json` of every `package.json` script command and every
   file under `scripts/`, `.husky/`, `.github/`, `.claude/`, `.cursor/`, `.gemini/`,
-  `.codex/`, `.agents/`, `security/`, and root rule files. It also scans hook and
-  server-config files, rejects `.vscode/tasks.json`, oversized/obfuscated blobs,
-  and symlinked surface directories, and runs alongside gitleaks `secret-scan`.
+  `.codex/`, `.agents/`, `security/`, and the root `surfaceFiles`
+  (`.cursorrules`, `.windsurfrules`, `.mcp.json`, `.claude.json`, `.prettierrc`,
+  `.prettierignore`). `AGENTS.md`, `CLAUDE.md`, and `SECURITY.md` are CODEOWNERS-owned
+  but NOT byte-pinned by default. It also scans hook and MCP-server config files
+  (`mcpAllowlist` is empty by default), flags `.vscode/tasks.json` (hard violation
+  when tracked; advisory warning only when untracked locally), oversized/obfuscated
+  blobs, and symlinked surface directories, and runs alongside gitleaks
+  `secret-scan` in CI.
 - **Re-pin in the same commit whenever a pinned surface changes:**
   `node scripts/guard-surfaces.mjs --update`. Review the pin diff — a trojan plus
   a re-pin passes byte equality, so human CODEOWNERS review of `security/` and
   `scripts/` is the trust root. CI deliberately executes the guard code from the
   base branch so a PR cannot weaken the guard logic and pass its own check.
-- `security/guard.config.json` is fail-closed: it must be tracked and can only
-  widen coverage or tighten limits (`skipDirs` and `oversizeAllowlist` are not
-  user-widenable). Never disarm the guard to land a change.
+- `security/guard.config.json` is **optional and currently absent** in Stoa
+  (absent → baked `DEFAULTS`). If present, it is fail-closed: it must be a
+  **tracked** file (an untracked/gitignored config is ignored and hard-fails as a
+  violation), coverage lists are unioned with defaults (`maxFileBytes` can only
+  decrease), `skipDirs` and `oversizeAllowlist` are fixed to defaults (not
+  user-widenable), and `mcpAllowlist` additions must pass `safeAllowEntry`
+  validation. Never disarm the guard to land a change.
 - Hook entries or non-allowlisted server entries in agent configuration files
   hard-fail even when untracked or gitignored — do not create local hook configs
   to work around them.
@@ -417,6 +471,12 @@ Keep every existing provider and plain shell working when adding or changing one
    flag belongs to the interactive bare TUI or only to a one-shot subcommand, and
    whether a positional argument is a directory rather than a prompt. Confirm
    the exact binary name on every OS (`prime-agent`, not `prime`).
+   **Stoa NEVER auto-installs missing agent CLIs.** Binary resolution uses
+   `resolveBinary()` (`resolveSpawnCommand` unwraps npm `.cmd` shims on Windows
+   or refuses unsupported shims rather than spawning a shell), and a missing
+   executable surfaces `Agent CLI "<binary>" was not found — install it or add
+it to PATH` (`spawnSession` in `lib/session-backend/pty/registry.ts`) instead
+   of installing anything or falling back to a shell/other binary.
 2. Wire it in `lib/providers/registry.ts` (`PROVIDER_IDS` and `PROVIDERS`, which
    also drive `getProvider` and `buildAgentArgs` in `lib/providers.ts`) and in
    `components/NewSessionDialog/NewSessionDialog.types.ts` (`AGENT_OPTIONS`).
@@ -436,16 +496,36 @@ Keep every existing provider and plain shell working when adding or changing one
      CLI genuinely has a full permission-bypass flag for that TUI (otherwise
      leave it unset so the UI disables Auto-approve).
    - Static-catalog agents constrain model values through `lib/model-catalog.ts`
-     and `isSafeModel`. Free-text/dynamic-model providers set `modelFlag`, join
-     `FREE_TEXT_MODEL_AGENTS` in `lib/model-catalog.ts`, and fall back to their
+     and `isSafeModel`. Free-text/dynamic-model providers join
+     `FREE_TEXT_MODEL_AGENTS` in `lib/model-catalog.ts` and fall back to their
      Stoa default for foreign static models (`resolveModelForAgent`). A blank
      model resolves to `DEFAULT_MODEL_BY_AGENT` when defined (`claude` `sonnet`,
-     `hermes` `kimi-k3`, `prime` `kimi-coding/k3.1-pro`) and otherwise to empty
-     (`null` stored → no flag for Codex, Kilo, Kimi, Qwen, FreeHand). `isSafeModel`
-     is a character allowlist with no trailing `:` — leading `-` is rejected
-     separately at write boundaries (`resolveStoredModel`). Validate non-empty
-     free-text models with `isSafeModel` and leading-`-` checks at write
-     boundaries.
+     `hermes` `zai:glm-5.4` via `HERMES_DEFAULT_MODEL_TOKEN`, `prime`
+     `kimi-coding/k3.1-pro`) and otherwise to empty (`null` stored → no model
+     flag for Codex, Kilo, Kimi, Qwen, FreeHand; FreeHand blank uses its active
+     connection). `isSafeModel` is a character allowlist with no trailing `:` —
+     leading `-` is rejected separately at write boundaries (`resolveStoredModel`).
+     Validate non-empty free-text models with `isSafeModel` and leading-`-`
+     checks at write boundaries.
+   - **Hermes provider + model:** `modelFlag` is `-m` and `providerFlag` is
+     `--provider`. New Session (`HermesModelSelector.tsx`) shows two dropdowns —
+     Provider and Model — curated by `HERMES_PROVIDER_OPTIONS` in
+     `lib/providers/hermes.ts` (Z.AI `zai` default with GLM 5.4 `glm-5.4`, plus
+     Kimi/Moonshot, Anthropic, OpenAI Codex, OpenRouter, Nous Portal, DeepSeek).
+     The form stores `<providerId>:<model>` (default `zai:glm-5.4`); `hermes`
+     stays in `FREE_TEXT_MODEL_AGENTS` so API/schedules may pass free-text tokens
+     while New Session renders the dropdowns. In `buildAgentArgs`,
+     `resolveHermesLaunch` splits only an exact known provider id before the
+     FIRST colon (non-empty model part not starting with `-`) and emits
+     `--provider <provider> -m <model>`; tokens without a known provider prefix
+     (e.g. legacy `kimi-k3` or `anthropic/x`) emit `-m <model>` with no
+     `--provider`. Model tokens are passed on resume too (Hermes
+     `restoresModelOnResume` is unset).
+   - **FreeHand routing:** FreeHand sets `modelFlag: "--model"` and maps
+     connection prefixes (`kimi:`, `glm:`, `ali:`, and legacy bare `glm-*`) via
+     `resolveFreehandLaunch` to `--provider`/`--api-base`/`--api-key-env` args
+     plus the stripped model token (empty model omits `--model`). New Session
+     offers `FREEHAND_MODEL_SUGGESTIONS` datalist hints with free text allowed.
    - A CLI with **no launch model flag** (OpenCode's main TUI switches with
      `/models`) leaves `modelFlag` unset and `picksModelInSession()` hides Stoa's
      model field and records no model.
