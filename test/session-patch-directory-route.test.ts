@@ -131,7 +131,11 @@ beforeEach(() => {
   holder.db.exec(
     "DELETE FROM session_deletion_tombstones; DELETE FROM sessions; DELETE FROM worktrees; DELETE FROM projects;"
   );
-  fixtureRoot = mkdtempSync(path.join(tmpDir(), "stoa-session-patch-"));
+  // Canonicalize the temp root (macOS /var -> /private/var symlink): re-filed
+  // working directories are stored via canonicalFolderPath (realpath).
+  fixtureRoot = realpathSync(
+    mkdtempSync(path.join(tmpDir(), "stoa-session-patch-"))
+  );
   holder.home = path.join(fixtureRoot, "home");
   projectRoot = path.join(fixtureRoot, "project");
   insideProject = path.join(projectRoot, "inside");

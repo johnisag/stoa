@@ -88,7 +88,11 @@ beforeEach(() => {
     "DELETE FROM session_deletion_tombstones; DELETE FROM sessions; DELETE FROM worktrees; DELETE FROM projects;"
   );
 
-  fixtureRoot = mkdtempSync(path.join(tmpDir(), "stoa-session-route-"));
+  // Canonicalize the temp root (macOS /var -> /private/var symlink) so expected
+  // paths match the canonical repositoryRoot used by projectless attach.
+  fixtureRoot = realpathSync(
+    mkdtempSync(path.join(tmpDir(), "stoa-session-route-"))
+  );
   projectRoot = createDirectory(fixtureRoot, "project");
   ownedWorktree = createDirectory(fixtureRoot, "owned-worktree");
   configuredLinkedWorktree = createDirectory(
