@@ -92,7 +92,12 @@ import {
 } from "@/lib/session-backend/pty/registry";
 
 const KEY = "stoa-split-brain";
-const spec = { binary: "fake-agent", args: [] as string[], cwd: process.cwd() };
+// Spawn validation requires a real executable even though node-pty itself is faked.
+const spec = {
+  binary: process.execPath,
+  args: [] as string[],
+  cwd: process.cwd(),
+};
 
 /** Load a SECOND, independent instance of the registry module in this process. */
 async function otherInstance() {
