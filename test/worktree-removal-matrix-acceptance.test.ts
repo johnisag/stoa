@@ -1198,6 +1198,7 @@ interface WorktreeRow {
   attached: boolean;
   sessionId: string | null;
   sessionName: string | null;
+  sessions: Array<{ id: string; name: string }>;
   dirty: boolean;
   ahead: number;
   behind: number;
@@ -1258,6 +1259,7 @@ describe("GET /api/worktrees display and live git ground truth", () => {
         "projectName",
         "sessionId",
         "sessionName",
+        "sessions",
       ].sort();
 
       for (const row of rows) {
@@ -1289,6 +1291,9 @@ describe("GET /api/worktrees display and live git ground truth", () => {
       expect(attachedRow?.attached).toBe(true);
       expect(attachedRow?.sessionId).toBe("sess-shape-1");
       expect(attachedRow?.sessionName).toBe("Row Shape Agent");
+      expect(attachedRow?.sessions).toEqual([
+        { id: "sess-shape-1", name: "Row Shape Agent" },
+      ]);
       expect(attachedRow?.owned).toBe(true);
 
       const extRow = rows.find((r) => norm(r.path) === norm(extPath));

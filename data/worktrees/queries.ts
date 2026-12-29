@@ -9,6 +9,8 @@ export interface StoaWorktree {
   attached: boolean;
   sessionId: string | null;
   sessionName: string | null;
+  /** All sessions referencing this worktree (sessionId/sessionName are first). */
+  sessions?: Array<{ id: string; name: string }>;
   dirty: boolean;
   ahead: number;
   behind: number;

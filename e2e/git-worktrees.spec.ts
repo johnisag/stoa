@@ -234,7 +234,7 @@ test.describe("worktree create, cwd invariant, attach ownership", () => {
     "Worktree create/attach suite runs on desktop-chromium project"
   );
 
-  test("worktree-backed session spawns a real PTY with cwd equal to its worktree (never source checkout) and Worktrees UI marks it in use without Remove", async ({
+  test("worktree-backed session spawns a real PTY with cwd equal to its worktree (never source checkout) and Worktrees UI marks it in use with explicit Remove", async ({
     page,
     api,
     sandbox,
@@ -299,7 +299,7 @@ test.describe("worktree create, cwd invariant, attach ownership", () => {
     await expect(row).toContainText("in use");
     await expect(
       row.getByRole("button", { name: "Remove", exact: true })
-    ).toHaveCount(0);
+    ).toHaveCount(1);
     await page.keyboard.press("Escape");
   });
 

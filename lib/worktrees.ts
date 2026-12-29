@@ -928,6 +928,27 @@ async function assertRemovableWorktree(input: {
 }
 
 /**
+ * Read-only safety precheck for explicit worktree removal: runs the exact same
+ * ownership, canonical-path, git registration, cleanliness, link, and merged-HEAD
+ * checks as deleteWorktree, WITHOUT the session-occupancy refusal and without
+ * mutating git, disk, or sessions. Callers removing an in-use worktree run this
+ * BEFORE stopping/deleting referencing sessions so unsafe worktrees refuse while
+ * every session is still intact; deleteWorktree revalidates everything again and
+ * refuses if any session still references it right before `git worktree remove`.
+ */
+export async function precheckWorktreeRemoval(
+  worktreePath: string,
+  projectPath?: string,
+  db?: Database.Database
+): Promise<void> {
+  await assertRemovableWorktree({
+    worktreePath,
+    projectPath,
+    db: resolveHandle(db),
+  });
+}
+
+/**
  * Explicitly remove ONE verified Stoa-owned (owned=1) worktree via non-force
  * `git worktree remove` after full safety revalidation. Never `--force`, never
  * recursive fs.rm, never implicit (requires options.confirm === true and

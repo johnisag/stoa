@@ -305,7 +305,7 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
     "Worktree removal acceptance flows run on desktop-chromium project"
   );
 
-  test("entry point via Settings & tools menu (Main nav stays five items), owned=1/0 rows, attachment labels, orphan-first order, native no-Remove and real DELETE 409 for attached/unowned", async ({
+  test("entry point via Settings & tools menu (Main nav stays five items), owned=1/0 rows, attachment labels, orphan-first order, native Remove on owned rows only and real DELETE 409 for attached without deleteSessions", async ({
     page,
     api,
     sandbox,
@@ -453,7 +453,7 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
     );
     await expect(
       ownedUiRow.getByRole("button", { name: "Remove", exact: true })
-    ).toHaveCount(0);
+    ).toHaveCount(1);
 
     await expect(extUiRow).toBeVisible();
     await expect(extUiRow).toContainText(extBranch);
@@ -501,7 +501,7 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
     expectSourceCheckoutIntact(fx, sandbox);
   });
 
-  test("attached owned worktree: native no-Remove plus UI confirm refusal (GET-only intercept, real DELETE 409) and API 409 preserve binding until session delete", async ({
+  test("attached owned worktree: native Remove warns about session deletion; API without deleteSessions refuses 409, UI confirm permanently deletes session + worktree and leaves source checkout intact", async ({
     page,
     api,
     sandbox,
@@ -523,98 +523,61 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
       }
     );
     const headBefore = branchTip(fx.repoDir, branch, gitOptions);
-    const statusBefore = gitStatusPorcelain(wtPath, gitOptions);
 
     await openApp(page);
     await ensureDesktopSidebarExpanded(page);
-    let dialog = await openWorktreesDialogViaUi(page);
+    const dialog = await openWorktreesDialogViaUi(page);
 
     const row = worktreeUiRow(dialog, branch);
     await expect(row).toBeVisible({ timeout: 20_000 });
     await expect(row).toContainText(`in use: ${session.name}`);
-    await expect(
-      row.getByRole("button", { name: "Remove", exact: true })
-    ).toHaveCount(0);
-
-    // Native API refusal while referenced.
-    await expectApiDeleteRefused(api, wtPath, IN_USE_ERROR);
-
-    // Expose the confirm UI via GET-only override; DELETE stays real.
-    const unroute = await installGetOnlyRowOverride(page, wtPath, {
-      attached: false,
-      sessionId: null,
-      sessionName: null,
+    const removeToggle = row.getByRole("button", {
+      name: "Remove",
+      exact: true,
     });
-    try {
-      const overriddenGet = page.waitForResponse(
-        (res) =>
-          new URL(res.url()).pathname === "/api/worktrees" &&
-          res.request().method() === "GET"
-      );
-      // Fresh navigation resets the worktrees React Query cache so GET refetches.
-      await openApp(page);
-      await ensureDesktopSidebarExpanded(page);
-      dialog = await openWorktreesDialogViaUi(page);
-      const overriddenJson = (await (await overriddenGet).json()) as {
-        worktrees?: Array<Record<string, unknown>>;
-      };
-      const overriddenRow = overriddenJson.worktrees?.find(
-        (candidate) =>
-          typeof candidate.path === "string" && samePath(candidate.path, wtPath)
-      );
-      expect(overriddenRow).toMatchObject({
-        attached: false,
-        sessionId: null,
-        sessionName: null,
-      });
+    await expect(removeToggle).toHaveCount(1);
 
-      const exposedRow = worktreeUiRow(dialog, branch);
-      await expect(exposedRow).toBeVisible({ timeout: 20_000 });
-      await exposedRow
-        .getByRole("button", { name: "Remove", exact: true })
-        .click();
-
-      const deleteResponse = await submitUiRemoval(page, dialog, wtPath);
-      expect(deleteResponse.status()).toBe(409);
-      const body = (await deleteResponse.json()) as { error?: string };
-      expect(body.error).toBe(IN_USE_ERROR);
-      await expect(dialog.getByRole("alert")).toHaveText(IN_USE_ERROR);
-    } finally {
-      await unroute();
-    }
-
-    // FS, Git and session binding all intact after both refused attempts.
-    expect(fs.existsSync(wtPath)).toBe(true);
-    expect(fs.readFileSync(path.join(wtPath, "canary-base.txt"), "utf8")).toBe(
-      BASE_CANARY_BYTES
-    );
-    expect(gitStatusPorcelain(wtPath, gitOptions)).toBe(statusBefore);
-    expect(branchExists(fx.repoDir, branch, gitOptions)).toBe(true);
-    expect(branchTip(fx.repoDir, branch, gitOptions)).toBe(headBefore);
-    expect(isWorktreeRegistered(fx.repoDir, wtPath, gitOptions)).toBe(true);
+    // Native API refusal while referenced when caller did not opt into session deletion.
+    await expectApiDeleteRefused(api, wtPath, IN_USE_ERROR);
     expect((await api.listSessions()).some((s) => s.id === session.id)).toBe(
       true
     );
-    const rowAfter = (await listWorktreesFull(api)).find((r) =>
-      samePath(r.path, wtPath)
-    );
-    expect(rowAfter?.attached).toBe(true);
-    expect(rowAfter?.sessionId).toBe(session.id);
+    expect(fs.existsSync(wtPath)).toBe(true);
+    expect(branchTip(fx.repoDir, branch, gitOptions)).toBe(headBefore);
     expectSourceCheckoutIntact(fx, sandbox);
 
-    // Once session binding is removed, worktree still survives session delete
-    // and is now reported attached: false.
-    await deleteSessionExpect200(api, session.id);
+    // Native UI flow: explicit session-deletion warning + exact path confirmation.
+    await removeToggle.click();
+    const confirmGroup = dialog.locator(
+      '[role="group"][aria-label^="Confirm removal of "]'
+    );
+    await expect(confirmGroup).toBeVisible();
+    await expect(confirmGroup).toContainText(session.name);
+    await expect(confirmGroup).toContainText(/permanently deleted/);
+
+    const deleteResponse = await submitUiRemoval(page, dialog, wtPath);
+    expect(deleteResponse.status()).toBe(200);
+    const wireBody = deleteResponse.request().postDataJSON() as {
+      deleteSessions?: boolean;
+    };
+    expect(wireBody.deleteSessions).toBe(true);
+    const body = (await deleteResponse.json()) as {
+      success?: boolean;
+      deletedSessionIds?: string[];
+    };
+    expect(body.success).toBe(true);
+    expect(body.deletedSessionIds).toContain(session.id);
+
+    await expect(dialog.getByText(branch, { exact: true })).toHaveCount(0);
     await expect
-      .poll(async () => {
-        const r = (await listWorktreesFull(api)).find((w) =>
-          samePath(w.path, wtPath)
-        );
-        return r ? { attached: r.attached } : null;
-      })
-      .toEqual({ attached: false });
-    expect(fs.existsSync(wtPath)).toBe(true);
-    expect(branchExists(fx.repoDir, branch, gitOptions)).toBe(true);
+      .poll(async () =>
+        (await api.listSessions()).some((s) => s.id === session.id)
+      )
+      .toBe(false);
+    expect(fs.existsSync(wtPath)).toBe(false);
+    expect(isWorktreeRegistered(fx.repoDir, wtPath, gitOptions)).toBe(false);
+    expect(branchExists(fx.repoDir, branch, gitOptions)).toBe(false);
+    expectSourceCheckoutIntact(fx, sandbox);
   });
 
   test("owned=0 attached row: native no-Remove plus UI confirm refusal (GET-only intercept, real DELETE 409 unowned) preserves worktree and session", async ({
