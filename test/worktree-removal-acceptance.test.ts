@@ -630,7 +630,9 @@ function acceptanceIt(
 }
 
 beforeAll(async () => {
-  rootBase = fs.realpathSync(
+  // Native realpath expands Windows 8.3 short names in os.tmpdir() (RUNNER~1 on
+  // GitHub Actions) so fixture paths match git's canonical porcelain paths.
+  rootBase = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "stoa-wt-accept-"))
   );
   fakeHome = path.join(rootBase, "home");
