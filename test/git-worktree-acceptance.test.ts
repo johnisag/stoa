@@ -329,7 +329,11 @@ beforeAll(() => {
   // Build the fully-populated dirty repo + linked worktree ONCE, then clone it
   // per test with fs.cp (zero per-test git spawns). Only the three absolute-path
   // metadata files are rewritten to point at the copy's own checkouts.
-  templateRoot = realpathSync(
+  // `.native` (libuv) expands Windows 8.3 short names (e.g. RUNNER~1 under CI
+  // TMPDIR) to the long physical path that git's strbuf_realpath reports; the
+  // default JS realpathSync only resolves symlinks and would keep `RUNNER~1`,
+  // breaking relative() below against git-written absolute gitdir paths.
+  templateRoot = realpathSync.native(
     mkdtempSync(join(tmpDir(), "stoa-git-wt-template-"))
   );
   templateBase = join(templateRoot, "base");
@@ -396,7 +400,7 @@ beforeAll(() => {
 beforeEach(async (ctx) => {
   // realpath up front avoids macOS /var vs /private/var mismatches when comparing
   // git-reported worktree paths against fixture paths.
-  const parent = realpathSync(
+  const parent = realpathSync.native(
     mkdtempSync(join(tmpDir(), "stoa-git-wt-acceptance-"))
   );
   const base = join(parent, "base");

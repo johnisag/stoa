@@ -826,7 +826,9 @@ function restoreEnvVar(key: keyof typeof originalEnv): void {
 }
 
 beforeAll(async () => {
-  rootBase = fs.realpathSync(
+  // Use native realpath so Windows 8.3 short names in os.tmpdir() (RUNNER~1 on
+  // GitHub Actions) expand to the same long path git reports in porcelain.
+  rootBase = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "stoa-wt-matrix-"))
   );
   fakeHome = path.join(rootBase, "home");

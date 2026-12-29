@@ -637,7 +637,9 @@ async function wsTerminalAttach(frame: {
 }
 
 beforeAll(async () => {
-  rootBase = realpathSync(
+  // `.native` expands Windows 8.3 short names (RUNNER~1 on GitHub Actions
+  // TMPDIR); JS realpathSync preserves them and diverges from git's paths.
+  rootBase = realpathSync.native(
     mkdtempSync(path.join(realpathSync(tmpDir()), "stoa-wt-ca-suite-"))
   );
   fakeHome = path.join(rootBase, "home");
