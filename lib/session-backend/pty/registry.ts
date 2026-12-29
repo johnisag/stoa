@@ -170,15 +170,31 @@ export function resolveSpawnCommand(
   return { file: resolved, args };
 }
 
-/** Build the child environment, overlaying extra variables on the parent env. */
-function buildEnv(extra?: Record<string, string>): Record<string, string> {
+/**
+ * Build the child environment for an interactive xterm PTY, overlaying `extra`
+ * on the parent env. The server itself may be launched from a non-interactive
+ * wrapper (script, CI shell, or agent tool shell) carrying NO_COLOR=1 or
+ * TERM=dumb; those describe the server's console, not the xterm.js PTY, and make
+ * color-aware TUIs (Claude Code, Hermes) emit monochrome output while plain
+ * shells keep coloring their prompt. Strip inherited NO_COLOR and normalize a
+ * dumb/unset TERM to xterm-256color (matching pty.spawn's `name`), without
+ * forcing FORCE_COLOR. Explicit `extra` entries still win.
+ */
+export function buildEnv(
+  extra?: Record<string, string>
+): Record<string, string> {
   const base: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v != null) base[k] = v;
   }
   // Many CLIs read HOME even on Windows; ensure it's set alongside USERPROFILE.
   if (!base.HOME) base.HOME = homeDir();
-  base.TERM = base.TERM || "xterm-256color";
+  for (const key of Object.keys(base)) {
+    if (key.toUpperCase() === "NO_COLOR") delete base[key];
+  }
+  if (!base.TERM || base.TERM.toLowerCase() === "dumb") {
+    base.TERM = "xterm-256color";
+  }
   base.COLORTERM = base.COLORTERM || "truecolor";
   return { ...base, ...(extra ?? {}) };
 }
