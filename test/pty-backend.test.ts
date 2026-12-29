@@ -366,7 +366,8 @@ function runContract(
     const transport = makeTransport();
     const backend = makeBackend();
     const dir = makeTempDir("stoa-pty-shell-cwd-");
-    const canonicalCwd = fs.realpathSync(dir);
+    // Native realpath expands Windows 8.3 temp paths to the shell's long cwd.
+    const canonicalCwd = fs.realpathSync.native(dir);
     const key = uniqueKey("b-shell");
     const shellBin = defaultInteractiveShell();
 
