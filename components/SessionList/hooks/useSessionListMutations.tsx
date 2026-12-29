@@ -54,13 +54,37 @@ export function useSessionListMutations({
       // 404 later with a misleading error toast.
       if (undoableSessionDelete.pending().includes(`session:${sessionId}`))
         return;
+      const cached = queryClient.getQueryData<SessionsCache>(
+        sessionKeys.list()
+      );
+      const session = cached?.sessions.find((s) => s.id === sessionId);
+      const name = session?.name;
+      const worktreePath = session?.worktree_path;
+      const branchName = session?.branch_name;
       if (
         !(await confirm({
           title: "Delete session?",
-          description:
-            "This permanently deletes the session and stops its terminal. " +
-            "Source folders and files are not deleted; owned worktree removal " +
-            "is managed separately in Worktrees. You get a few seconds to undo.",
+          description: (
+            <span className="block space-y-2">
+              <span className="block">
+                <strong>{name ? `Session "${name}"` : "This session"}</strong>:
+                permanently deleted; its terminal is stopped.
+              </span>
+              {worktreePath ? (
+                <span className="block">
+                  Worktree <code className="break-all">{worktreePath}</code>:
+                  kept.
+                </span>
+              ) : null}
+              {worktreePath && branchName ? (
+                <span className="block">
+                  Branch <code>{branchName}</code>: kept.
+                </span>
+              ) : null}
+              <span className="block">Source folders and files: kept.</span>
+              <span className="block">You get a few seconds to undo.</span>
+            </span>
+          ),
           confirmLabel: "Delete",
         }))
       )
@@ -68,10 +92,6 @@ export function useSessionListMutations({
       // #37: hide the row now, hold the real DELETE for the undo window. Undo
       // cancels the pending delete and refetches (the server never saw it);
       // the timeout executes it for real.
-      const cached = queryClient.getQueryData<SessionsCache>(
-        sessionKeys.list()
-      );
-      const name = cached?.sessions.find((s) => s.id === sessionId)?.name;
       undoableSessionDelete.schedule(
         `session:${sessionId}`,
         () => {

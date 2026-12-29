@@ -144,9 +144,8 @@ export function SelectionToolbar({
             </DialogTitle>
             <DialogDescription>
               This permanently deletes the selected sessions and stops their
-              terminals. Source folders and files are not deleted; owned
-              worktree removal is managed separately in Worktrees. This action
-              cannot be undone.
+              terminals. Worktrees, branches, source folders, and files are
+              kept. This action cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
