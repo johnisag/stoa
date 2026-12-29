@@ -44,6 +44,7 @@ export interface ProviderDefinition {
 
   // Model configuration
   modelFlag?: string; // Unset = CLI has no launch model flag (e.g. OpenCode)
+  providerFlag?: string; // Inference provider slug flag (Hermes only: --provider)
   // True when the CLI restores a resumed session's own model on `--resume`
   // (Claude does). We omit modelFlag on resume/fork so Stoa does not override
   // the model stored by the resumed conversation.
@@ -88,12 +89,15 @@ export const PROVIDERS: ProviderDefinition[] = [
     name: "Hermes Agent",
     cli: "hermes",
     configDir: "~/.hermes",
-    // Interactive TUI: `--yolo`, `-m MODEL`, `--resume SESSION` (session id
-    // captured from the startup "Session: <YYYYMMDD_HHMMSS_hex>" banner).
+    // Interactive CLI/TUI: `--yolo`, `--provider PROVIDER`, `-m MODEL`,
+    // `--resume SESSION` (session id captured from the startup
+    // "Session: <YYYYMMDD_HHMMSS_hex>" banner). `--provider` is emitted when the
+    // model token is `<knownProviderId>:<model>` (see lib/providers/hermes.ts).
     // No positional prompt on the bare TUI — initialPromptFlag stays unset.
     autoApproveFlag: "--yolo",
     resumeFlag: "--resume",
     modelFlag: "-m",
+    providerFlag: "--provider",
     supportsResume: true,
     supportsFork: false,
   },

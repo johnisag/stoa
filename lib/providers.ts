@@ -13,6 +13,7 @@ import {
   getProviderDefinition,
   isValidProviderId,
 } from "./providers/registry";
+import { resolveHermesLaunch } from "./providers/hermes";
 
 export type AgentType = ProviderId;
 
@@ -177,6 +178,12 @@ export function buildAgentArgs(
     args.push(...freehand.connectionArgs);
   }
 
+  // Hermes `<provider>:<model>` tokens route via `--provider <provider>` with
+  // the prefix stripped from `-m <model>`; bare/legacy model strings have no
+  // provider prefix and launch exactly as before (`-m <model>`).
+  const hermes =
+    agentType === "hermes" ? resolveHermesLaunch(options.model) : null;
+
   const model = freehand ? freehand.model : options.model;
 
   if (options.autoApprove && def.autoApproveFlag) {
@@ -185,7 +192,14 @@ export function buildAgentArgs(
   if (options.settingsFile && def.settingsFlag) {
     args.push(def.settingsFlag, options.settingsFile);
   }
-  if (freehand) {
+  if (hermes) {
+    if (hermes.provider && def.providerFlag) {
+      args.push(def.providerFlag, hermes.provider);
+    }
+    if (hermes.model && def.modelFlag) {
+      args.push(def.modelFlag, hermes.model);
+    }
+  } else if (freehand) {
     // Prefix already stripped by resolveFreehandLaunch; blank omits --model.
     if (model && def.modelFlag) {
       args.push(def.modelFlag, model);

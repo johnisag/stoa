@@ -17,7 +17,10 @@ import {
 } from "@/lib/session-launch";
 import { buildSpawnForSession } from "@/lib/client/backend";
 import { buildAgentArgs } from "@/lib/providers";
-import { resolveModelForAgent } from "@/lib/model-catalog";
+import {
+  resolveModelForAgent,
+  HERMES_DEFAULT_MODEL,
+} from "@/lib/model-catalog";
 import type { Session } from "@/lib/db";
 
 function session(over: Partial<Session> = {}): Session {
@@ -70,7 +73,7 @@ describe("resolveSessionLaunchOptions — the single resolver", () => {
     const resolved = resolveSessionLaunchOptions(
       session({ agent_type: "hermes", model: "opus" })
     );
-    expect(resolved!.options.model).toBe("kimi-k3");
+    expect(resolved!.options.model).toBe(HERMES_DEFAULT_MODEL);
   });
 
   it("passes a genuine free-text model through unchanged (no catalog to clamp to)", () => {

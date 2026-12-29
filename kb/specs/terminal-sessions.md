@@ -3,7 +3,7 @@ title: "Terminal and durable session architecture"
 type: spec
 status: current
 created: 2026-12-27
-updated: 2026-12-27
+updated: 2026-12-29
 id: SPEC-TERMINAL-001
 covers:
   - lib/session-backend/
@@ -27,6 +27,6 @@ The [AttachSession seam](../../lib/session-backend/pty/attach-session.ts) owns s
 
 ## Launch, resume, and deletion
 
-Provider definitions in [the registry](../../lib/providers/registry.ts) drive structured argv construction in [providers.ts](../../lib/providers.ts). [Session creation](../../lib/session-service.ts) persists validated rows and worktrees without spawning a process; normal launch/attach starts it later. [Session deletion](../../lib/session-deletion.ts) writes tombstones before process termination so stale attach/create paths cannot revive a deleted identity.
+Provider definitions in [the registry](../../lib/providers/registry.ts) drive structured argv construction in [providers.ts](../../lib/providers.ts). Hermes exposes separate provider and model dropdowns in New session, stores their combined `<provider>:<model>` token, and launches with `--provider <slug> -m <model>` (Z.AI / GLM 5.4 by default); legacy bare model strings still use plain `-m`. [Session creation](../../lib/session-service.ts) persists validated rows and worktrees without spawning a process; normal launch/attach starts it later. PTY launch environment construction strips inherited `NO_COLOR` and defaults missing/empty/`dumb` `TERM` to `xterm-256color` with `COLORTERM=truecolor`, while explicit per-spawn overrides still win, so Claude/Hermes TUIs keep their ANSI colors. [Session deletion](../../lib/session-deletion.ts) writes tombstones before process termination so stale attach/create paths cannot revive a deleted identity.
 
 Current evidence and remaining verification gaps are tracked only in [docs/acceptance.md](../../docs/acceptance.md); this page does not treat platform emulation as physical-device proof.
