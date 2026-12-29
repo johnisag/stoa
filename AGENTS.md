@@ -238,9 +238,9 @@ Cross-platform regressions are the #1 source of bugs.
   a lone already-blank command-line tab.
 - Detaching a deleted session or reconciling dead session ids clears only the
   matching tab's `sessionId`/`attachedTmux` binding — it does not delete neighbor
-  tabs. Keep persisted pane/tab parsing strict against malformed trees, duplicate
-  pane/tab ids, or out-of-range active tab ids (normalize to a valid state without
-  crashing or dropping live session bindings).
+  tabs. Keep persisted pane/tab parsing resilient against malformed trees, duplicate
+  pane/tab ids, or out-of-range active tab ids (salvage valid subtrees, repair ids,
+  and normalize to a valid state without crashing or dropping live session bindings).
 
 ### Terminal input, copy/paste, and Android IME invariants
 
