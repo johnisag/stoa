@@ -8,7 +8,7 @@ Stoa is installed from source (`https://github.com/johnisag/stoa`). It is **not*
 
 | Requirement                   | Details                                                                                                                                                                                                                                                                                                                        |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Node.js 24+ and npm           | Required on every OS (`engines.node` is `>=24`).                                                                                                                                                                                                                                                                               |
+| Node.js 25+ and npm           | Required on every OS (`engines.node` is `>=25`).                                                                                                                                                                                                                                                                               |
 | Git                           | Required to clone/update Stoa and for worktrees, the Git panel, and session branch features.                                                                                                                                                                                                                                   |
 | tmux                          | Default session backend on macOS/Linux. Not needed on Windows or when running the `pty` backend (`STOA_BACKEND=pty`). Checked by the POSIX bash installer, not by `scripts/stoa.js`.                                                                                                                                           |
 | C++ build tools (conditional) | `better-sqlite3` and `node-pty` usually download prebuilt binaries. If they must compile: Xcode Command Line Tools (`xcode-select --install`) on macOS, `build-essential` on Debian/Ubuntu (or your distro's Development Tools group) on Linux, or Visual Studio Build Tools with **Desktop development with C++** on Windows. |
@@ -67,7 +67,7 @@ stoa start
 
 `install.sh` clones `https://github.com/johnisag/stoa.git` into `~/.stoa/repo` (or runs `git pull --ff-only` there if it already exists) and executes `scripts/stoa install`, which:
 
-- Checks Node.js 24+, Git, tmux, and system `rg` on `PATH` (offering package-manager installs when missing).
+- Checks Node.js 25+, Git, tmux, and system `rg` on `PATH` (offering package-manager installs when missing).
 - Checks for the agent CLIs above; if none are found, offers Claude Code or Codex interactively and **skips** AI CLI installation in non-interactive shells.
 - Runs `npm install --include=dev --legacy-peer-deps`, forces a native rebuild with `npm rebuild better-sqlite3 node-pty --ignore-scripts=false`, runs `npm run build`, and verifies `.next` production artifacts.
 - Links `~/.local/bin/stoa` to `~/.stoa/repo/scripts/stoa` and adds `~/.local/bin` to `PATH` in your shell rc file if needed (open a new terminal or run `export PATH="$HOME/.local/bin:$PATH"` afterward).
@@ -97,10 +97,10 @@ On Windows PowerShell, set `$env:STOA_CHANNEL = "release"` before `irm ... | iex
 
 ### Windows (native)
 
-Windows defaults to the native `node-pty` (`pty`) backend using ConPTY — no WSL or tmux required. You need **Node.js 24+** and **Git**:
+Windows defaults to the native `node-pty` (`pty`) backend using ConPTY — no WSL or tmux required. You need **Node.js 25+** and **Git**:
 
 ```powershell
-winget install OpenJS.NodeJS.LTS
+winget install OpenJS.NodeJS --version 25.9.0
 winget install Git.Git
 ```
 
@@ -111,7 +111,7 @@ irm https://raw.githubusercontent.com/johnisag/stoa/main/scripts/install.ps1 | i
 stoa start
 ```
 
-The PowerShell installer verifies Node 24+, Git, and npm (printing the `winget` remediation commands if any are missing), clones or pulls `%USERPROFILE%\.stoa\repo`, runs `npm install --include=dev --legacy-peer-deps` and `npm run build`, verifies `.next` artifacts, and runs `npm link` on a best-effort basis. It does not force-rebuild native modules and does not install tmux, ripgrep, or an agent CLI.
+The PowerShell installer verifies Node 25+, Git, and npm (printing the `winget` remediation commands if any are missing), clones or pulls `%USERPROFILE%\.stoa\repo`, runs `npm install --include=dev --legacy-peer-deps` and `npm run build`, verifies `.next` artifacts, and runs `npm link` on a best-effort basis. It does not force-rebuild native modules and does not install tmux, ripgrep, or an agent CLI.
 
 Open `http://localhost:3011`. If PowerShell's execution policy blocks the `stoa` shim or `npm link` did not put `stoa` on `PATH`, use either fallback:
 
@@ -161,7 +161,7 @@ Local commits run only related tests: `npm run test:related` (or explicit `npm r
 
 `npm test` is the full unit + PTY script (unit once, then `pty` once, no local retries): it runs in GitHub CI or when explicitly requested, not on every local commit. `npm run test:pty` runs `pty` once. CI (`.github/workflows/test.yml`) retries the `pty` project only when the attempt log contains a recognized native-crash signature, and fails immediately otherwise. The CI docs-only skip matches `docs/**`, `kb/**`, `README.md`, `AGENTS.md`, `CLAUDE.md`, and `kb.config.json` — it does **not** include `SECURITY.md` or `.env.example`, so edits to those files still run the full matrix.
 
-`npm run setup` (`scripts/setup.js`) is an optional dev bootstrap: it checks Node 24+ and Git (fails if missing), warns if tmux is absent unless `STOA_BACKEND=pty`, warns if none of the nine agent CLIs are found, copies `.env.example` to `.env` if `.env` does not exist, runs plain `npm install`, and prints `npm run dev`. It does **not** build `.next` or link `stoa`. The template leaves `DB_PATH` unset, so Stoa uses `$STOA_HOME/stoa-clean.db`; set an explicit `DB_PATH` only when you need a different database location. Fresh databases are created at `user_version = 1` with **exactly seven tables** (`projects`, `worktrees`, `sessions`, `tasks`, `task_occurrences`, `auth_tokens`, `session_deletion_tombstones` — never `session_deletions`), `auth_tokens` has **no `scope` column** (all tokens are admin-only), and Stoa never imports or migrates historical `stoa.db` files. Opening a database with a non-matching `user_version` or missing/extra tables refuses to open before applying journal-mode changes.
+`npm run setup` (`scripts/setup.js`) is an optional dev bootstrap: it checks Node 25+ and Git (fails if missing), warns if tmux is absent unless `STOA_BACKEND=pty`, warns if none of the nine agent CLIs are found, copies `.env.example` to `.env` if `.env` does not exist, runs plain `npm install`, and prints `npm run dev`. It does **not** build `.next` or link `stoa`. The template leaves `DB_PATH` unset, so Stoa uses `$STOA_HOME/stoa-clean.db`; set an explicit `DB_PATH` only when you need a different database location. Fresh databases are created at `user_version = 1` with **exactly seven tables** (`projects`, `worktrees`, `sessions`, `tasks`, `task_occurrences`, `auth_tokens`, `session_deletion_tombstones` — never `session_deletions`), `auth_tokens` has **no `scope` column** (all tokens are admin-only), and Stoa never imports or migrates historical `stoa.db` files. Opening a database with a non-matching `user_version` or missing/extra tables refuses to open before applying journal-mode changes.
 
 ### Running two Stoa instances on one machine
 
@@ -194,7 +194,7 @@ Two entry points exist:
 
 ### `stoa doctor`
 
-`doctor` checks: Node.js 24+, Git on `PATH`, `node_modules` present, that `better-sqlite3` and `node-pty` native binaries actually load in the current Node (hard fail if they do not), warns when `npm config get ignore-scripts` is `true` (because future plain `npm install` runs could break native modules again), checks `.next` build presence (advisory warning), and checks which of the nine agent CLIs are on `PATH` (advisory warning if none). For the port (`STOA_PORT` or `PORT` or `3011`), if a live Stoa server already owns `stoa.pid` it reports that Stoa is running; otherwise it validates the port is an integer in `1–65535` and probes that it is free to bind on `STOA_HOST` (an invalid or foreign-occupied port is a hard failure). `doctor` exits 1 on any hard failure and 0 on warnings only.
+`doctor` checks: Node.js 25+, Git on `PATH`, `node_modules` present, that `better-sqlite3` and `node-pty` native binaries actually load in the current Node (hard fail if they do not), warns when `npm config get ignore-scripts` is `true` (because future plain `npm install` runs could break native modules again), checks `.next` build presence (advisory warning), and checks which of the nine agent CLIs are on `PATH` (advisory warning if none). For the port (`STOA_PORT` or `PORT` or `3011`), if a live Stoa server already owns `stoa.pid` it reports that Stoa is running; otherwise it validates the port is an integer in `1–65535` and probes that it is free to bind on `STOA_HOST` (an invalid or foreign-occupied port is a hard failure). `doctor` exits 1 on any hard failure and 0 on warnings only.
 
 ### Updating
 

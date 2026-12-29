@@ -96,7 +96,7 @@ Every Git invocation uses structured `git` argv arrays without a shell, `--` ter
 
 ### Prerequisites
 
-- **Node.js 24+** and **Git** on every OS.
+- **Node.js 25+** and **Git** on every OS.
 - **tmux** for the default macOS/Linux backend (not needed on Windows or with `STOA_BACKEND=pty`).
 - **C++ build tools** only if prebuilt `better-sqlite3` / `node-pty` binaries are unavailable for your platform: Xcode Command Line Tools (macOS), `build-essential` (Debian/Ubuntu), or Visual Studio Build Tools with **Desktop development with C++** (Windows).
 - Optional: an AI agent CLI from the table above, and **GitHub CLI (`gh`)** if you use GitHub operations in your terminal. Ripgrep is bundled through `@vscode/ripgrep`.
@@ -116,10 +116,10 @@ Piping into `bash` is non-interactive: missing OS package prompts default to yes
 
 ### Windows (native)
 
-Install Node.js 24+ and Git, then open a **fresh PowerShell window**:
+Install Node.js 25+ and Git, then open a **fresh PowerShell window**:
 
 ```powershell
-winget install OpenJS.NodeJS.LTS
+winget install OpenJS.NodeJS --version 25.9.0
 winget install Git.Git
 ```
 
@@ -169,7 +169,7 @@ Two `stoa` entry points exist after a standard install: the Node CLI (`scripts/s
 | `stoa start`            | Start detached in the background (tracked in `$STOA_HOME/stoa.pid`)                     |
 | `stoa stop` / `restart` | Stop or restart the background server (`restart` starts it even if stopped)             |
 | `stoa status` / `logs`  | Show PID/port status or tail server logs                                                |
-| `stoa doctor`           | Check Node 24+, Git, native modules, port availability, build artifacts, and agent CLIs |
+| `stoa doctor`           | Check Node 25+, Git, native modules, port availability, build artifacts, and agent CLIs |
 | `stoa update`           | Update the owning checkout, reinstall/rebuild, and restart only if it was running       |
 | `stoa uninstall`        | Remove Stoa and its data after confirmation (`--yes` skips the prompt)                  |
 

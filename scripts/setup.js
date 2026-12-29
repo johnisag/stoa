@@ -58,12 +58,12 @@ function main() {
     nodeVersion = run("node", ["-v"]);
   } catch {
     fail(
-      "Node.js is not installed. Install Node.js 24+ from https://nodejs.org"
+      "Node.js is not installed. Install Node.js 25+ from https://nodejs.org"
     );
   }
   const major = parseInt(nodeVersion.replace(/^v/, "").split(".")[0], 10);
-  if (Number.isNaN(major) || major < 24) {
-    fail(`Node.js 24+ required (found ${nodeVersion})`);
+  if (Number.isNaN(major) || major < 25) {
+    fail(`Node.js 25+ required (found ${nodeVersion})`);
   }
   console.log(`Node.js: ${nodeVersion}`);
 
