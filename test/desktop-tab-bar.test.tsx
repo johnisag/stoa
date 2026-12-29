@@ -192,7 +192,7 @@ describe("DesktopTabBar", () => {
     expect(label?.getAttribute("title")).toBe(long);
   });
 
-  it("last view tab keeps a working Close tab button, lone blank terminal tab does not", () => {
+  it("last view or attached terminal tab keeps a visible Close tab button, lone blank terminal tab does not", () => {
     const viewProps = renderBar({
       tabs: [
         { id: "v1", view: "projects", sessionId: null, attachedTmux: null },
@@ -203,6 +203,24 @@ describe("DesktopTabBar", () => {
     fireEvent.click(closeBtn);
     expect(viewProps.onTabClose).toHaveBeenCalledTimes(1);
     expect(viewProps.onTabClose).toHaveBeenCalledWith("v1");
+    expect(closeBtn.className).not.toContain("opacity-0");
+    cleanup();
+
+    const terminalProps = renderBar({
+      tabs: [
+        {
+          id: "solo-session",
+          view: "terminal",
+          sessionId: SESSION_ID,
+          attachedTmux: "stoa-a",
+        },
+      ],
+      activeTabId: "solo-session",
+    });
+    const terminalCloseBtn = screen.getByRole("button", { name: "Close tab" });
+    fireEvent.click(terminalCloseBtn);
+    expect(terminalProps.onTabClose).toHaveBeenCalledWith("solo-session");
+    expect(terminalCloseBtn.className).not.toContain("opacity-0");
     cleanup();
 
     renderBar({

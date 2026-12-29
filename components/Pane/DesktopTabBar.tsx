@@ -250,16 +250,20 @@ export function DesktopTabBar({
                     {name}
                   </span>
                 </button>
-                {/* Last view tab keeps its X so it can be dismissed back to a
-                    plain command line; a lone blank terminal tab has none. */}
-                {(tabs.length > 1 || isViewTab(tab.view)) && (
+                {/* Every view or session tab can be dismissed back to a plain
+                    command line, including the sole tab in a split pane. Only
+                    a lone already-blank command-line tab has no close button. */}
+                {(tabs.length > 1 ||
+                  isViewTab(tab.view) ||
+                  tab.sessionId ||
+                  tab.attachedTmux) && (
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       onTabClose(tab.id);
                     }}
                     aria-label="Close tab"
-                    className="hover:text-foreground focus-visible:ring-ring/60 rounded opacity-0 outline-none group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2"
+                    className="hover:text-foreground focus-visible:ring-ring/60 rounded outline-none focus-visible:ring-2"
                   >
                     <X className="h-3 w-3" />
                   </button>

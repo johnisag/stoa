@@ -19,7 +19,7 @@ covers:
 
 # Workspace layout and navigation
 
-[Pane helpers](../../lib/panes.ts) and [PaneProvider](../../contexts/PaneContext.tsx) own a binary split tree capped at four leaves, independent per-pane tabs, active-tab/focus state, and localStorage restoration. Last-pane closure is refused; closing a pane's last tab keeps one tab by replacing a dismissed view tab (or lone attached terminal tab) with a fresh blank command-line terminal tab, and a lone already-blank terminal tab stays unchanged (and shows no tab close button, whereas a last view tab keeps its X). Phone layouts disable split/close controls.
+[Pane helpers](../../lib/panes.ts) and [PaneProvider](../../contexts/PaneContext.tsx) own a binary split tree capped at four leaves, independent per-pane tabs, active-tab/focus state, and localStorage restoration. Last-pane closure is refused; closing a pane's last tab keeps one tab by replacing a dismissed view tab (or lone attached terminal tab) with a fresh blank command-line terminal tab, and a lone already-blank terminal tab stays unchanged and shows no tab close button, whereas every view or attached session tab keeps a visible X (including the sole tab in a split pane). Phone layouts disable split/close controls.
 
 ## Five-destination shell
 
