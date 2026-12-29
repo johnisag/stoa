@@ -195,7 +195,7 @@ Creating a fresh worktree or attaching to an existing one happens through
 - **`GET /api/worktrees`** → `{ worktrees }`. Scans directory entries directly
   inside Stoa's managed worktrees directory (`~/.stoa/worktrees`) and returns
   enriched rows:
-  `{ path, branch, projectId, projectName, attached, sessionId, sessionName, dirty, ahead, behind, owned }`.
+  `{ path, branch, projectId, projectName, attached, sessionId, sessionName, sessions, dirty, ahead, behind, owned }`. `sessions` lists every referencing session as `{ id, name }`; `sessionId`/`sessionName` remain the first entry for compatibility.
   `projectId` here is the main repository root path (or `""`) and `projectName`
   its basename, falling back to the worktrees-root directory entry name
   (`entry.name`) when `getMainRepoPath` cannot resolve a main repository;
@@ -208,18 +208,17 @@ Creating a fresh worktree or attaching to an existing one happens through
   branch. An attached external worktree outside `~/.stoa/worktrees` has a
   `worktrees` DB row but is not listed here (it does appear in
   `POST /api/git/check`'s `worktrees` list).
-- **`DELETE /api/worktrees`** — explicit removal of one Stoa-owned, unreferenced
-  worktree. Body:
-  `{ path, confirm: true, confirmation, deleteBranch? }`.
+- **`DELETE /api/worktrees`** — explicit removal of one Stoa-owned worktree. Body:
+  `{ path, confirm: true, confirmation, deleteBranch?, deleteSessions? }`.
   - `path`: absolute path (required, no NUL); `confirm` must be literal `true`;
     `confirmation` must be a non-empty string strictly equal to the sent `path`
     string (`400` otherwise). `deleteBranch` is an optional boolean (`400` for
-    non-boolean), default `true` on this route.
+    non-boolean), default `true` on this route. `deleteSessions` is an optional boolean (`400` for non-boolean), default `false`.
   - Requires a Stoa-owned (`owned = 1`) `worktrees` record (`409` for unknown or
     `owned = 0` rows) and a Stoa-worktrees-root path (`isStoaWorktree` → `400`
     outside it). Refuses any worktree referenced by any session (`worktree_id`,
     `worktree_path`, `working_directory`, or `current_directory` including
-    subdirectories) with `409`.
+    subdirectories) with `409` unless `deleteSessions: true`. With that explicit opt-in, the route runs the full read-only safety prechecks before touching any session, then permanently deletes all referencing sessions and stops their terminals through the shared tombstone/kill/commit flow, and reruns all prechecks plus the zero-reference fence before removing the worktree. Failures report how many sessions were already deleted and whether the worktree was kept.
   - Revalidates fail-closed before removal: real (non-symlink) root and target
     strictly inside `~/.stoa/worktrees` with exact canonical mapping; `.git`
     gitfile and linked-worktree gitdir/common-dir checks; DB `repository_path`
@@ -239,7 +238,7 @@ Creating a fresh worktree or attaching to an existing one happens through
     worktree on failure), refuses if directory remains (`409`), runs best-effort
     `git worktree prune`, and deletes the DB `worktrees` row. If `deleteBranch`
     and branch starts with `feature/`, runs non-force `git branch -d -- <branch>`.
-  - Response: `200 { success: true, branchDeleted, warning? }` — if branch
+  - Response: `200 { success: true, branchDeleted, deletedSessionIds, warning? }` — if branch
     deletion fails after the worktree was removed, worktree removal still stands
     and response has `branchDeleted: false` plus `warning` (and the UI shows the
     warning). Session deletion never calls this endpoint.

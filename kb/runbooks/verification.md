@@ -47,7 +47,10 @@ Rules for local verification:
 - Never run Playwright for a small local change unless it touches behavior a
   specific spec directly covers; run only named spec files (`npx playwright
 test <spec file>`), never broad Playwright sweeps, and stop/restart the local
-  deployment around any run that needs `.next`.
+  deployment around any run that needs `.next`. For Worktrees dialog removal
+  changes, the directly covering browser specs are
+  `e2e/worktree-removal-ui.spec.ts` and `e2e/git-worktrees.spec.ts`, including
+  the explicit attached-session removal flow.
 - Full `npm test` (unit + real PTY) and `npm run build` run in GitHub CI or when
   the user explicitly asks for full verification — never automatically per
   local commit. Independent review agents are not required per small commit

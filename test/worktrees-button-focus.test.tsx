@@ -124,11 +124,12 @@ describe("WorktreesDialog inline confirm focus", () => {
     renderDialog();
     await screen.findAllByRole("button", { name: "Remove" });
 
-    // Only owned, unattached rows have a Remove toggle.
-    const [toggleA, toggleB] = toggles();
-    expect(toggles()).toHaveLength(2);
+    // Owned rows (including attached) have a Remove toggle; unowned rows do not.
+    const [toggleA, toggleB, toggleAttached] = toggles();
+    expect(toggles()).toHaveLength(3);
     expect(toggleA.getAttribute("aria-expanded")).toBe("false");
     expect(toggleB.getAttribute("aria-expanded")).toBe("false");
+    expect(toggleAttached.getAttribute("aria-expanded")).toBe("false");
 
     // Focus toggle A explicitly: fireEvent.click in jsdom does not focus.
     toggleA.focus();

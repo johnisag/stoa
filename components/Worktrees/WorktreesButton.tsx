@@ -14,8 +14,20 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useWorktrees, type StoaWorktree } from "@/data/worktrees/queries";
 import { worktreesKeys } from "@/data/worktrees/keys";
+import { sessionKeys } from "@/data/sessions/keys";
 
 const baseName = (p: string) => p.split(/[/\\]/).filter(Boolean).pop() || p;
+
+/** All sessions referencing this worktree (falls back to sessionId fields). */
+function referencingSessionsOf(
+  wt: StoaWorktree
+): Array<{ id: string; name: string }> {
+  if (Array.isArray(wt.sessions) && wt.sessions.length > 0) return wt.sessions;
+  if (wt.attached && wt.sessionId) {
+    return [{ id: wt.sessionId, name: wt.sessionName ?? wt.sessionId }];
+  }
+  return [];
+}
 
 function WorktreeRowItem({
   wt,
@@ -33,6 +45,7 @@ function WorktreeRowItem({
   children?: React.ReactNode;
 }) {
   const panelId = useId();
+  const refSessions = referencingSessionsOf(wt);
 
   return (
     <div className="border-border space-y-2 rounded-md border px-3 py-2">
@@ -58,10 +71,13 @@ function WorktreeRowItem({
           </div>
           <div className="text-muted-foreground truncate text-xs">
             {baseName(wt.path)}
-            {wt.attached ? (
+            {refSessions.length > 0 ? (
               <span className="text-foreground">
                 {" "}
-                · in use: {wt.sessionName}
+                · in use: {refSessions[0].name}
+                {refSessions.length > 1
+                  ? ` (+${refSessions.length - 1} more)`
+                  : ""}
               </span>
             ) : wt.owned === false ? (
               <span> · not a Stoa-owned worktree (removal unavailable)</span>
@@ -70,7 +86,7 @@ function WorktreeRowItem({
             )}
           </div>
         </div>
-        {!wt.attached && wt.owned !== false && (
+        {wt.owned !== false && (
           <button
             ref={toggleRef}
             type="button"
@@ -79,7 +95,11 @@ function WorktreeRowItem({
             aria-expanded={open}
             aria-controls={panelId}
             className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive flex items-center gap-1 rounded px-2 py-1 text-xs transition-colors disabled:opacity-50"
-            title="Explicitly remove this Stoa worktree (exact path confirmation required; unsafe content refused)"
+            title={
+              refSessions.length > 0
+                ? "Explicitly remove this Stoa worktree; its referencing sessions are permanently deleted only after safety checks pass (exact path confirmation required)"
+                : "Explicitly remove this Stoa worktree (exact path confirmation required; unsafe content refused)"
+            }
           >
             <Trash2 className="h-3.5 w-3.5" />
             Remove
@@ -104,12 +124,15 @@ function WorktreeConfirmPanel({
     path: string;
     confirmation: string;
     deleteBranch: boolean;
+    deleteSessions: boolean;
   }) => void;
 }) {
   const inputId = useId();
   const [confirmText, setConfirmText] = useState("");
   const [deleteBranch, setDeleteBranch] = useState(true);
   const exactMatch = confirmText === wt.path;
+  const refSessions = referencingSessionsOf(wt);
+  const hasSessions = refSessions.length > 0;
 
   return (
     <div
@@ -129,6 +152,31 @@ function WorktreeConfirmPanel({
           state immediately before removal and refuses anything unsafe.
         </p>
       </div>
+
+      {hasSessions && (
+        <div className="border-destructive/40 bg-destructive/10 space-y-1 rounded-md border p-2 text-xs">
+          <p className="text-destructive font-medium">
+            {refSessions.length === 1
+              ? "This worktree is in use by 1 session."
+              : `This worktree is in use by ${refSessions.length} sessions.`}
+          </p>
+          <ul className="list-inside list-disc">
+            {refSessions.map((s) => (
+              <li key={s.id} className="truncate">
+                {s.name}
+              </li>
+            ))}
+          </ul>
+          <p>
+            {refSessions.length === 1
+              ? "This session will be permanently deleted and its terminal stopped."
+              : "These sessions will be permanently deleted and their terminals stopped."}{" "}
+            Worktree safety checks run first: if this worktree is dirty, has
+            untracked or ignored files, or has unmerged commits, removal is
+            refused and no session is deleted.
+          </p>
+        </div>
+      )}
 
       <div className="space-y-1">
         <label htmlFor={inputId} className="text-xs font-medium">
@@ -185,6 +233,7 @@ function WorktreeConfirmPanel({
               path: wt.path,
               confirmation: confirmText,
               deleteBranch,
+              deleteSessions: hasSessions,
             });
           }}
         >
@@ -203,7 +252,10 @@ function WorktreeConfirmPanel({
 /**
  * The worktrees panel. Removal is explicit-only and fail-closed: exact-path
  * typed confirmation, and the server refuses dirty, untracked, ignored,
- * unmerged/ahead, locked, in-use, link-escaped, or unowned worktrees.
+ * unmerged/ahead, locked, link-escaped, or unowned worktrees. For in-use owned
+ * worktrees, confirmation warns that referencing sessions will be permanently
+ * deleted and their terminals stopped, and the server runs all worktree safety
+ * prechecks before deleting those sessions.
  */
 export function WorktreesDialog({
   open,
@@ -246,6 +298,7 @@ export function WorktreesDialog({
       path: string;
       confirmation: string;
       deleteBranch: boolean;
+      deleteSessions: boolean;
     }) => {
       const res = await fetch("/api/worktrees", {
         method: "DELETE",
@@ -255,11 +308,16 @@ export function WorktreesDialog({
           confirm: true,
           confirmation: input.confirmation,
           deleteBranch: input.deleteBranch,
+          deleteSessions: input.deleteSessions,
         }),
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Failed to remove worktree");
-      return d as { branchDeleted: boolean; warning?: string };
+      return d as {
+        branchDeleted: boolean;
+        deletedSessionIds?: string[];
+        warning?: string;
+      };
     },
     onSuccess: (_data, variables) => {
       focusTogglePath.current = variables.path;
@@ -267,6 +325,8 @@ export function WorktreesDialog({
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: worktreesKeys.all });
+      // Sessions may have been deleted or failed partially; refresh both lists.
+      queryClient.invalidateQueries({ queryKey: sessionKeys.all });
     },
   });
 
@@ -291,8 +351,10 @@ export function WorktreesDialog({
           <DialogTitle>Worktrees</DialogTitle>
           <DialogDescription>
             Stoa-managed worktrees. Removal is always an explicit action and
-            only removes a clean, fully merged, unused Stoa-owned worktree —
-            unsafe content is refused, never force-deleted.
+            only removes a clean, fully merged Stoa-owned worktree — unsafe
+            content is refused, never force-deleted. Removing an in-use worktree
+            permanently deletes its referencing sessions after safety checks
+            pass.
             {worktrees.length > 0 &&
               ` ${worktrees.length} total, ${worktrees.length - inUseCount} unused.`}
           </DialogDescription>
@@ -326,8 +388,7 @@ export function WorktreesDialog({
             </p>
           )}
           {worktrees.map((wt) => {
-            const isOpen =
-              selectedPath === wt.path && !wt.attached && wt.owned !== false;
+            const isOpen = selectedPath === wt.path && wt.owned !== false;
             return (
               <WorktreeRowItem
                 key={wt.path}
