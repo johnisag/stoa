@@ -159,7 +159,8 @@ container, or VM) — not Stoa's file API sandbox — confines those commands.
   (`~/.stoa/worktrees`, anchored to the OS home directory), a `.git` regular file
   whose gitdir/common-dir layout matches the recorded repository, explicit
   confirmation (`confirm: true` plus `confirmation` strictly equal to `path`, and
-  `deleteBranch` boolean when given), and refuses non-Stoa paths (`400`), unowned
+  `deleteBranch` and `deleteSessions` booleans when given — non-boolean values
+  return `400`), and refuses non-Stoa paths (`400`), unowned
   or unknown `worktrees` records (`409`), sibling-prefix paths, the worktrees root
   itself, traversal, home/drive roots, symlink/junction escapes (at the target or
   inside its tree), lost `.git` linkage, plain non-worktree directories, and
@@ -167,23 +168,50 @@ container, or VM) — not Stoa's file API sandbox — confines those commands.
   kind** — staged, unstaged, untracked, or ignored-only changes (`git status
 --porcelain=v1 -z --untracked-files=all --ignored` must be empty), nested git
   repositories, walk-size overflow (>100,000 entries), unproven ancestry of `HEAD`
-  to a known base branch ref (`origin/<default>`, `main`, `master` — `merge-base
---is-ancestor` exit `0` on at least one base proves merged, exit `1` on all
-  bases refuses, and any other/uncertain exit or error code also refuses),
-  locked/prunable/missing-main
-  worktrees, or running inside the target. It also refuses (`409`) whenever any
-  session references the worktree (via `worktree_id`, `worktree_path`,
-  `working_directory`, or `current_directory` equal to or inside it). Clean removal
-  uses non-force `git worktree remove` (no `rm`), prunes registrations, deletes the
-  `worktrees` row, and optionally deletes a `feature/…` branch with non-force
-  `git branch -d` (`deleteBranch` route default `true`); if branch deletion fails
-  after the worktree was removed, it returns `200` with `branchDeleted: false` and
-  a `warning`. Session deletion kills the backend under the canonical backend key
+  to a known base branch commit (`refs/heads/<b>` and `refs/remotes/origin/<b>`
+  resolved for `<default>`, `main`, and `master` other than the worktree's own
+  branch — `merge-base --is-ancestor` exit `0` on at least one resolved base
+  proves merged, exit `1` on all bases refuses, and any other/uncertain exit or
+  error code also refuses), locked/prunable/missing-main worktrees, or running
+  inside the target. By default (`deleteSessions` omitted or `false`) it also
+  refuses (`409`) whenever any session references the worktree (via
+  `worktree_id`, or `worktree_path`/`working_directory`/`current_directory`
+  equal to or inside it by lexical or canonical realpath comparison key).
+
+  Attached Stoa-owned worktrees can be removed only via explicit
+  `deleteSessions: true` (the confirmed Worktrees dialog flow lists every
+  referencing session): first `precheckWorktreeRemoval` runs ALL safety prechecks
+  above (read-only, without the occupancy refusal and without mutating git, disk,
+  or sessions) so unsafe worktrees refuse with every session still intact; then
+  each referencing session is stopped and permanently deleted via
+  `claimSessionDeletion` → backend `kill` → `commitSessionDeletion` tombstone
+  commit with `clearQueue`; then `deleteWorktree` re-runs `assertRemovableWorktree`
+  and a final zero-session occupancy re-check (`409` if any session still
+  references it) right before non-force `git worktree remove`. On partial failure
+  during session deletion, the worktree is NOT removed and the error states how
+  many referencing sessions (with names/ids) were already permanently deleted
+  after their terminals were stopped plus the specific failure (claim failure
+  keeps that row; kill failure keeps that row safely claimed for retry; commit
+  failure after kill reports the stopped terminal whose row could not be
+  deleted). On failure of the final removal after sessions were deleted, the
+  non-`200` response states how many referencing sessions were already
+  permanently deleted and that the worktree directory was kept. Clean removal
+  uses non-force `git worktree remove` (no `rm` and never `--force`), prunes
+  registrations, deletes the `worktrees` row, returns `200` with
+  `deletedSessionIds`, and only for `feature/…` branches optionally deletes the
+  branch with non-force `git branch -d` (`deleteBranch` route default `true`;
+  non-`feature/` branches are kept and report `branchDeleted: false` without a
+  warning); if `git branch -d` fails after the worktree was removed, it returns
+  `200` with `branchDeleted: false` and a `warning`. Plain session deletion kills
+  the backend under the canonical backend key
   and writes a `session_deletion_tombstones` fence (with SQLite insert/update
   triggers blocking re-creation or key changes onto a tombstoned key) before
-  deleting the row; deletion never removes another session's worktree, a worktree
-  shared with a remaining session, a source folder named by `working_directory`,
-  or the main checkout even if row metadata is spoofed.
+  deleting the row; plain session deletion and project deletion never remove
+  another session's worktree, a worktree shared with a remaining session, a
+  source folder named by `working_directory`, or the main checkout even if row
+  metadata is spoofed, and an `owned = 0` attached external worktree is never
+  removed by worktree reclaim.
+
 - **Git command construction and checkout scoping:** Git operates on the selected
   checkout's own index, branch, HEAD, and working tree (a linked worktree's
   operations never leak into or alter the base checkout). Every Git route enforces
@@ -205,7 +233,13 @@ admin` on admitted HTTP requests (routes with an in-route `requireAdmin` check
   realpath is inside the checkout) changes is irreversible for uncommitted work.
 - **Agent argv, models, and secrets:** session launches build clean argv tokens via
   `buildAgentArgs` — spawned without a shell for PTYs or quoted token-by-token
-  (`shellQuoteArg`) at the tmux boundary. Non-empty free-text model strings must
+  (`shellQuoteArg`) at the tmux boundary. On the PTY path, Windows npm `.cmd`/
+  `.bat` shims are unwrapped to their direct native executable target
+  (`resolveNpmCmdShim`) or refused rather than spawned through a shell. **Stoa
+  never auto-installs missing agent
+  CLIs**: a missing executable fails launch with `Agent CLI "<binary>" was not
+found — install it or add it to PATH` (never an install script, shell fallback,
+  or substitute binary). Non-empty free-text model strings must
   pass `isSafeModel` (character allowlist: letters, digits, and `. _ - / : [ ]`
   only, with no trailing `:`; leading `-` is separately rejected by write boundaries
   such as `resolveStoredModel`); static-catalog models are constrained to the
@@ -404,7 +438,8 @@ Two complementary mitigations:
 ## Recommended repo settings (one-time, in GitHub UI)
 
 - Branch protection on `main` → **required status checks**: add **`surface-guard`**,
-  **`secret-scan`**, and **`prettier-check`** alongside `ubuntu-latest` /
+  **`secret-scan`**, **`prettier-check`**, and **`kb-gate`** alongside
+  `ubuntu-latest` /
   `windows-latest` / `macos-latest`.
   **This is load-bearing** — the CI guard only _blocks_ a malicious PR once it's a
   required check (a local git hook is bypassable with `git commit --no-verify` or
