@@ -52,12 +52,17 @@ describe("ModelSelector for an agent that picks its model in-session", () => {
     expect(screen.queryByText(SETTINGS_FILE_MODEL_NOTE)).toBeNull();
   });
 
-  it("keeps the free-text model field for Hermes", () => {
+  it("offers provider and model dropdowns (no free-text box) for Hermes", () => {
     render(
-      <ModelSelector agentType="hermes" value="kimi-k3" onChange={() => {}} />
+      <ModelSelector
+        agentType="hermes"
+        value="zai:glm-5.4"
+        onChange={() => {}}
+      />
     );
-    expect(screen.getByRole("textbox")).toBeTruthy();
-    expect(screen.queryByText(IN_SESSION_MODEL_NOTE)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByLabelText("Provider").textContent).toContain("Z.AI");
+    expect(screen.getByLabelText("Model").textContent).toContain("GLM 5.4");
   });
 
   it("shows FreeHand's Kimi/GLM/Alibaba prefixes and active-connection default", () => {

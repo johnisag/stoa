@@ -1,5 +1,6 @@
 import type { AgentType } from "./providers";
 import { getProviderDefinition, isValidProviderId } from "./providers/registry";
+import { HERMES_DEFAULT_MODEL_TOKEN } from "./providers/hermes";
 
 export interface ModelOption {
   value: string;
@@ -48,11 +49,12 @@ const MODEL_OPTIONS_BY_AGENT: Partial<Record<AgentType, ModelOption[]>> = {
   codex: CODEX_MODEL_OPTIONS,
 };
 
-// Hermes is free-text (no dropdown), but Stoa gives it an explicit default so a
-// fresh session launches `hermes -m <model>` rather than relying on whatever
-// Hermes happens to be configured for. Keep it aligned with the team's current
-// Hermes backend default: Moonshot AI / Kimi K3.
-export const HERMES_DEFAULT_MODEL = "kimi-k3";
+// Hermes stays in FREE_TEXT_MODEL_AGENTS for resolution (free-text tokens pass
+// through verbatim), but New Session picks provider + model via two dropdowns.
+// Stoa's default is a provider-qualified token (`zai:glm-5.4`) that
+// `buildAgentArgs` turns into `hermes --provider zai -m glm-5.4` — so the model
+// never lands on a mismatched ambient provider in the user's config.yaml.
+export const HERMES_DEFAULT_MODEL = HERMES_DEFAULT_MODEL_TOKEN;
 
 const DEFAULT_MODEL_BY_AGENT: Partial<Record<AgentType, string>> = {
   claude: "sonnet",
@@ -90,10 +92,12 @@ export const FREEHAND_MODEL_SUGGESTIONS: ModelOption[] = [
 ];
 
 // Agents whose models are dynamic/provider-specific (no fixed catalog). For
-// these the UI offers a FREE-TEXT model field instead of a dropdown, and any
+// these the UI offers a FREE-TEXT model field instead of a dropdown (except
+// Hermes in New Session, which offers curated provider/model dropdowns), and any
 // non-empty safe value is accepted verbatim. Empty selects the Stoa default
 // above when one exists; otherwise no model flag is passed and the agent owns
-// its default. Hermes live-fetches models via `hermes model`.
+// its default. Hermes live-fetches models via `hermes model` and also accepts
+// free-text model tokens from API/schedules.
 // Kilo (free-text "provider/model" via the Kilo gateway, 500+) and Kimi
 // (config-defined aliases) are likewise dynamic — no static catalog, so the UI
 // shows a free-text field and any foreign static model is dropped to the default.
@@ -242,7 +246,7 @@ export function resolveModelForAgent(
  * makes sense.
  *
  * Switching TO a free-text agent always resets to its Stoa default (empty for
- * providers without one, `kimi-k3` for Hermes) — a static model name (e.g.
+ * providers without one, `zai:glm-5.4` for Hermes) — a static model name (e.g.
  * "sonnet") accepted verbatim by a free-text agent would otherwise leak into
  * its field and be passed as a bogus `-m`. Switching to a static agent keeps
  * the current model if it's valid there, else the agent's default.

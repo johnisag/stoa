@@ -62,7 +62,7 @@ describe("buildAgentArgs", () => {
     expect(binary).toBe("hermes");
     expect(args).toEqual(["--yolo", "-m", "anthropic/claude-sonnet-4.6"]);
     // The low-level builder omits an empty token. Stoa's session/Fleet model
-    // resolver supplies the explicit `kimi-k3` default before this boundary.
+    // resolver supplies the explicit `zai:glm-5.4` default before this boundary.
     expect(
       buildAgentArgs("hermes", { autoApprove: true, model: "" }).args
     ).toEqual(["--yolo"]);

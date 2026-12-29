@@ -8,6 +8,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { CodexModelInput } from "@/components/CodexModelInput";
 import { FreehandModelInput } from "@/components/FreehandModelInput";
+import { HermesModelSelector } from "./HermesModelSelector";
 import type { AgentType } from "@/lib/providers";
 import {
   getModelOptions,
@@ -28,10 +29,11 @@ export const SETTINGS_FILE_MODEL_NOTE =
   "The settings file decides the model. Switch with /model inside the session.";
 
 /**
- * Per-session model picker. A dropdown of the agent's known models (Claude), or
- * a free-text field for dynamic-model agents (Codex/Hermes/…), where blank
- * selects Stoa's/provider's default. Codex's free-text field adds dynamic
- * suggestions from the installed CLI. Mirrors the Project dialogs.
+ * Per-session model picker. Two dropdowns (provider + model) for Hermes, a
+ * dropdown of the agent's known models (Claude), or a free-text field for
+ * dynamic-model agents (Codex/Kilo/…), where blank selects Stoa's/provider's
+ * default. Codex's free-text field adds dynamic suggestions from the installed
+ * CLI. Mirrors the Project dialogs.
  */
 export function ModelSelector({
   agentType,
@@ -39,6 +41,10 @@ export function ModelSelector({
   onChange,
   decidedBySettingsFile = false,
 }: ModelSelectorProps) {
+  if (agentType === "hermes" && !decidedBySettingsFile) {
+    return <HermesModelSelector value={value} onChange={onChange} />;
+  }
+
   const options = getModelOptions(agentType);
   const selectedLabel =
     options.find((o) => o.value === value)?.label || "Select a model";

@@ -9,6 +9,7 @@ import {
   nextModelOnAgentChange,
   isSafeModel,
   picksModelInSession,
+  HERMES_DEFAULT_MODEL,
 } from "@/lib/model-catalog";
 describe("isSafeModel — shell-safe model-id guard (POSIX tmux `-m` injection defense)", () => {
   it("accepts catalog + provider-qualified model ids", () => {
@@ -175,7 +176,9 @@ describe("model catalog — free-text agent (codex)", () => {
   it("legacy codex slugs stay FOREIGN for OTHER agents (detector role)", () => {
     // The frozen CODEX_MODEL_OPTIONS table exists so a legacy stored codex
     // model is still recognized as another provider's catalog entry…
-    expect(resolveModelForAgent("hermes", "gpt-5.4")).toBe("kimi-k3");
+    expect(resolveModelForAgent("hermes", "gpt-5.4")).toBe(
+      HERMES_DEFAULT_MODEL
+    );
     expect(resolveModelForAgent("kilo", "gpt-5.5")).toBe("");
     expect(resolveModelForAgent("freehand", "gpt-5.3-codex")).toBe("");
     // …while for codex itself the same slug is its own (not foreign).
@@ -192,9 +195,9 @@ describe("model catalog — free-text agents (hermes, kilo, kimi)", () => {
 
   it("offers no static list but has an explicit default model", () => {
     expect(getModelOptions("hermes")).toEqual([]);
-    // Hermes is free-text (no dropdown) but Stoa gives it an explicit default so
-    // a fresh session launches `hermes -m kimi-k3` (Moonshot AI / Kimi K3).
-    expect(getDefaultModelForAgent("hermes")).toBe("kimi-k3");
+    // Hermes is resolved free-text, and its Stoa default token carries provider
+    // and model so launch runs `hermes --provider zai -m glm-5.4`.
+    expect(getDefaultModelForAgent("hermes")).toBe(HERMES_DEFAULT_MODEL);
   });
 
   it("accepts any non-empty model verbatim; empty → the configured default", () => {
@@ -207,9 +210,11 @@ describe("model catalog — free-text agents (hermes, kilo, kimi)", () => {
       "openrouter/x"
     );
     // empty/missing → the configured Hermes default
-    expect(resolveModelForAgent("hermes", "")).toBe("kimi-k3");
-    expect(resolveModelForAgent("hermes", null)).toBe("kimi-k3");
-    expect(resolveModelForAgent("hermes", undefined)).toBe("kimi-k3");
+    expect(resolveModelForAgent("hermes", "")).toBe(HERMES_DEFAULT_MODEL);
+    expect(resolveModelForAgent("hermes", null)).toBe(HERMES_DEFAULT_MODEL);
+    expect(resolveModelForAgent("hermes", undefined)).toBe(
+      HERMES_DEFAULT_MODEL
+    );
   });
 
   it("does NOT inherit another agent's static model (the opus 404 bug)", () => {
@@ -217,10 +222,12 @@ describe("model catalog — free-text agents (hermes, kilo, kimi)", () => {
     // can be "opus"/a Codex id. Passing that to Hermes would yield `hermes -m
     // opus` → Anthropic 404 model: opus. resolveModelForAgent must drop a
     // foreign static model and fall back to Hermes's own default instead.
-    expect(resolveModelForAgent("hermes", "opus")).toBe("kimi-k3");
-    expect(resolveModelForAgent("hermes", "sonnet")).toBe("kimi-k3");
-    expect(resolveModelForAgent("hermes", "haiku")).toBe("kimi-k3");
-    expect(resolveModelForAgent("hermes", "gpt-5.4")).toBe("kimi-k3");
+    expect(resolveModelForAgent("hermes", "opus")).toBe(HERMES_DEFAULT_MODEL);
+    expect(resolveModelForAgent("hermes", "sonnet")).toBe(HERMES_DEFAULT_MODEL);
+    expect(resolveModelForAgent("hermes", "haiku")).toBe(HERMES_DEFAULT_MODEL);
+    expect(resolveModelForAgent("hermes", "gpt-5.4")).toBe(
+      HERMES_DEFAULT_MODEL
+    );
     // but a genuine provider-qualified Hermes model still passes through
     expect(resolveModelForAgent("hermes", "anthropic/claude-opus-4.8")).toBe(
       "anthropic/claude-opus-4.8"
@@ -345,8 +352,12 @@ describe("model catalog — OpenCode and FreeHand defaults", () => {
 describe("nextModelOnAgentChange (model carry-over on agent switch)", () => {
   it("static -> free-text: resets to the free-text agent's default (no leak)", () => {
     // No static model name leaks into Hermes; it resets to Hermes's own default.
-    expect(nextModelOnAgentChange("hermes", "sonnet")).toBe("kimi-k3");
-    expect(nextModelOnAgentChange("hermes", "gpt-5.4")).toBe("kimi-k3");
+    expect(nextModelOnAgentChange("hermes", "sonnet")).toBe(
+      HERMES_DEFAULT_MODEL
+    );
+    expect(nextModelOnAgentChange("hermes", "gpt-5.4")).toBe(
+      HERMES_DEFAULT_MODEL
+    );
     // Codex has NO Stoa-owned default: switching to it resets to blank so a
     // static name can't leak in as a bogus `--model`.
     expect(nextModelOnAgentChange("codex", "sonnet")).toBe("");
