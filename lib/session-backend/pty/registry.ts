@@ -12,7 +12,8 @@
  * this into a separate long-lived pty-host process.
  */
 
-import { existsSync, readFileSync, statSync } from "fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "fs";
+import { delimiter, join } from "path";
 import * as pty from "node-pty";
 import {
   isWindows,
@@ -214,6 +215,48 @@ function resolveSpawnCwd(rawCwd: string): string {
   throw new Error(`Working directory does not exist: ${cwd}`);
 }
 
+function missingCliError(binary: string): Error {
+  return new Error(
+    `Agent CLI "${binary}" was not found — install it or add it to PATH`
+  );
+}
+
+function isExecutableFile(candidate: string): boolean {
+  try {
+    if (!statSync(candidate).isFile()) return false;
+    accessSync(candidate, isWindows ? constants.F_OK : constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Fail before spawning when the executable is missing. On Windows node-pty throws
+ * synchronously, but on POSIX exec failure happens in the child AFTER pty.spawn
+ * returns (forkpty execvp on Linux, spawn-helper execvp on macOS) — producing a
+ * session that silently exits 1 instead of an actionable error.
+ */
+function assertSpawnableBinary(file: string, binary: string): void {
+  if (file.includes("/") || file.includes("\\")) {
+    if (!isExecutableFile(file)) throw missingCliError(binary);
+    return;
+  }
+  const extensions = isWindows
+    ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
+        .split(";")
+        .map((ext) => ext.trim())
+        .filter(Boolean)
+    : [""];
+  for (const dir of (process.env.PATH || "").split(delimiter)) {
+    if (!dir) continue;
+    for (const ext of extensions) {
+      if (isExecutableFile(join(dir, `${file}${ext}`))) return;
+    }
+  }
+  throw missingCliError(binary);
+}
+
 /** Whether a session with this key currently exists (alive or not yet reaped). */
 export function hasSession(key: string): boolean {
   return sessions.has(key);
@@ -275,6 +318,7 @@ export function spawnSession(key: string, spec: SpawnSpec): PtySession {
   const rows = isValidTerminalDimension(spec.rows) ? spec.rows : DEFAULT_ROWS;
   const cwd = resolveSpawnCwd(spec.cwd);
   const { file, args } = resolveSpawnCommand(spec.binary, spec.args);
+  assertSpawnableBinary(file, spec.binary);
 
   let proc: pty.IPty;
   try {
@@ -292,9 +336,7 @@ export function spawnSession(key: string, spec: SpawnSpec): PtySession {
     // user is actionable instead of a generic "Failed to attach session".
     const raw = error instanceof Error ? error.message : String(error);
     if (/file not found|enoent/i.test(raw)) {
-      throw new Error(
-        `Agent CLI "${spec.binary}" was not found — install it or add it to PATH`
-      );
+      throw missingCliError(spec.binary);
     }
     throw error;
   }
