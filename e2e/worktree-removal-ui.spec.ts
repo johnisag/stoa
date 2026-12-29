@@ -634,12 +634,10 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
 
     await expectApiDeleteRefused(api, extWtPath, UNOWNED_ERROR);
 
-    // GET-only override exposes confirm for an owned=0 attached row; DELETE real.
+    // GET-only owned=true override exposes Remove for a server-owned=0 row;
+    // preserve its real attachment metadata and keep DELETE real.
     const unroute = await installGetOnlyRowOverride(page, extWtPath, {
       owned: true,
-      attached: false,
-      sessionId: null,
-      sessionName: null,
     });
     try {
       const overriddenGet = page.waitForResponse(
@@ -660,9 +658,9 @@ test.describe("Worktrees via Settings & tools with Git canaries and explicit rem
       );
       expect(overriddenRow).toMatchObject({
         owned: true,
-        attached: false,
-        sessionId: null,
-        sessionName: null,
+        attached: true,
+        sessionId: session.id,
+        sessionName: session.name,
       });
 
       const exposedRow = worktreeUiRow(dialog, extBranch);
