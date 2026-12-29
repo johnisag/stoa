@@ -138,7 +138,12 @@ beforeEach(() => {
     DELETE FROM worktrees;
     DELETE FROM projects;
   `);
-  fixtureRoot = mkdtempSync(path.join(tmpDir(), "stoa-grouping-fixtures-"));
+  // Canonicalize the temp root (macOS /var -> /private/var symlink) so fixture
+  // paths match the realpath-canonical directories stored on project rows when
+  // compared by lexical findProjectForDirectory.
+  fixtureRoot = realpathSync(
+    mkdtempSync(path.join(tmpDir(), "stoa-grouping-fixtures-"))
+  );
   holder.home = path.join(fixtureRoot, "home");
   mkdirSync(path.join(holder.home, ".stoa", "worktrees"), { recursive: true });
   mkdirSync(path.join(fixtureRoot, "code"), { recursive: true });
